@@ -19,36 +19,51 @@ public final class PromptBoundarySanitizer {
     public static final String CONVERSATION_SUMMARY_TAG = "conversation_summary";
     public static final String RUN_EXECUTION_SUMMARY_TAG = "run_execution_summary";
     public static final String TRANSCRIPT_TO_SUMMARIZE_TAG = "transcript_to_summarize";
+    public static final String WORKING_STATE_LEDGER_TAG = "working_state_ledger";
+    public static final String CONTEXT_EPISODES_TAG = "context_episodes";
 
-    private static final Set<String> RESERVED_BOUNDARY_TAGS =
-            Set.of(
-                    REFERENCE_CONTEXT_TAG,
-                    PROJECT_INSTRUCTIONS_TAG,
-                    USER_WORK_PROFILE_TAG,
-                    USER_EXPLICIT_MEMORIES_TAG,
-                    USER_PINNED_MEMORIES_TAG,
-                    USER_RECALLED_MEMORIES_TAG,
-                    CONVERSATION_SUMMARY_TAG,
-                    RUN_EXECUTION_SUMMARY_TAG,
-                    TRANSCRIPT_TO_SUMMARIZE_TAG,
-                    "system");
+    private static final Set<String> RESERVED_BOUNDARY_TAGS = Set.of(
+            REFERENCE_CONTEXT_TAG,
+            PROJECT_INSTRUCTIONS_TAG,
+            USER_WORK_PROFILE_TAG,
+            USER_EXPLICIT_MEMORIES_TAG,
+            USER_PINNED_MEMORIES_TAG,
+            USER_RECALLED_MEMORIES_TAG,
+            CONVERSATION_SUMMARY_TAG,
+            RUN_EXECUTION_SUMMARY_TAG,
+            TRANSCRIPT_TO_SUMMARIZE_TAG,
+            WORKING_STATE_LEDGER_TAG,
+            CONTEXT_EPISODES_TAG,
+            "system");
 
-    private PromptBoundarySanitizer() {}
+    private PromptBoundarySanitizer() {
+    }
 
     /**
      * 使用指定 XML 风格边界标签包裹不可信文本，并转义内容中可能逃逸边界的保留标签及目标标签。
      */
     public static String wrapTag(String tagName, String rawContent) {
-        if (tagName == null || tagName.isBlank() || rawContent == null) {
+        if (tagName == null || tagName.isBlank()) {
             return "";
         }
         String normalizedTag = tagName.trim();
+        String escaped = sanitizeTagContent(normalizedTag, rawContent);
+        return escaped.isEmpty() ? "" : "<" + normalizedTag + ">\n" + escaped + "\n</" + normalizedTag + ">";
+    }
+
+    /**
+     * 仅清洗并转义不可信正文中的保留边界标签（用于带属性外层标签的场景）。
+     */
+    public static String sanitizeTagContent(String tagName, String rawContent) {
+        if (rawContent == null) {
+            return "";
+        }
         String cleaned = stripDisallowedControlChars(normalizeLineEndings(rawContent)).strip();
         if (cleaned.isEmpty()) {
             return "";
         }
-        String escaped = escapeBoundaryTags(cleaned, normalizedTag);
-        return "<" + normalizedTag + ">\n" + escaped + "\n</" + normalizedTag + ">";
+        String normalizedTag = tagName != null ? tagName.trim() : "";
+        return escapeBoundaryTags(cleaned, normalizedTag);
     }
 
     /**
@@ -60,7 +75,7 @@ public final class PromptBoundarySanitizer {
         }
         StringBuilder sb = new StringBuilder(raw.length());
         boolean prevSpace = false;
-        for (int i = 0; i < raw.length(); ) {
+        for (int i = 0; i < raw.length();) {
             int cp = raw.codePointAt(i);
             int charCount = Character.charCount(cp);
             if (cp == '\r' || cp == '\n' || cp == '\t' || Character.isWhitespace(cp)) {
@@ -91,7 +106,7 @@ public final class PromptBoundarySanitizer {
 
     private static String stripDisallowedControlChars(String text) {
         StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); ) {
+        for (int i = 0; i < text.length();) {
             int cp = text.codePointAt(i);
             int charCount = Character.charCount(cp);
             if (cp == '\n' || cp == '\t' || !Character.isISOControl(cp)) {
@@ -116,19 +131,7 @@ public final class PromptBoundarySanitizer {
             alt.append(Pattern.quote(tag.trim()));
         }
         Pattern pattern = Pattern.compile("(?i)<\\s*/?\\s*(?:" + alt + ")\\b[^>]*>");
-        Matcher matcher = pattern.matcher(text);
-        if (!matcher.find()) {
-            return text;
-        }
-        StringBuilder out = new StringBuilder(text.length() + 16);
-        int lastEnd = 0;
-        do {
-            out.append(text, lastEnd, matcher.start());
-            String matched = matcher.group();
-            out.append(matched.replace("<", "&lt;").replace(">", "&gt;"));
-            lastEnd = matcher.end();
-        } while (matcher.find());
-        out.append(text, lastEnd, text.length());
-        return out.toString();
+        return pattern.matcher(text)
+                .replaceAll(m -> Matcher.quoteReplacement(m.group().replace("<", "&lt;").replace(">", "&gt;")));
     }
 }

@@ -47,7 +47,7 @@ class TestStrategyGuardrailTest {
         assertTrue(
                 newMockTests.isEmpty(),
                 () ->
-                        "发现新增使用 Mockito / MockWebServer 的测试类（共 "
+                        "发现新增使用 Mockito / MockWebServer / java.lang.reflect.Proxy 的测试类（共 "
                                 + newMockTests.size()
                                 + " 个），请改用无 Mock 集成测试：\n"
                                 + String.join("\n", newMockTests));
@@ -55,9 +55,11 @@ class TestStrategyGuardrailTest {
 
     private static boolean usesMockFramework(JavaClass javaClass) {
         for (Dependency dep : javaClass.getDirectDependenciesFromSelf()) {
+            String targetName = dep.getTargetClass().getName();
             String targetPkg = dep.getTargetClass().getPackageName();
             if (targetPkg.startsWith("org.mockito")
-                    || targetPkg.startsWith("okhttp3.mockwebserver")) {
+                    || targetPkg.startsWith("okhttp3.mockwebserver")
+                    || "java.lang.reflect.Proxy".equals(targetName)) {
                 return true;
             }
         }

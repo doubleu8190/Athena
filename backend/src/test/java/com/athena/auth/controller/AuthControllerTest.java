@@ -1,111 +1,87 @@
 package com.athena.auth.controller;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.FeishuProperties;
 
-
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
+import static com.athena.auth.AuthPostgresTestSupport.buildMvc;
+import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
+import static com.athena.auth.AuthPostgresTestSupport.seedUser;
+import static com.athena.auth.AuthPostgresTestSupport.seedUserDepartment;
+import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
-import com.athena.auth.model.AuthModels.AuthProvidersResponse;
-import com.athena.auth.model.AuthModels.IssuedAuthResult;
-import com.athena.auth.model.AuthModels.MockUserListResponse;
-import com.athena.auth.model.AuthModels.MockUserResponse;
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
-import com.athena.auth.model.AuthModels.UserResponse;
-import com.athena.auth.service.AuthService.FeishuCallbackResult;
+import com.athena.auth.service.AuthService;
+import com.athena.auth.service.LoginRateLimiter;
+import com.athena.auth.service.OAuthStateStore;
+import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
-import com.athena.org.service.OrgService;
-import com.athena.security.model.AuthContext;
-import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.security.model.AuthUser;
+import com.athena.org.client.FeishuClient;
+import com.athena.security.crypto.Argon2PasswordHasher;
+import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
-import com.athena.web.DomainException;
+import com.athena.security.enums.UserStatus;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import jakarta.servlet.http.Cookie;
-import java.time.Instant;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.auth.service.AuthService;
 
 class AuthControllerTest {
 
-    private AuthService authService;
-    private OrgService orgService;
-    private MockMvc mvc;
+    @Test
+    void providersAndFeishuAuthorizeWorkOfflineWithoutDatabase() throws Exception {
+        AthenaProperties props = new AthenaProperties();
+        props.setCookieSecure(false);
+        props.setAuthMockEnabled(false);
+        FeishuProperties feishuProps = TestProperties.feishu()
+                .enabled(true)
+                .appId("cli_offline")
+                .appSecret("sec_offline")
+                .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                .build();
 
-    @BeforeEach
-    void setUp() {
-        authService = mock(AuthService.class);
-        orgService = mock(OrgService.class);
-        AthenaProperties properties = new AthenaProperties();
-        properties.setCookieSecure(false);
+        Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
+        AuthService authService =
+                new AuthService(
+                        null,
+                        null,
+                        null,
+                        new FeishuClient(feishuProps, clock),
+                        new OAuthStateStore(null, false, Duration.ofSeconds(300), clock),
+                        new LoginRateLimiter(null, false, clock),
+                        new Argon2PasswordHasher(),
+                        props,
+                        TestTransactionTemplates.passthrough(),
+                        clock);
+        AuthController controller = new AuthController(authService, null, props);
 
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-        AuthController controller = new AuthController(authService, orgService, properties);
-        mvc = MockMvcBuilders.standaloneSetup(controller)
-                .setControllerAdvice(new GlobalExceptionHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
-                .build();
-    }
-
-    private static AuthUser sampleUser() {
-        return new AuthUser(
-                "usr_1",
-                "admin@corp.com",
-                "Admin",
-                UserStatus.ACTIVE,
-                UserRole.SUPER_ADMIN,
-                AuthProvider.LOCAL,
-                null,
-                "CTO",
-                Instant.parse("2026-01-01T00:00:00Z"),
-                Instant.parse("2026-01-01T00:00:00Z"));
-    }
-
-    private static UserResponse sampleUserResponse() {
-        return new UserResponse(
-                "usr_1",
-                "admin@corp.com",
-                "Admin",
-                Instant.parse("2026-01-01T00:00:00Z"),
-                UserRole.SUPER_ADMIN,
-                AuthProvider.LOCAL,
-                null,
-                "CTO",
-                null,
-                List.of(new UserDepartmentItem("dept_root", "总部", "/dept_root/", true)),
-                List.of());
-    }
-
-    @Test
-    void providersEndpointReturnsCapabilities() throws Exception {
-        when(authService.getProviders()).thenReturn(new AuthProvidersResponse(true, true, false));
+        MockMvc mvc =
+                MockMvcBuilders.standaloneSetup(controller)
+                        .setControllerAdvice(new GlobalExceptionHandler())
+                        .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+                        .build();
 
         mvc.perform(get("/api/v1/auth/providers"))
                 .andExpect(status().isOk())
@@ -113,116 +89,198 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.feishu_enabled").value(true))
                 .andExpect(jsonPath("$.local_login_enabled").value(true))
                 .andExpect(jsonPath("$.mock_enabled").value(false));
-    }
-
-    @Test
-    void loginSetsHttpOnlySessionCookieAndReturnsUser() throws Exception {
-        AuthUser user = sampleUser();
-        IssuedAuthResult issued = new IssuedAuthResult(
-                user, "raw-token-123", Instant.now().plusSeconds(604800), 604800);
-        UserOrgMembership membership = new UserOrgMembership(
-                List.of(new UserDepartmentItem("dept_root", "总部", "/dept_root/", true)),
-                List.of());
-        when(authService.login(eq("admin@corp.com"), eq("MyStrongPass123"), eq(false), any()))
-                .thenReturn(issued);
-        when(orgService.getUserOrgMembership("usr_1")).thenReturn(membership);
-        when(authService.toUserResponse(user, membership)).thenReturn(sampleUserResponse());
-
-        mvc.perform(
-                        post("/api/v1/auth/login")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"email\":\"admin@corp.com\",\"password\":\"MyStrongPass123\",\"remember_me\":false}"))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=raw-token-123")))
-                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
-                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")))
-                .andExpect(jsonPath("$.id").value("usr_1"))
-                .andExpect(jsonPath("$.role").value("super_admin"));
-    }
-
-    @Test
-    void feishuAuthorizeAndCallbackRedirectProperly() throws Exception {
-        when(authService.buildFeishuAuthorizeUrl("/chat"))
-                .thenReturn("https://open.feishu.cn/open-apis/authen/v1/authorize?state=s1");
 
         mvc.perform(get("/api/v1/auth/feishu/authorize").param("return_to", "/chat"))
                 .andExpect(status().isFound())
-                .andExpect(header().string(HttpHeaders.LOCATION, containsString("open.feishu.cn")));
-
-        AuthUser user = sampleUser();
-        IssuedAuthResult issued = new IssuedAuthResult(
-                user, "sso-token", Instant.now().plusSeconds(604800), 604800);
-        when(authService.handleFeishuCallback("code1", "state1"))
-                .thenReturn(new FeishuCallbackResult(issued, "/chat"));
-
-        mvc.perform(get("/api/v1/auth/feishu/callback").param("code", "code1").param("state", "state1"))
-                .andExpect(status().isFound())
-                .andExpect(header().string(HttpHeaders.LOCATION, "/chat"))
-                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=sso-token")));
-    }
-
-    @Test
-    void logoutMeUpdateMeAndChangePassword() throws Exception {
-        AuthContext ctx = new AuthContext(sampleUser(), "ses_1");
-        when(authService.getMe(ctx)).thenReturn(sampleUserResponse());
-        when(authService.updateMe(ctx, "New Admin")).thenReturn(sampleUserResponse());
-
-        mvc.perform(
-                        post("/api/v1/auth/logout")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "tok-1")))
-                .andExpect(status().isNoContent())
-                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
-        verify(authService).logout("tok-1");
-
-        mvc.perform(
-                        get("/api/v1/auth/me")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.email").value("admin@corp.com"));
-
-        mvc.perform(
-                        patch("/api/v1/auth/me")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"display_name\":\"New Admin\"}"))
-                .andExpect(status().isOk());
-
-        mvc.perform(
-                        post("/api/v1/auth/password")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"current_password\":\"OldPass123456\",\"new_password\":\"NewPass123456\"}"))
-                .andExpect(status().isNoContent());
-        verify(authService).changePassword(ctx, "OldPass123456", "NewPass123456");
-    }
-
-    @Test
-    void mockEndpointsWorkAndPropagateDisabledConflict() throws Exception {
-        when(authService.listMockUsers())
-                .thenReturn(new MockUserListResponse(List.of(
-                        new MockUserResponse(
-                                "mock_super_admin",
-                                "系统超管",
-                                "mock_super_admin@mock.athena.local",
-                                UserRole.SUPER_ADMIN,
-                                "MOCK001",
-                                "系统超级管理员",
-                                null,
-                                List.of(),
-                                List.of()))));
+                .andExpect(header().string(HttpHeaders.LOCATION, containsString("cli_offline")));
 
         mvc.perform(get("/api/v1/auth/mock/users"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].id").value("mock_super_admin"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("auth_mock_not_enabled"));
+    }
 
-        when(authService.mockLogin("unknown"))
-                .thenThrow(new DomainException(HttpStatus.NOT_FOUND, "mock_user_not_found"));
+    @Test
+    void fullAuthHttpLifecycleAgainstRealPostgresAndFeishuHttpServer() throws Exception {
+        String feishuUserJson =
+                "{\"code\":0,\"data\":{\"union_id\":\"on_ctrl\",\"open_id\":\"ou_ctrl\","
+                        + "\"name\":\"Feishu Ctrl\",\"enterprise_email\":\"feishu.ctrl@corp.com\","
+                        + "\"avatar_url\":\"https://avatar.example/ctrl\","
+                        + "\"employee_no\":\"E900\",\"job_title\":\"PM\"}}";
 
-        mvc.perform(
-                        post("/api/v1/auth/mock/login")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"user_id\":\"unknown\"}"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.detail").value("mock_user_not_found"));
+        withIsolatedSchemaAndFeishu(
+                "auth_ctrl_http",
+                props -> props.setAuthMockEnabled(true),
+                TestProperties.feishu()
+                        .enabled(true)
+                        .appId("cli_http")
+                        .appSecret("sec_http")
+                        .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                        .build(),
+                feishuUserJson,
+                (ctx, feishu) -> {
+                        String oldPass = "MyStrongPass123";
+                        String hash = ctx.passwordHasher().hashPassword(oldPass);
+                        seedUser(
+                                ctx.jdbc(),
+                                "usr_1",
+                                "admin@corp.com",
+                                hash,
+                                "Admin",
+                                UserRole.SUPER_ADMIN,
+                                UserStatus.ACTIVE,
+                                AuthProvider.LOCAL,
+                                DEFAULT_NOW);
+                        seedUser(
+                                ctx.jdbc(),
+                                "mock_super_admin",
+                                "mock_super_admin@mock.athena.local",
+                                null,
+                                "系统超管",
+                                UserRole.SUPER_ADMIN,
+                                UserStatus.ACTIVE,
+                                AuthProvider.MOCK,
+                                DEFAULT_NOW);
+                        seedDepartment(ctx.jdbc(), "dept_root", "ext_root", "总部", "/dept_root/", DEFAULT_NOW);
+                        seedUserDepartment(ctx.jdbc(), "usr_1", "dept_root", true);
+
+                        MockMvc mvc = buildMvc(ctx.authController(), ctx.authPrecheckFilter());
+
+                        // 1. 本地登录签发 HttpOnly Cookie
+                        MvcResult loginRes =
+                                mvc.perform(
+                                                post("/api/v1/auth/login")
+                                                        .header("Host", "localhost:8000")
+                                                        .header("Origin", "http://localhost:8000")
+                                                        .contentType(MediaType.APPLICATION_JSON)
+                                                        .content(
+                                                                "{\"email\":\"admin@corp.com\","
+                                                                        + "\"password\":\"MyStrongPass123\","
+                                                                        + "\"remember_me\":false}"))
+                                        .andExpect(status().isOk())
+                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
+                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")))
+                                        .andExpect(jsonPath("$.id").value("usr_1"))
+                                        .andExpect(jsonPath("$.role").value("super_admin"))
+                                        .andExpect(jsonPath("$.departments[0].id").value("dept_root"))
+                                        .andReturn();
+
+                        String sessionToken = extractCookieValue(
+                                loginRes.getResponse().getHeader(HttpHeaders.SET_COOKIE),
+                                "athena_session");
+
+                        // 2. /me、PATCH /me、POST /password
+                        mvc.perform(get("/api/v1/auth/me").cookie(new Cookie("athena_session", sessionToken)))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.email").value("admin@corp.com"));
+
+                        mvc.perform(
+                                        patch("/api/v1/auth/me")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .cookie(new Cookie("athena_session", sessionToken))
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content("{\"display_name\":\"New Admin\"}"))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.display_name").value("New Admin"));
+
+                        mvc.perform(
+                                        post("/api/v1/auth/password")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .cookie(new Cookie("athena_session", sessionToken))
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content(
+                                                        "{\"current_password\":\"MyStrongPass123\","
+                                                                + "\"new_password\":\"NewPass123456!\"}"))
+                                .andExpect(status().isNoContent());
+
+                        // 3. 登出返回 Max-Age=0 并吊销会话
+                        mvc.perform(
+                                        post("/api/v1/auth/logout")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .cookie(new Cookie("athena_session", sessionToken)))
+                                .andExpect(status().isNoContent())
+                                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+
+                        mvc.perform(get("/api/v1/auth/me").cookie(new Cookie("athena_session", sessionToken)))
+                                .andExpect(status().isUnauthorized());
+
+                        // 4. 飞书 authorize + callback 端到端跳转并签发 Cookie
+                        MvcResult authzRes =
+                                mvc.perform(get("/api/v1/auth/feishu/authorize").param("return_to", "/chat"))
+                                        .andExpect(status().isFound())
+                                        .andReturn();
+                        String state = extractQueryParam(
+                                authzRes.getResponse().getHeader(HttpHeaders.LOCATION), "state");
+
+                        MvcResult cbRes =
+                                mvc.perform(
+                                                get("/api/v1/auth/feishu/callback")
+                                                        .param("code", "code_ctrl")
+                                                        .param("state", state))
+                                        .andExpect(status().isFound())
+                                        .andExpect(header().string(HttpHeaders.LOCATION, "/chat"))
+                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
+                                        .andReturn();
+                        String feishuToken = extractCookieValue(
+                                cbRes.getResponse().getHeader(HttpHeaders.SET_COOKIE),
+                                "athena_session");
+                        mvc.perform(get("/api/v1/auth/me").cookie(new Cookie("athena_session", feishuToken)))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.email").value("feishu.ctrl@corp.com"));
+
+                        // 5. Mock 用户列表与登录（含 404 错误透传）
+                        mvc.perform(get("/api/v1/auth/mock/users"))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.items[0].id").value("mock_super_admin"));
+
+                        mvc.perform(
+                                        post("/api/v1/auth/mock/login")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content("{\"user_id\":\"unknown\"}"))
+                                .andExpect(status().isNotFound())
+                                .andExpect(jsonPath("$.detail").value("mock_user_not_found"));
+
+                        mvc.perform(
+                                        post("/api/v1/auth/mock/login")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content("{\"user_id\":\"mock_super_admin\"}"))
+                                .andExpect(status().isOk())
+                                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
+                                .andExpect(jsonPath("$.id").value("mock_super_admin"));
+                });
+    }
+
+    private static String extractCookieValue(String setCookieHeader, String cookieName) {
+        assertThat(setCookieHeader).isNotNull();
+        String prefix = cookieName + "=";
+        int start = setCookieHeader.indexOf(prefix);
+        assertThat(start).isGreaterThanOrEqualTo(0);
+        int valueStart = start + prefix.length();
+        int semi = setCookieHeader.indexOf(';', valueStart);
+        String token = semi >= 0
+                ? setCookieHeader.substring(valueStart, semi)
+                : setCookieHeader.substring(valueStart);
+        assertThat(token).isNotBlank();
+        return token;
+    }
+
+    private static String extractQueryParam(String url, String key) {
+        assertThat(url).isNotNull();
+        String query = URI.create(url).getRawQuery();
+        assertThat(query).isNotNull();
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && pair.substring(0, eq).equals(key)) {
+                return pair.substring(eq + 1);
+            }
+        }
+        throw new AssertionError("Missing query param " + key + " in " + url);
     }
 }

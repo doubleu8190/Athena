@@ -1,9 +1,9 @@
 package com.athena.run.service;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunWorkerProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -16,26 +16,23 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
- * Run 挂起上下文快照存储（Redis）：在 Run 进入 waiting 状态释放租约前保存内存消息快照与水位线，
- * 恢复时复用并仅增量加载挂起后新增执行消息；无 Redis 或发生异常时静默降级。
+ * Run 挂起上下文快照存储（Redis v2）：在 Run 进入 waiting 状态释放租约前保存内存消息快照、水位线及 Run 内压缩态，
+ * 恢复时复用并仅增量加载挂起后新增执行消息；读取到 v1 旧快照或发生异常时自动 miss 回退重建。
  */
 @Service
 public class RunContextSnapshotStore {
 
     private static final Logger log = LoggerFactory.getLogger(RunContextSnapshotStore.class);
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final String KEY_PREFIX = "athena:run:ctx:";
-    static final String FIELD_EPOCH = "epoch";
     static final String FIELD_PAYLOAD = "payload";
-    static final Duration DEFAULT_TTL = Duration.ofHours(24);
-    static final int DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private static final DefaultRedisScript<Long> SAVE_WITH_EPOCH_GUARD_SCRIPT = new DefaultRedisScript<>(
@@ -57,45 +54,36 @@ public class RunContextSnapshotStore {
 
     @Autowired
     public RunContextSnapshotStore(
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
-            ObjectProvider<AthenaProperties> propertiesProvider) {
-        this(
-                redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null,
-                clock,
-                resolveProperties(propertiesProvider));
-    }
-
-    private RunContextSnapshotStore(
-            StringRedisTemplate redisTemplate, Clock clock, RunWorkerProperties props) {
+            @Nullable RunWorkerProperties props) {
         this(
                 redisTemplate,
                 clock,
-                props.isContextCacheEnabled(),
-                Duration.ofSeconds(Math.max(1, props.getContextCacheTtlSeconds())),
-                props.getContextCacheMaxBytes());
+                (props != null ? props : RunWorkerProperties.defaults()).contextCacheEnabled(),
+                Duration.ofSeconds(
+                        Math.max(1, (props != null ? props : RunWorkerProperties.defaults()).contextCacheTtlSeconds())),
+                (props != null ? props : RunWorkerProperties.defaults()).contextCacheMaxBytes());
     }
 
     public RunContextSnapshotStore(
-            StringRedisTemplate redisTemplate,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
             boolean enabled,
             Duration ttl,
             int maxBytes) {
+        RunWorkerProperties defaults = RunWorkerProperties.defaults();
         this.redisTemplate = redisTemplate;
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.enabled = enabled;
-        this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : DEFAULT_TTL;
+        this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero()
+                ? ttl
+                : Duration.ofSeconds(defaults.contextCacheTtlSeconds());
         this.maxBytes = Math.max(1, maxBytes);
     }
 
-    private static RunWorkerProperties resolveProperties(
-            ObjectProvider<AthenaProperties> propertiesProvider) {
-        AthenaProperties props = propertiesProvider != null ? propertiesProvider.getIfAvailable() : null;
-        if (props != null && props.getWorkers() != null && props.getWorkers().getRun() != null) {
-            return props.getWorkers().getRun();
-        }
-        return new RunWorkerProperties();
+    public boolean isEnabled() {
+        return enabled;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -108,7 +96,22 @@ public class RunContextSnapshotStore {
             long lastExecutionSequence,
             int executionPrefixEndIndex,
             List<ChatMessage> messages,
-            Instant createdAt) {
+            Instant createdAt,
+            MidRunCompressionState midRunState) {
+
+        public RunContextSnapshot(
+                int schemaVersion,
+                String runId,
+                long executionEpoch,
+                Long contextCutoffSequence,
+                long lastExecutionSequence,
+                int executionPrefixEndIndex,
+                List<ChatMessage> messages,
+                Instant createdAt) {
+            this(
+                    schemaVersion, runId, executionEpoch, contextCutoffSequence,
+                    lastExecutionSequence, executionPrefixEndIndex, messages, createdAt, null);
+        }
     }
 
     public static String snapshotKey(String runId) {
@@ -136,15 +139,14 @@ public class RunContextSnapshotStore {
                     candidate.lastExecutionSequence(),
                     candidate.executionPrefixEndIndex(),
                     candidate.messages(),
-                    candidate.createdAt() != null ? candidate.createdAt() : clock.instant());
+                    candidate.createdAt() != null ? candidate.createdAt() : clock.instant(),
+                    candidate.midRunState());
             String json = JSON_MAPPER.writeValueAsString(toStore);
             int byteSize = json.getBytes(StandardCharsets.UTF_8).length;
             if (byteSize > maxBytes) {
                 log.warn(
                         "run_context_snapshot_skipped_oversize run_id={} bytes={} max_bytes={}",
-                        candidate.runId(),
-                        byteSize,
-                        maxBytes);
+                        candidate.runId(), byteSize, maxBytes);
                 json = "";
             }
             Long written = redisTemplate.execute(
@@ -156,14 +158,10 @@ public class RunContextSnapshotStore {
             if (!json.isEmpty() && Long.valueOf(0L).equals(written)) {
                 log.debug(
                         "run_context_snapshot_stale_epoch_skipped run_id={} epoch={}",
-                        candidate.runId(),
-                        candidate.executionEpoch());
+                        candidate.runId(), candidate.executionEpoch());
             }
         } catch (Exception e) {
-            log.warn(
-                    "run_context_snapshot_save_failed run_id={} err={}",
-                    candidate.runId(),
-                    e.getMessage());
+            log.warn("run_context_snapshot_save_failed run_id={} err={}", candidate.runId(), e.getMessage());
         }
     }
 

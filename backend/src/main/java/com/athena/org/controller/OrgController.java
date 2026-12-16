@@ -47,10 +47,7 @@ public class OrgController {
             @RequestParam(name = "include_archived", defaultValue = "false") boolean includeArchived,
             HttpServletRequest request) {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
-        DepartmentListResponse body = orgService.listDepartments(actor, includeArchived);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(body);
+        return noStoreOk(orgService.listDepartments(actor, includeArchived));
     }
 
     @GetMapping("/users")
@@ -65,11 +62,8 @@ public class OrgController {
             @RequestParam(name = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
             HttpServletRequest request) {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
-        OrgUserListResponse body = orgService.listUsers(
-                actor, departmentId, includeSubdepartments, role, status, query, page, pageSize);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(body);
+        return noStoreOk(orgService.listUsers(
+                actor, departmentId, includeSubdepartments, role, status, query, page, pageSize));
     }
 
     @PutMapping("/users/{user_id}/role")
@@ -80,10 +74,7 @@ public class OrgController {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
         List<OrgModels.ManagedDepartmentInput> scopes =
                 body.managedDepartments() != null ? body.managedDepartments() : List.of();
-        OrgUserResponse updated = orgService.updateUserRole(actor, userId, body.role(), scopes);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(updated);
+        return noStoreOk(orgService.updateUserRole(actor, userId, body.role(), scopes));
     }
 
     @PutMapping("/users/{user_id}/status")
@@ -92,18 +83,16 @@ public class OrgController {
             @Valid @RequestBody UpdateUserStatusRequest body,
             HttpServletRequest request) {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
-        OrgUserResponse updated = orgService.updateUserStatus(actor, userId, body.status());
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(updated);
+        return noStoreOk(orgService.updateUserStatus(actor, userId, body.status()));
     }
 
     @PostMapping("/sync")
     public ResponseEntity<FeishuSyncResponse> syncFromFeishu(HttpServletRequest request) {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
-        FeishuSyncResponse summary = orgService.syncFromFeishu(actor);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(summary);
+        return noStoreOk(orgService.syncFromFeishu(actor));
+    }
+
+    private static <T> ResponseEntity<T> noStoreOk(T body) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
     }
 }

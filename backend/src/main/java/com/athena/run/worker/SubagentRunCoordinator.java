@@ -1,24 +1,20 @@
 package com.athena.run.worker;
 
-import com.athena.run.enums.RunEventType;
-import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.enums.ResourceType;
-import com.athena.access.enums.VisibilityScope;
+import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.Ids;
-import com.athena.config.JacksonConfig;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
-import com.athena.message.model.MessagePart;
-import com.athena.message.model.MessagePart.OpenAiToolCall;
-import com.athena.message.model.MessagePart.ToolCallsPart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunInputRequestMapper;
@@ -29,32 +25,25 @@ import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.run.service.ToolCallProjectionHelper;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.BuiltinToolExecutor;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.function.Supplier;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -64,12 +53,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class SubagentRunCoordinator {
 
-    public static final int DEFAULT_MAX_LLM_REQUESTS = 8;
-    public static final int DEFAULT_TIMEOUT_SECONDS = 120;
     private static final int MAX_TASK_SUMMARY_LENGTH = 200;
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {
-    };
 
     /**
      * 经过前置校验与配置解析的待派发子智能体条目。
@@ -106,24 +90,17 @@ public class SubagentRunCoordinator {
             PreparedSubagentDispatch prepared,
             boolean persistedBeforeDispatch) {
 
-        public PendingSubagentDispatch(
-                RunToolCallEntity toolCall, PreparedSubagentDispatch prepared) {
+        public PendingSubagentDispatch(RunToolCallEntity toolCall, PreparedSubagentDispatch prepared) {
             this(toolCall, prepared, false);
         }
     }
 
-    /**
-     * 子智能体前置派发事务状态（父 Run 保持 running 与当前租约）。
-     */
     public enum PreDispatchStatus {
         DISPATCHED,
         ALL_REJECTED_CONTINUE,
         LEASE_LOST_OR_CANCELLED
     }
 
-    /**
-     * 子智能体前置派发事务返回结果。
-     */
     public record PreDispatchOutcome(
             PreDispatchStatus status,
             List<String> subRunIds,
@@ -141,8 +118,7 @@ public class SubagentRunCoordinator {
                     rejectedMessages != null ? List.copyOf(rejectedMessages) : List.of());
         }
 
-        public static PreDispatchOutcome allRejectedContinue(
-                List<RejectedDispatchMessage> rejectedMessages) {
+        public static PreDispatchOutcome allRejectedContinue(List<RejectedDispatchMessage> rejectedMessages) {
             return new PreDispatchOutcome(
                     PreDispatchStatus.ALL_REJECTED_CONTINUE,
                     List.of(),
@@ -156,24 +132,15 @@ public class SubagentRunCoordinator {
         }
     }
 
-    /**
-     * 子智能体汇合判定事务状态。
-     */
     public enum FinalizeDispatchStatus {
         SUSPENDED,
         ALL_COMPLETED_CONTINUE,
         LEASE_LOST_OR_CANCELLED
     }
 
-    /**
-     * 在普通工具并发执行期间已结束的子智能体工具回执，供父 Run 直接装入下一轮消息上下文。
-     */
     public record CompletedDispatchMessage(String toolCallId, String outputText) {
     }
 
-    /**
-     * 子智能体汇合判定事务返回结果。
-     */
     public record FinalizeDispatchOutcome(
             FinalizeDispatchStatus status, List<CompletedDispatchMessage> completedMessages) {
 
@@ -189,48 +156,24 @@ public class SubagentRunCoordinator {
         }
 
         public static FinalizeDispatchOutcome leaseLostOrCancelled() {
-            return new FinalizeDispatchOutcome(
-                    FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED, List.of());
+            return new FinalizeDispatchOutcome(FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED, List.of());
         }
     }
 
-    /**
-     * 子智能体批量派发事务的裁决状态。
-     */
-    public enum DispatchStatus {
-        SUSPENDED,
-        ALL_REJECTED_CONTINUE,
-        LEASE_LOST_OR_CANCELLED
-    }
-
-    /**
-     * 因配额限制在协调器事务中直接拒绝的工具调用回执，供父 Run 立即喂给下一轮推理。
-     */
     public record RejectedDispatchMessage(String toolCallId, String outputText) {
     }
 
-    /**
-     * 子智能体批量派发事务返回结果。
-     */
-    public record DispatchOutcome(
-            DispatchStatus status, List<RejectedDispatchMessage> rejectedMessages) {
+    private record AcceptedDispatchBatch(
+            List<String> subRunIds,
+            List<String> dispatchedToolCallIds,
+            List<RejectedDispatchMessage> overflowMessages) {
+    }
 
-        public static DispatchOutcome suspended(List<RejectedDispatchMessage> rejectedMessages) {
-            return new DispatchOutcome(
-                    DispatchStatus.SUSPENDED,
-                    rejectedMessages != null ? List.copyOf(rejectedMessages) : List.of());
-        }
-
-        public static DispatchOutcome allRejectedContinue(
-                List<RejectedDispatchMessage> rejectedMessages) {
-            return new DispatchOutcome(
-                    DispatchStatus.ALL_REJECTED_CONTINUE,
-                    rejectedMessages != null ? List.copyOf(rejectedMessages) : List.of());
-        }
-
-        public static DispatchOutcome leaseLostOrCancelled() {
-            return new DispatchOutcome(DispatchStatus.LEASE_LOST_OR_CANCELLED, List.of());
-        }
+    private record TerminalResolution(
+            String resolvedText,
+            RunToolCallStatus callStatus,
+            String outcomeStatus,
+            String callErrCode) {
     }
 
     private final RunMapper runMapper;
@@ -246,66 +189,7 @@ public class SubagentRunCoordinator {
     private final TransactionTemplate transactionTemplate;
     private final RunSnapshotService runSnapshotService;
     private final RunContextSnapshotStore snapshotStore;
-
-    public SubagentRunCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SubagentMapper subagentMapper,
-            AccessPolicyService accessPolicyService,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
-            TransactionTemplate transactionTemplate,
-            RunSnapshotService runSnapshotService) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                executionMessageMapper,
-                executionMessageWriter,
-                subagentMapper,
-                accessPolicyService,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                transactionTemplate,
-                runSnapshotService,
-                (RunContextSnapshotStore) null);
-    }
-
-    @Autowired
-    public SubagentRunCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SubagentMapper subagentMapper,
-            AccessPolicyService accessPolicyService,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
-            TransactionTemplate transactionTemplate,
-            RunSnapshotService runSnapshotService,
-            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                executionMessageMapper,
-                executionMessageWriter,
-                subagentMapper,
-                accessPolicyService,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                transactionTemplate,
-                runSnapshotService,
-                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null);
-    }
+    private final RunWorkerProperties workerProperties;
 
     public SubagentRunCoordinator(
             RunMapper runMapper,
@@ -320,7 +204,8 @@ public class SubagentRunCoordinator {
             Clock clock,
             TransactionTemplate transactionTemplate,
             RunSnapshotService runSnapshotService,
-            RunContextSnapshotStore snapshotStore) {
+            @Nullable RunContextSnapshotStore snapshotStore,
+            @Nullable RunWorkerProperties workerProperties) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -335,16 +220,14 @@ public class SubagentRunCoordinator {
                 transactionTemplate, "transactionTemplate must not be null");
         this.runSnapshotService = runSnapshotService;
         this.snapshotStore = snapshotStore;
+        this.workerProperties = workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
     }
 
     /**
      * 校验并解析单条 dispatch_subagents 调用参数、权限及模型快照。
      */
-    public PreparedSubagentDispatch prepareSubagentDispatch(
-            RunEntity parentRun, String argumentsJson) {
-        return prepareSubagentDispatch(parentRun, argumentsJson, ToolOptions.DEFAULT);
-    }
 
+    @SuppressWarnings("null")
     public PreparedSubagentDispatch prepareSubagentDispatch(
             RunEntity parentRun, String argumentsJson, ToolOptions options) {
         if (parentRun == null) {
@@ -358,7 +241,7 @@ public class SubagentRunCoordinator {
                             "subagent_max_depth_exceeded", "已达到子智能体最大嵌套深度，禁止继续委派。"));
         }
 
-        Map<String, Object> args = parseArgumentsJson(argumentsJson);
+        Map<String, Object> args = ToolCallProjectionHelper.parseArgumentsJson(argumentsJson);
         String subagentSlug = args.get("subagent_slug") instanceof String s ? s.trim() : "";
         String taskPrompt = args.get("task") instanceof String s ? s.trim() : "";
         if (subagentSlug.isEmpty() || taskPrompt.isEmpty()) {
@@ -388,30 +271,7 @@ public class SubagentRunCoordinator {
                     ToolExecutionResult.error("subagent_not_found", "无权访问该子智能体。"));
         }
 
-        String profileId = subagent.getModelProfileId() != null && !subagent.getModelProfileId().isBlank()
-                ? subagent.getModelProfileId()
-                : parentRun.getModelProfileId();
-        ModelSnapshot modelSnapshot;
-        try {
-            modelSnapshot = modelProfileService.buildModelSnapshot(profileId);
-        } catch (DomainException e) {
-            return PreparedSubagentDispatch.failed(
-                    ToolExecutionResult.error(e.getCode(), "子智能体模型配置不可用。"));
-        }
-
-        List<String> allowedToolIds = subagent.getAllowedToolIds() != null
-                ? subagent.getAllowedToolIds().stream()
-                        .filter(
-                                id -> id != null
-                                        && !id.isBlank()
-                                        && !SubagentModels.FORBIDDEN_TOOL_IDS
-                                                .contains(id))
-                        .distinct()
-                        .toList()
-                : List.of();
-        String taskSummary = buildTaskSummary(taskPrompt);
-        return PreparedSubagentDispatch.ok(
-                subagent, modelSnapshot, allowedToolIds, taskPrompt, taskSummary);
+        return resolveModelAndBuildDispatch(parentRun, subagent, taskPrompt);
     }
 
     public static ToolExecutionResult roundDispatchLimitFailure() {
@@ -438,215 +298,41 @@ public class SubagentRunCoordinator {
         if (parentRun == null || dispatches == null || dispatches.isEmpty()) {
             return PreDispatchOutcome.leaseLostOrCancelled();
         }
-        return inTransaction(
-                () -> {
-                    RunEntity lockedParent = runMapper.selectByIdForUpdate(parentRun.getId());
-                    if (!isActiveLeaseOwner(
-                            lockedParent, parentRun.getWorkerId(), executionEpoch)) {
-                        return PreDispatchOutcome.leaseLostOrCancelled();
-                    }
-                    for (RunToolCallEntity tool : deferredTools) {
-                        tool.setStatus(RunToolCallStatus.APPROVED);
-                        runToolCallMapper.insert(tool);
-                    }
-                    if (parentRun.getModelSnapshot() == null) {
-                        runSnapshotService.hydrate(parentRun);
-                    }
-
-                    long existingCount = runMapper.countByParentRunId(parentRun.getId());
-                    int remainingTotal = (int) Math.max(0L, SubagentModels.MAX_SUBAGENTS_PER_RUN - existingCount);
-                    int maxAllowedNow = Math.min(SubagentModels.MAX_SUBAGENTS_PER_ROUND, remainingTotal);
-                    int acceptedLimit = Math.min(dispatches.size(), maxAllowedNow);
-                    Instant now = clock.instant();
-
-                    if (acceptedLimit == 0) {
-                        ToolExecutionResult limitFailure = totalDispatchLimitFailure();
-                        List<RejectedDispatchMessage> rejectedMessages = new ArrayList<>(dispatches.size());
-                        for (PendingSubagentDispatch item : dispatches) {
-                            RejectedDispatchMessage rejected = persistFailedDispatch(parentRun, item, limitFailure,
-                                    now);
-                            if (rejected != null) {
-                                rejectedMessages.add(rejected);
-                            }
-                        }
-                        return PreDispatchOutcome.allRejectedContinue(rejectedMessages);
-                    }
-
-                    List<PendingSubagentDispatch> accepted = dispatches.subList(0, acceptedLimit);
-                    List<PendingSubagentDispatch> overflow = dispatches.subList(acceptedLimit, dispatches.size());
-
-                    int nextTaskIndex = (int) existingCount + 1;
-                    String rootRunId = parentRun.getRootRunId() != null && !parentRun.getRootRunId().isBlank()
-                            ? parentRun.getRootRunId()
-                            : parentRun.getId();
-                    List<String> subRunIds = new ArrayList<>(accepted.size());
-                    List<String> dispatchedToolCallIds = new ArrayList<>(accepted.size());
-
-                    for (PendingSubagentDispatch item : accepted) {
-                        PreparedSubagentDispatch prep = item.prepared();
-                        SubagentEntity subagent = prep.subagent();
-                        RunToolCallEntity toolCall = item.toolCall();
-
-                        String subRunId = Ids.newId("run");
-                        subRunIds.add(subRunId);
-                        dispatchedToolCallIds.add(toolCall.getProtocolToolCallId());
-                        RunEntity subRun = buildSubRunEntity(
-                                parentRun,
-                                item,
-                                subRunId,
-                                rootRunId,
-                                nextTaskIndex++,
-                                now);
-                        runMapper.insert(subRun);
-                        runSnapshotService.saveSnapshot(subRun);
-
-                        executionMessageWriter.writeText(
-                                parentRun.getSessionId(),
-                                subRunId,
-                                ExecutionMessageRole.USER,
-                                prep.taskPrompt(),
-                                now);
-
-                        Map<String, Object> pendingOutcome = new LinkedHashMap<>();
-                        pendingOutcome.put("status", "unknown");
-                        pendingOutcome.put("sub_run_id", subRunId);
-                        pendingOutcome.put("subagent_slug", subagent.getSlug());
-                        pendingOutcome.put("subagent_name", subagent.getName());
-                        pendingOutcome.put("summary", prep.taskSummary());
-                        pendingOutcome.put("truncated", false);
-                        toolCall.setStatus(RunToolCallStatus.EXECUTING);
-                        toolCall.setStartedAt(now);
-                        toolCall.setOutcome(pendingOutcome);
-                        persistToolCall(toolCall, item.persistedBeforeDispatch());
-
-                        eventPublisher.publish(
-                                subRunId,
-                                parentRun.getSessionId(),
-                                RunEventType.RUN_QUEUED,
-                                Map.of("run_id", subRunId, "status", RunStatus.QUEUED.value()));
-                    }
-
-                    List<RejectedDispatchMessage> overflowMessages = new ArrayList<>(overflow.size());
-                    if (!overflow.isEmpty()) {
-                        ToolExecutionResult overflowFailure = existingCount
-                                + accepted.size() >= SubagentModels.MAX_SUBAGENTS_PER_RUN
-                                        ? totalDispatchLimitFailure()
-                                        : roundDispatchLimitFailure();
-                        for (PendingSubagentDispatch item : overflow) {
-                            RejectedDispatchMessage rejected = persistFailedDispatch(parentRun, item, overflowFailure,
-                                    now);
-                            if (rejected != null) {
-                                overflowMessages.add(rejected);
-                            }
-                        }
-                    }
-
-                    return PreDispatchOutcome.dispatched(
-                            subRunIds, dispatchedToolCallIds, overflowMessages);
-                });
+        return transactionTemplate.execute(
+                status -> executePreDispatchInTx(parentRun, executionEpoch, dispatches, deferredTools));
     }
 
-    public void recoverInterruptedTools(RunEntity run, long executionEpoch) {
-        inTransactionVoid(() -> {
-            RunEntity locked = runMapper.selectByIdForUpdate(run.getId());
-            if (!isActiveLeaseOwner(locked, run.getWorkerId(), executionEpoch)) {
-                return;
-            }
-            Instant now = clock.instant();
-            for (RunToolCallEntity call : runToolCallMapper.selectInterruptedToolsForUpdate(run.getId(),
-                    executionEpoch)) {
-                completeInterruptedTool(run, call, findToolResult(run, call.getProtocolToolCallId()),
-                        RunToolCallStatus.UNKNOWN, "tool_execution_interrupted", "工具执行中断，结果未知。", now);
-                runToolCallMapper.updateById(call);
-            }
-            backfillUnrecordedToolCalls(run, executionEpoch, now);
-        });
-    }
-
-    private void backfillUnrecordedToolCalls(RunEntity run, long executionEpoch, Instant now) {
-        Set<String> recorded = new HashSet<>(runToolCallMapper.listProtocolToolCallIds(run.getId()));
-        long ordinal = runToolCallMapper.selectMaxOrdinal(run.getId());
-        List<ExecutionMessageEntity> messages = executionMessageMapper.selectList(
-                new LambdaQueryWrapper<ExecutionMessageEntity>()
-                        .eq(ExecutionMessageEntity::getRunId, run.getId())
-                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.ASSISTANT)
-                        .apply("parts @> jsonb_build_array(jsonb_build_object('type', CAST({0} AS text)))",
-                                "tool_calls")
-                        .orderByAsc(ExecutionMessageEntity::getSequence));
-        for (ExecutionMessageEntity message : messages) {
-            for (MessagePart part : message.getParts()) {
-                if (!(part instanceof ToolCallsPart calls) || calls.toolCalls() == null) {
-                    continue;
-                }
-                for (OpenAiToolCall tool : calls.toolCalls()) {
-                    if (tool == null || tool.id() == null || tool.id().isBlank() || tool.function() == null
-                            || tool.function().name() == null || !recorded.add(tool.id())) {
-                        continue;
-                    }
-                    RunToolCallEntity call = new RunToolCallEntity();
-                    call.setId(Ids.newId("rtcall"));
-                    call.setRunId(run.getId());
-                    call.setSessionId(run.getSessionId());
-                    call.setProtocolToolCallId(tool.id());
-                    call.setFunctionName(tool.function().name());
-                    call.setOrdinal(++ordinal);
-                    call.setExecutionEpoch(executionEpoch);
-                    call.setCallMessageId(message.getId());
-                    call.setRoundNo(
-                            run.getLlmRequestCount() == null ? 0L : Math.max(0L, run.getLlmRequestCount() - 1L));
-                    call.setRequiresApproval(false);
-                    ExecutionMessageEntity existing = findToolResult(run, tool.id());
-                    if (existing == null) {
-                        completeInterruptedTool(run, call, null, RunToolCallStatus.FAILED,
-                                "tool_execution_not_started", "工具执行前 Worker 中断。", now);
-                    } else {
-                        completeInterruptedTool(run, call, existing, RunToolCallStatus.UNKNOWN,
-                                "tool_execution_interrupted", "工具执行记录不完整。", now);
-                    }
-                    runToolCallMapper.insert(call);
-                }
-            }
+    private PreDispatchOutcome executePreDispatchInTx(
+            RunEntity parentRun,
+            long executionEpoch,
+            List<PendingSubagentDispatch> dispatches,
+            List<RunToolCallEntity> deferredTools) {
+        RunEntity lockedParent = runMapper.selectByIdForUpdate(parentRun.getId());
+        if (!isActiveLeaseOwner(lockedParent, parentRun.getWorkerId(), executionEpoch)) {
+            return PreDispatchOutcome.leaseLostOrCancelled();
         }
-    }
-
-    private ExecutionMessageEntity findToolResult(RunEntity run, String callId) {
-        return executionMessageMapper.selectOne(
-                new LambdaQueryWrapper<ExecutionMessageEntity>()
-                        .eq(ExecutionMessageEntity::getRunId, run.getId())
-                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.TOOL)
-                        .eq(ExecutionMessageEntity::getThreadId, run.getId())
-                        .eq(ExecutionMessageEntity::getProtocolToolCallId, callId));
-    }
-
-    private void completeInterruptedTool(
-            RunEntity run,
-            RunToolCallEntity call,
-            ExecutionMessageEntity existing,
-            RunToolCallStatus status,
-            String code,
-            String summary,
-            Instant now) {
-        String resultId = existing != null
-                ? existing.getId()
-                : executionMessageWriter.writeToolResult(
-                        null, run.getSessionId(), run.getId(), call.getProtocolToolCallId(), summary, now);
-        call.setResultMessageId(resultId);
-        call.setStatus(status);
-        call.setFinishedAt(now);
-        call.setErrorCode(code);
-        call.setOutcome(Map.of(
-                "status", status == RunToolCallStatus.UNKNOWN ? "unknown" : "error",
-                "summary", summary, "truncated", false));
+        for (RunToolCallEntity tool : deferredTools) {
+            tool.setStatus(RunToolCallStatus.APPROVED);
+            runToolCallMapper.insert(tool);
+        }
+        if (parentRun.getModelSnapshot() == null) {
+            runSnapshotService.hydrate(parentRun);
+        }
+        long existingCount = runMapper.countByParentRunId(parentRun.getId());
+        int acceptedLimit = computeAcceptedLimit(existingCount, dispatches.size());
+        Instant now = clock.instant();
+        if (acceptedLimit == 0) {
+            return PreDispatchOutcome.allRejectedContinue(
+                    rejectAllDispatches(parentRun, dispatches, totalDispatchLimitFailure(), now));
+        }
+        AcceptedDispatchBatch batch = persistAcceptedAndOverflow(
+                parentRun, dispatches, existingCount, acceptedLimit, now);
+        return PreDispatchOutcome.dispatched(
+                batch.subRunIds(), batch.dispatchedToolCallIds(), batch.overflowMessages());
     }
 
     /**
-     * 两阶段派发之阶段二：在普通工具批处理完成后锁定父 Run 并检查活跃子 Run 数量：
-     * <ul>
-     * <li>仍有活跃子 Run：将父 Run 置为 waiting_for_subagents 并释放租约，发布 WAITING_FOR_SUBAGENTS
-     * 事件；
-     * <li>全部子 Run 已结束：补齐遗漏回填并按 dispatchedToolCallIds 收集 tool_result，父 Run 保持
-     * running 直接继续。
-     * </ul>
+     * 两阶段派发之阶段二：在普通工具批处理完成后锁定父 Run 并检查活跃子 Run 数量。
      */
     public FinalizeDispatchOutcome suspendParentOrCollectCompleted(
             RunEntity parentRun,
@@ -656,185 +342,271 @@ public class SubagentRunCoordinator {
         if (parentRun == null) {
             return FinalizeDispatchOutcome.leaseLostOrCancelled();
         }
-        return inTransaction(
-                () -> {
-                    RunEntity lockedParent = runMapper.selectByIdForUpdate(parentRun.getId());
-                    if (!isActiveLeaseOwner(
-                            lockedParent, parentRun.getWorkerId(), executionEpoch)) {
-                        return FinalizeDispatchOutcome.leaseLostOrCancelled();
-                    }
-                    Instant now = clock.instant();
-                    long activeChildren = runMapper.countActiveChildrenByParentRunId(parentRun.getId());
-                    if (activeChildren > 0L) {
-                        int updated = runMapper.markWaitingForSubagentsIfOwner(
-                                parentRun.getId(),
-                                parentRun.getWorkerId(),
-                                executionEpoch,
-                                now);
-                        if (updated == 0) {
-                            return FinalizeDispatchOutcome.leaseLostOrCancelled();
-                        }
-                        List<String> eventSubRunIds = resolveWaitingSubRunIds(parentRun.getId(), dispatchedSubRunIds);
-                        eventPublisher.publish(
-                                parentRun.getId(),
-                                parentRun.getSessionId(),
-                                RunEventType.WAITING_FOR_SUBAGENTS,
-                                Map.of(
-                                        "run_id",
-                                        parentRun.getId(),
-                                        "status",
-                                        RunStatus.WAITING_FOR_SUBAGENTS.value(),
-                                        "sub_run_ids",
-                                        eventSubRunIds));
-                        return FinalizeDispatchOutcome.suspended();
-                    }
+        return transactionTemplate.execute(status -> executeSuspendOrCollectInTx(
+                parentRun, executionEpoch, dispatchedToolCallIds, dispatchedSubRunIds));
+    }
 
-                    Map<String, String> backfilledTexts = backfillResidualExecutingCalls(lockedParent, now);
-                    List<CompletedDispatchMessage> completedMessages = loadCompletedDispatchMessages(
-                            lockedParent, dispatchedToolCallIds, backfilledTexts);
-                    return FinalizeDispatchOutcome.allCompletedContinue(completedMessages);
-                });
+    private FinalizeDispatchOutcome executeSuspendOrCollectInTx(
+            RunEntity parentRun,
+            long executionEpoch,
+            List<String> dispatchedToolCallIds,
+            List<String> dispatchedSubRunIds) {
+        RunEntity lockedParent = runMapper.selectByIdForUpdate(parentRun.getId());
+        if (!isActiveLeaseOwner(lockedParent, parentRun.getWorkerId(), executionEpoch)) {
+            return FinalizeDispatchOutcome.leaseLostOrCancelled();
+        }
+        Instant now = clock.instant();
+        if (runMapper.countActiveChildrenByParentRunId(parentRun.getId()) > 0L) {
+            if (runMapper.markWaitingStatusIfOwner(
+                    parentRun.getId(),
+                    parentRun.getWorkerId(),
+                    executionEpoch,
+                    RunStatus.WAITING_FOR_SUBAGENTS,
+                    now) == 0) {
+                return FinalizeDispatchOutcome.leaseLostOrCancelled();
+            }
+            List<String> eventSubRunIds = resolveWaitingSubRunIds(parentRun.getId(), dispatchedSubRunIds);
+            eventPublisher.publish(
+                    parentRun.getId(),
+                    parentRun.getSessionId(),
+                    RunEventType.WAITING_FOR_SUBAGENTS,
+                    Map.of(
+                            "run_id", parentRun.getId(),
+                            "status", RunStatus.WAITING_FOR_SUBAGENTS.value(),
+                            "sub_run_ids", eventSubRunIds));
+            return FinalizeDispatchOutcome.suspended();
+        }
+        Map<String, String> backfilledTexts = backfillResidualExecutingCalls(lockedParent, now);
+        List<CompletedDispatchMessage> completedMessages = loadCompletedDispatchMessages(
+                lockedParent, dispatchedToolCallIds, backfilledTexts);
+        return FinalizeDispatchOutcome.allCompletedContinue(completedMessages);
     }
 
     /**
-     * 原子事务：先锁定父 Run 校验租约，再统一裁决单轮与累计配额：
-     * <ul>
-     * <li>若全部超额：保持父 Run 为 running，同一事务内落库失败 tool_call 与 tool 回执，返回
-     * ALL_REJECTED_CONTINUE；
-     * <li>若有可派发条目：挂起父 Run 为 waiting_for_subagents，创建子 Run，落库接受/超额 tool_call，返回
-     * SUSPENDED；
-     * <li>若父 Run 租约丢失或已取消：零写库，返回 LEASE_LOST_OR_CANCELLED。
-     * </ul>
+     * 向父 Run 推送子智能体非终态变更事件。
      */
-    public DispatchOutcome dispatchSubRunsAndSuspendParent(
-            RunEntity parentRun,
-            long executionEpoch,
-            List<PendingSubagentDispatch> dispatches) {
-        if (parentRun == null || dispatches == null || dispatches.isEmpty()) {
-            return DispatchOutcome.leaseLostOrCancelled();
+    public void notifyParentSubagentStatusChanged(RunEntity subRun, RunStatus newStatus) {
+        if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
+            return;
         }
-        return inTransaction(
-                () -> {
-                    RunEntity lockedParent = runMapper.selectByIdForUpdate(parentRun.getId());
-                    if (!isActiveLeaseOwner(
-                            lockedParent, parentRun.getWorkerId(), executionEpoch)) {
-                        return DispatchOutcome.leaseLostOrCancelled();
-                    }
-                    if (parentRun.getModelSnapshot() == null) {
-                        runSnapshotService.hydrate(parentRun);
-                    }
-
-                    long existingCount = runMapper.countByParentRunId(parentRun.getId());
-                    int remainingTotal = (int) Math.max(0L, SubagentModels.MAX_SUBAGENTS_PER_RUN - existingCount);
-                    int maxAllowedNow = Math.min(SubagentModels.MAX_SUBAGENTS_PER_ROUND, remainingTotal);
-                    int acceptedLimit = Math.min(dispatches.size(), maxAllowedNow);
-                    Instant now = clock.instant();
-
-                    if (acceptedLimit == 0) {
-                        ToolExecutionResult limitFailure = totalDispatchLimitFailure();
-                        List<RejectedDispatchMessage> rejectedMessages = new ArrayList<>(dispatches.size());
-                        for (PendingSubagentDispatch item : dispatches) {
-                            RejectedDispatchMessage rejected = persistFailedDispatch(parentRun, item, limitFailure,
-                                    now);
-                            if (rejected != null) {
-                                rejectedMessages.add(rejected);
-                            }
-                        }
-                        return DispatchOutcome.allRejectedContinue(rejectedMessages);
-                    }
-
-                    int updated = runMapper.markWaitingForSubagentsIfOwner(
-                            parentRun.getId(), parentRun.getWorkerId(), executionEpoch, now);
-                    if (updated == 0) {
-                        return DispatchOutcome.leaseLostOrCancelled();
-                    }
-
-                    List<PendingSubagentDispatch> accepted = dispatches.subList(0, acceptedLimit);
-                    List<PendingSubagentDispatch> overflow = dispatches.subList(acceptedLimit, dispatches.size());
-
-                    int nextTaskIndex = (int) existingCount + 1;
-                    String rootRunId = parentRun.getRootRunId() != null && !parentRun.getRootRunId().isBlank()
-                            ? parentRun.getRootRunId()
-                            : parentRun.getId();
-                    List<String> subRunIds = new ArrayList<>(accepted.size());
-
-                    for (PendingSubagentDispatch item : accepted) {
-                        PreparedSubagentDispatch prep = item.prepared();
-                        SubagentEntity subagent = prep.subagent();
-                        RunToolCallEntity toolCall = item.toolCall();
-
-                        String subRunId = Ids.newId("run");
-                        subRunIds.add(subRunId);
-                        RunEntity subRun = buildSubRunEntity(
-                                parentRun,
-                                item,
-                                subRunId,
-                                rootRunId,
-                                nextTaskIndex++,
-                                now);
-                        runMapper.insert(subRun);
-                        runSnapshotService.saveSnapshot(subRun);
-
-                        executionMessageWriter.writeText(
-                                parentRun.getSessionId(), subRunId, ExecutionMessageRole.USER, prep.taskPrompt(), now);
-
-                        Map<String, Object> pendingOutcome = new LinkedHashMap<>();
-                        pendingOutcome.put("status", "unknown");
-                        pendingOutcome.put("sub_run_id", subRunId);
-                        pendingOutcome.put("subagent_slug", subagent.getSlug());
-                        pendingOutcome.put("subagent_name", subagent.getName());
-                        pendingOutcome.put("summary", prep.taskSummary());
-                        pendingOutcome.put("truncated", false);
-                        toolCall.setStatus(RunToolCallStatus.EXECUTING);
-                        toolCall.setStartedAt(now);
-                        toolCall.setOutcome(pendingOutcome);
-                        persistToolCall(toolCall, item.persistedBeforeDispatch());
-
-                        eventPublisher.publish(
-                                subRunId,
-                                parentRun.getSessionId(),
-                                RunEventType.RUN_QUEUED,
-                                Map.of("run_id", subRunId, "status", RunStatus.QUEUED.value()));
-                    }
-
-                    List<RejectedDispatchMessage> overflowMessages = new ArrayList<>(overflow.size());
-                    if (!overflow.isEmpty()) {
-                        ToolExecutionResult overflowFailure = existingCount
-                                + accepted.size() >= SubagentModels.MAX_SUBAGENTS_PER_RUN
-                                        ? totalDispatchLimitFailure()
-                                        : roundDispatchLimitFailure();
-                        for (PendingSubagentDispatch item : overflow) {
-                            RejectedDispatchMessage rejected = persistFailedDispatch(parentRun, item, overflowFailure,
-                                    now);
-                            if (rejected != null) {
-                                overflowMessages.add(rejected);
-                            }
-                        }
-                    }
-
-                    eventPublisher.publish(
-                            parentRun.getId(),
-                            parentRun.getSessionId(),
-                            RunEventType.WAITING_FOR_SUBAGENTS,
-                            Map.of(
-                                    "run_id",
-                                    parentRun.getId(),
-                                    "status",
-                                    RunStatus.WAITING_FOR_SUBAGENTS.value(),
-                                    "sub_run_ids",
-                                    List.copyOf(subRunIds)));
-                    return DispatchOutcome.suspended(overflowMessages);
-                });
+        publishSubagentStatusChanged(
+                subRun.getParentRunId(), subRun.getSessionId(), subRun.getId(),
+                subRun.getParentProtocolToolCallId(), subRun.getSubagentSlug(),
+                subRun.getSubagentName(), newStatus, null);
     }
 
-    private static boolean isActiveLeaseOwner(
-            RunEntity lockedParent, String workerId, long executionEpoch) {
-        if (lockedParent == null || lockedParent.getStatus() != RunStatus.RUNNING) {
-            return false;
+    /**
+     * 取消已落库但尚未派发的待执行子智能体工具调用。
+     */
+    @SuppressWarnings("null")
+    public void cancelPendingDispatches(List<PendingSubagentDispatch> dispatches) {
+        if (dispatches == null || dispatches.isEmpty()) {
+            return;
         }
-        long currentEpoch = lockedParent.getExecutionEpoch() != null ? lockedParent.getExecutionEpoch() : 1L;
-        return Objects.equals(lockedParent.getWorkerId(), workerId)
-                && currentEpoch == executionEpoch;
+        List<RunToolCallEntity> persistedCalls = dispatches.stream()
+                .filter(PendingSubagentDispatch::persistedBeforeDispatch)
+                .map(PendingSubagentDispatch::toolCall)
+                .filter(Objects::nonNull)
+                .toList();
+        runToolCallMapper.cancelToolCalls(persistedCalls, clock.instant(), "run_cancelled", "Cancelled by user");
+    }
+
+    /**
+     * 子 Run 进入终态（completed / failed / cancelled）时的原子汇聚入口。
+     */
+    public void onSubRunTerminal(
+            RunEntity subRun,
+            RunStatus terminalStatus,
+            String finalOutputText,
+            String safeErrorCode) {
+        if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(
+                status -> handleSubRunTerminalInTx(subRun, terminalStatus, finalOutputText, safeErrorCode));
+    }
+
+    private void handleSubRunTerminalInTx(
+            RunEntity subRun, RunStatus terminalStatus, String finalOutputText, String safeErrorCode) {
+        String parentRunId = subRun.getParentRunId();
+        RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
+        if (parent == null) {
+            return;
+        }
+        Instant now = clock.instant();
+        String effectiveSessionId = subRun.getSessionId() != null ? subRun.getSessionId() : parent.getSessionId();
+        String parentToolCallId = subRun.getParentProtocolToolCallId();
+        if (parentToolCallId != null && !parentToolCallId.isBlank()) {
+            RunToolCallEntity parentCall = runToolCallMapper.selectByRunAndCallIdForUpdate(
+                    parentRunId, effectiveSessionId, parentToolCallId);
+            if (parentCall != null && parentCall.getStatus() == RunToolCallStatus.EXECUTING) {
+                backfillParentToolCall(
+                        parent, parentCall, subRun, terminalStatus, finalOutputText, safeErrorCode, now);
+            }
+        }
+        if (parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS && parent.getStatus() != RunStatus.RUNNING) {
+            return;
+        }
+        publishSubagentStatusChanged(
+                parentRunId, effectiveSessionId, subRun.getId(), parentToolCallId,
+                subRun.getSubagentSlug(), subRun.getSubagentName(), terminalStatus, safeErrorCode);
+        if (parent.getStatus() == RunStatus.WAITING_FOR_SUBAGENTS
+                && runMapper.countActiveChildrenByParentRunId(parentRunId) == 0L) {
+            sweepAndResumeWaitingParent(parent, now);
+        }
+    }
+
+    /**
+     * 崩溃恢复兜底：若发现滞留在 waiting_for_subagents 但已无活跃子 Run 的父 Run，补齐未回填结果并重新入队。
+     */
+    public void reconcileWaitingParent(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
+            if (parent == null || parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS
+                    || runMapper.countActiveChildrenByParentRunId(parentRunId) > 0L) {
+                return;
+            }
+            sweepAndResumeWaitingParent(parent, clock.instant());
+        });
+    }
+
+    /**
+     * 在父 Run 取消事务内级联取消全部非终态子 Run，并收尾父 Run 正在执行的委派调用。
+     */
+    public void cascadeCancelChildren(RunEntity parentRun, Instant now) {
+        if (parentRun == null || parentRun.getId() == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(
+                status -> stopChildrenInTx(parentRun, now, "run_cancelled", "Cancelled by user"));
+    }
+
+    public void stopChildrenAfterParentFailure(RunEntity parentRun, Instant now) {
+        if (parentRun == null || parentRun.getId() == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            stopChildrenInTx(parentRun, now, "parent_run_failed", "Parent run failed");
+            runToolCallMapper.markExecutingRegularCallsUnknown(parentRun.getId(), now);
+        });
+    }
+
+    private PreparedSubagentDispatch resolveModelAndBuildDispatch(
+            RunEntity parentRun, SubagentEntity subagent, String taskPrompt) {
+        String profileId = subagent.getModelProfileId() != null && !subagent.getModelProfileId().isBlank()
+                ? subagent.getModelProfileId()
+                : parentRun.getModelProfileId();
+        ModelSnapshot modelSnapshot;
+        try {
+            modelSnapshot = modelProfileService.buildModelSnapshot(profileId);
+        } catch (DomainException e) {
+            return PreparedSubagentDispatch.failed(
+                    ToolExecutionResult.error(e.getCode(), "子智能体模型配置不可用。"));
+        }
+
+        List<String> allowedToolIds = subagent.getAllowedToolIds() != null
+                ? subagent.getAllowedToolIds().stream()
+                        .filter(id -> id != null && !id.isBlank()
+                                && !SubagentModels.FORBIDDEN_TOOL_IDS.contains(id))
+                        .distinct()
+                        .toList()
+                : List.of();
+        return PreparedSubagentDispatch.ok(
+                subagent, modelSnapshot, allowedToolIds, taskPrompt, buildTaskSummary(taskPrompt));
+    }
+
+    private static int computeAcceptedLimit(long existingCount, int requestedCount) {
+        int remainingTotal = (int) Math.max(0L, SubagentModels.MAX_SUBAGENTS_PER_RUN - existingCount);
+        int maxAllowedNow = Math.min(SubagentModels.MAX_SUBAGENTS_PER_ROUND, remainingTotal);
+        return Math.min(requestedCount, maxAllowedNow);
+    }
+
+    private List<RejectedDispatchMessage> rejectAllDispatches(
+            RunEntity parentRun,
+            List<PendingSubagentDispatch> dispatches,
+            ToolExecutionResult failure,
+            Instant now) {
+        List<RejectedDispatchMessage> rejectedMessages = new ArrayList<>(dispatches.size());
+        for (PendingSubagentDispatch item : dispatches) {
+            RejectedDispatchMessage rejected = persistFailedDispatch(parentRun, item, failure, now);
+            if (rejected != null) {
+                rejectedMessages.add(rejected);
+            }
+        }
+        return rejectedMessages;
+    }
+
+    private AcceptedDispatchBatch persistAcceptedAndOverflow(
+            RunEntity parentRun,
+            List<PendingSubagentDispatch> dispatches,
+            long existingCount,
+            int acceptedLimit,
+            Instant now) {
+        List<PendingSubagentDispatch> accepted = dispatches.subList(0, acceptedLimit);
+        List<PendingSubagentDispatch> overflow = dispatches.subList(acceptedLimit, dispatches.size());
+
+        int nextTaskIndex = (int) existingCount + 1;
+        String rootRunId = parentRun.getRootRunId() != null && !parentRun.getRootRunId().isBlank()
+                ? parentRun.getRootRunId()
+                : parentRun.getId();
+        List<String> subRunIds = new ArrayList<>(accepted.size());
+        List<String> dispatchedToolCallIds = new ArrayList<>(accepted.size());
+
+        for (PendingSubagentDispatch item : accepted) {
+            String subRunId = enqueueSingleSubRun(parentRun, item, rootRunId, nextTaskIndex++, now);
+            subRunIds.add(subRunId);
+            dispatchedToolCallIds.add(item.toolCall().getProtocolToolCallId());
+        }
+
+        List<RejectedDispatchMessage> overflowMessages = List.of();
+        if (!overflow.isEmpty()) {
+            ToolExecutionResult overflowFailure = existingCount
+                    + accepted.size() >= SubagentModels.MAX_SUBAGENTS_PER_RUN
+                            ? totalDispatchLimitFailure()
+                            : roundDispatchLimitFailure();
+            overflowMessages = rejectAllDispatches(parentRun, overflow, overflowFailure, now);
+        }
+        return new AcceptedDispatchBatch(subRunIds, dispatchedToolCallIds, overflowMessages);
+    }
+
+    private String enqueueSingleSubRun(
+            RunEntity parentRun,
+            PendingSubagentDispatch item,
+            String rootRunId,
+            int taskIndex,
+            Instant now) {
+        PreparedSubagentDispatch prep = item.prepared();
+        SubagentEntity subagent = prep.subagent();
+        RunToolCallEntity toolCall = item.toolCall();
+
+        String subRunId = Ids.newId("run");
+        RunEntity subRun = buildSubRunEntity(parentRun, item, subRunId, rootRunId, taskIndex, now);
+        runMapper.insert(subRun);
+        runSnapshotService.saveSnapshot(subRun);
+
+        executionMessageWriter.writeText(
+                parentRun.getSessionId(), subRunId, ExecutionMessageRole.USER, prep.taskPrompt(), now);
+
+        toolCall.setStatus(RunToolCallStatus.EXECUTING);
+        toolCall.setStartedAt(now);
+        toolCall.setOutcome(Map.of(
+                "status", "unknown",
+                "sub_run_id", subRunId,
+                "subagent_slug", subagent.getSlug(),
+                "subagent_name", subagent.getName(),
+                "summary", prep.taskSummary(),
+                "truncated", false));
+        persistToolCall(toolCall, item.persistedBeforeDispatch());
+
+        eventPublisher.publish(
+                subRunId,
+                parentRun.getSessionId(),
+                RunEventType.RUN_QUEUED,
+                Map.of("run_id", subRunId, "status", RunStatus.QUEUED.value()));
+        return subRunId;
     }
 
     private RejectedDispatchMessage persistFailedDispatch(
@@ -869,232 +641,6 @@ public class SubagentRunCoordinator {
         } else {
             runToolCallMapper.insert(call);
         }
-    }
-
-    /**
-     * 向父 Run 推送子智能体非终态变更事件（如 running / waiting_for_approval / waiting_for_input /
-     * queued）。
-     */
-    public void notifyParentSubagentStatusChanged(RunEntity subRun, RunStatus newStatus) {
-        if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
-            return;
-        }
-        publishSubagentStatusChanged(
-                subRun.getParentRunId(),
-                subRun.getSessionId(),
-                subRun.getId(),
-                subRun.getParentProtocolToolCallId(),
-                subRun.getSubagentSlug(),
-                subRun.getSubagentName(),
-                newStatus,
-                null);
-    }
-
-    /**
-     * 取消已落库但尚未派发的待执行子智能体工具调用。
-     */
-    @SuppressWarnings("null")
-    public void cancelPendingDispatches(List<PendingSubagentDispatch> dispatches) {
-        if (dispatches == null || dispatches.isEmpty()) {
-            return;
-        }
-        List<RunToolCallEntity> persistedCalls = dispatches.stream()
-                .filter(PendingSubagentDispatch::persistedBeforeDispatch)
-                .map(PendingSubagentDispatch::toolCall)
-                .filter(Objects::nonNull)
-                .toList();
-        cancelToolCalls(persistedCalls, clock.instant(), "run_cancelled", "Cancelled by user");
-    }
-
-    /**
-     * 子 Run 进入终态（completed / failed / cancelled）时的原子汇聚入口：
-     * 锁定父 Run 行，幂等回填父 Run 的 tool_call 与 execution_message，并在全部子 Run 结束时唤醒父 Run。
-     */
-    public void onSubRunTerminal(
-            RunEntity subRun,
-            RunStatus terminalStatus,
-            String finalOutputText,
-            String safeErrorCode) {
-        if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
-            return;
-        }
-        String parentRunId = subRun.getParentRunId();
-        String subRunId = subRun.getId();
-        String parentToolCallId = subRun.getParentProtocolToolCallId();
-        inTransactionVoid(
-                () -> {
-                    RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
-                    if (parent == null) {
-                        return;
-                    }
-                    Instant now = clock.instant();
-                    String effectiveSessionId = subRun.getSessionId() != null
-                            ? subRun.getSessionId()
-                            : parent.getSessionId();
-
-                    if (parentToolCallId != null && !parentToolCallId.isBlank()) {
-                        RunToolCallEntity parentCall = runToolCallMapper.selectByRunAndCallIdForUpdate(
-                                parentRunId, effectiveSessionId, parentToolCallId);
-                        if (parentCall != null && parentCall.getStatus() == RunToolCallStatus.EXECUTING) {
-                            backfillParentToolCall(
-                                    parent,
-                                    parentCall,
-                                    subRun,
-                                    terminalStatus,
-                                    finalOutputText,
-                                    safeErrorCode,
-                                    now);
-                        }
-                    }
-
-                    // 仅当父 Run 处于 running 或 waiting_for_subagents 时推送状态事件
-                    if (parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS
-                            && parent.getStatus() != RunStatus.RUNNING) {
-                        return;
-                    }
-
-                    publishSubagentStatusChanged(
-                            parentRunId,
-                            effectiveSessionId,
-                            subRunId,
-                            parentToolCallId,
-                            subRun.getSubagentSlug(),
-                            subRun.getSubagentName(),
-                            terminalStatus,
-                            safeErrorCode);
-
-                    if (parent.getStatus() == RunStatus.WAITING_FOR_SUBAGENTS) {
-                        long activeChildren = runMapper.countActiveChildrenByParentRunId(parentRunId);
-                        if (activeChildren == 0L) {
-                            sweepAndResumeWaitingParent(parent, now);
-                        }
-                    }
-                });
-    }
-
-    /**
-     * 崩溃恢复兜底：若发现滞留在 waiting_for_subagents 但已无活跃子 Run 的父 Run，补齐未回填结果并重新入队。
-     */
-    public void reconcileWaitingParent(String parentRunId) {
-        if (parentRunId == null || parentRunId.isBlank()) {
-            return;
-        }
-        inTransactionVoid(
-                () -> {
-                    RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
-                    if (parent == null
-                            || parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS) {
-                        return;
-                    }
-                    long activeChildren = runMapper.countActiveChildrenByParentRunId(parentRunId);
-                    if (activeChildren > 0L) {
-                        return;
-                    }
-                    sweepAndResumeWaitingParent(parent, clock.instant());
-                });
-    }
-
-    /**
-     * 在父 Run 取消事务内级联取消全部非终态子 Run，并收尾父 Run 正在执行的委派调用。
-     */
-    public void cascadeCancelChildren(RunEntity parentRun, Instant now) {
-        stopChildren(parentRun, now, "run_cancelled", "Cancelled by user");
-    }
-
-    public void stopChildrenAfterParentFailure(RunEntity parentRun, Instant now) {
-        inTransactionVoid(() -> {
-            stopChildren(parentRun, now, "parent_run_failed", "Parent run failed");
-            runToolCallMapper.markExecutingRegularCallsUnknown(parentRun.getId(), now);
-        });
-    }
-
-    private void stopChildren(RunEntity parentRun, Instant now, String errorCode, String summary) {
-        if (parentRun == null || parentRun.getId() == null) {
-            return;
-        }
-        inTransactionVoid(
-                () -> {
-                    List<RunEntity> children = runMapper.listByParentRunIdForUpdate(parentRun.getId());
-                    if (children != null) {
-                        for (RunEntity child : children) {
-                            RunStatus status = child.getStatus();
-                            if (status != null
-                                    && (status.isTerminal() || status == RunStatus.CANCELLING)) {
-                                continue;
-                            }
-                            if (status == RunStatus.RUNNING) {
-                                runMapper.update(
-                                        null,
-                                        new UpdateWrapper<RunEntity>()
-                                                .eq("id", child.getId())
-                                                .eq("status", RunStatus.RUNNING.value())
-                                                .set("status", RunStatus.CANCELLING.value())
-                                                .set("cancel_requested_at", now)
-                                                .set("updated_at", now));
-                                eventPublisher.publish(
-                                        child.getId(),
-                                        child.getSessionId(),
-                                        RunEventType.RUN_CANCELLING,
-                                        Map.of(
-                                                "run_id",
-                                                child.getId(),
-                                                "status",
-                                                RunStatus.CANCELLING.value()));
-                            } else {
-                                runMapper.update(
-                                        null,
-                                        new UpdateWrapper<RunEntity>()
-                                                .eq("id", child.getId())
-                                                .set("status", RunStatus.CANCELLED.value())
-                                                .set("cancel_requested_at", now)
-                                                .set("finished_at", now)
-                                                .set("updated_at", now));
-                                runInputRequestMapper.closePendingByRunId(child.getId(), now);
-                                cancelToolCalls(
-                                        runToolCallMapper.selectPendingApprovals(child.getId()),
-                                        now, errorCode, summary);
-                                cancelToolCalls(
-                                        runToolCallMapper.selectApprovedCalls(child.getId()), now, errorCode, summary);
-                                eventPublisher.publish(
-                                        child.getId(),
-                                        child.getSessionId(),
-                                        RunEventType.RUN_CANCELLED,
-                                        Map.of(
-                                                "run_id",
-                                                child.getId(),
-                                                "status",
-                                                RunStatus.CANCELLED.value()));
-                                deleteSnapshotAfterCommit(child.getId());
-                            }
-                        }
-                    }
-
-                    cancelToolCalls(
-                            runToolCallMapper.selectExecutingDispatchCalls(parentRun.getId()),
-                            now, errorCode, summary);
-                    cancelToolCalls(
-                            runToolCallMapper.selectApprovedCalls(parentRun.getId()),
-                            now, errorCode, summary);
-                    cancelToolCalls(
-                            runToolCallMapper.selectPendingApprovals(parentRun.getId()),
-                            now, errorCode, summary);
-                });
-    }
-
-    private void deleteSnapshotAfterCommit(String runId) {
-        if (snapshotStore == null) {
-            return;
-        }
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            snapshotStore.delete(runId);
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                snapshotStore.delete(runId);
-            }
-        });
     }
 
     private RunEntity buildSubRunEntity(
@@ -1140,31 +686,78 @@ public class SubagentRunCoordinator {
         subRun.setMaxLlmRequests(
                 subagent.getMaxLlmRequests() != null
                         ? subagent.getMaxLlmRequests()
-                        : DEFAULT_MAX_LLM_REQUESTS);
+                        : workerProperties.subagentDefaultMaxLlmRequests());
         subRun.setTimeoutSeconds(
                 subagent.getTimeoutSeconds() != null
                         ? subagent.getTimeoutSeconds()
-                        : DEFAULT_TIMEOUT_SECONDS);
+                        : workerProperties.subagentDefaultTimeoutSeconds());
 
-        List<String> effectiveAllowedTools = new ArrayList<>();
-        if (prep.allowedToolIds() != null) {
-            for (String toolId : prep.allowedToolIds()) {
-                if (toolId != null && !toolId.isBlank() && !effectiveAllowedTools.contains(toolId)) {
-                    effectiveAllowedTools.add(toolId);
-                }
+        subRun.setToolSnapshot(new RunToolSnapshot(
+                buildEffectiveAllowedTools(prep.allowedToolIds()), taskIndex, prep.taskSummary()));
+        return subRun;
+    }
+
+    private void stopChildrenInTx(RunEntity parentRun, Instant now, String errorCode, String summary) {
+        List<RunEntity> children = runMapper.listByParentRunIdForUpdate(parentRun.getId());
+        if (children != null) {
+            for (RunEntity child : children) {
+                stopSingleChild(child, now, errorCode, summary);
             }
         }
-        if (!effectiveAllowedTools.contains(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID)) {
-            effectiveAllowedTools.add(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectExecutingDispatchCalls(parentRun.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectApprovedCalls(parentRun.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectPendingApprovals(parentRun.getId()), now, errorCode, summary);
+    }
+
+    private void stopSingleChild(RunEntity child, Instant now, String errorCode, String summary) {
+        RunStatus status = child.getStatus();
+        if (status != null && (status.isTerminal() || status == RunStatus.CANCELLING)) {
+            return;
         }
-        subRun.setToolSnapshot(
-                new RunToolSnapshot(List.copyOf(effectiveAllowedTools), taskIndex, prep.taskSummary()));
-        return subRun;
+        if (status == RunStatus.RUNNING) {
+            runMapper.update(
+                    null,
+                    new UpdateWrapper<RunEntity>()
+                            .eq("id", child.getId())
+                            .eq("status", RunStatus.RUNNING.value())
+                            .set("status", RunStatus.CANCELLING.value())
+                            .set("cancel_requested_at", now)
+                            .set("updated_at", now));
+            eventPublisher.publish(
+                    child.getId(),
+                    child.getSessionId(),
+                    RunEventType.RUN_CANCELLING,
+                    Map.of("run_id", child.getId(), "status", RunStatus.CANCELLING.value()));
+            return;
+        }
+        runMapper.update(
+                null,
+                new UpdateWrapper<RunEntity>()
+                        .eq("id", child.getId())
+                        .set("status", RunStatus.CANCELLED.value())
+                        .set("cancel_requested_at", now)
+                        .set("finished_at", now)
+                        .set("updated_at", now));
+        runInputRequestMapper.closePendingByRunId(child.getId(), now);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectPendingApprovals(child.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectApprovedCalls(child.getId()), now, errorCode, summary);
+        eventPublisher.publish(
+                child.getId(),
+                child.getSessionId(),
+                RunEventType.RUN_CANCELLED,
+                Map.of("run_id", child.getId(), "status", RunStatus.CANCELLED.value()));
+        if (snapshotStore != null) {
+            RunEventPublisher.afterCommit(() -> snapshotStore.delete(child.getId()));
+        }
     }
 
     private void sweepAndResumeWaitingParent(RunEntity parent, Instant now) {
         backfillResidualExecutingCalls(parent, now);
-
         int resumed = runMapper.resumeFromWaitingForSubagents(parent.getId(), now);
         if (resumed > 0) {
             eventPublisher.publish(
@@ -1181,15 +774,7 @@ public class SubagentRunCoordinator {
         if (residualCalls == null || residualCalls.isEmpty()) {
             return backfilledTexts;
         }
-        List<RunEntity> children = runMapper.listByParentRunId(parent.getId());
-        Map<String, RunEntity> byParentCallId = new LinkedHashMap<>();
-        if (children != null) {
-            for (RunEntity child : children) {
-                if (child.getParentProtocolToolCallId() != null) {
-                    byParentCallId.put(child.getParentProtocolToolCallId(), child);
-                }
-            }
-        }
+        Map<String, RunEntity> byParentCallId = indexChildrenByParentCallId(parent.getId());
         for (RunToolCallEntity call : residualCalls) {
             RunEntity child = byParentCallId.get(call.getProtocolToolCallId());
             RunStatus terminalStatus = child != null && child.getStatus() != null
@@ -1205,8 +790,20 @@ public class SubagentRunCoordinator {
         return backfilledTexts;
     }
 
-    private List<String> resolveWaitingSubRunIds(
-            String parentRunId, List<String> dispatchedSubRunIds) {
+    private Map<String, RunEntity> indexChildrenByParentCallId(String parentRunId) {
+        List<RunEntity> children = runMapper.listByParentRunId(parentRunId);
+        Map<String, RunEntity> byParentCallId = new LinkedHashMap<>();
+        if (children != null) {
+            for (RunEntity child : children) {
+                if (child.getParentProtocolToolCallId() != null) {
+                    byParentCallId.put(child.getParentProtocolToolCallId(), child);
+                }
+            }
+        }
+        return byParentCallId;
+    }
+
+    private List<String> resolveWaitingSubRunIds(String parentRunId, List<String> dispatchedSubRunIds) {
         if (dispatchedSubRunIds != null && !dispatchedSubRunIds.isEmpty()) {
             return List.copyOf(dispatchedSubRunIds);
         }
@@ -1216,8 +813,7 @@ public class SubagentRunCoordinator {
         }
         List<String> activeIds = new ArrayList<>();
         for (RunEntity child : children) {
-            if (child != null
-                    && child.getId() != null
+            if (child != null && child.getId() != null
                     && (child.getStatus() == null || !child.getStatus().isTerminal())) {
                 activeIds.add(child.getId());
             }
@@ -1225,7 +821,6 @@ public class SubagentRunCoordinator {
         return List.copyOf(activeIds);
     }
 
-    @SuppressWarnings("null")
     private List<CompletedDispatchMessage> loadCompletedDispatchMessages(
             RunEntity parent,
             List<String> dispatchedToolCallIds,
@@ -1238,44 +833,42 @@ public class SubagentRunCoordinator {
             if (toolCallId == null || toolCallId.isBlank()) {
                 continue;
             }
-            String text = backfilledTexts != null ? backfilledTexts.get(toolCallId) : null;
-            if (text == null) {
-                RunToolCallEntity call = runToolCallMapper.selectByRunAndCallId(
-                        parent.getId(), parent.getSessionId(), toolCallId);
-                if (call != null
-                        && call.getResultMessageId() != null
-                        && !call.getResultMessageId().isBlank()) {
-                    ExecutionMessageEntity msg = executionMessageMapper.selectById(call.getResultMessageId());
-                    if (msg != null) {
-                        text = MessageModels.extractText(msg.getParts());
-                    }
-                }
-                if (text == null) {
-                    ExecutionMessageEntity toolMsg = executionMessageMapper.selectOne(
-                            new LambdaQueryWrapper<ExecutionMessageEntity>()
-                                    .eq(ExecutionMessageEntity::getRunId, parent.getId())
-                                    .eq(
-                                            ExecutionMessageEntity::getRole,
-                                            ExecutionMessageRole.TOOL)
-                                    .eq(
-                                            ExecutionMessageEntity::getProtocolToolCallId,
-                                            toolCallId)
-                                    .orderByDesc(ExecutionMessageEntity::getSequence)
-                                    .last("LIMIT 1"));
-                    if (toolMsg != null) {
-                        text = MessageModels.extractText(toolMsg.getParts());
-                    }
-                }
-                if (text == null
-                        && call != null
-                        && call.getOutcome() != null
-                        && call.getOutcome().get("summary") instanceof String summary) {
-                    text = summary;
-                }
-            }
+            String text = resolveCompletedDispatchText(parent, toolCallId, backfilledTexts);
             completed.add(new CompletedDispatchMessage(toolCallId, text != null ? text : ""));
         }
         return List.copyOf(completed);
+    }
+
+    @SuppressWarnings("null")
+    private String resolveCompletedDispatchText(
+            RunEntity parent, String toolCallId, Map<String, String> backfilledTexts) {
+        String text = backfilledTexts != null ? backfilledTexts.get(toolCallId) : null;
+        if (text != null) {
+            return text;
+        }
+        RunToolCallEntity call = runToolCallMapper.selectByRunAndCallId(
+                parent.getId(), parent.getSessionId(), toolCallId);
+        if (call != null && call.getResultMessageId() != null && !call.getResultMessageId().isBlank()) {
+            ExecutionMessageEntity msg = executionMessageMapper.selectById(call.getResultMessageId());
+            if (msg != null) {
+                return MessageModels.extractText(msg.getParts());
+            }
+        }
+        ExecutionMessageEntity toolMsg = executionMessageMapper.selectOne(
+                new LambdaQueryWrapper<ExecutionMessageEntity>()
+                        .eq(ExecutionMessageEntity::getRunId, parent.getId())
+                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.TOOL)
+                        .eq(ExecutionMessageEntity::getProtocolToolCallId, toolCallId)
+                        .orderByDesc(ExecutionMessageEntity::getSequence)
+                        .last("LIMIT 1"));
+        if (toolMsg != null) {
+            return MessageModels.extractText(toolMsg.getParts());
+        }
+        if (call != null && call.getOutcome() != null
+                && call.getOutcome().get("summary") instanceof String summary) {
+            return summary;
+        }
+        return null;
     }
 
     private String backfillParentToolCall(
@@ -1287,60 +880,9 @@ public class SubagentRunCoordinator {
             String safeErrorCode,
             Instant now) {
         String subRunId = subRun != null ? subRun.getId() : null;
-        String resolvedText;
-        RunToolCallStatus callStatus;
-        String outcomeStatus;
-        String callErrCode;
-
-        if (terminalStatus == RunStatus.COMPLETED) {
-            resolvedText = finalOutputText != null
-                    ? finalOutputText
-                    : resolveSubRunFinalAssistantText(subRunId);
-            if (resolvedText == null) {
-                resolvedText = "";
-            }
-            callStatus = RunToolCallStatus.COMPLETED;
-            outcomeStatus = "ok";
-            callErrCode = null;
-        } else if (terminalStatus == RunStatus.CANCELLED) {
-            resolvedText = "子智能体任务已取消。";
-            callStatus = RunToolCallStatus.CANCELLED;
-            outcomeStatus = "cancelled";
-            callErrCode = safeErrorCode != null ? safeErrorCode : "run_cancelled";
-        } else {
-            String err = safeErrorCode != null
-                    ? safeErrorCode
-                    : (subRun != null && subRun.getErrorCode() != null
-                            ? subRun.getErrorCode()
-                            : "subagent_execution_failed");
-            if ("run_execution_timeout".equals(err)) {
-                resolvedText = "子智能体执行超时。";
-            } else if ("run_worker_lost".equals(err)) {
-                resolvedText = "子智能体执行节点失联，任务已终止。";
-            } else if (RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(err)) {
-                resolvedText = "子智能体已达到最大推理轮次上限。";
-            } else {
-                resolvedText = "子智能体执行失败（" + err + "）。";
-            }
-            callStatus = RunToolCallStatus.FAILED;
-            outcomeStatus = "error";
-            callErrCode = err;
-        }
-
-        String summary = resolvedText.length() > 300 ? resolvedText.substring(0, 300) : resolvedText;
-        Map<String, Object> outcome = new LinkedHashMap<>();
-        outcome.put("status", outcomeStatus);
-        if (subRunId != null) {
-            outcome.put("sub_run_id", subRunId);
-        }
-        if (subRun != null && subRun.getSubagentSlug() != null) {
-            outcome.put("subagent_slug", subRun.getSubagentSlug());
-        }
-        if (subRun != null && subRun.getSubagentName() != null) {
-            outcome.put("subagent_name", subRun.getSubagentName());
-        }
-        outcome.put("summary", summary);
-        outcome.put("truncated", false);
+        TerminalResolution res = resolveTerminalOutcome(
+                subRun, subRunId, terminalStatus, finalOutputText, safeErrorCode);
+        Map<String, Object> outcome = buildBackfillOutcome(subRun, subRunId, res);
 
         if (parentCall.getResultMessageId() == null
                 && (parent.getStatus() == RunStatus.WAITING_FOR_SUBAGENTS
@@ -1350,17 +892,73 @@ public class SubagentRunCoordinator {
                     parent.getSessionId(),
                     parent.getId(),
                     parentCall.getProtocolToolCallId(),
-                    resolvedText,
+                    res.resolvedText(),
                     now);
             parentCall.setResultMessageId(resultMsgId);
         }
 
         parentCall.setFinishedAt(now);
-        parentCall.setStatus(callStatus);
-        parentCall.setErrorCode(callErrCode);
+        parentCall.setStatus(res.callStatus());
+        parentCall.setErrorCode(res.callErrCode());
         parentCall.setOutcome(outcome);
         runToolCallMapper.updateById(parentCall);
-        return resolvedText;
+        return res.resolvedText();
+    }
+
+    private TerminalResolution resolveTerminalOutcome(
+            RunEntity subRun,
+            String subRunId,
+            RunStatus terminalStatus,
+            String finalOutputText,
+            String safeErrorCode) {
+        if (terminalStatus == RunStatus.COMPLETED) {
+            String text = finalOutputText != null
+                    ? finalOutputText
+                    : resolveSubRunFinalAssistantText(subRunId);
+            return new TerminalResolution(
+                    text != null ? text : "", RunToolCallStatus.COMPLETED, "ok", null);
+        }
+        if (terminalStatus == RunStatus.CANCELLED) {
+            String err = safeErrorCode != null ? safeErrorCode : "run_cancelled";
+            return new TerminalResolution(
+                    "子智能体任务已取消。", RunToolCallStatus.CANCELLED, "cancelled", err);
+        }
+        String err = safeErrorCode != null
+                ? safeErrorCode
+                : (subRun != null && subRun.getErrorCode() != null
+                        ? subRun.getErrorCode()
+                        : "subagent_execution_failed");
+        return new TerminalResolution(
+                resolveFailureMessage(err), RunToolCallStatus.FAILED, "error", err);
+    }
+
+    private static String resolveFailureMessage(String err) {
+        if ("run_execution_timeout".equals(err)) {
+            return "子智能体执行超时。";
+        }
+        if ("run_worker_lost".equals(err)) {
+            return "子智能体执行节点失联，任务已终止。";
+        }
+        if (RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(err)) {
+            return "子智能体已达到最大推理轮次上限。";
+        }
+        return "子智能体执行失败（" + err + "）。";
+    }
+
+    private static Map<String, Object> buildBackfillOutcome(
+            RunEntity subRun, String subRunId, TerminalResolution res) {
+        String text = res.resolvedText();
+        String summary = text.length() > 300 ? text.substring(0, 300) : text;
+        Map<String, Object> outcome = new LinkedHashMap<>();
+        outcome.put("status", res.outcomeStatus());
+        putIfNonNull(outcome, "sub_run_id", subRunId);
+        if (subRun != null) {
+            putIfNonNull(outcome, "subagent_slug", subRun.getSubagentSlug());
+            putIfNonNull(outcome, "subagent_name", subRun.getSubagentName());
+        }
+        outcome.put("summary", summary);
+        outcome.put("truncated", false);
+        return outcome;
     }
 
     private void publishSubagentStatusChanged(
@@ -1373,23 +971,19 @@ public class SubagentRunCoordinator {
             RunStatus status,
             String safeErrorCode) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        if (subRunId != null) {
-            payload.put("sub_run_id", subRunId);
-        }
-        if (parentToolCallId != null) {
-            payload.put("parent_protocol_tool_call_id", parentToolCallId);
-        }
-        if (subagentSlug != null) {
-            payload.put("subagent_slug", subagentSlug);
-        }
-        if (subagentName != null) {
-            payload.put("subagent_name", subagentName);
-        }
+        putIfNonNull(payload, "sub_run_id", subRunId);
+        putIfNonNull(payload, "parent_protocol_tool_call_id", parentToolCallId);
+        putIfNonNull(payload, "subagent_slug", subagentSlug);
+        putIfNonNull(payload, "subagent_name", subagentName);
         payload.put("status", status != null ? status.value() : null);
-        if (safeErrorCode != null && !safeErrorCode.isBlank()) {
-            payload.put("error_code", safeErrorCode);
-        }
+        putIfNonNull(payload, "error_code", safeErrorCode != null && !safeErrorCode.isBlank() ? safeErrorCode : null);
         eventPublisher.publish(parentRunId, sessionId, RunEventType.SUBAGENT_STATUS_CHANGED, payload);
+    }
+
+    private static void putIfNonNull(Map<String, Object> map, String key, Object value) {
+        if (value != null) {
+            map.put(key, value);
+        }
     }
 
     @SuppressWarnings("null")
@@ -1406,45 +1000,19 @@ public class SubagentRunCoordinator {
         return lastAssistant != null ? MessageModels.extractText(lastAssistant.getParts()) : "";
     }
 
-    private void cancelToolCalls(
-            List<RunToolCallEntity> calls, Instant now, String errorCode, String summary) {
-        if (calls == null || calls.isEmpty()) {
-            return;
+    private static List<String> buildEffectiveAllowedTools(List<String> allowedToolIds) {
+        List<String> effective = new ArrayList<>();
+        if (allowedToolIds != null) {
+            for (String toolId : allowedToolIds) {
+                if (toolId != null && !toolId.isBlank() && !effective.contains(toolId)) {
+                    effective.add(toolId);
+                }
+            }
         }
-        for (RunToolCallEntity call : calls) {
-            call.setStatus(RunToolCallStatus.CANCELLED);
-            call.setFinishedAt(now);
-            call.setErrorCode(errorCode);
-            call.setOutcome(
-                    Map.of(
-                            "status",
-                            "cancelled",
-                            "summary",
-                            summary,
-                            "truncated",
-                            false));
-            runToolCallMapper.updateById(call);
+        if (!effective.contains(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID)) {
+            effective.add(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID);
         }
-    }
-
-    private <T> T inTransaction(Supplier<T> action) {
-        return transactionTemplate.execute(status -> action.get());
-    }
-
-    private void inTransactionVoid(Runnable action) {
-        transactionTemplate.executeWithoutResult(status -> action.run());
-    }
-
-    private static Map<String, Object> parseArgumentsJson(String argumentsJson) {
-        if (argumentsJson == null || argumentsJson.isBlank()) {
-            return Map.of();
-        }
-        try {
-            Map<String, Object> parsed = JSON_MAPPER.readValue(argumentsJson, MAP_TYPE_REF);
-            return parsed != null ? parsed : Map.of();
-        } catch (Exception ignored) {
-            return Map.of();
-        }
+        return List.copyOf(effective);
     }
 
     private static String buildTaskSummary(String taskPrompt) {
@@ -1452,5 +1020,13 @@ public class SubagentRunCoordinator {
         return collapsed.length() > MAX_TASK_SUMMARY_LENGTH
                 ? collapsed.substring(0, MAX_TASK_SUMMARY_LENGTH)
                 : collapsed;
+    }
+
+    private static boolean isActiveLeaseOwner(RunEntity lockedParent, String workerId, long executionEpoch) {
+        if (lockedParent == null || lockedParent.getStatus() != RunStatus.RUNNING) {
+            return false;
+        }
+        long currentEpoch = lockedParent.effectiveEpoch(1L);
+        return Objects.equals(lockedParent.getWorkerId(), workerId) && currentEpoch == executionEpoch;
     }
 }

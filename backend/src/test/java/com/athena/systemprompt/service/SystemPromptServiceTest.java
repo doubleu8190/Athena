@@ -1,198 +1,337 @@
 package com.athena.systemprompt.service;
 
+import com.athena.auth.service.SuperAdminSessionVerifier;
 
-
-
-import com.athena.systemprompt.enums.SystemPromptKind;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.enums.UserRole;
-import com.athena.systemprompt.entity.SystemPromptSettingEntity;
-import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.SystemPromptPostgresTestSupport;
 import com.athena.systemprompt.enums.SystemPromptKind;
-import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
-import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptRestoreRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptSaveRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionResponse;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 
 class SystemPromptServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
-    private SystemPromptVersionMapper versionMapper;
-    private SystemPromptSettingMapper settingMapper;
-    private AuthSessionMapper authSessionMapper;
-    private UserMapper userMapper;
-    private SystemPromptService service;
-    private AuthContext adminActor;
-
-    @org.junit.jupiter.api.BeforeAll
-    static void initMyBatisLambdaCache() {
-        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
-                new org.apache.ibatis.builder.MapperBuilderAssistant(
-                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
-                SystemPromptSettingEntity.class);
-    }
-
-    @BeforeEach
-    void setUp() {
-        versionMapper = mock(SystemPromptVersionMapper.class);
-        settingMapper = mock(SystemPromptSettingMapper.class);
-        authSessionMapper = mock(AuthSessionMapper.class);
-        userMapper = mock(UserMapper.class);
-        service = new SystemPromptService(
-                versionMapper, settingMapper, authSessionMapper, userMapper, Clock.fixed(NOW, ZoneOffset.UTC));
-        adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
-                "ses_1");
-    }
-
-    private void stubAdmin() {
-        AuthSessionEntity ses = new AuthSessionEntity();
-        ses.setId("ses_1");
-        when(authSessionMapper.selectOne(any())).thenReturn(ses);
-        UserEntity user = new UserEntity();
-        user.setId("u_admin");
-        user.setRole(UserRole.SUPER_ADMIN);
-        user.setStatus(UserStatus.ACTIVE);
-        when(userMapper.selectOne(any())).thenReturn(user);
-    }
-
-    private static SystemPromptVersionEntity ver(String id, String kind, String content) {
-        SystemPromptVersionEntity v = new SystemPromptVersionEntity();
-        v.setId(id);
-        v.setKind(SystemPromptKind.fromValue(kind));
-        v.setContent(content);
-        v.setCreatedBy("u_admin");
-        v.setCreatedAt(NOW);
-        return v;
-    }
-
     @Test
-    void requireSuperAdmin_rejectsNonAdminOrInvalidSession() {
+    void requireSuperAdmin_rejectsNullOrNonAdminActorOffline() {
+        SystemPromptService service =
+                new SystemPromptService(
+                        null,
+                        null,
+                        new SuperAdminSessionVerifier(null, null, Clock.fixed(NOW, ZoneOffset.UTC)),
+                        Clock.fixed(NOW, ZoneOffset.UTC));
         AuthContext member = new AuthContext(
-                new AuthUser("u1", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW), "s1");
+                new AuthUser(
+                        "u1",
+                        "m@b.com",
+                        "M",
+                        UserStatus.ACTIVE,
+                        UserRole.MEMBER,
+                        AuthProvider.LOCAL,
+                        null,
+                        null,
+                        NOW,
+                        NOW),
+                "s1");
+
+        assertThatThrownBy(() -> service.getCurrent(null, "main"))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("admin_required")
+                .extracting(e -> ((DomainException) e).getStatus())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+
         assertThatThrownBy(() -> service.getCurrent(member, "main"))
                 .isInstanceOf(DomainException.class)
-                .hasMessage("admin_required");
-
-        when(authSessionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> service.getCurrent(adminActor, "main"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("admin_required");
-    }
-
-    @Test
-    void getCurrentListAndGetVersion_coverSuccessAndErrors() {
-        stubAdmin();
-        assertThatThrownBy(() -> service.getCurrent(adminActor, "bad_kind"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_invalid");
-
-        when(settingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(null);
-        assertThatThrownBy(() -> service.getCurrent(adminActor, "main"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_unavailable");
-
-        SystemPromptSettingEntity setting = new SystemPromptSettingEntity();
-        setting.setKind(SystemPromptKind.MAIN);
-        setting.setCurrentVersionId("sysp_1");
-        when(settingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(setting);
-        when(versionMapper.selectByIdAndKind("sysp_1", SystemPromptKind.MAIN)).thenReturn(ver("sysp_1", "main", "You are Athena."));
-        assertThat(service.getCurrent(adminActor, "main").content()).isEqualTo("You are Athena.");
-
-        // listVersions
-        assertThatThrownBy(() -> service.listVersions(adminActor, "main", 0, 10))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_page_invalid");
-
-        Page<SystemPromptVersionEntity> page = new Page<>(1, 10);
-        page.setRecords(List.of(ver("sysp_1", "main", "You are Athena.")));
-        page.setTotal(1L);
-        when(versionMapper.selectPage(any(), any())).thenReturn(page);
-        SystemPromptVersionListResponse list = service.listVersions(adminActor, "main", 1, 10);
-        assertThat(list.total()).isEqualTo(1L);
-
-        // getVersion
-        assertThatThrownBy(() -> service.getVersion(adminActor, "main", ""))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_version_invalid");
-        when(versionMapper.selectByIdAndKind("sysp_missing", SystemPromptKind.MAIN)).thenReturn(null);
-        assertThatThrownBy(() -> service.getVersion(adminActor, "main", "sysp_missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_not_found");
-        assertThat(service.getVersion(adminActor, "main", "sysp_1").id()).isEqualTo("sysp_1");
-    }
-
-    @Test
-    void saveAndRestore_enforceCasNoOpAndSwitchPointer() {
-        stubAdmin();
-        assertThatThrownBy(() -> service.save(adminActor, "main", new SystemPromptSaveRequest("   ", "sysp_1")))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_invalid");
-
-        SystemPromptSettingEntity setting = new SystemPromptSettingEntity();
-        setting.setKind(SystemPromptKind.MAIN);
-        setting.setCurrentVersionId("sysp_1");
-        when(settingMapper.selectByKindForUpdate(SystemPromptKind.MAIN)).thenReturn(setting);
-        when(versionMapper.selectByIdAndKind("sysp_1", SystemPromptKind.MAIN)).thenReturn(ver("sysp_1", "main", "Old prompt"));
-
-        // CAS mismatch
-        assertThatThrownBy(() -> service.save(adminActor, "main", new SystemPromptSaveRequest("New", "sysp_stale")))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_version_conflict")
+                .hasMessage("admin_required")
                 .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.CONFLICT);
+                .isEqualTo(HttpStatus.FORBIDDEN);
+    }
 
-        // Same content -> no-op
-        SystemPromptVersionResponse noOp = service.save(adminActor, "main", new SystemPromptSaveRequest("Old prompt", "sysp_1"));
-        assertThat(noOp.id()).isEqualTo("sysp_1");
-        verify(versionMapper, never()).insert(any(SystemPromptVersionEntity.class));
+    @Test
+    void requireSuperAdmin_rejectsMissingRevokedExpiredSessionAndDemotedUser() throws Exception {
+        SystemPromptPostgresTestSupport.withIsolatedSchema(
+                "sysprompt_auth",
+                NOW,
+                ctx -> {
+                    SystemPromptService service = ctx.service();
+                    AuthContext admin = SystemPromptPostgresTestSupport.seedSuperAdmin(
+                            ctx, "u_admin", "ses_1", NOW);
 
-        // New content -> inserts and switches
-        SystemPromptVersionResponse saved = service.save(adminActor, "main", new SystemPromptSaveRequest("New prompt", "sysp_1"));
-        assertThat(saved.content()).isEqualTo("New prompt");
-        verify(versionMapper).insert(any(SystemPromptVersionEntity.class));
-        verify(settingMapper).update(any(), any());
+                    AuthContext missingSession = new AuthContext(admin.user(), "ses_missing");
+                    assertThatThrownBy(() -> service.getCurrent(missingSession, "main"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
 
-        // Restore: CAS conflict + not found + success
-        assertThatThrownBy(() -> service.restore(adminActor, "main", new SystemPromptRestoreRequest("sysp_0", "sysp_stale")))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_version_conflict");
+                    ctx.jdbc().update(
+                            "UPDATE auth_sessions SET revoked_at = ? WHERE id = ?",
+                            Timestamp.from(NOW),
+                            "ses_1");
+                    assertThatThrownBy(() -> service.getCurrent(admin, "main"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
 
-        when(versionMapper.selectByIdAndKind("sysp_0", SystemPromptKind.MAIN)).thenReturn(null);
-        assertThatThrownBy(() -> service.restore(adminActor, "main", new SystemPromptRestoreRequest("sysp_0", "sysp_1")))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("system_prompt_not_found");
+                    ctx.jdbc().update(
+                            "UPDATE auth_sessions SET revoked_at = NULL, expires_at = ? WHERE id = ?",
+                            Timestamp.from(NOW.minus(Duration.ofSeconds(1))),
+                            "ses_1");
+                    assertThatThrownBy(() -> service.getCurrent(admin, "main"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
 
-        when(versionMapper.selectByIdAndKind("sysp_0", SystemPromptKind.MAIN)).thenReturn(ver("sysp_0", "main", "Restored content"));
-        SystemPromptVersionResponse restored = service.restore(adminActor, "main", new SystemPromptRestoreRequest("sysp_0", "sysp_1"));
-        assertThat(restored.content()).isEqualTo("Restored content");
-        assertThat(restored.restoredFromVersionId()).isEqualTo("sysp_0");
+                    ctx.jdbc().update(
+                            "UPDATE auth_sessions SET expires_at = ? WHERE id = ?",
+                            Timestamp.from(NOW.plus(Duration.ofHours(1))),
+                            "ses_1");
+                    ctx.jdbc().update(
+                            "UPDATE users SET role = 'member' WHERE id = ?",
+                            "u_admin");
+                    assertThatThrownBy(() -> service.getCurrent(admin, "main"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
+                });
+    }
+
+    @Test
+    void getCurrentListAndGetVersion_coverSuccessPaginationAndErrors() throws Exception {
+        SystemPromptPostgresTestSupport.withIsolatedSchema(
+                "sysprompt_read",
+                NOW,
+                ctx -> {
+                    Timestamp initialTs = ctx.jdbc().queryForObject(
+                            "SELECT created_at FROM system_prompt_versions"
+                                    + " WHERE id = 'sysprompt_main_initial'",
+                            Timestamp.class);
+                    Instant initialCreatedAt = Objects.requireNonNull(initialTs).toInstant();
+                    ctx.clock().setInstant(initialCreatedAt.plusSeconds(1));
+
+                    SystemPromptService service = ctx.service();
+                    AuthContext admin = SystemPromptPostgresTestSupport.seedSuperAdmin(
+                            ctx, "u_admin", "ses_1", initialCreatedAt);
+
+                    assertThatThrownBy(() -> service.getCurrent(admin, "bad_kind"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_invalid");
+
+                    SystemPromptVersionResponse initial = service.getCurrent(admin, "main");
+                    assertThat(initial.id()).isEqualTo("sysprompt_main_initial");
+                    assertThat(initial.kind()).isEqualTo(SystemPromptKind.MAIN);
+                    assertThat(initial.content()).isNotBlank();
+
+                    ctx.clock().setInstant(initialCreatedAt.plusSeconds(10));
+                    SystemPromptVersionResponse v2 = service.save(
+                            admin,
+                            "main",
+                            new SystemPromptSaveRequest("Prompt v2", initial.id()));
+                    assertThat(v2).isNotNull();
+
+                    assertThatThrownBy(() -> service.listVersions(admin, "main", 0, 10))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_page_invalid");
+                    assertThatThrownBy(() -> service.listVersions(admin, "main", 1, 101))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_page_invalid");
+
+                    SystemPromptVersionListResponse page1 = service.listVersions(admin, "main", 1, 1);
+                    assertThat(page1.total()).isEqualTo(2L);
+                    assertThat(page1.items()).hasSize(1);
+                    assertThat(page1.items().get(0).id()).isEqualTo(v2.id());
+
+                    SystemPromptVersionListResponse page2 = service.listVersions(admin, "main", 2, 1);
+                    assertThat(page2.total()).isEqualTo(2L);
+                    assertThat(page2.items()).hasSize(1);
+                    assertThat(page2.items().get(0).id()).isEqualTo(initial.id());
+
+                    assertThatThrownBy(() -> service.getVersion(admin, "main", ""))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_version_invalid");
+                    assertThatThrownBy(() -> service.getVersion(admin, "main", "sysp_missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_not_found");
+                    assertThatThrownBy(
+                                    () -> service.getVersion(
+                                            admin, "main", "sysprompt_compression_initial"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_not_found");
+                    assertThat(service.getVersion(admin, "main", v2.id()).content())
+                            .isEqualTo("Prompt v2");
+
+                    ctx.jdbc().update("DELETE FROM system_prompt_settings WHERE kind = 'main'");
+                    assertThatThrownBy(() -> service.getCurrent(admin, "main"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_unavailable")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                });
+    }
+
+    @Test
+    void saveAndRestore_enforceCasNoOpAndSwitchPointer() throws Exception {
+        SystemPromptPostgresTestSupport.withIsolatedSchema(
+                "sysprompt_write",
+                NOW,
+                ctx -> {
+                    SystemPromptService service = ctx.service();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    AuthContext admin = SystemPromptPostgresTestSupport.seedSuperAdmin(
+                            ctx, "u_admin", "ses_1", NOW);
+                    SystemPromptVersionResponse initial = service.getCurrent(admin, "main");
+
+                    assertThatThrownBy(
+                                    () -> service.save(
+                                            admin,
+                                            "main",
+                                            new SystemPromptSaveRequest("   ", initial.id())))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_invalid");
+
+                    assertThatThrownBy(
+                                    () -> service.save(
+                                            admin,
+                                            "main",
+                                            new SystemPromptSaveRequest("New", "sysp_stale")))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_version_conflict")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.CONFLICT);
+
+                    SystemPromptVersionResponse noOp = service.save(
+                            admin,
+                            "main",
+                            new SystemPromptSaveRequest(initial.content(), initial.id()));
+                    assertThat(noOp).isNotNull();
+                    assertThat(noOp.id()).isEqualTo(initial.id());
+                    assertThat(
+                                    ctx.jdbc().queryForObject(
+                                            "SELECT COUNT(*) FROM system_prompt_versions"
+                                                    + " WHERE kind = 'main'",
+                                            Integer.class))
+                            .isEqualTo(1);
+
+                    SystemPromptVersionResponse saved = service.save(
+                            admin,
+                            "main",
+                            new SystemPromptSaveRequest("New prompt", initial.id()));
+                    assertThat(saved).isNotNull();
+                    assertThat(saved.content()).isEqualTo("New prompt");
+                    assertThat(saved.id()).isNotEqualTo(initial.id());
+                    assertThat(service.getCurrent(admin, "main").id()).isEqualTo(saved.id());
+
+                    assertThatThrownBy(
+                                    () -> service.restore(
+                                            admin,
+                                            "main",
+                                            new SystemPromptRestoreRequest(
+                                                    initial.id(), "sysp_stale")))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_version_conflict");
+
+                    assertThatThrownBy(
+                                    () -> service.restore(
+                                            admin,
+                                            "main",
+                                            new SystemPromptRestoreRequest(
+                                                    "sysp_missing", saved.id())))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("system_prompt_not_found");
+
+                    SystemPromptVersionResponse restored = service.restore(
+                            admin,
+                            "main",
+                            new SystemPromptRestoreRequest(initial.id(), saved.id()));
+                    assertThat(restored).isNotNull();
+                    assertThat(restored.content()).isEqualTo(initial.content());
+                    assertThat(restored.restoredFromVersionId()).isEqualTo(initial.id());
+                    assertThat(service.getCurrent(admin, "main").id()).isEqualTo(restored.id());
+                });
+    }
+
+    @Test
+    void saveAndRestore_rollbackInsertedVersionWhenPointerSwitchFails() throws Exception {
+        SystemPromptPostgresTestSupport.withIsolatedSchema(
+                "sysprompt_tx_rb",
+                NOW,
+                ctx -> {
+                    SystemPromptService service = ctx.service();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    AuthContext admin = SystemPromptPostgresTestSupport.seedSuperAdmin(
+                            ctx, "u_admin", "ses_1", NOW);
+                    SystemPromptVersionResponse initial = service.getCurrent(admin, "main");
+
+                    ctx.jdbc().execute(
+                            "CREATE OR REPLACE FUNCTION fail_setting_pointer_update()"
+                                    + " RETURNS trigger AS $$"
+                                    + " BEGIN"
+                                    + "   RAISE EXCEPTION 'simulated_setting_update_failure';"
+                                    + " END;"
+                                    + " $$ LANGUAGE plpgsql");
+                    ctx.jdbc().execute(
+                            "CREATE TRIGGER trg_fail_setting_pointer_update"
+                                    + " BEFORE UPDATE ON system_prompt_settings"
+                                    + " FOR EACH ROW EXECUTE FUNCTION fail_setting_pointer_update()");
+
+                    assertThatThrownBy(
+                                    () -> service.save(
+                                            admin,
+                                            "main",
+                                            new SystemPromptSaveRequest(
+                                                    "Should roll back", initial.id())))
+                            .isInstanceOf(DataAccessException.class)
+                            .hasMessageContaining("simulated_setting_update_failure");
+
+                    assertThat(
+                                    ctx.jdbc().queryForObject(
+                                            "SELECT COUNT(*) FROM system_prompt_versions"
+                                                    + " WHERE kind = 'main'",
+                                            Integer.class))
+                            .isEqualTo(1);
+                    assertThat(
+                                    ctx.jdbc().queryForObject(
+                                            "SELECT current_version_id FROM system_prompt_settings"
+                                                    + " WHERE kind = 'main'",
+                                            String.class))
+                            .isEqualTo(initial.id());
+
+                    assertThatThrownBy(
+                                    () -> service.restore(
+                                            admin,
+                                            "main",
+                                            new SystemPromptRestoreRequest(
+                                                    initial.id(), initial.id())))
+                            .isInstanceOf(DataAccessException.class)
+                            .hasMessageContaining("simulated_setting_update_failure");
+
+                    assertThat(
+                                    ctx.jdbc().queryForObject(
+                                            "SELECT COUNT(*) FROM system_prompt_versions"
+                                                    + " WHERE kind = 'main'",
+                                            Integer.class))
+                            .isEqualTo(1);
+                    assertThat(
+                                    ctx.jdbc().queryForObject(
+                                            "SELECT current_version_id FROM system_prompt_settings"
+                                                    + " WHERE kind = 'main'",
+                                            String.class))
+                            .isEqualTo(initial.id());
+                });
     }
 }

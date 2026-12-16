@@ -1,5 +1,6 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.common.SearchTextTokenizer;
 import com.huaban.analysis.jieba.JiebaSegmenter;
 import com.huaban.analysis.jieba.JiebaSegmenter.SegMode;
 import com.huaban.analysis.jieba.SegToken;
@@ -17,29 +18,27 @@ import org.springframework.stereotype.Component;
  * 基于 jieba-analysis 搜索模式的确定性中文分词器（保留英文标识符与多段版本号）。
  */
 @Component
-public class ChineseTokenizer {
+public class ChineseTokenizer implements SearchTextTokenizer {
 
     public static final int MAX_KEYWORD_TOKENS = 20;
 
-    private static final Pattern IDENTIFIER_PATTERN =
-            Pattern.compile("[A-Za-z0-9](?:[A-Za-z0-9_.:/@+-]*[A-Za-z0-9])?(?:\\+\\+)?");
+    private static final Pattern IDENTIFIER_PATTERN = Pattern
+            .compile("[A-Za-z0-9](?:[A-Za-z0-9_.:/@+-]*[A-Za-z0-9])?(?:\\+\\+)?");
 
-    private static final Pattern PRIORITY_IDENTIFIER_PATTERN =
-            Pattern.compile(
-                    "^(?:(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_.:/@+-]+|\\d+(?:[._:/-]\\d+)+|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+)$");
+    private static final Pattern PRIORITY_IDENTIFIER_PATTERN = Pattern.compile(
+            "^(?:(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_.:/@+-]+|\\d+(?:[._:/-]\\d+)+|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+)$");
 
     // 过滤高频中英文结构停用词（严格保留否定词与单字母等级）
-    private static final Set<String> KEYWORD_STOPWORDS =
-            Set.of(
-                    "的", "了", "在", "是", "和", "与", "及", "或", "也", "都", "就", "中", "里",
-                    "着", "过", "把", "被", "对", "从", "到", "为", "之", "其", "这", "那", "什么",
-                    "怎么", "怎样", "如何", "多少", "是否", "分别", "还是", "请问", "哪些", "哪个",
-                    "哪里", "为什么", "一下", "吗", "呢", "啊", "吧", "呀", "the", "an",
-                    "is", "are", "was", "were", "be", "been", "being", "of", "to", "in",
-                    "for", "on", "with", "at", "by", "from", "as", "and", "or", "if",
-                    "that", "this", "these", "those", "it", "its", "what", "which", "who",
-                    "whom", "where", "when", "why", "how", "do", "does", "did", "can",
-                    "could", "should", "would", "will", "please", "about", "into");
+    private static final Set<String> KEYWORD_STOPWORDS = Set.of(
+            "的", "了", "在", "是", "和", "与", "及", "或", "也", "都", "就", "中", "里",
+            "着", "过", "把", "被", "对", "从", "到", "为", "之", "其", "这", "那", "什么",
+            "怎么", "怎样", "如何", "多少", "是否", "分别", "还是", "请问", "哪些", "哪个",
+            "哪里", "为什么", "一下", "吗", "呢", "啊", "吧", "呀", "the", "an",
+            "is", "are", "was", "were", "be", "been", "being", "of", "to", "in",
+            "for", "on", "with", "at", "by", "from", "as", "and", "or", "if",
+            "that", "this", "these", "those", "it", "its", "what", "which", "who",
+            "whom", "where", "when", "why", "how", "do", "does", "did", "can",
+            "could", "should", "would", "will", "please", "about", "into");
 
     private final JiebaSegmenter segmenter = new JiebaSegmenter();
 
@@ -73,7 +72,8 @@ public class ChineseTokenizer {
         return List.copyOf(tokens);
     }
 
-    private record TokenOccurrence(String token, int startOffset, int endOffset) {}
+    private record TokenOccurrence(String token, int startOffset, int endOffset) {
+    }
 
     /**
      * 将分词结果拼接为空格分隔文本，供 Qdrant whitespace BM25 索引使用。
@@ -90,6 +90,14 @@ public class ChineseTokenizer {
         if (tokens == null || tokens.isEmpty()) {
             return "";
         }
+        List<String> filtered = filterKeywordTokens(tokens);
+        if (filtered.isEmpty()) {
+            return "";
+        }
+        return String.join(" ", selectTopTokens(filtered));
+    }
+
+    private List<String> filterKeywordTokens(List<String> tokens) {
         List<String> filtered = new ArrayList<>();
         for (String token : tokens) {
             if (token == null) {
@@ -106,10 +114,10 @@ public class ChineseTokenizer {
                 }
             }
         }
-        if (filtered.isEmpty()) {
-            return "";
-        }
+        return filtered;
+    }
 
+    private List<String> selectTopTokens(List<String> filtered) {
         // 优先保留高区分度复合标识符（编号、版本号、日期、邮箱等），其余词元按原文顺序保留，不超过 MAX_KEYWORD_TOKENS 上限
         List<String> priority = new ArrayList<>();
         List<String> regular = new ArrayList<>();
@@ -125,19 +133,17 @@ public class ChineseTokenizer {
             }
         }
         List<String> selected = new ArrayList<>(MAX_KEYWORD_TOKENS);
-        for (String p : priority) {
-            if (selected.size() >= MAX_KEYWORD_TOKENS) {
-                break;
-            }
-            selected.add(p);
-        }
-        for (String r : regular) {
-            if (selected.size() >= MAX_KEYWORD_TOKENS) {
-                break;
-            }
-            selected.add(r);
-        }
+        appendUpToLimit(selected, priority);
+        appendUpToLimit(selected, regular);
+        return selected;
+    }
 
-        return String.join(" ", selected);
+    private static void appendUpToLimit(List<String> target, List<String> source) {
+        for (String item : source) {
+            if (target.size() >= MAX_KEYWORD_TOKENS) {
+                return;
+            }
+            target.add(item);
+        }
     }
 }

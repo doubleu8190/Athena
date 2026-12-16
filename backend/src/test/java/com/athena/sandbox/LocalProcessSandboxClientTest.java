@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
@@ -22,9 +24,10 @@ class LocalProcessSandboxClientTest {
 
     @Test
     void executesInlineBashScriptWithInputsAndCollectsOutputsAndCleansWorkDir() throws Exception {
-        AthenaProperties props = new AthenaProperties();
-        props.getSkill().setTempRoot(tempDir.toString());
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        SkillProperties skillProps =
+                TestProperties.skill().tempRoot(tempDir.toString()).build();
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(SandboxProperties.defaults(), skillProps);
         assertFalse(client.isRemote());
 
         String script =
@@ -69,17 +72,18 @@ class LocalProcessSandboxClientTest {
         java.util.Map<String, Integer> nextSuffix = new java.util.LinkedHashMap<>();
         assertEquals(
                 "report.csv",
-                SandboxWorkspaceService.dedupeFilename("report.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report.csv", allocated, nextSuffix));
         assertEquals(
                 "report_2.csv",
-                SandboxWorkspaceService.dedupeFilename("report.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report.csv", allocated, nextSuffix));
         assertEquals(
                 "report_2_2.csv",
-                SandboxWorkspaceService.dedupeFilename("report_2.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report_2.csv", allocated, nextSuffix));
 
-        AthenaProperties props = new AthenaProperties();
-        props.getSkill().setTempRoot(tempDir.toString());
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        SkillProperties skillProps =
+                TestProperties.skill().tempRoot(tempDir.toString()).build();
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(SandboxProperties.defaults(), skillProps);
 
         String script =
                 """

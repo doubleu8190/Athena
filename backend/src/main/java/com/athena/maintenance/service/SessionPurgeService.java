@@ -1,19 +1,18 @@
 package com.athena.maintenance.service;
 
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
+import com.athena.maintenance.mapper.DatabaseMaintenanceMapper.RunChildDeleteTarget;
+import com.athena.maintenance.mapper.DatabaseMaintenanceMapper.SessionDeleteTarget;
+import com.athena.maintenance.mapper.DatabaseMaintenanceMapper.SessionLinkClearTarget;
 import com.athena.storage.ObjectStorageService;
 import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import com.athena.common.CommonUtils;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/**
- * 按拓扑外键顺序物理清理会话及其全量子表，并在事务提交后最佳努力清理关联 MinIO 对象。
- */
 @Service
 public class SessionPurgeService {
 
@@ -28,21 +27,18 @@ public class SessionPurgeService {
         this.objectStorageService = objectStorageService;
     }
 
-    /**
-     * 在单事务内按外键依赖拓扑顺序物理删除指定会话及其所有关联记录。
-     */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public int purgeSessionsByIds(List<String> sessionIds) {
         if (sessionIds == null || sessionIds.isEmpty()) {
             return 0;
         }
-        List<String> ids =
-                sessionIds.stream()
-                        .filter(Objects::nonNull)
-                        .map(String::trim)
-                        .filter(s -> !s.isEmpty())
-                        .distinct()
-                        .toList();
+        List<String> ids = sessionIds.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
         if (ids.isEmpty()) {
             return 0;
         }
@@ -50,25 +46,27 @@ public class SessionPurgeService {
         List<String> minioKeys = maintenanceMapper.findMinioObjectKeysForSessions(ids);
 
         // 1. 先删除强引用 run_tool_calls 的叶子表（ON DELETE RESTRICT）
-        maintenanceMapper.deleteSkillExecutionsBySessionIds(ids);
-        maintenanceMapper.deleteSessionFilesBySessionIds(ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.SKILL_EXECUTIONS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.SESSION_FILES, ids);
         // 2. 删除强引用 conversation_messages 的中断表，以及强引用 execution_messages 的工具调用表
-        maintenanceMapper.deleteRunInputRequestsBySessionIds(ids);
-        maintenanceMapper.deleteRunToolCallsBySessionIds(ids);
-        // 3. 删除其余 run 子表与自引用摘要链
-        maintenanceMapper.deleteRunEventsBySessionIds(ids);
-        maintenanceMapper.deleteRunReasoningRoundsBySessionIds(ids);
-        maintenanceMapper.clearParentSummaryLinksBySessionIds(ids);
-        maintenanceMapper.deleteContextSummariesBySessionIds(ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.RUN_INPUT_REQUESTS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.RUN_TOOL_CALLS, ids);
+        // 3. 删除其余 run 子表与自引用压缩账本/分块链
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.RUN_EVENTS, ids);
+        maintenanceMapper.deleteRunChildBySessionIds(RunChildDeleteTarget.RUN_REASONING_ROUNDS, ids);
+        maintenanceMapper.clearLinksBySessionIds(SessionLinkClearTarget.PARENT_LEDGER_LINKS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.SESSION_CONTEXT_LEDGERS, ids);
+        maintenanceMapper.clearLinksBySessionIds(SessionLinkClearTarget.FOLDED_EPISODE_LINKS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.SESSION_CONTEXT_EPISODES, ids);
         // 4. 解除 runs 与 conversation_messages 的循环/自引用外键后删除消息与 runs
-        maintenanceMapper.clearRunSelfAndReportLinksBySessionIds(ids);
-        maintenanceMapper.deleteExecutionMessagesBySessionIds(ids);
-        maintenanceMapper.clearConversationReplyLinksBySessionIds(ids);
-        maintenanceMapper.deleteConversationMessagesBySessionIds(ids);
-        maintenanceMapper.deleteRunSnapshotsBySessionIds(ids);
-        maintenanceMapper.deleteRunsBySessionIds(ids);
-        maintenanceMapper.deleteRunRequestsBySessionIds(ids);
-        int deleted = maintenanceMapper.deleteSessionsByIds(ids);
+        maintenanceMapper.clearLinksBySessionIds(SessionLinkClearTarget.RUN_SELF_AND_REPORT_LINKS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.EXECUTION_MESSAGES, ids);
+        maintenanceMapper.clearLinksBySessionIds(SessionLinkClearTarget.CONVERSATION_REPLY_LINKS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.CONVERSATION_MESSAGES, ids);
+        maintenanceMapper.deleteRunChildBySessionIds(RunChildDeleteTarget.RUN_SNAPSHOTS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.RUNS, ids);
+        maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.RUN_REQUESTS, ids);
+        int deleted = maintenanceMapper.deleteBySessionIds(SessionDeleteTarget.SESSIONS, ids);
 
         scheduleMinioCleanup(minioKeys);
         return deleted;
@@ -78,18 +76,7 @@ public class SessionPurgeService {
         if (minioKeys == null || minioKeys.isEmpty()) {
             return;
         }
-        Runnable cleanupTask = () -> deleteMinioObjectsBestEffort(minioKeys);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            cleanupTask.run();
-                        }
-                    });
-        } else {
-            cleanupTask.run();
-        }
+        CommonUtils.runAfterCommit(() -> deleteMinioObjectsBestEffort(minioKeys));
     }
 
     private void deleteMinioObjectsBestEffort(List<String> minioKeys) {

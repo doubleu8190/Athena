@@ -17,9 +17,9 @@ import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.DeptAdminScopeEntity;
 import com.athena.org.entity.UserDepartmentEntity;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.AuthProvider;
 import com.athena.org.enums.DepartmentStatus;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
@@ -40,7 +40,8 @@ public class MockOrgSeeder implements ApplicationRunner {
     public static final String MOCK_DEPT_HR_ID = "dept_mock_hr";
 
     private record DeptSeed(
-            String id, String externalId, String parentId, String name, String path, int orderIndex) {}
+            String id, String externalId, String parentId, String name, String path, int orderIndex) {
+    }
 
     private record UserSeed(
             String id,
@@ -49,24 +50,36 @@ public class MockOrgSeeder implements ApplicationRunner {
             UserRole role,
             String employeeNo,
             String jobTitle,
-            String deptId) {}
+            String deptId) {
+    }
 
-    private record ScopeSeed(String userId, String deptId, boolean includeSub) {}
+    private record ScopeSeed(String userId, String deptId, boolean includeSub) {
+    }
 
     private static final List<DeptSeed> MOCK_DEPARTMENTS = List.of(
             new DeptSeed(MOCK_DEPT_ROOT_ID, "mock_dept_root", null, "集团总部", "/" + MOCK_DEPT_ROOT_ID + "/", 1),
-            new DeptSeed(MOCK_DEPT_RD_ID, "mock_dept_rd", MOCK_DEPT_ROOT_ID, "研发部", "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_RD_ID + "/", 10),
-            new DeptSeed(MOCK_DEPT_PLATFORM_ID, "mock_dept_platform", MOCK_DEPT_RD_ID, "平台架构组", "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_RD_ID + "/" + MOCK_DEPT_PLATFORM_ID + "/", 11),
-            new DeptSeed(MOCK_DEPT_FIN_ID, "mock_dept_fin", MOCK_DEPT_ROOT_ID, "财务部", "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_FIN_ID + "/", 20),
-            new DeptSeed(MOCK_DEPT_HR_ID, "mock_dept_hr", MOCK_DEPT_ROOT_ID, "人力资源部", "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_HR_ID + "/", 30));
+            new DeptSeed(MOCK_DEPT_RD_ID, "mock_dept_rd", MOCK_DEPT_ROOT_ID, "研发部",
+                    "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_RD_ID + "/", 10),
+            new DeptSeed(MOCK_DEPT_PLATFORM_ID, "mock_dept_platform", MOCK_DEPT_RD_ID, "平台架构组",
+                    "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_RD_ID + "/" + MOCK_DEPT_PLATFORM_ID + "/", 11),
+            new DeptSeed(MOCK_DEPT_FIN_ID, "mock_dept_fin", MOCK_DEPT_ROOT_ID, "财务部",
+                    "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_FIN_ID + "/", 20),
+            new DeptSeed(MOCK_DEPT_HR_ID, "mock_dept_hr", MOCK_DEPT_ROOT_ID, "人力资源部",
+                    "/" + MOCK_DEPT_ROOT_ID + "/" + MOCK_DEPT_HR_ID + "/", 30));
 
     private static final List<UserSeed> MOCK_USERS = List.of(
-            new UserSeed("mock_super_admin", "系统超管", "mock_super_admin@mock.athena.local", UserRole.SUPER_ADMIN, "MOCK001", "系统超级管理员", MOCK_DEPT_ROOT_ID),
-            new UserSeed("mock_fin_admin", "财务主管", "mock_fin_admin@mock.athena.local", UserRole.DEPT_ADMIN, "MOCK002", "财务部负责人", MOCK_DEPT_FIN_ID),
-            new UserSeed("mock_rd_admin", "研发主管", "mock_rd_admin@mock.athena.local", UserRole.DEPT_ADMIN, "MOCK003", "研发部负责人", MOCK_DEPT_RD_ID),
-            new UserSeed("mock_fin_member", "财务员工", "mock_fin_member@mock.athena.local", UserRole.MEMBER, "MOCK004", "高级财务专员", MOCK_DEPT_FIN_ID),
-            new UserSeed("mock_rd_member", "研发员工", "mock_rd_member@mock.athena.local", UserRole.MEMBER, "MOCK005", "平台架构师", MOCK_DEPT_PLATFORM_ID),
-            new UserSeed("mock_hr_member", "人事员工", "mock_hr_member@mock.athena.local", UserRole.MEMBER, "MOCK006", "人力资源专员", MOCK_DEPT_HR_ID));
+            new UserSeed("mock_super_admin", "系统超管", "mock_super_admin@mock.athena.local", UserRole.SUPER_ADMIN,
+                    "MOCK001", "系统超级管理员", MOCK_DEPT_ROOT_ID),
+            new UserSeed("mock_fin_admin", "财务主管", "mock_fin_admin@mock.athena.local", UserRole.DEPT_ADMIN, "MOCK002",
+                    "财务部负责人", MOCK_DEPT_FIN_ID),
+            new UserSeed("mock_rd_admin", "研发主管", "mock_rd_admin@mock.athena.local", UserRole.DEPT_ADMIN, "MOCK003",
+                    "研发部负责人", MOCK_DEPT_RD_ID),
+            new UserSeed("mock_fin_member", "财务员工", "mock_fin_member@mock.athena.local", UserRole.MEMBER, "MOCK004",
+                    "高级财务专员", MOCK_DEPT_FIN_ID),
+            new UserSeed("mock_rd_member", "研发员工", "mock_rd_member@mock.athena.local", UserRole.MEMBER, "MOCK005",
+                    "平台架构师", MOCK_DEPT_PLATFORM_ID),
+            new UserSeed("mock_hr_member", "人事员工", "mock_hr_member@mock.athena.local", UserRole.MEMBER, "MOCK006",
+                    "人力资源专员", MOCK_DEPT_HR_ID));
 
     private static final List<ScopeSeed> MOCK_SCOPES = List.of(
             new ScopeSeed("mock_fin_admin", MOCK_DEPT_FIN_ID, true),
@@ -106,6 +119,15 @@ public class MockOrgSeeder implements ApplicationRunner {
     @Transactional(rollbackFor = Exception.class)
     public void seed() {
         Instant now = Instant.now();
+        seedDepartments(now);
+        Set<String> newlyCreatedUserIds = seedUsers(now);
+        seedUserDepartments(newlyCreatedUserIds);
+        seedDeptAdminScopes(newlyCreatedUserIds, now);
+        log.info("mock_org_seed_completed newly_created_users={}", newlyCreatedUserIds.size());
+    }
+
+    @SuppressWarnings("null")
+    private void seedDepartments(Instant now) {
         for (DeptSeed seed : MOCK_DEPARTMENTS) {
             if (departmentMapper.selectById(seed.id()) != null) {
                 continue;
@@ -129,7 +151,9 @@ public class MockOrgSeeder implements ApplicationRunner {
             dept.setUpdatedAt(now);
             departmentMapper.insert(dept);
         }
+    }
 
+    private Set<String> seedUsers(Instant now) {
         Set<String> newlyCreatedUserIds = new HashSet<>();
         for (UserSeed seed : MOCK_USERS) {
             if (userMapper.selectById(seed.id()) != null) {
@@ -150,7 +174,11 @@ public class MockOrgSeeder implements ApplicationRunner {
             userMapper.insert(user);
             newlyCreatedUserIds.add(seed.id());
         }
+        return newlyCreatedUserIds;
+    }
 
+    @SuppressWarnings("null")
+    private void seedUserDepartments(Set<String> newlyCreatedUserIds) {
         for (UserSeed seed : MOCK_USERS) {
             if (!newlyCreatedUserIds.contains(seed.id())) {
                 continue;
@@ -167,7 +195,10 @@ public class MockOrgSeeder implements ApplicationRunner {
                 userDepartmentMapper.insert(ud);
             }
         }
+    }
 
+    @SuppressWarnings("null")
+    private void seedDeptAdminScopes(Set<String> newlyCreatedUserIds, Instant now) {
         for (ScopeSeed scope : MOCK_SCOPES) {
             if (!newlyCreatedUserIds.contains(scope.userId())) {
                 continue;
@@ -185,6 +216,5 @@ public class MockOrgSeeder implements ApplicationRunner {
                 deptAdminScopeMapper.insert(entity);
             }
         }
-        log.info("mock_org_seed_completed newly_created_users={}", newlyCreatedUserIds.size());
     }
 }

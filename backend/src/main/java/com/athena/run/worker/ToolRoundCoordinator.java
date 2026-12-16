@@ -1,28 +1,28 @@
 package com.athena.run.worker;
 
-import com.athena.run.enums.RunStatus;
-import com.athena.run.enums.ToolKind;
-import com.athena.run.enums.RunToolCallStatus;
-import com.athena.run.enums.RunEventType;
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.file.service.SessionFileService;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.message.service.ExecutionMessageWriter.WrittenExecutionMessage;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunModels;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.RunEventPublisher;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.CompletedDispatchMessage;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
@@ -31,12 +31,17 @@ import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.run.worker.compression.ToolOutputIngressSupport;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptor;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRetryPolicy;
 import java.time.Clock;
 import java.time.Duration;
@@ -53,10 +58,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -86,8 +91,7 @@ public class ToolRoundCoordinator {
     }
 
     private record BatchExecutionResult(
-            ToolRoundOutcome outcome,
-            Map<Integer, ToolExecutionResult> resultsBySlot) {
+            ToolRoundOutcome outcome, Map<Integer, ToolExecutionResult> resultsBySlot) {
     }
 
     private final RunMapper runMapper;
@@ -102,6 +106,9 @@ public class ToolRoundCoordinator {
     private final TransactionTemplate transactionTemplate;
     private final Duration cancelPollInterval;
     private final int toolConcurrency;
+    private final int maxToolResultContextChars;
+    private final SessionFileService sessionFileService;
+    private final BooleanSupplier sandboxAvailableSupplier;
 
     public ToolRoundCoordinator(
             RunMapper runMapper,
@@ -111,62 +118,13 @@ public class ToolRoundCoordinator {
             RunEventPublisher eventPublisher,
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
+            @Nullable RunContextSnapshotStore snapshotStore,
             Clock clock,
-            AthenaProperties properties,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                executionMessageWriter,
-                toolBridge,
-                eventPublisher,
-                subagentRunCoordinator,
-                contextAssembler,
-                (RunContextSnapshotStore) null,
-                clock,
-                properties,
-                transactionTemplate);
-    }
-
-    @Autowired
-    public ToolRoundCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            ToolExecutionBridge toolBridge,
-            RunEventPublisher eventPublisher,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler,
-            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
-            Clock clock,
-            AthenaProperties properties,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                executionMessageWriter,
-                toolBridge,
-                eventPublisher,
-                subagentRunCoordinator,
-                contextAssembler,
-                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null,
-                clock,
-                properties,
-                transactionTemplate);
-    }
-
-    public ToolRoundCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            ToolExecutionBridge toolBridge,
-            RunEventPublisher eventPublisher,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler,
-            RunContextSnapshotStore snapshotStore,
-            Clock clock,
-            AthenaProperties properties,
-            TransactionTemplate transactionTemplate) {
+            RunWorkerProperties runWorkerProperties,
+            LlmProperties llmProperties,
+            TransactionTemplate transactionTemplate,
+            @Nullable SessionFileService sessionFileService,
+            @Nullable SandboxToolExecutor sandboxToolExecutor) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.executionMessageWriter = executionMessageWriter;
@@ -177,8 +135,16 @@ public class ToolRoundCoordinator {
         this.snapshotStore = snapshotStore;
         this.clock = clock;
         this.transactionTemplate = transactionTemplate;
-        this.cancelPollInterval = resolveCancelPollInterval(properties);
-        this.toolConcurrency = resolveToolConcurrency(properties);
+        this.cancelPollInterval = RunWorkerProperties.resolveCancelPollInterval(runWorkerProperties, llmProperties);
+        this.toolConcurrency = resolveToolConcurrency(runWorkerProperties);
+        int configuredChars = llmProperties != null
+                ? llmProperties.maxToolResultContextChars()
+                : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
+        this.maxToolResultContextChars = configuredChars > 0
+                ? configuredChars
+                : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
+        this.sessionFileService = sessionFileService;
+        this.sandboxAvailableSupplier = sandboxToolExecutor != null ? sandboxToolExecutor::isAvailable : () -> false;
     }
 
     public ToolRoundOutcome executeRound(
@@ -188,18 +154,7 @@ public class ToolRoundCoordinator {
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker) {
-        return executeRound(run, result, messages, round, options, circuitBreaker, true, 0);
-    }
-
-    public ToolRoundOutcome executeRound(
-            RunEntity run,
-            StreamResult result,
-            List<ChatMessage> messages,
-            int round,
-            ToolOptions options,
-            ToolFailureCircuitBreaker circuitBreaker,
-            boolean hasRecallTool) {
-        return executeRound(run, result, messages, round, options, circuitBreaker, hasRecallTool, 0);
+        return executeRound(run, result, messages, round, options, circuitBreaker, true, 0, null, null);
     }
 
     public ToolRoundOutcome executeRound(
@@ -210,12 +165,91 @@ public class ToolRoundCoordinator {
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
-            int executionPrefixEndIndex) {
-        String runId = run.getId();
-        String sessionId = run.getSessionId();
+            int executionPrefixEndIndex,
+            MidRunCompressionState midRunState,
+            Map<String, String> rawToolOutputs) {
+        long epoch = run.effectiveEpoch(1L);
         Instant now = clock.instant();
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
 
+        WrittenExecutionMessage writtenCallMsg = recordAssistantToolCallsMessage(run, result, messages, epoch, now);
+        if (writtenCallMsg == null) {
+            return interruptedRound(run);
+        }
+
+        RoundStaging staging = new RoundStaging(
+                result.toolCalls().size(),
+                runToolCallMapper.selectMaxOrdinal(run.getId()) + 1L,
+                writtenCallMsg.id(),
+                writtenCallMsg.sequence(),
+                epoch, round, now);
+        ToolRoundOutcome classifyOutcome = classifyRoundToolCalls(
+                run, result.toolCalls(), options, circuitBreaker, staging);
+        if (classifyOutcome != null) {
+            return classifyOutcome;
+        }
+
+        if (!staging.pendingApprovals.isEmpty()) {
+            saveWaitingContextSnapshot(
+                    run, epoch, staging.callMsgSeq, executionPrefixEndIndex, messages, midRunState);
+            return suspendForToolApproval(
+                    run, epoch, staging.pendingApprovals, staging.runnableTasks, staging.pendingSubagentDispatches);
+        }
+
+        return dispatchAndExecuteRound(
+                run, messages, options, circuitBreaker, hasRecallTool,
+                executionPrefixEndIndex, midRunState, rawToolOutputs, staging);
+    }
+
+    public ToolRoundOutcome executeApprovedTools(
+            RunEntity run, List<RunToolCallEntity> approved, ToolOptions options) {
+        long epoch = run.effectiveEpoch(1L);
+        List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
+        List<RunnableToolTask> runnableTasks = new ArrayList<>();
+
+        for (int i = 0; i < approved.size(); i++) {
+            RunToolCallEntity entity = approved.get(i);
+            if (runMapper.isRunOrParentCancelled(run)) {
+                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
+                return ToolRoundOutcome.CANCELLED;
+            }
+            String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
+            if (isDispatchSubagentsCall(entity.getFunctionName(), entity.getToolId())) {
+                ToolExecutionContext ctx = new ToolExecutionContext(
+                        run.getId(), run.getSessionId(), run.getOwnerId(),
+                        entity.getProtocolToolCallId(), entity.getFunctionName(),
+                        argumentsJson, entity.getId(), options);
+                PreparedToolCall prepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), ctx);
+                if (!stageSubagentDispatch(
+                        run, entity, argumentsJson, prepared, false, null, pendingSubagentDispatches, options)) {
+                    return interruptedRound(run);
+                }
+                continue;
+            }
+            runnableTasks.add(new RunnableToolTask(i, entity, entity.getFunctionName(), argumentsJson, null, false));
+        }
+
+        PreDispatchOutcome preDispatch = dispatchPendingSubagents(
+                run, epoch, pendingSubagentDispatches, List.of(),
+                "run_lease_lost_before_dispatch_subagents_after_approval");
+        if (!pendingSubagentDispatches.isEmpty() && isPreDispatchAborted(preDispatch)) {
+            return resolveAbortedPreDispatch(run, pendingSubagentDispatches);
+        }
+        boolean hasDispatchedSubagents = preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
+
+        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
+        ToolRoundOutcome batchAbort = checkBatchAborted(
+                run, batchResult.outcome(), hasDispatchedSubagents, pendingSubagentDispatches);
+        if (batchAbort != null) {
+            return batchAbort;
+        }
+        if (!hasDispatchedSubagents) {
+            return ToolRoundOutcome.CONTINUE;
+        }
+        return finalizeApprovedSubagentDispatches(run, epoch, preDispatch);
+    }
+
+    private WrittenExecutionMessage recordAssistantToolCallsMessage(
+            RunEntity run, StreamResult result, List<ChatMessage> messages, long epoch, Instant now) {
         List<OpenAiToolCall> toolCallItems = new ArrayList<>(result.toolCalls().size());
         List<Map<String, Object>> serializedToolCalls = new ArrayList<>(result.toolCalls().size());
         for (MergedToolCall tc : result.toolCalls()) {
@@ -225,221 +259,209 @@ public class ToolRoundCoordinator {
         }
 
         WrittenExecutionMessage writtenCallMsg = transactionTemplate.execute(status -> {
-            if (runMapper.lockActiveLeaseOwner(runId, run.getWorkerId(), epoch) == null) {
+            if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
                 return null;
             }
             return executionMessageWriter.writePartsWithSequence(
-                    null, sessionId, runId, "assistant",
+                    null, run.getSessionId(), run.getId(), ExecutionMessageRole.ASSISTANT,
                     List.of(MessagePart.toolCalls(toolCallItems)), null, null, now);
         });
-        if (writtenCallMsg == null) {
-            return interruptedRound(run);
+        if (writtenCallMsg != null) {
+            messages.add(new ChatMessage(
+                    "assistant", result.content() != null ? result.content() : "", null, serializedToolCalls));
         }
-        String callMsgId = writtenCallMsg.id();
-        long callMsgSeq = writtenCallMsg.sequence();
+        return writtenCallMsg;
+    }
 
-        messages.add(
-                new ChatMessage(
-                        "assistant",
-                        result.content() != null ? result.content() : "",
-                        null,
-                        serializedToolCalls));
-
-        long nextOrdinal = runToolCallMapper.selectMaxOrdinal(runId) + 1L;
-        List<RunToolCallEntity> pendingApprovals = new ArrayList<>();
-        List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
-        Map<String, Integer> subagentSlotByToolCallId = new LinkedHashMap<>();
-        int totalCalls = result.toolCalls().size();
-        ChatMessage[] slotMessages = new ChatMessage[totalCalls];
-        List<RunnableToolTask> runnableTasks = new ArrayList<>();
-
-        for (int i = 0; i < totalCalls; i++) {
-            MergedToolCall tc = result.toolCalls().get(i);
-            if (isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
+    private ToolRoundOutcome classifyRoundToolCalls(
+            RunEntity run,
+            List<MergedToolCall> toolCalls,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            RoundStaging staging) {
+        for (int i = 0; i < toolCalls.size(); i++) {
+            MergedToolCall tc = toolCalls.get(i);
+            if (runMapper.isRunOrParentCancelled(run)) {
+                subagentRunCoordinator.cancelPendingDispatches(staging.pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
             }
-            var tripped = circuitBreaker.checkTripped(tc.name(), tc.arguments());
-            if (tripped.isPresent()) {
-                var trip = tripped.get();
-                RunToolCallEntity trippedEntity = buildToolCallEntity(
-                        runId,
-                        sessionId,
-                        tc.id(),
-                        nextOrdinal++,
-                        null,
-                        "builtin",
-                        tc.name(),
-                        epoch,
-                        callMsgId,
-                        false,
-                        round,
-                        null);
-                String llmMsg = ToolRetryPolicy.formatStructuredErrorForLlm(
-                        "tool_retry_circuit_open", trip.message(), 1, false, true);
-                Map<String, Object> outcome = ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
-                        Map.of("status", "error", "summary", trip.message(), "truncated", false),
-                        1,
-                        false,
-                        true);
-                ToolExecutionResult circuitFailure = new ToolExecutionResult(
-                        false, llmMsg, "tool_retry_circuit_open", outcome, false);
-                List<ChatMessage> immediateMsgs = new ArrayList<>(1);
-                if (!persistImmediateToolResult(run, trippedEntity, circuitFailure, true, immediateMsgs)) {
-                    return interruptedRound(run);
-                }
-                slotMessages[i] = immediateMsgs.get(0);
-                continue;
+            ToolRoundOutcome itemOutcome = classifySingleToolCall(run, tc, i, options, circuitBreaker, staging);
+            if (itemOutcome != null) {
+                return itemOutcome;
             }
+        }
+        return null;
+    }
 
-            ToolExecutionContext toolCtx = new ToolExecutionContext(
-                    runId,
-                    sessionId,
-                    run.getOwnerId(),
-                    tc.id(),
-                    tc.name(),
-                    tc.arguments(),
-                    null,
-                    options);
-            PreparedToolCall rawPrepared = toolBridge.prepareToolCall(run, toolCtx);
-            PreparedToolCall prepared = rawPrepared != null
-                    ? rawPrepared
-                    : PreparedToolCall.ready(
-                            tc.name(),
-                            null,
-                            "builtin",
-                            false,
-                            false,
-                            ToolInterceptTarget.BUILTIN,
-                            Map.of(),
-                            null,
-                            (execCtx, timeout) -> ToolExecutionResult.error("tool_unavailable", "工具不可用。"));
-
-            RunToolCallEntity entity = buildToolCallEntity(
-                    runId,
-                    sessionId,
-                    tc.id(),
-                    nextOrdinal++,
-                    prepared.toolId(),
-                    prepared.toolKind() != null ? prepared.toolKind() : "builtin",
-                    tc.name(),
-                    epoch,
-                    callMsgId,
-                    prepared.requiresApproval(),
-                    round,
-                    prepared.safeSkillProjection());
-
-            if (isDispatchSubagentsCall(tc.name(), prepared.toolId())) {
-                List<ChatMessage> subagentImmediateMessages = new ArrayList<>(1);
-                int beforeCount = pendingSubagentDispatches.size();
-                if (!stageSubagentDispatch(
-                        run,
-                        entity,
-                        tc.arguments(),
-                        prepared,
-                        true,
-                        subagentImmediateMessages,
-                        pendingSubagentDispatches,
-                        options)) {
-                    return interruptedRound(run);
-                }
-                if (!subagentImmediateMessages.isEmpty()) {
-                    slotMessages[i] = subagentImmediateMessages.get(0);
-                } else if (pendingSubagentDispatches.size() > beforeCount) {
-                    subagentSlotByToolCallId.put(entity.getProtocolToolCallId(), i);
-                }
-                continue;
-            }
-
-            if (!prepared.isValid()) {
-                circuitBreaker.recordFailure(tc.name(), tc.arguments());
-                ToolExecutionResult failedRes = formatFailedResultForLlm(prepared.validationError());
-                List<ChatMessage> immediateMsgs = new ArrayList<>(1);
-                if (!persistImmediateToolResult(run, entity, failedRes, true, immediateMsgs)) {
-                    return interruptedRound(run);
-                }
-                slotMessages[i] = immediateMsgs.get(0);
-                continue;
-            }
-
-            if (prepared.requiresApproval()) {
-                entity.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-                entity.setApprovalRequestedAt(now);
-                pendingApprovals.add(entity);
-                continue;
-            }
-
-            runnableTasks.add(
-                    new RunnableToolTask(i, entity, tc.name(), tc.arguments(), prepared, true));
+    private ToolRoundOutcome classifySingleToolCall(
+            RunEntity run,
+            MergedToolCall tc,
+            int slotIndex,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            RoundStaging staging) {
+        var tripped = circuitBreaker.checkTripped(tc.name(), tc.arguments());
+        if (tripped.isPresent()) {
+            return recordCircuitTrippedCall(run, tc, slotIndex, tripped.get().message(), staging);
         }
 
-        if (!pendingApprovals.isEmpty()) {
-            saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
-            return suspendForToolApproval(
-                    run, epoch, pendingApprovals, runnableTasks, pendingSubagentDispatches);
+        PreparedToolCall prepared = prepareToolCallOrFallback(run, tc, options);
+        RunToolCallEntity entity = buildToolCallEntity(
+                run.getId(), run.getSessionId(), tc.id(), staging.nextOrdinal++,
+                prepared.toolId(), prepared.toolKind() != null ? prepared.toolKind() : "builtin",
+                tc.name(), staging.epoch, staging.callMsgId, prepared.requiresApproval(),
+                staging.round, prepared.safeSkillProjection());
+
+        if (isDispatchSubagentsCall(tc.name(), prepared.toolId())) {
+            return stageSubagentCallForSlot(run, entity, tc.arguments(), prepared, slotIndex, options, staging);
+        }
+        if (!prepared.isValid()) {
+            circuitBreaker.recordFailure(tc.name(), tc.arguments());
+            ToolExecutionResult failedRes = formatFailedResultForLlm(prepared.validationError());
+            List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+            if (!persistImmediateToolResult(run, entity, failedRes, true, immediateMsgs)) {
+                return interruptedRound(run);
+            }
+            staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+            return null;
+        }
+        if (prepared.requiresApproval()) {
+            entity.setStatus(RunToolCallStatus.PENDING_APPROVAL);
+            entity.setApprovalRequestedAt(staging.now);
+            staging.pendingApprovals.add(entity);
+            return null;
+        }
+        staging.runnableTasks.add(new RunnableToolTask(slotIndex, entity, tc.name(), tc.arguments(), prepared, true));
+        return null;
+    }
+
+    private ToolRoundOutcome recordCircuitTrippedCall(
+            RunEntity run, MergedToolCall tc, int slotIndex, String tripMessage, RoundStaging staging) {
+        RunToolCallEntity trippedEntity = buildToolCallEntity(
+                run.getId(), run.getSessionId(), tc.id(), staging.nextOrdinal++,
+                null, "builtin", tc.name(), staging.epoch, staging.callMsgId, false, staging.round, null);
+        String llmMsg = ToolRetryPolicy.formatStructuredErrorForLlm(
+                "tool_retry_circuit_open", tripMessage, 1, false, true);
+        Map<String, Object> outcome = ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                Map.of("status", "error", "summary", tripMessage, "truncated", false), 1, false, true);
+        ToolExecutionResult circuitFailure = new ToolExecutionResult(
+                false, llmMsg, "tool_retry_circuit_open", outcome, false);
+        List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+        if (!persistImmediateToolResult(run, trippedEntity, circuitFailure, true, immediateMsgs)) {
+            return interruptedRound(run);
+        }
+        staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+        return null;
+    }
+
+    private PreparedToolCall prepareToolCallOrFallback(
+            RunEntity run, MergedToolCall tc, ToolOptions options) {
+        ToolExecutionContext toolCtx = new ToolExecutionContext(
+                run.getId(), run.getSessionId(), run.getOwnerId(),
+                tc.id(), tc.name(), tc.arguments(), null, options);
+        PreparedToolCall rawPrepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), toolCtx);
+        if (rawPrepared != null) {
+            return rawPrepared;
+        }
+        return PreparedToolCall.ready(
+                tc.name(), null, "builtin", false, false, ToolInterceptTarget.BUILTIN, Map.of(), null,
+                (execCtx, timeout) -> ToolExecutionResult.error("tool_unavailable", "工具不可用。"));
+    }
+
+    private ToolRoundOutcome stageSubagentCallForSlot(
+            RunEntity run,
+            RunToolCallEntity entity,
+            String argumentsJson,
+            PreparedToolCall prepared,
+            int slotIndex,
+            ToolOptions options,
+            RoundStaging staging) {
+        List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+        int beforeCount = staging.pendingSubagentDispatches.size();
+        if (!stageSubagentDispatch(
+                run, entity, argumentsJson, prepared, true, immediateMsgs,
+                staging.pendingSubagentDispatches, options)) {
+            return interruptedRound(run);
+        }
+        if (!immediateMsgs.isEmpty()) {
+            staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+        } else if (staging.pendingSubagentDispatches.size() > beforeCount) {
+            staging.subagentSlotByToolCallId.put(entity.getProtocolToolCallId(), slotIndex);
+        }
+        return null;
+    }
+
+    @SuppressWarnings("null")
+    private ToolRoundOutcome dispatchAndExecuteRound(
+            RunEntity run,
+            List<ChatMessage> messages,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            boolean hasRecallTool,
+            int executionPrefixEndIndex,
+            MidRunCompressionState midRunState,
+            Map<String, String> rawToolOutputs,
+            RoundStaging staging) {
+        PreDispatchOutcome preDispatch = dispatchPendingSubagents(
+                run, staging.epoch, staging.pendingSubagentDispatches,
+                staging.runnableTasks.stream().map(RunnableToolTask::entity).toList(),
+                "run_lease_lost_before_dispatch_subagents");
+        if (!staging.pendingSubagentDispatches.isEmpty() && isPreDispatchAborted(preDispatch)) {
+            return resolveAbortedPreDispatch(run, staging.pendingSubagentDispatches);
         }
 
-        PreDispatchOutcome preDispatch = null;
-        if (!pendingSubagentDispatches.isEmpty()) {
-            preDispatch =
-                    subagentRunCoordinator.dispatchSubRuns(
-                            run,
-                            epoch,
-                            pendingSubagentDispatches,
-                            runnableTasks.stream().map(RunnableToolTask::entity).toList());
-            if (preDispatch == null
-                    || preDispatch.status() == PreDispatchStatus.LEASE_LOST_OR_CANCELLED) {
-                if (isRunOrParentCancelled(run)) {
-                    subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                    return ToolRoundOutcome.CANCELLED;
-                }
-                log.warn(
-                        "run_lease_lost_before_dispatch_subagents run_id={} worker_id={} epoch={}",
-                        runId,
-                        run.getWorkerId(),
-                        epoch);
-                return ToolRoundOutcome.LEASE_LOST;
-            }
+        List<RunnableToolTask> tasksToRun = staging.runnableTasks;
+        if (preDispatch != null) {
             for (RejectedDispatchMessage rejected : preDispatch.rejectedMessages()) {
                 fillSubagentSlotMessage(
-                        slotMessages,
-                        subagentSlotByToolCallId,
-                        rejected.toolCallId(),
-                        rejected.outputText());
+                        staging.slotMessages, staging.subagentSlotByToolCallId,
+                        rejected.toolCallId(), rejected.outputText());
             }
-        }
-        if (preDispatch != null) {
-            runnableTasks = runnableTasks.stream()
+            tasksToRun = staging.runnableTasks.stream()
                     .map(task -> new RunnableToolTask(
                             task.slotIndex(), task.entity(), task.functionName(),
                             task.argumentsJson(), task.prepared(), false))
                     .toList();
         }
-        boolean hasDispatchedSubagents =
-                preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
+        boolean hasDispatchedSubagents = preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
 
-        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
-        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
-            if (hasDispatchedSubagents) {
-                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-            } else {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            }
-            return ToolRoundOutcome.CANCELLED;
-        }
-        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
-            return ToolRoundOutcome.LEASE_LOST;
-        }
-        if (isRunOrParentCancelled(run)) {
-            if (hasDispatchedSubagents) {
-                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-            } else {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            }
-            return ToolRoundOutcome.CANCELLED;
+        BatchExecutionResult batchResult = executeToolBatch(run, tasksToRun, options);
+        ToolRoundOutcome batchAbort = checkBatchAborted(
+                run, batchResult.outcome(), hasDispatchedSubagents, staging.pendingSubagentDispatches);
+        if (batchAbort != null) {
+            return batchAbort;
         }
 
-        for (RunnableToolTask task : runnableTasks) {
+        applyBatchResultsToSlots(
+                run, tasksToRun, batchResult, circuitBreaker, hasRecallTool,
+                rawToolOutputs, staging.slotMessages);
+
+        if (hasDispatchedSubagents) {
+            ToolRoundOutcome finalizeAbort = finalizeRoundSubagents(
+                    run, staging.epoch, staging.callMsgSeq, executionPrefixEndIndex, messages,
+                    preDispatch, staging.slotMessages, staging.subagentSlotByToolCallId, midRunState);
+            if (finalizeAbort != null) {
+                return finalizeAbort;
+            }
+        }
+
+        for (ChatMessage msg : staging.slotMessages) {
+            if (msg != null) {
+                messages.add(msg);
+            }
+        }
+        return ToolRoundOutcome.CONTINUE;
+    }
+
+    private void applyBatchResultsToSlots(
+            RunEntity run,
+            List<RunnableToolTask> tasks,
+            BatchExecutionResult batchResult,
+            ToolFailureCircuitBreaker circuitBreaker,
+            boolean hasRecallTool,
+            Map<String, String> rawToolOutputs,
+            ChatMessage[] slotMessages) {
+        for (RunnableToolTask task : tasks) {
             ToolExecutionResult toolRes = batchResult.resultsBySlot().get(task.slotIndex());
             if (toolRes == null) {
                 continue;
@@ -449,54 +471,252 @@ public class ToolRoundCoordinator {
             } else {
                 circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
             }
+            String callId = task.entity().getProtocolToolCallId();
+            if (rawToolOutputs != null && callId != null && toolRes.outputText() != null) {
+                rawToolOutputs.put(callId, toolRes.outputText());
+            }
             slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
-                    task.entity().getProtocolToolCallId(),
-                    MidRunContextCompactor.truncateToolResultForContext(
-                            task.entity().getProtocolToolCallId(),
-                            toolRes.outputText(),
-                            hasRecallTool));
+                    callId,
+                    formatToolResultForContext(run, task.entity(), toolRes.outputText(), hasRecallTool));
         }
+    }
 
-        if (hasDispatchedSubagents) {
-            saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
-            FinalizeDispatchOutcome finalizeOutcome =
-                    subagentRunCoordinator.suspendParentOrCollectCompleted(
-                            run,
-                            epoch,
-                            preDispatch.dispatchedToolCallIds(),
-                            preDispatch.subRunIds());
-            if (finalizeOutcome == null
-                    || finalizeOutcome.status()
-                            == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
-                if (isRunOrParentCancelled(run)) {
-                    subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-                    return ToolRoundOutcome.CANCELLED;
+    private BatchExecutionResult executeToolBatch(
+            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        if (tasks.isEmpty()) {
+            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, Map.of());
+        }
+        if (tasks.size() == 1 || toolConcurrency <= 1) {
+            return executeSequentially(run, tasks, options);
+        }
+        return executeConcurrently(run, tasks, options);
+    }
+
+    private BatchExecutionResult executeSequentially(
+            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
+        for (RunnableToolTask task : tasks) {
+            if (runMapper.isRunOrParentCancelled(run)) {
+                return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
+            }
+            ToolExecutionResult singleRes = executeAndRecordToolCall(run, task, options, null);
+            if (singleRes == null || Thread.currentThread().isInterrupted()) {
+                Thread.interrupted();
+                return new BatchExecutionResult(interruptedRound(run), Map.of());
+            }
+            resultsBySlot.put(task.slotIndex(), singleRes);
+        }
+        return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
+    }
+
+    private BatchExecutionResult executeConcurrently(
+            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        boolean suppressRealtime = RunEventPublisher.isRealtimeSuppressed();
+        Semaphore concurrencyLimiter = new Semaphore(toolConcurrency);
+        AtomicBoolean batchAborted = new AtomicBoolean(false);
+        CountDownLatch doneLatch = new CountDownLatch(tasks.size());
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        List<Future<ToolExecutionResult>> futures = new ArrayList<>(tasks.size());
+        try {
+            for (RunnableToolTask task : tasks) {
+                futures.add(
+                        executor.submit(
+                                () -> runConcurrentTask(
+                                        run,
+                                        task,
+                                        options,
+                                        suppressRealtime,
+                                        concurrencyLimiter,
+                                        batchAborted,
+                                        doneLatch)));
+            }
+
+            long pollMs = Math.max(20L, cancelPollInterval.toMillis());
+            while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
+                if (runMapper.isRunOrParentCancelled(run)) {
+                    abortBatch(batchAborted, futures, executor);
+                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
                 }
-                log.warn(
-                        "run_lease_lost_before_waiting_subagents run_id={} worker_id={} epoch={}",
-                        runId,
-                        run.getWorkerId(),
-                        epoch);
-                return ToolRoundOutcome.LEASE_LOST;
             }
-            if (finalizeOutcome.status() == FinalizeDispatchStatus.SUSPENDED) {
-                return ToolRoundOutcome.WAITING_FOR_SUBAGENTS;
+            return collectConcurrentResults(run, tasks, futures, batchAborted, executor);
+        } catch (InterruptedException ie) {
+            abortBatch(batchAborted, futures, executor);
+            Thread.interrupted();
+            return new BatchExecutionResult(interruptedRound(run), Map.of());
+        } finally {
+            if (!batchAborted.get()) {
+                executor.shutdown();
             }
-            for (CompletedDispatchMessage completed : finalizeOutcome.completedMessages()) {
-                fillSubagentSlotMessage(
-                        slotMessages,
-                        subagentSlotByToolCallId,
-                        completed.toolCallId(),
-                        completed.outputText());
+        }
+    }
+
+    private ToolExecutionResult runConcurrentTask(
+            RunEntity run,
+            RunnableToolTask task,
+            ToolOptions options,
+            boolean suppressRealtime,
+            Semaphore concurrencyLimiter,
+            AtomicBoolean batchAborted,
+            CountDownLatch doneLatch) {
+        AutoCloseable realtimeGuard = suppressRealtime
+                ? RunEventPublisher.suppressRealtimeForCurrentThread()
+                : null;
+        try {
+            if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
+                return null;
             }
+            concurrencyLimiter.acquire();
+            try {
+                if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
+                    return null;
+                }
+                if (runMapper.isRunOrParentCancelled(run)) {
+                    batchAborted.set(true);
+                    return null;
+                }
+                return executeAndRecordToolCall(run, task, options, batchAborted);
+            } finally {
+                concurrencyLimiter.release();
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            closeGuardQuietly(realtimeGuard);
+            doneLatch.countDown();
+        }
+    }
+
+    private BatchExecutionResult collectConcurrentResults(
+            RunEntity run,
+            List<RunnableToolTask> tasks,
+            List<Future<ToolExecutionResult>> futures,
+            AtomicBoolean batchAborted,
+            ExecutorService executor)
+            throws InterruptedException {
+        Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
+        for (int i = 0; i < tasks.size(); i++) {
+            RunnableToolTask task = tasks.get(i);
+            try {
+                ToolExecutionResult res = futures.get(i).get();
+                if (res != null) {
+                    resultsBySlot.put(task.slotIndex(), res);
+                }
+            } catch (ExecutionException ee) {
+                abortBatch(batchAborted, futures, executor);
+                throw new IllegalStateException("工具执行结果未能持久化", ee.getCause());
+            }
+        }
+        if (resultsBySlot.size() != tasks.size()) {
+            return new BatchExecutionResult(interruptedRound(run), Map.of());
+        }
+        return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
+    }
+
+    private ToolExecutionResult executeAndRecordToolCall(
+            RunEntity run,
+            RunnableToolTask task,
+            ToolOptions options,
+            AtomicBoolean batchAborted) {
+        if (isAbortedOrInterrupted(batchAborted)) {
+            return null;
+        }
+        RunToolCallEntity entity = task.entity();
+        long epoch = run.effectiveEpoch(1L);
+        if (!markToolExecuting(run, task, epoch, batchAborted)
+                || isAbortedOrInterrupted(batchAborted)) {
+            return null;
         }
 
-        for (ChatMessage msg : slotMessages) {
-            if (msg != null) {
-                messages.add(msg);
-            }
+        ToolExecutionResult rawRes = invokeToolBridge(run, task, options, batchAborted);
+        if (isAbortedOrInterrupted(batchAborted)) {
+            return null;
         }
-        return ToolRoundOutcome.CONTINUE;
+        ToolExecutionResult toolRes = rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
+        return transactionTemplate.execute(status -> {
+            if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
+                return null;
+            }
+            persistToolResult(
+                    run,
+                    entity,
+                    toolRes,
+                    false,
+                    !run.isSubagent() && (batchAborted == null || !batchAborted.get()));
+            return toolRes;
+        });
+    }
+
+    private boolean markToolExecuting(
+            RunEntity run, RunnableToolTask task, long epoch, AtomicBoolean batchAborted) {
+        RunToolCallEntity entity = task.entity();
+        return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
+                return false;
+            }
+            entity.setStatus(RunToolCallStatus.EXECUTING);
+            entity.setExecutionEpoch(epoch);
+            entity.setStartedAt(clock.instant());
+            if (task.insertBeforeExecute()) {
+                runToolCallMapper.insert(entity);
+            } else {
+                runToolCallMapper.updateById(entity);
+            }
+            if (!run.isSubagent() && (batchAborted == null || !batchAborted.get())) {
+                eventPublisher.publish(
+                        run.getId(),
+                        run.getSessionId(),
+                        RunEventType.TOOL_CALL_STARTED,
+                        buildToolCallEventPayload(run.getId(), entity, null));
+            }
+            return true;
+        }));
+    }
+
+    private ToolExecutionResult invokeToolBridge(
+            RunEntity run, RunnableToolTask task, ToolOptions options, AtomicBoolean batchAborted) {
+        RunToolCallEntity entity = task.entity();
+        ToolExecutionContext context = new ToolExecutionContext(
+                run.getId(),
+                run.getSessionId(),
+                run.getOwnerId(),
+                entity.getProtocolToolCallId(),
+                entity.getFunctionName(),
+                task.argumentsJson(),
+                entity.getId(),
+                options);
+        try {
+            return task.prepared() != null
+                    ? toolBridge.executePreparedToolCall(task.prepared(), context)
+                    : toolBridge.executeToolCall(RunEntityToolRunResolver.from(run), context);
+        } catch (RuntimeException ex) {
+            if (batchAborted == null) {
+                throw ex;
+            }
+            log.warn(
+                    "tool_parallel_execution_unexpected_error run_id={} tool_call_id={}",
+                    run.getId(),
+                    entity.getProtocolToolCallId(),
+                    ex);
+            return ToolExecutionResult.error("tool_execution_failed", "工具并行执行失败。");
+        }
+    }
+
+    private String formatToolResultForContext(
+            RunEntity run, RunToolCallEntity entity, String rawOutput, boolean hasRecallTool) {
+        String recordId = entity != null ? entity.getId() : null;
+        String protocolCallId = entity != null ? entity.getProtocolToolCallId() : null;
+        boolean sandboxAvailable = sandboxAvailableSupplier.getAsBoolean();
+        ToolOutputIngressSupport.OffloadResult offload = ToolOutputIngressSupport.tryOffloadStructuredList(
+                sessionFileService,
+                run != null ? run.getSessionId() : null,
+                run != null ? run.getOwnerId() : null,
+                recordId,
+                rawOutput,
+                maxToolResultContextChars,
+                sandboxAvailable);
+        return ToolOutputIngressSupport.truncateForContext(
+                protocolCallId, rawOutput, maxToolResultContextChars, hasRecallTool, offload);
     }
 
     private void saveWaitingContextSnapshot(
@@ -504,7 +724,8 @@ public class ToolRoundCoordinator {
             long epoch,
             long callMsgSeq,
             int executionPrefixEndIndex,
-            List<ChatMessage> messages) {
+            List<ChatMessage> messages,
+            MidRunCompressionState midRunState) {
         if (snapshotStore == null || callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
             return;
         }
@@ -517,7 +738,8 @@ public class ToolRoundCoordinator {
                         callMsgSeq,
                         Math.max(0, Math.min(executionPrefixEndIndex, messages.size())),
                         List.copyOf(messages),
-                        clock.instant()));
+                        clock.instant(),
+                        midRunState));
     }
 
     private ToolRoundOutcome suspendForToolApproval(
@@ -528,8 +750,8 @@ public class ToolRoundCoordinator {
             List<PendingSubagentDispatch> deferredDispatches) {
         String runId = run.getId();
         boolean suspended = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-            if (runMapper.markWaitingForApprovalIfOwner(
-                    runId, run.getWorkerId(), epoch, clock.instant()) == 0) {
+            if (runMapper.markWaitingStatusIfOwner(
+                    runId, run.getWorkerId(), epoch, RunStatus.WAITING_FOR_APPROVAL, clock.instant()) == 0) {
                 return false;
             }
             pendingApprovals.forEach(runToolCallMapper::insert);
@@ -547,356 +769,21 @@ public class ToolRoundCoordinator {
                     runId,
                     run.getSessionId(),
                     RunEventType.RUN_WAITING_FOR_APPROVAL,
-                    Map.of("run_id", runId, "status", RunModels.STATUS_WAITING_FOR_APPROVAL));
+                    Map.of("run_id", runId, "status", RunStatus.WAITING_FOR_APPROVAL));
             return true;
         }));
         if (!suspended) {
-            return isRunOrParentCancelled(run)
+            return runMapper.isRunOrParentCancelled(run)
                     ? ToolRoundOutcome.CANCELLED
                     : ToolRoundOutcome.LEASE_LOST;
         }
-        if (isSubagentRun(run)) {
+        if (run.isSubagent()) {
             subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                    run, RunModels.STATUS_WAITING_FOR_APPROVAL);
+                    run, RunStatus.WAITING_FOR_APPROVAL);
         } else {
             eventPublisher.applyTerminalRetention(runId);
         }
         return ToolRoundOutcome.WAITING_FOR_APPROVAL;
-    }
-
-    public ToolRoundOutcome executeApprovedTools(
-            RunEntity run, List<RunToolCallEntity> approved, ToolOptions options) {
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
-        List<RunnableToolTask> runnableTasks = new ArrayList<>();
-
-        for (int i = 0; i < approved.size(); i++) {
-            RunToolCallEntity entity = approved.get(i);
-            if (isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                return ToolRoundOutcome.CANCELLED;
-            }
-            String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
-            if (isDispatchSubagentsCall(entity.getFunctionName(), entity.getToolId())) {
-                ToolExecutionContext ctx = new ToolExecutionContext(
-                        run.getId(),
-                        run.getSessionId(),
-                        run.getOwnerId(),
-                        entity.getProtocolToolCallId(),
-                        entity.getFunctionName(),
-                        argumentsJson,
-                        entity.getId(),
-                        options);
-                PreparedToolCall prepared = toolBridge.prepareToolCall(run, ctx);
-                if (!stageSubagentDispatch(
-                        run,
-                        entity,
-                        argumentsJson,
-                        prepared,
-                        false,
-                        null,
-                        pendingSubagentDispatches,
-                        options)) {
-                    return interruptedRound(run);
-                }
-                continue;
-            }
-
-            runnableTasks.add(new RunnableToolTask(i, entity, entity.getFunctionName(), argumentsJson, null, false));
-        }
-
-        PreDispatchOutcome preDispatch = null;
-        if (!pendingSubagentDispatches.isEmpty()) {
-            preDispatch =
-                    subagentRunCoordinator.dispatchSubRuns(run, epoch, pendingSubagentDispatches, List.of());
-            if (preDispatch == null
-                    || preDispatch.status() == PreDispatchStatus.LEASE_LOST_OR_CANCELLED) {
-                if (isRunOrParentCancelled(run)) {
-                    subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                    return ToolRoundOutcome.CANCELLED;
-                }
-                log.warn(
-                        "run_lease_lost_before_dispatch_subagents_after_approval run_id={} worker_id={} epoch={}",
-                        run.getId(),
-                        run.getWorkerId(),
-                        epoch);
-                return ToolRoundOutcome.LEASE_LOST;
-            }
-        }
-        boolean hasDispatchedSubagents =
-                preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
-
-        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
-        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
-            if (hasDispatchedSubagents) {
-                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-            } else {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            }
-            return ToolRoundOutcome.CANCELLED;
-        }
-        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
-            return ToolRoundOutcome.LEASE_LOST;
-        }
-        if (isRunOrParentCancelled(run)) {
-            if (hasDispatchedSubagents) {
-                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-            } else {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            }
-            return ToolRoundOutcome.CANCELLED;
-        }
-
-        if (hasDispatchedSubagents) {
-            FinalizeDispatchOutcome finalizeOutcome =
-                    subagentRunCoordinator.suspendParentOrCollectCompleted(
-                            run,
-                            epoch,
-                            preDispatch.dispatchedToolCallIds(),
-                            preDispatch.subRunIds());
-            if (finalizeOutcome == null
-                    || finalizeOutcome.status()
-                            == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
-                if (isRunOrParentCancelled(run)) {
-                    subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-                    return ToolRoundOutcome.CANCELLED;
-                }
-                log.warn(
-                        "run_lease_lost_before_waiting_subagents_after_approval run_id={} worker_id={} epoch={}",
-                        run.getId(),
-                        run.getWorkerId(),
-                        epoch);
-                return ToolRoundOutcome.LEASE_LOST;
-            }
-            if (finalizeOutcome.status() == FinalizeDispatchStatus.SUSPENDED) {
-                return ToolRoundOutcome.WAITING_FOR_SUBAGENTS;
-            }
-        }
-        return ToolRoundOutcome.CONTINUE;
-    }
-
-    private BatchExecutionResult executeToolBatch(
-            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
-        if (tasks.isEmpty()) {
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, Map.of());
-        }
-        if (tasks.size() == 1 || toolConcurrency <= 1) {
-            Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
-            for (RunnableToolTask task : tasks) {
-                if (isRunOrParentCancelled(run)) {
-                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
-                }
-                ToolExecutionResult singleRes = executeAndRecordToolCall(run, task, options, null);
-                if (singleRes == null || Thread.currentThread().isInterrupted()) {
-                    Thread.interrupted();
-                    return new BatchExecutionResult(
-                            isRunOrParentCancelled(run)
-                                    ? ToolRoundOutcome.CANCELLED
-                                    : ToolRoundOutcome.LEASE_LOST,
-                            Map.of());
-                }
-                resultsBySlot.put(task.slotIndex(), singleRes);
-            }
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
-        }
-
-        boolean suppressRealtime = RunEventPublisher.isRealtimeSuppressed();
-        Semaphore concurrencyLimiter = new Semaphore(toolConcurrency);
-        AtomicBoolean batchAborted = new AtomicBoolean(false);
-        CountDownLatch doneLatch = new CountDownLatch(tasks.size());
-        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-        List<Future<ToolExecutionResult>> futures = new ArrayList<>(tasks.size());
-        try {
-            for (RunnableToolTask task : tasks) {
-                futures.add(
-                        executor.submit(
-                                () -> {
-                                    AutoCloseable realtimeGuard = suppressRealtime
-                                            ? RunEventPublisher
-                                                    .suppressRealtimeForCurrentThread()
-                                            : null;
-                                    try {
-                                        if (batchAborted.get()
-                                                || Thread.currentThread().isInterrupted()) {
-                                            return null;
-                                        }
-                                        concurrencyLimiter.acquire();
-                                        try {
-                                            if (batchAborted.get()
-                                                    || Thread.currentThread().isInterrupted()) {
-                                                return null;
-                                            }
-                                            if (isRunOrParentCancelled(run)) {
-                                                batchAborted.set(true);
-                                                return null;
-                                            }
-                                            return executeAndRecordToolCall(
-                                                    run, task, options, batchAborted);
-                                        } finally {
-                                            concurrencyLimiter.release();
-                                        }
-                                    } catch (InterruptedException ie) {
-                                        Thread.currentThread().interrupt();
-                                        return null;
-                                    } finally {
-                                        if (realtimeGuard != null) {
-                                            try {
-                                                realtimeGuard.close();
-                                            } catch (Exception ignored) {
-                                            }
-                                        }
-                                        doneLatch.countDown();
-                                    }
-                                }));
-            }
-
-            long pollMs = Math.max(20L, cancelPollInterval.toMillis());
-            while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
-                if (isRunOrParentCancelled(run)) {
-                    abortBatch(batchAborted, futures, executor);
-                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
-                }
-            }
-
-            Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
-            for (int i = 0; i < tasks.size(); i++) {
-                RunnableToolTask task = tasks.get(i);
-                try {
-                    ToolExecutionResult res = futures.get(i).get();
-                    if (res != null) {
-                        resultsBySlot.put(task.slotIndex(), res);
-                    }
-                } catch (ExecutionException ee) {
-                    abortBatch(batchAborted, futures, executor);
-                    throw new IllegalStateException("工具执行结果未能持久化", ee.getCause());
-                }
-            }
-            if (resultsBySlot.size() != tasks.size()) {
-                return new BatchExecutionResult(
-                        isRunOrParentCancelled(run)
-                                ? ToolRoundOutcome.CANCELLED
-                                : ToolRoundOutcome.LEASE_LOST,
-                        Map.of());
-            }
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
-        } catch (InterruptedException ie) {
-            abortBatch(batchAborted, futures, executor);
-            Thread.interrupted();
-            return new BatchExecutionResult(
-                    isRunOrParentCancelled(run)
-                            ? ToolRoundOutcome.CANCELLED
-                            : ToolRoundOutcome.LEASE_LOST,
-                    Map.of());
-        } finally {
-            if (!batchAborted.get()) {
-                executor.shutdown();
-            }
-        }
-    }
-
-    private ToolExecutionResult executeAndRecordToolCall(
-            RunEntity run,
-            RunnableToolTask task,
-            ToolOptions options,
-            AtomicBoolean batchAborted) {
-        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
-            return null;
-        }
-        RunToolCallEntity entity = task.entity();
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        boolean started = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-            if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
-                return false;
-            }
-            entity.setStatus(RunToolCallStatus.EXECUTING);
-            entity.setExecutionEpoch(epoch);
-            entity.setStartedAt(clock.instant());
-            if (task.insertBeforeExecute()) {
-                runToolCallMapper.insert(entity);
-            } else {
-                runToolCallMapper.updateById(entity);
-            }
-            if (!isSubagentRun(run) && (batchAborted == null || !batchAborted.get())) {
-                eventPublisher.publish(
-                        run.getId(),
-                        run.getSessionId(),
-                        RunEventType.TOOL_CALL_STARTED,
-                        buildToolCallEventPayload(run.getId(), entity, null));
-            }
-            return true;
-        }));
-        if (!started || Thread.currentThread().isInterrupted()
-                || (batchAborted != null && batchAborted.get())) {
-            return null;
-        }
-
-        ToolExecutionContext context = new ToolExecutionContext(
-                run.getId(),
-                run.getSessionId(),
-                run.getOwnerId(),
-                entity.getProtocolToolCallId(),
-                entity.getFunctionName(),
-                task.argumentsJson(),
-                entity.getId(),
-                options);
-        ToolExecutionResult rawRes;
-        try {
-            rawRes = task.prepared() != null
-                    ? toolBridge.executePreparedToolCall(task.prepared(), context)
-                    : toolBridge.executeToolCall(run, context);
-        } catch (RuntimeException ex) {
-            if (batchAborted == null) {
-                throw ex;
-            }
-            log.warn("tool_parallel_execution_unexpected_error run_id={} tool_call_id={}",
-                    run.getId(), entity.getProtocolToolCallId(), ex);
-            rawRes = ToolExecutionResult.error("tool_execution_failed", "工具并行执行失败。");
-        }
-        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
-            return null;
-        }
-        ToolExecutionResult toolRes = rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
-        return transactionTemplate.execute(status -> {
-            if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
-                return null;
-            }
-            persistToolResult(
-                    run,
-                    entity,
-                    toolRes,
-                    false,
-                    !isSubagentRun(run) && (batchAborted == null || !batchAborted.get()),
-                    null);
-            return toolRes;
-        });
-    }
-
-    private boolean stageSubagentDispatch(
-            RunEntity run,
-            RunToolCallEntity entity,
-            String argumentsJson,
-            PreparedToolCall prepared,
-            boolean isNewEntity,
-            List<ChatMessage> messages,
-            List<PendingSubagentDispatch> pendingDispatches,
-            ToolOptions options) {
-        if (prepared != null && !prepared.isValid()) {
-            return persistImmediateToolResult(run, entity, prepared.validationError(), isNewEntity, messages);
-        }
-        if (options != null && options.interceptor() != null) {
-            ToolExecutionResult intercepted = interceptSubagentDispatch(entity, prepared, options.interceptor());
-            if (intercepted != null) {
-                return persistImmediateToolResult(run, entity, intercepted, isNewEntity, messages);
-            }
-        }
-        PreparedSubagentDispatch prep = options == null || options.subagentIds() == null
-                ? subagentRunCoordinator.prepareSubagentDispatch(run, argumentsJson)
-                : subagentRunCoordinator.prepareSubagentDispatch(run, argumentsJson, options);
-        if (!prep.valid()) {
-            return persistImmediateToolResult(run, entity, prep.failure(), isNewEntity, messages);
-        }
-        pendingDispatches.add(new PendingSubagentDispatch(entity, prep, !isNewEntity));
-        return true;
     }
 
     private boolean persistImmediateToolResult(
@@ -905,62 +792,21 @@ public class ToolRoundCoordinator {
             ToolExecutionResult result,
             boolean insert,
             List<ChatMessage> messages) {
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+        long epoch = run.effectiveEpoch(1L);
+        boolean persisted = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
             if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
                 return false;
             }
-            persistToolResult(run, entity, result, insert, false, messages);
+            persistToolResult(run, entity, result, insert, false);
             return true;
         }));
-    }
-
-    private ToolRoundOutcome interruptedRound(RunEntity run) {
-        return isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST;
-    }
-
-    private ToolExecutionResult interceptSubagentDispatch(
-            RunToolCallEntity entity, PreparedToolCall prepared, ToolInterceptor interceptor) {
-        Map<String, Object> args = prepared != null && prepared.arguments() != null ? prepared.arguments() : Map.of();
-        String functionName = entity.getFunctionName() != null && !entity.getFunctionName().isBlank()
-                ? entity.getFunctionName().trim()
-                : null;
-        String toolId = entity.getToolId() != null && !entity.getToolId().isBlank()
-                ? entity.getToolId().trim()
-                : null;
-        try {
-            if (functionName != null) {
-                ToolExecutionResult intercepted = interceptor.intercept(functionName, args,
-                        ToolInterceptTarget.BUILTIN);
-                if (intercepted != null) {
-                    return intercepted;
-                }
-            }
-            if (toolId != null && !toolId.equals(functionName)) {
-                return interceptor.intercept(toolId, args, ToolInterceptTarget.BUILTIN);
-            }
-            return null;
-        } catch (IllegalArgumentException ex) {
-            String code = ex.getMessage() != null && !ex.getMessage().isBlank()
-                    ? ex.getMessage()
-                    : "tool_interceptor_invalid";
-            return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
+        if (persisted && messages != null) {
+            messages.add(
+                    ChatMessage.ofToolResult(
+                            entity.getProtocolToolCallId(),
+                            formatToolResultForContext(run, entity, result.outputText(), true)));
         }
-    }
-
-    private static void fillSubagentSlotMessage(
-            ChatMessage[] slotMessages,
-            Map<String, Integer> subagentSlotByToolCallId,
-            String toolCallId,
-            String outputText) {
-        if (toolCallId == null || subagentSlotByToolCallId == null) {
-            return;
-        }
-        Integer slotIndex = subagentSlotByToolCallId.get(toolCallId);
-        if (slotIndex != null && slotIndex >= 0 && slotIndex < slotMessages.length) {
-            slotMessages[slotIndex] =
-                    ChatMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
-        }
+        return persisted;
     }
 
     private void persistToolResult(
@@ -968,8 +814,7 @@ public class ToolRoundCoordinator {
             RunToolCallEntity entity,
             ToolExecutionResult toolRes,
             boolean insertRecord,
-            boolean publishEvent,
-            List<ChatMessage> messages) {
+            boolean publishEvent) {
         Instant finishedAt = clock.instant();
         if (entity.getStartedAt() == null) {
             entity.setStartedAt(finishedAt);
@@ -1000,14 +845,189 @@ public class ToolRoundCoordinator {
                     RunEventType.TOOL_CALL_FINISHED,
                     buildToolCallEventPayload(run.getId(), entity, finalStatus));
         }
-        if (messages != null) {
-            messages.add(
-                    ChatMessage.ofToolResult(
-                            entity.getProtocolToolCallId(),
-                            MidRunContextCompactor.truncateToolResultForContext(
-                                    entity.getProtocolToolCallId(),
-                                    toolRes.outputText(),
-                                    true)));
+    }
+
+    private PreDispatchOutcome dispatchPendingSubagents(
+            RunEntity run,
+            long epoch,
+            List<PendingSubagentDispatch> pendingDispatches,
+            List<RunToolCallEntity> siblingToolCalls,
+            String leaseLostLogEvent) {
+        if (pendingDispatches.isEmpty()) {
+            return null;
+        }
+        PreDispatchOutcome preDispatch = subagentRunCoordinator.dispatchSubRuns(
+                run, epoch, pendingDispatches, siblingToolCalls);
+        if (isPreDispatchAborted(preDispatch) && !runMapper.isRunOrParentCancelled(run)) {
+            log.warn(
+                    "{} run_id={} worker_id={} epoch={}",
+                    leaseLostLogEvent, run.getId(), run.getWorkerId(), epoch);
+        }
+        return preDispatch;
+    }
+
+    private ToolRoundOutcome resolveAbortedPreDispatch(
+            RunEntity run, List<PendingSubagentDispatch> pendingDispatches) {
+        if (runMapper.isRunOrParentCancelled(run)) {
+            subagentRunCoordinator.cancelPendingDispatches(pendingDispatches);
+            return ToolRoundOutcome.CANCELLED;
+        }
+        return ToolRoundOutcome.LEASE_LOST;
+    }
+
+    private ToolRoundOutcome checkBatchAborted(
+            RunEntity run,
+            ToolRoundOutcome batchOutcome,
+            boolean hasDispatchedSubagents,
+            List<PendingSubagentDispatch> pendingDispatches) {
+        if (batchOutcome == ToolRoundOutcome.LEASE_LOST) {
+            return ToolRoundOutcome.LEASE_LOST;
+        }
+        if (batchOutcome == ToolRoundOutcome.CANCELLED || runMapper.isRunOrParentCancelled(run)) {
+            if (hasDispatchedSubagents) {
+                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
+            } else {
+                subagentRunCoordinator.cancelPendingDispatches(pendingDispatches);
+            }
+            return ToolRoundOutcome.CANCELLED;
+        }
+        return null;
+    }
+
+    private ToolRoundOutcome finalizeRoundSubagents(
+            RunEntity run,
+            long epoch,
+            long callMsgSeq,
+            int executionPrefixEndIndex,
+            List<ChatMessage> messages,
+            PreDispatchOutcome preDispatch,
+            ChatMessage[] slotMessages,
+            Map<String, Integer> subagentSlotByToolCallId,
+            MidRunCompressionState midRunState) {
+        saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages, midRunState);
+        FinalizeDispatchOutcome finalizeOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                run, epoch, preDispatch.dispatchedToolCallIds(), preDispatch.subRunIds());
+        ToolRoundOutcome stopOutcome = resolveFinalizeStopOutcome(
+                run, epoch, finalizeOutcome, "run_lease_lost_before_waiting_subagents");
+        if (stopOutcome != null) {
+            return stopOutcome;
+        }
+        for (CompletedDispatchMessage completed : finalizeOutcome.completedMessages()) {
+            fillSubagentSlotMessage(
+                    slotMessages, subagentSlotByToolCallId, completed.toolCallId(), completed.outputText());
+        }
+        return null;
+    }
+
+    private ToolRoundOutcome finalizeApprovedSubagentDispatches(
+            RunEntity run, long epoch, PreDispatchOutcome preDispatch) {
+        FinalizeDispatchOutcome finalizeOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                run, epoch, preDispatch.dispatchedToolCallIds(), preDispatch.subRunIds());
+        ToolRoundOutcome stopOutcome = resolveFinalizeStopOutcome(
+                run, epoch, finalizeOutcome, "run_lease_lost_before_waiting_subagents_after_approval");
+        return stopOutcome != null ? stopOutcome : ToolRoundOutcome.CONTINUE;
+    }
+
+    private ToolRoundOutcome resolveFinalizeStopOutcome(
+            RunEntity run, long epoch, FinalizeDispatchOutcome finalizeOutcome, String leaseLostLogEvent) {
+        if (finalizeOutcome == null
+                || finalizeOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
+            if (runMapper.isRunOrParentCancelled(run)) {
+                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
+                return ToolRoundOutcome.CANCELLED;
+            }
+            log.warn("{} run_id={} worker_id={} epoch={}", leaseLostLogEvent, run.getId(), run.getWorkerId(), epoch);
+            return ToolRoundOutcome.LEASE_LOST;
+        }
+        return finalizeOutcome.status() == FinalizeDispatchStatus.SUSPENDED
+                ? ToolRoundOutcome.WAITING_FOR_SUBAGENTS
+                : null;
+    }
+
+    private boolean stageSubagentDispatch(
+            RunEntity run,
+            RunToolCallEntity entity,
+            String argumentsJson,
+            PreparedToolCall prepared,
+            boolean isNewEntity,
+            List<ChatMessage> messages,
+            List<PendingSubagentDispatch> pendingDispatches,
+            ToolOptions options) {
+        if (prepared != null && !prepared.isValid()) {
+            return persistImmediateToolResult(run, entity, prepared.validationError(), isNewEntity, messages);
+        }
+        if (options != null && options.interceptor() != null) {
+            ToolExecutionResult intercepted = interceptSubagentDispatch(entity, prepared, options.interceptor());
+            if (intercepted != null) {
+                return persistImmediateToolResult(run, entity, intercepted, isNewEntity, messages);
+            }
+        }
+        PreparedSubagentDispatch prep = subagentRunCoordinator.prepareSubagentDispatch(
+                run, argumentsJson, options != null ? options : ToolOptions.DEFAULT);
+        if (!prep.valid()) {
+            return persistImmediateToolResult(run, entity, prep.failure(), isNewEntity, messages);
+        }
+        pendingDispatches.add(new PendingSubagentDispatch(entity, prep, !isNewEntity));
+        return true;
+    }
+
+    private ToolExecutionResult interceptSubagentDispatch(
+            RunToolCallEntity entity, PreparedToolCall prepared, ToolInterceptor interceptor) {
+        Map<String, Object> args = prepared != null && prepared.arguments() != null
+                ? prepared.arguments()
+                : Map.of();
+        String functionName = entity.getFunctionName() != null && !entity.getFunctionName().isBlank()
+                ? entity.getFunctionName().trim()
+                : null;
+        String toolId = entity.getToolId() != null && !entity.getToolId().isBlank()
+                ? entity.getToolId().trim()
+                : null;
+        try {
+            if (functionName != null) {
+                ToolExecutionResult intercepted = interceptor.intercept(
+                        functionName, args, ToolInterceptTarget.BUILTIN);
+                if (intercepted != null) {
+                    return intercepted;
+                }
+            }
+            if (toolId != null && !toolId.equals(functionName)) {
+                return interceptor.intercept(toolId, args, ToolInterceptTarget.BUILTIN);
+            }
+            return null;
+        } catch (IllegalArgumentException ex) {
+            String code = ex.getMessage() != null && !ex.getMessage().isBlank()
+                    ? ex.getMessage()
+                    : "tool_interceptor_invalid";
+            return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
+        }
+    }
+
+    private ToolRoundOutcome interruptedRound(RunEntity run) {
+        return runMapper.isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST;
+    }
+
+    private static boolean isPreDispatchAborted(PreDispatchOutcome preDispatch) {
+        return preDispatch == null
+                || preDispatch.status() == PreDispatchStatus.LEASE_LOST_OR_CANCELLED;
+    }
+
+    private static boolean isDispatchSubagentsCall(String functionName, String toolId) {
+        return SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(functionName)
+                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(functionName)
+                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(toolId);
+    }
+
+    private static void fillSubagentSlotMessage(
+            ChatMessage[] slotMessages,
+            Map<String, Integer> subagentSlotByToolCallId,
+            String toolCallId,
+            String outputText) {
+        if (toolCallId == null || subagentSlotByToolCallId == null) {
+            return;
+        }
+        Integer slotIndex = subagentSlotByToolCallId.get(toolCallId);
+        if (slotIndex != null && slotIndex >= 0 && slotIndex < slotMessages.length) {
+            slotMessages[slotIndex] = ChatMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
         }
     }
 
@@ -1047,22 +1067,18 @@ public class ToolRoundCoordinator {
             String runId, RunToolCallEntity entity, String status) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("run_id", runId);
-        if (entity.getProtocolToolCallId() != null) {
-            payload.put("protocol_tool_call_id", entity.getProtocolToolCallId());
-        }
-        if (entity.getId() != null) {
-            payload.put("record_id", entity.getId());
-        }
-        if (entity.getFunctionName() != null) {
-            payload.put("function_name", entity.getFunctionName());
-        }
-        if (entity.getOrdinal() != null) {
-            payload.put("ordinal", entity.getOrdinal());
-        }
-        if (status != null) {
-            payload.put("status", status);
-        }
+        putIfNonNull(payload, "protocol_tool_call_id", entity.getProtocolToolCallId());
+        putIfNonNull(payload, "record_id", entity.getId());
+        putIfNonNull(payload, "function_name", entity.getFunctionName());
+        putIfNonNull(payload, "ordinal", entity.getOrdinal());
+        putIfNonNull(payload, "status", status);
         return payload;
+    }
+
+    private static void putIfNonNull(Map<String, Object> map, String key, Object value) {
+        if (value != null) {
+            map.put(key, value);
+        }
     }
 
     private static ToolExecutionResult formatFailedResultForLlm(ToolExecutionResult failure) {
@@ -1080,13 +1096,24 @@ public class ToolRoundCoordinator {
                 : ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
                         outcome, attempts, retryable, circuitBroken);
         String formattedText = ToolRetryPolicy.formatStructuredErrorForLlm(
-                failure.errorCode(),
-                failure.outputText(),
-                attempts,
-                retryable,
-                circuitBroken);
+                failure.errorCode(), failure.outputText(), attempts, retryable, circuitBroken);
         return new ToolExecutionResult(
                 false, formattedText, failure.errorCode(), enrichedOutcome, failure.mocked());
+    }
+
+    private static boolean isAbortedOrInterrupted(AtomicBoolean batchAborted) {
+        return (batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted();
+    }
+
+    private static void closeGuardQuietly(AutoCloseable guard) {
+        if (guard == null) {
+            return;
+        }
+        try {
+            guard.close();
+        } catch (Exception ignored) {
+            // 忽略关闭异常
+        }
     }
 
     private static void abortBatch(
@@ -1100,50 +1127,33 @@ public class ToolRoundCoordinator {
         executor.shutdownNow();
     }
 
-    private boolean isRunOrParentCancelled(RunEntity run) {
-        if (isCancellingOrCancelled(run.getId())) {
-            return true;
+    private static int resolveToolConcurrency(RunWorkerProperties runWorkerProperties) {
+        return runWorkerProperties == null ? 4 : Math.max(1, runWorkerProperties.toolConcurrency());
+    }
+
+    private static final class RoundStaging {
+        final List<RunToolCallEntity> pendingApprovals = new ArrayList<>();
+        final List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
+        final Map<String, Integer> subagentSlotByToolCallId = new LinkedHashMap<>();
+        final List<RunnableToolTask> runnableTasks = new ArrayList<>();
+        final ChatMessage[] slotMessages;
+        final String callMsgId;
+        final long callMsgSeq;
+        final long epoch;
+        final int round;
+        final Instant now;
+        long nextOrdinal;
+
+        RoundStaging(
+                int totalCalls, long nextOrdinal, String callMsgId, long callMsgSeq,
+                long epoch, int round, Instant now) {
+            this.slotMessages = new ChatMessage[totalCalls];
+            this.nextOrdinal = nextOrdinal;
+            this.callMsgId = callMsgId;
+            this.callMsgSeq = callMsgSeq;
+            this.epoch = epoch;
+            this.round = round;
+            this.now = now;
         }
-        if (!isSubagentRun(run) || run.getParentRunId() == null) {
-            return false;
-        }
-        RunStatus parentStatus = runMapper.selectStatusById(run.getParentRunId());
-        return parentStatus == RunStatus.FAILED
-                || parentStatus == RunStatus.CANCELLING
-                || parentStatus == RunStatus.CANCELLED;
-    }
-
-    private boolean isCancellingOrCancelled(String runId) {
-        RunStatus status = runMapper.selectStatusById(runId);
-        return RunModels.STATUS_CANCELLING.equals(status)
-                || RunModels.STATUS_CANCELLED.equals(status);
-    }
-
-    private static boolean isSubagentRun(RunEntity run) {
-        return run != null && run.getDepth() != null && run.getDepth() > 0;
-    }
-
-    private static boolean isDispatchSubagentsCall(String functionName, String toolId) {
-        return SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(functionName)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(functionName)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(toolId);
-    }
-
-    private static int resolveToolConcurrency(AthenaProperties properties) {
-        if (properties == null
-                || properties.getWorkers() == null
-                || properties.getWorkers().getRun() == null) {
-            return 4;
-        }
-        return Math.max(1, properties.getWorkers().getRun().getToolConcurrency());
-    }
-
-    private static Duration resolveCancelPollInterval(AthenaProperties properties) {
-        if (properties == null
-                || properties.getWorkers() == null
-                || properties.getWorkers().getRun() == null) {
-            return OpenAiStreamingClient.DEFAULT_CANCEL_POLL_INTERVAL;
-        }
-        return properties.getWorkers().getRun().resolveCancelPollInterval();
     }
 }

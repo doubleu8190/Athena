@@ -1,12 +1,9 @@
 package com.athena.knowledge.pipeline;
 
-import com.athena.knowledge.enums.TextBlockKind;
-import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.knowledge.enums.TextBlockKind;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.TextChunker.ChunkPiece;
@@ -93,10 +90,13 @@ class TextChunkerTest {
 
     @Test
     void chunk_splitsLongProseOnParagraphSentenceClauseAndDecimalBoundaries() {
-        // Use a deterministic character-length TokenCounter stub to exercise split paths
-        TokenCounter charCounter = mock(TokenCounter.class);
-        when(charCounter.countTokens(anyString()))
-                .thenAnswer(inv -> ((String) inv.getArgument(0)).length());
+        TokenCounter charCounter =
+                new TokenCounter() {
+                    @Override
+                    public int countTokens(String text) {
+                        return text == null ? 0 : text.length();
+                    }
+                };
         TextChunker charChunker = new TextChunker(charCounter);
         String para1 = "A".repeat(450) + "\n\n" + "B".repeat(450);
         String sentences = "Hello world 3.14 is pi. ".repeat(40);

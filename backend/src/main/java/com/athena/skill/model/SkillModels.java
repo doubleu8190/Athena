@@ -1,9 +1,10 @@
 package com.athena.skill.model;
 
-import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.enums.GrantTargetType;
+import com.athena.common.BuiltinToolIds;
 import com.athena.access.enums.VisibilityScope;
+import com.athena.access.model.AccessModels.VisibilityGrant;
+import com.athena.access.model.AccessModels.VisibilityGrantDto;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
@@ -12,12 +13,21 @@ import com.athena.skill.enums.SkillDependencyCheckStatus;
 import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.enums.SkillFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -43,17 +53,9 @@ public final class SkillModels {
         public static final int MAX_VERSION_LABEL_CHARACTERS = 64;
         public static final long MAX_PERSONAL_MARKDOWN_BYTES = 1024L * 1024;
 
-        public static final String SKILL_LOAD_TOOL_ID = "builtin_skill_load";
-        public static final String SKILL_READ_RESOURCE_TOOL_ID = "builtin_skill_read_resource";
-        public static final String SKILL_EXECUTE_TOOL_ID = "builtin_skill_execute";
-
-        public static final String SCOPE_COMPANY = "company";
-        public static final String SCOPE_DEPARTMENT = "department";
-        public static final String SCOPE_PERSONAL = "personal";
-
-        public static final String FORMAT_MARKDOWN = "markdown";
-        public static final String FORMAT_PACKAGE = "package";
-
+        public static final String SKILL_LOAD_TOOL_ID = BuiltinToolIds.SKILL_LOAD_TOOL_ID;
+        public static final String SKILL_READ_RESOURCE_TOOL_ID = BuiltinToolIds.SKILL_READ_RESOURCE_TOOL_ID;
+        public static final String SKILL_EXECUTE_TOOL_ID = BuiltinToolIds.SKILL_EXECUTE_TOOL_ID;
         // ---------------- 内部不可变领域模型 ----------------
 
         public record SkillDraft(String name, String description, String guide, String slug) {
@@ -82,35 +84,6 @@ public final class SkillModels {
 
         // ---------------- HTTP DTO ----------------
 
-        public record VisibilityGrantDto(
-                        String id,
-                        GrantTargetType targetType,
-                        String targetId,
-                        boolean includeSubdepartments,
-                        Instant createdAt) {
-
-                public static VisibilityGrantDto fromDomain(VisibilityGrant grant) {
-                        return new VisibilityGrantDto(
-                                        grant.id(),
-                                        grant.targetType(),
-                                        grant.targetId(),
-                                        grant.includeSubdepartments(),
-                                        grant.createdAt());
-                }
-        }
-
-        public record VisibilityGrantRequestDto(
-                        @NotNull GrantTargetType targetType,
-                        @NotBlank String targetId,
-                        Boolean includeSubdepartments) {
-
-                public VisibilityGrantInput toDomain() {
-                        return new VisibilityGrantInput(
-                                        targetType,
-                                        targetId,
-                                        Boolean.TRUE.equals(includeSubdepartments));
-                }
-        }
 
         @JsonIgnoreProperties(ignoreUnknown = true)
         @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -358,6 +331,7 @@ public final class SkillModels {
         public record SkillMarkdownParseResponse(String name, String description, String guide) {
         }
 
+        @JsonDeserialize(using = SkillConfigurationRequestDeserializer.class)
         public record SkillConfigurationRequest(
                         @NotNull @Min(1) Integer expectedVersion,
                         @NotBlank @Size(max = 128) String currentVersionId,
@@ -365,7 +339,81 @@ public final class SkillModels {
                         @NotNull Boolean scriptRequiresApproval,
                         List<VisibilityGrantRequestDto> visibilityGrants,
                         Boolean featured,
-                        String starterPrompt) {
+                        String starterPrompt,
+                        boolean starterPromptPresent) {
+
+                public SkillConfigurationRequest(
+                                Integer expectedVersion,
+                                String currentVersionId,
+                                Boolean enabled,
+                                Boolean scriptRequiresApproval,
+                                List<VisibilityGrantRequestDto> visibilityGrants,
+                                Boolean featured,
+                                String starterPrompt) {
+                        this(
+                                        expectedVersion,
+                                        currentVersionId,
+                                        enabled,
+                                        scriptRequiresApproval,
+                                        visibilityGrants,
+                                        featured,
+                                        starterPrompt,
+                                        starterPrompt != null);
+                }
+        }
+
+        static final class SkillConfigurationRequestDeserializer
+                        extends StdDeserializer<SkillConfigurationRequest> {
+
+                SkillConfigurationRequestDeserializer() {
+                        super(SkillConfigurationRequest.class);
+                }
+
+                @Override
+                public SkillConfigurationRequest deserialize(
+                                JsonParser p, DeserializationContext ctxt) throws IOException {
+                        JsonNode node = p.getCodec().readTree(p);
+                        if (node == null || !node.isObject()) {
+                                return (SkillConfigurationRequest) ctxt.handleUnexpectedToken(
+                                                SkillConfigurationRequest.class, p);
+                        }
+                        ObjectMapper mapper = (ObjectMapper) p.getCodec();
+                        Integer expectedVersion = readNullable(node, "expected_version", mapper, Integer.class);
+                        String currentVersionId = readNullable(node, "current_version_id", mapper, String.class);
+                        Boolean enabled = readNullable(node, "enabled", mapper, Boolean.class);
+                        Boolean scriptRequiresApproval = readNullable(node, "script_requires_approval", mapper,
+                                        Boolean.class);
+                        List<VisibilityGrantRequestDto> visibilityGrants = null;
+                        if (node.has("visibility_grants") && !node.get("visibility_grants").isNull()) {
+                                visibilityGrants = mapper
+                                                .readerFor(new TypeReference<List<VisibilityGrantRequestDto>>() {
+                                                })
+                                                .readValue(node.get("visibility_grants"));
+                        }
+                        Boolean featured = readNullable(node, "featured", mapper, Boolean.class);
+                        boolean starterPromptPresent = node.has("starter_prompt");
+                        String starterPrompt = starterPromptPresent
+                                        ? readNullable(node, "starter_prompt", mapper, String.class)
+                                        : null;
+                        return new SkillConfigurationRequest(
+                                        expectedVersion,
+                                        currentVersionId,
+                                        enabled,
+                                        scriptRequiresApproval,
+                                        visibilityGrants,
+                                        featured,
+                                        starterPrompt,
+                                        starterPromptPresent);
+                }
+
+                private static <T> T readNullable(
+                                JsonNode root, String field, ObjectMapper mapper, Class<T> type)
+                                throws JsonProcessingException {
+                        if (!root.has(field) || root.get(field).isNull()) {
+                                return null;
+                        }
+                        return mapper.treeToValue(root.get(field), type);
+                }
         }
 
         public record AdminSkillMarkdownCreateRequest(

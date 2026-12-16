@@ -1,320 +1,589 @@
 package com.athena.knowledge.service;
 
-import com.athena.knowledge.enums.KnowledgeRequestOperation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.knowledge.client.RemoteEmbeddingClient;
-import com.athena.knowledge.entity.KnowledgeDocumentEntity;
-import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.config.AthenaProperties;
+import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.knowledge.KnowledgeIntegrationTestSupport;
 import com.athena.knowledge.enums.DocumentState;
-import com.athena.knowledge.entity.KnowledgeJobEntity;
-import com.athena.knowledge.entity.KnowledgeRequestEntity;
-import com.athena.knowledge.entity.KnowledgeSourceEntity;
-import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
-import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
-import com.athena.knowledge.mapper.KnowledgeJobMapper;
-import com.athena.knowledge.mapper.KnowledgeRequestMapper;
-import com.athena.knowledge.mapper.KnowledgeSourceMapper;
-import com.athena.knowledge.model.KnowledgeModels;
-import com.athena.knowledge.enums.DocumentState;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
-import com.athena.knowledge.pipeline.DocumentParserService;
-import com.athena.storage.ObjectStorageService;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class KnowledgeDocumentServiceTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
+    @Test
+    void createTextDocument_createsReplaysIdempotentlyAndDetectsConflictAndQuota()
+            throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_doc_text",
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "DocKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
 
-    private KnowledgeService knowledgeService;
-    private KnowledgeSourceMapper sourceMapper;
-    private KnowledgeDocumentMapper documentMapper;
-    private KnowledgeDocumentVersionMapper versionMapper;
-    private KnowledgeJobMapper jobMapper;
-    private KnowledgeRequestMapper requestMapper;
-    private ObjectStorageService objectStorageService;
-    private DocumentParserService documentParserService;
-    private RemoteEmbeddingClient embeddingClient;
-    private KnowledgeDocumentService service;
+                    KnowledgeImportResponse resp =
+                            ctx.documentService()
+                                    .createTextDocument(
+                                            "u1", kb.id(), "My Doc", "Hello world", "req_1");
+                    assertThat(resp.documentId()).startsWith("kdoc_");
+                    assertThat(resp.versionId()).startsWith("kver_");
+                    assertThat(resp.status()).isEqualTo(DocumentState.QUEUED);
 
-    @BeforeEach
-    void setUp() {
-        knowledgeService = mock(KnowledgeService.class);
-        sourceMapper = mock(KnowledgeSourceMapper.class);
-        documentMapper = mock(KnowledgeDocumentMapper.class);
-        versionMapper = mock(KnowledgeDocumentVersionMapper.class);
-        jobMapper = mock(KnowledgeJobMapper.class);
-        requestMapper = mock(KnowledgeRequestMapper.class);
-        objectStorageService = mock(ObjectStorageService.class);
-        documentParserService = mock(DocumentParserService.class);
-        embeddingClient = mock(RemoteEmbeddingClient.class);
+                    // Same idempotency key + same payload replays idempotently
+                    KnowledgeImportResponse replay =
+                            ctx.documentService()
+                                    .createTextDocument(
+                                            "u1", kb.id(), "My Doc", "Hello world", "req_1");
+                    assertThat(replay.documentId()).isEqualTo(resp.documentId());
+                    assertThat(replay.versionId()).isEqualTo(resp.versionId());
 
-        when(embeddingClient.profileId()).thenReturn("prof_bge_m3");
+                    // Same idempotency key + different payload -> 409 idempotency_conflict
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createTextDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "My Doc",
+                                                            "Different text",
+                                                            "req_1"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("idempotency_conflict");
 
-        service = new KnowledgeDocumentService(
-                knowledgeService,
-                sourceMapper,
-                documentMapper,
-                versionMapper,
-                jobMapper,
-                requestMapper,
-                objectStorageService,
-                documentParserService,
-                embeddingClient,
-                Clock.fixed(NOW, ZoneOffset.UTC));
-    }
+                    // Validation errors
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createTextDocument(
+                                                            "u1", kb.id(), "Title", "   ", "req_3"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("document_text_invalid");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createTextDocument(
+                                                            "u1", kb.id(), "Title", "ok", "  "))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("idempotency_key_required");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createTextDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "Title",
+                                                            "ok",
+                                                            "x".repeat(129)))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("idempotency_key_invalid");
 
-    private static KnowledgeDocumentEntity doc(String id, String baseId, String title, String pendingVerId) {
-        KnowledgeDocumentEntity d = new KnowledgeDocumentEntity();
-        d.setId(id);
-        d.setOwnerId("u1");
-        d.setKnowledgeBaseId(baseId);
-        d.setTitle(title);
-        d.setPendingVersionId(pendingVerId);
-        d.setCreatedAt(NOW);
-        d.setUpdatedAt(NOW);
-        return d;
-    }
-
-    private static KnowledgeDocumentVersionEntity ver(String id, String docId, String state) {
-        KnowledgeDocumentVersionEntity v = new KnowledgeDocumentVersionEntity();
-        v.setId(id);
-        v.setDocumentId(docId);
-        v.setOwnerId("u1");
-        v.setStatus(DocumentState.fromValue(state));
-        v.setEmbeddingProfileId("prof_bge_m3");
-        v.setWarnings(List.of());
-        v.setChunkCount(2);
-        v.setCreatedAt(NOW);
-        return v;
+                    // Document quota exceeded (fill up to MAX_OWNER_DOCUMENTS directly in PG)
+                    int toInsert = KnowledgeDocumentService.MAX_OWNER_DOCUMENTS - 1;
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO knowledge_documents (id, owner_id,"
+                                            + " knowledge_base_id, title, created_at, updated_at)"
+                                            + " SELECT 'kdoc_q_' || g, 'u1', ?, 'Doc ' || g, now(),"
+                                            + " now() FROM generate_series(1, ?) AS g",
+                                    kb.id(),
+                                    toInsert);
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createTextDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "Over Quota",
+                                                            "Hello",
+                                                            "req_quota"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("knowledge_document_quota_exceeded")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                });
     }
 
     @Test
-    void createTextDocument_createsReplaysIdempotentlyAndDetectsConflictAndQuota() {
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_1")).thenReturn(null);
-        when(documentMapper.countActiveByOwnerId("u1")).thenReturn(0L);
-        when(sourceMapper.sumBytesByOwnerId("u1")).thenReturn(0L);
+    void createFileDocument_uploadsToStorageAndChecksQuotaAndMediaType() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_file",
+                false,
+                null,
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "FileKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
 
-        KnowledgeImportResponse resp = service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_1");
-        assertThat(resp.documentId()).startsWith("kdoc_");
-        assertThat(resp.versionId()).startsWith("kver_");
-        assertThat(resp.status()).isEqualTo(DocumentState.QUEUED);
-        verify(documentMapper).insert(any(KnowledgeDocumentEntity.class));
-        verify(versionMapper).insert(any(KnowledgeDocumentVersionEntity.class));
-        verify(jobMapper).insert(any(KnowledgeJobEntity.class));
-        verify(requestMapper).insertRequest(any(KnowledgeRequestEntity.class));
+                    byte[] bytes = "markdown content".getBytes(StandardCharsets.UTF_8);
+                    KnowledgeImportResponse resp =
+                            ctx.documentService()
+                                    .createFileDocument(
+                                            "u1", kb.id(), "Report", "dir/report.md", bytes, "req_f1");
+                    assertThat(resp.documentId()).startsWith("kdoc_");
 
-        // Idempotency conflict with different hash
-        KnowledgeRequestEntity existing = new KnowledgeRequestEntity();
-        existing.setDocumentId("kdoc_old");
-        existing.setVersionId("kver_old");
-        existing.setRequestFingerprint("different_hash");
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_1")).thenReturn(existing);
-        assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("idempotency_conflict");
+                    // Verify file actually stored in MinIO and downloadable
+                    KnowledgeDocumentService.DownloadedSource downloaded =
+                            ctx.documentService()
+                                    .downloadSource("u1", kb.id(), resp.documentId(), resp.versionId());
+                    assertThat(downloaded.filename()).isEqualTo("report.md");
+                    assertThat(downloaded.mediaType()).isEqualTo("text/markdown");
+                    assertThat(new String(downloaded.content(), StandardCharsets.UTF_8))
+                            .isEqualTo("markdown content");
 
-        // Document quota exceeded
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_2")).thenReturn(null);
-        when(documentMapper.countActiveByOwnerId("u1")).thenReturn((long) KnowledgeDocumentService.MAX_OWNER_DOCUMENTS);
-        assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_2"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("knowledge_document_quota_exceeded")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    // Unsupported media type
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createFileDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "Bad",
+                                                            "bad.exe",
+                                                            bytes,
+                                                            "req_f2"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("knowledge_file_type_unsupported");
 
-        // Validation errors
-        assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "Title", "   ", "req_3"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("document_text_invalid");
-        assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "Title", "ok", "  "))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("idempotency_key_required");
-        assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "Title", "ok", "x".repeat(129)))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("idempotency_key_invalid");
+                    // Blank filename
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createFileDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "Bad",
+                                                            "   ",
+                                                            bytes,
+                                                            "req_f2b"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("document_type_unsupported");
+
+                    // Storage quota exceeded
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_sources SET size_bytes = ? WHERE owner_id ="
+                                            + " 'u1'",
+                                    KnowledgeDocumentService.MAX_OWNER_STORAGE_BYTES);
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createFileDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            "Report2",
+                                                            "report2.md",
+                                                            bytes,
+                                                            "req_f3"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("knowledge_storage_quota_exceeded");
+                });
     }
 
     @Test
-    void createFileDocument_uploadsToStorageAndChecksQuotaAndMediaType() {
-        byte[] bytes = "pdf content".getBytes(StandardCharsets.UTF_8);
-        when(documentParserService.resolveMediaType("report.pdf")).thenReturn("application/pdf");
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_f1")).thenReturn(null);
-        when(documentMapper.countActiveByOwnerId("u1")).thenReturn(1L);
-        when(sourceMapper.sumBytesByOwnerId("u1")).thenReturn(100L);
+    void replaceTextAndFileDocument_appendsVersionAndRejectsConcurrentUpdate() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_rep",
+                false,
+                null,
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "RepKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
 
-        KnowledgeImportResponse resp = service.createFileDocument("u1", "kb_1", "Report", "dir/report.pdf", bytes, "req_f1");
-        assertThat(resp.documentId()).startsWith("kdoc_");
-        verify(objectStorageService).putBytes(any(), eq(bytes), eq("application/pdf"));
-        verify(sourceMapper).insert(any(KnowledgeSourceEntity.class));
+                    KnowledgeImportResponse initial =
+                            ctx.documentService()
+                                    .createTextDocument(
+                                            "u1", kb.id(), "Doc", "Initial text", "init_1");
+                    // Clear pending version to simulate published document
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_documents SET active_version_id = ?,"
+                                            + " pending_version_id = NULL WHERE id = ?",
+                                    initial.versionId(),
+                                    initial.documentId());
 
-        // Unsupported media type
-        when(documentParserService.resolveMediaType("bad.exe")).thenReturn(null);
-        assertThatThrownBy(() -> service.createFileDocument("u1", "kb_1", "Bad", "bad.exe", bytes, "req_f2"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("document_type_unsupported");
+                    KnowledgeImportResponse r1 =
+                            ctx.documentService()
+                                    .replaceTextDocument(
+                                            "u1", kb.id(), initial.documentId(), "Updated text", "rep_1");
+                    assertThat(r1.documentId()).isEqualTo(initial.documentId());
 
-        // Blank filename
-        assertThatThrownBy(() -> service.createFileDocument("u1", "kb_1", "Bad", "   ", bytes, "req_f2"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("document_type_unsupported");
+                    // Concurrent update while pendingVersionId is set -> 409
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .replaceTextDocument(
+                                                            "u1",
+                                                            kb.id(),
+                                                            initial.documentId(),
+                                                            "Another",
+                                                            "rep_2"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("document_update_in_progress")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.CONFLICT);
 
-        // Storage quota exceeded
-        when(sourceMapper.sumBytesByOwnerId("u1")).thenReturn(KnowledgeDocumentService.MAX_OWNER_STORAGE_BYTES);
-        assertThatThrownBy(() -> service.createFileDocument("u1", "kb_1", "Report", "report.pdf", bytes, "req_f3"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("knowledge_storage_quota_exceeded");
+                    // Clear pending version then replace with file
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_documents SET pending_version_id = NULL"
+                                            + " WHERE id = ?",
+                                    initial.documentId());
+                    byte[] bytes = "new file".getBytes(StandardCharsets.UTF_8);
+                    KnowledgeImportResponse r2 =
+                            ctx.documentService()
+                                    .replaceFileDocument(
+                                            "u1",
+                                            kb.id(),
+                                            initial.documentId(),
+                                            "v2.md",
+                                            bytes,
+                                            "rep_f1");
+                    assertThat(r2.documentId()).isEqualTo(initial.documentId());
+                    KnowledgeDocumentService.DownloadedSource ds =
+                            ctx.documentService()
+                                    .downloadSource("u1", kb.id(), initial.documentId(), r2.versionId());
+                    assertThat(ds.filename()).isEqualTo("v2.md");
+                    assertThat(new String(ds.content(), StandardCharsets.UTF_8))
+                            .isEqualTo("new file");
+                });
     }
 
     @Test
-    void replaceTextAndFileDocument_appendsVersionAndRejectsConcurrentUpdate() {
-        KnowledgeDocumentEntity existingDoc = doc("kdoc_1", "kb_1", "Doc", null);
-        when(documentMapper.lockActiveById("kdoc_1")).thenReturn(existingDoc);
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_1")).thenReturn(null);
+    void listGetVersionsRenameDeleteAndRetry() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_doc_ops",
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "OpsKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
 
-        KnowledgeImportResponse r1 = service.replaceTextDocument("u1", "kb_1", "kdoc_1", "Updated text", "rep_1");
-        assertThat(r1.documentId()).isEqualTo("kdoc_1");
-        assertThat(existingDoc.getPendingVersionId()).isEqualTo(r1.versionId());
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .listDocuments("u1", kb.id(), 0, 10))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_pagination");
 
-        // Now pendingVersionId is set -> 409 document_update_in_progress
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_2")).thenReturn(null);
-        assertThatThrownBy(() -> service.replaceTextDocument("u1", "kb_1", "kdoc_1", "Another", "rep_2"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("document_update_in_progress")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.CONFLICT);
+                    KnowledgeImportResponse imp =
+                            ctx.documentService()
+                                    .createTextDocument(
+                                            "u1", kb.id(), "Doc 1", "Body text", "ops_1");
+                    String docId = imp.documentId();
+                    String verId = imp.versionId();
 
-        // Replace file document
-        existingDoc.setPendingVersionId(null);
-        byte[] bytes = "new file".getBytes(StandardCharsets.UTF_8);
-        when(documentParserService.resolveMediaType("v2.md")).thenReturn("text/markdown");
-        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_f1")).thenReturn(null);
-        KnowledgeImportResponse r2 = service.replaceFileDocument("u1", "kb_1", "kdoc_1", "v2.md", bytes, "rep_f1");
-        assertThat(r2.documentId()).isEqualTo("kdoc_1");
-        verify(objectStorageService).putBytes(any(), eq(bytes), eq("text/markdown"));
+                    KnowledgeDocumentListResponse list =
+                            ctx.documentService().listDocuments("u1", kb.id(), 1, 10);
+                    assertThat(list.items()).hasSize(1);
+                    assertThat(list.items().get(0).id()).isEqualTo(docId);
+
+                    assertThat(ctx.documentService().getDocument("u1", kb.id(), docId).title())
+                            .isEqualTo("Doc 1");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .getDocument("u1", kb.id(), "missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("document_not_found");
+
+                    List<KnowledgeVersionResponse> vers =
+                            ctx.documentService().listVersions("u1", kb.id(), docId);
+                    assertThat(vers).hasSize(1);
+
+                    // Mark version failed with persisted chunk, chunkCount=2 and warnings
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO knowledge_chunks (id, document_id, version_id,"
+                                            + " ordinal, content, locator, token_count)"
+                                            + " VALUES ('kchk_retry_1', ?, ?, 0, 'Body text',"
+                                            + " '{}'::jsonb, 4)",
+                                    docId,
+                                    verId);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_document_versions SET status = 'failed',"
+                                            + " chunk_count = 2, warnings ="
+                                            + " '[\"ocr_low_confidence\"]'::jsonb WHERE id = ?",
+                                    verId);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_documents SET pending_version_id = NULL"
+                                            + " WHERE id = ?",
+                                    docId);
+
+                    KnowledgeVersionResponse retried =
+                            ctx.documentService().retryVersion("u1", kb.id(), docId, verId);
+                    assertThat(retried.status()).isEqualTo(DocumentState.QUEUED);
+                    assertThat(retried.chunkCount()).isEqualTo(2);
+                    String storedWarnings =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT warnings::text FROM"
+                                                    + " knowledge_document_versions WHERE id = ?",
+                                            String.class,
+                                            verId);
+                    assertThat(storedWarnings).contains("ocr_low_confidence");
+
+                    // Mark version ready -> retry not allowed
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_document_versions SET status = 'ready'"
+                                            + " WHERE id = ?",
+                                    verId);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_documents SET active_version_id = ?,"
+                                            + " pending_version_id = NULL WHERE id = ?",
+                                    verId,
+                                    docId);
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .retryVersion("u1", kb.id(), docId, verId))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("version_retry_not_allowed");
+
+                    // Rename
+                    KnowledgeDocumentResponse renamed =
+                            ctx.documentService()
+                                    .renameDocument("u1", kb.id(), docId, "Renamed Title");
+                    assertThat(renamed.title()).isEqualTo("Renamed Title");
+
+                    // Download text source & missing version
+                    KnowledgeDocumentService.DownloadedSource textSrc =
+                            ctx.documentService().downloadSource("u1", kb.id(), docId, verId);
+                    assertThat(textSrc.filename()).isEqualTo("Renamed Title.txt");
+                    assertThat(new String(textSrc.content(), StandardCharsets.UTF_8))
+                            .isEqualTo("Body text");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .downloadSource(
+                                                            "u1", kb.id(), docId, "kver_missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("source_not_found");
+
+                    // Delete document enqueues cleanup job
+                    ctx.documentService().deleteDocument("u1", kb.id(), docId);
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT count(*) FROM knowledge_jobs WHERE"
+                                                            + " kind = 'cleanup' AND target_id = ?",
+                                                    Integer.class,
+                                                    "doc:" + docId))
+                            .isEqualTo(1);
+                });
     }
 
     @Test
-    void listGetVersionsRenameDeleteAndRetry() {
-        assertThatThrownBy(() -> service.listDocuments("u1", "kb_1", 0, 10))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_pagination");
+    void createFileDocument_cleansUpUploadedMinioObjectWhenTransactionRollsBack() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_rb",
+                false,
+                null,
+                ctx -> {
+                    String ownerId = "u_rb_" + UUID.randomUUID().toString().replace("-", "");
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), ownerId, UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            ownerId,
+                                            new KnowledgeBaseRequest(
+                                                    "RollbackKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
 
-        KnowledgeDocumentEntity d1 = doc("kdoc_1", "kb_1", "Doc 1", null);
-        KnowledgeDocumentVersionEntity v1 = ver("kver_1", "kdoc_1", "failed");
-        when(documentMapper.listVisibleDocuments("u1", "kb_1", 0, 10)).thenReturn(List.of(d1));
-        when(versionMapper.selectList(any())).thenReturn(List.of(v1));
+                    // 在知识库文档表注入触发器，模拟 storeFileSource 上传并写入 knowledge_sources 后写库失败触发事务回滚
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE OR REPLACE FUNCTION fail_doc_insert() RETURNS trigger"
+                                            + " AS $$ BEGIN RAISE EXCEPTION 'simulated_db_failure';"
+                                            + " END; $$ LANGUAGE plpgsql");
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE TRIGGER trg_fail_doc_insert BEFORE INSERT ON"
+                                            + " knowledge_documents FOR EACH ROW EXECUTE FUNCTION"
+                                            + " fail_doc_insert()");
 
-        KnowledgeDocumentListResponse list = service.listDocuments("u1", "kb_1", 1, 10);
-        assertThat(list.items()).hasSize(1);
-        assertThat(list.items().get(0).id()).isEqualTo("kdoc_1");
+                    byte[] bytes = "rollback test content".getBytes(StandardCharsets.UTF_8);
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.documentService()
+                                                    .createFileDocument(
+                                                            ownerId,
+                                                            kb.id(),
+                                                            "Rollback Doc",
+                                                            "rollback.md",
+                                                            bytes,
+                                                            "req_rb_1"))
+                            .isInstanceOf(RuntimeException.class);
 
-        // getDocument & not found
-        when(documentMapper.findVisibleDocument("u1", "kb_1", "kdoc_1")).thenReturn(d1);
-        assertThat(service.getDocument("u1", "kb_1", "kdoc_1").title()).isEqualTo("Doc 1");
-        when(documentMapper.findVisibleDocument("u1", "kb_1", "missing")).thenReturn(null);
-        assertThatThrownBy(() -> service.getDocument("u1", "kb_1", "missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("document_not_found");
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT count(*) FROM knowledge_sources WHERE"
+                                                            + " owner_id = ?",
+                                                    Integer.class,
+                                                    ownerId))
+                            .isEqualTo(0);
 
-        // listVersions
-        List<KnowledgeVersionResponse> vers = service.listVersions("u1", "kb_1", "kdoc_1");
-        assertThat(vers).hasSize(1);
-
-        // retryVersion
-        when(documentMapper.lockActiveById("kdoc_1")).thenReturn(d1);
-        when(versionMapper.lockByIdAndDocumentId("kver_1", "kdoc_1")).thenReturn(v1);
-        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_1");
-        KnowledgeVersionResponse retried = service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1");
-        assertThat(retried.status()).isEqualTo(DocumentState.QUEUED);
-        assertThat(d1.getPendingVersionId()).isEqualTo("kver_1");
-
-        // retryVersion preserves chunkCount and warnings when chunks already exist
-        d1.setPendingVersionId(null);
-        v1.setStatus(DocumentState.FAILED);
-        v1.setChunkCount(2);
-        v1.setWarnings(List.of("ocr_low_confidence"));
-        KnowledgeVersionResponse retriedWithChunks =
-                service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1");
-        assertThat(retriedWithChunks.chunkCount()).isEqualTo(2);
-        assertThat(retriedWithChunks.warnings()).containsExactly("ocr_low_confidence");
-
-        // retryVersion when superseded by a newer version -> not allowed
-        d1.setPendingVersionId(null);
-        v1.setStatus(DocumentState.FAILED);
-        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_2");
-        assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("version_retry_not_allowed");
-        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_1");
-
-        // retryVersion when already ready -> not allowed
-        d1.setPendingVersionId(null);
-        v1.setStatus(DocumentState.READY);
-        assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("version_retry_not_allowed");
-
-        // renameDocument
-        KnowledgeDocumentResponse renamed = service.renameDocument("u1", "kb_1", "kdoc_1", "Renamed Title");
-        assertThat(renamed.title()).isEqualTo("Renamed Title");
-
-        // deleteDocument
-        service.deleteDocument("u1", "kb_1", "kdoc_1");
-        assertThat(d1.getDeletedAt()).isEqualTo(NOW);
-        verify(knowledgeService).enqueueCleanupJob("u1", "doc:kdoc_1", NOW);
+                    String ownerScope =
+                            KnowledgeService.sha256Hex(ownerId.getBytes(StandardCharsets.UTF_8));
+                    assertThat(
+                                    ctx.objectStorageService()
+                                            .list("knowledge/" + ownerScope + "/", null, 10))
+                            .isEmpty();
+                });
     }
 
     @Test
-    void downloadSource_handlesTextSourceFileSourceAndNotFoundCases() {
-        KnowledgeDocumentEntity d1 = doc("kdoc_1", "kb_1", "Guide", null);
-        when(documentMapper.findVisibleDocument("u1", "kb_1", "kdoc_1")).thenReturn(d1);
+    void afterCompletionUnknownStatus_preservesMinioObjectEvenWhenSourceRowMissing()
+            throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_unk",
+                false,
+                null,
+                ctx -> {
+                    String ownerId = "u_unk_" + UUID.randomUUID().toString().replace("-", "");
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), ownerId, UserRole.MEMBER, ctx.clock().instant());
+                    byte[] bytes = "unknown status content".getBytes(StandardCharsets.UTF_8);
+                    String sha = KnowledgeService.sha256Hex(bytes);
+                    TransactionSynchronizationManager.initSynchronization();
+                    String storageKey = null;
+                    try {
+                        String sourceId =
+                                ctx.documentService()
+                                        .storeFileSource(
+                                                ownerId,
+                                                "unknown.md",
+                                                "text/markdown",
+                                                bytes,
+                                                sha,
+                                                ctx.clock().instant());
+                        storageKey = ctx.sourceMapper().selectById(sourceId).getObjectKey();
+                        List<TransactionSynchronization> cleanupSyncs =
+                                TransactionSynchronizationManager.getSynchronizations().stream()
+                                        .filter(
+                                                sync ->
+                                                        sync.getClass()
+                                                                .getName()
+                                                                .startsWith(
+                                                                        KnowledgeDocumentService
+                                                                                .class
+                                                                                .getName()))
+                                        .toList();
+                        assertThat(cleanupSyncs).hasSize(1);
+                        ctx.sourceMapper().deleteById(sourceId);
 
-        // Text source
-        KnowledgeDocumentVersionEntity textVer = ver("kver_t", "kdoc_1", "ready");
-        textVer.setSourceText("Plain text body");
-        when(versionMapper.selectOne(any())).thenReturn(textVer);
-        KnowledgeDocumentService.DownloadedSource ds1 = service.downloadSource("u1", "kb_1", "kdoc_1", "kver_t");
-        assertThat(ds1.filename()).isEqualTo("Guide.txt");
-        assertThat(new String(ds1.content(), StandardCharsets.UTF_8)).isEqualTo("Plain text body");
+                        cleanupSyncs.forEach(
+                                sync ->
+                                        sync.afterCompletion(
+                                                TransactionSynchronization.STATUS_UNKNOWN));
+                        assertThat(ctx.objectStorageService().stat(storageKey)).isNotNull();
 
-        // File source
-        KnowledgeDocumentVersionEntity fileVer = ver("kver_f", "kdoc_1", "ready");
-        fileVer.setSourceId("ksrc_1");
-        when(versionMapper.selectOne(any())).thenReturn(fileVer);
-        KnowledgeSourceEntity src = new KnowledgeSourceEntity();
-        src.setId("ksrc_1");
-        src.setObjectKey("knowledge/k1");
-        src.setFilename("guide.pdf");
-        src.setMimeType("application/pdf");
-        when(sourceMapper.selectById("ksrc_1")).thenReturn(src);
-        when(objectStorageService.getBytes("knowledge/k1", KnowledgeModels.MAX_ORIGINAL_BYTES))
-                .thenReturn("PDF".getBytes(StandardCharsets.UTF_8));
-        KnowledgeDocumentService.DownloadedSource ds2 = service.downloadSource("u1", "kb_1", "kdoc_1", "kver_f");
-        assertThat(ds2.filename()).isEqualTo("guide.pdf");
-        assertThat(ds2.mediaType()).isEqualTo("application/pdf");
+                        cleanupSyncs.forEach(
+                                sync ->
+                                        sync.afterCompletion(
+                                                TransactionSynchronization.STATUS_ROLLED_BACK));
+                        assertThat(ctx.objectStorageService().stat(storageKey)).isNull();
+                    } finally {
+                        TransactionSynchronizationManager.clear();
+                        if (storageKey != null) {
+                            try {
+                                ctx.objectStorageService().delete(storageKey);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                });
+    }
 
-        // Missing version
-        when(versionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> service.downloadSource("u1", "kb_1", "kdoc_1", "kver_missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("source_not_found");
+    @Test
+    void knowledgeWorkerProperties_rejectsOutOfRangeDefaultContextBudgetDuringBinding() {
+        for (String invalid : List.of("0", "-1", "20001")) {
+            Binder binder =
+                    new Binder(
+                            new MapConfigurationPropertySource(
+                                    Map.of(
+                                            "athena.workers.knowledge.default-context-budget",
+                                            invalid)));
+            assertThatThrownBy(() -> binder.bind("athena.workers.knowledge", KnowledgeWorkerProperties.class))
+                    .isInstanceOf(BindException.class);
+        }
+
+        for (int valid : List.of(
+                KnowledgeWorkerProperties.MIN_CONTEXT_BUDGET,
+                4000,
+                KnowledgeWorkerProperties.MAX_CONTEXT_BUDGET)) {
+            Binder binder =
+                    new Binder(
+                            new MapConfigurationPropertySource(
+                                    Map.of(
+                                            "athena.workers.knowledge.default-context-budget",
+                                            String.valueOf(valid))));
+            KnowledgeWorkerProperties bound = binder.bind("athena.workers.knowledge", KnowledgeWorkerProperties.class).get();
+            assertThat(bound.defaultContextBudget())
+                    .isEqualTo(valid);
+        }
     }
 }

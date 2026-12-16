@@ -2196,6 +2196,11 @@ export interface components {
              * @default 0.75
              */
             trigger_ratio?: number;
+            /**
+             * Target Ratio
+             * @default 0.55
+             */
+            target_ratio?: number;
         };
         /**
          * CompressionPolicyResponse
@@ -2220,6 +2225,8 @@ export interface components {
             trigger_tokens: number | null;
             /** Trigger Ratio */
             trigger_ratio: number | null;
+            /** Target Ratio */
+            target_ratio: number | null;
         };
         /**
          * ConversationMessageListResponse

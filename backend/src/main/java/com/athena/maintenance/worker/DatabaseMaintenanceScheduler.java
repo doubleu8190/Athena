@@ -1,7 +1,7 @@
 package com.athena.maintenance.worker;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.MaintenanceWorkerProperties;
+import com.athena.common.PollingSchedulerSupport;
+import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.maintenance.service.SessionPurgeService;
 import com.athena.memory.service.MemoryIndexService;
@@ -13,9 +13,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.Executors;
+import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntSupplier;
 import org.slf4j.Logger;
@@ -25,16 +24,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/**
- * 周期性数据库清理与跨存储对账调度器（MG-1 & MG-2）：
- * 清理过期认证会话、幂等请求记录、超期软删除会话、孤儿评测会话，并执行 Qdrant 记忆孤儿向量对账。
- */
 @Component
-@ConditionalOnProperty(
-        prefix = "athena.workers.maintenance",
-        name = "enabled",
-        havingValue = "true",
-        matchIfMissing = true)
+@ConditionalOnProperty(prefix = "athena.workers.maintenance", name = "enabled", havingValue = "true", matchIfMissing = true)
 @ConditionalOnMissingBean(name = "opsCliRunner")
 public class DatabaseMaintenanceScheduler {
 
@@ -56,30 +47,14 @@ public class DatabaseMaintenanceScheduler {
             SessionPurgeService sessionPurgeService,
             MemoryIndexService memoryIndexService,
             UserMemoryMapper userMemoryMapper,
-            AthenaProperties properties,
-            Clock clock) {
-        this(
-                maintenanceMapper,
-                sessionPurgeService,
-                memoryIndexService,
-                userMemoryMapper,
-                properties.getWorkers().getMaintenance(),
-                clock);
-    }
-
-    DatabaseMaintenanceScheduler(
-            DatabaseMaintenanceMapper maintenanceMapper,
-            SessionPurgeService sessionPurgeService,
-            MemoryIndexService memoryIndexService,
-            UserMemoryMapper userMemoryMapper,
             MaintenanceWorkerProperties config,
             Clock clock) {
         this.maintenanceMapper = maintenanceMapper;
         this.sessionPurgeService = sessionPurgeService;
         this.memoryIndexService = memoryIndexService;
         this.userMemoryMapper = userMemoryMapper;
-        this.config = config;
-        this.clock = clock;
+        this.config = Objects.requireNonNull(config, "config must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @PostConstruct
@@ -87,33 +62,36 @@ public class DatabaseMaintenanceScheduler {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        long intervalSeconds = Math.max(30L, config.getIntervalSeconds());
-        scheduler =
-                Executors.newSingleThreadScheduledExecutor(
-                        r -> {
-                            Thread t = new Thread(r, "athena-db-maintenance");
-                            t.setDaemon(true);
-                            return t;
-                        });
-        scheduler.scheduleWithFixedDelay(
-                this::runMaintenanceCycle, 60L, intervalSeconds, TimeUnit.SECONDS);
-        log.info("database_maintenance_scheduler_started interval_seconds={}", intervalSeconds);
+        long initialDelaySeconds = Math.max(0L, config.initialDelaySeconds());
+        long intervalSeconds = Math.max(30L, config.intervalSeconds());
+        scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
+                "athena-db-maintenance",
+                initialDelaySeconds * 1000L,
+                intervalSeconds * 1000L,
+                this::runMaintenanceCycle);
+        log.info(
+                "database_maintenance_scheduler_started initial_delay_seconds={} interval_seconds={}",
+                initialDelaySeconds,
+                intervalSeconds);
     }
 
     @PreDestroy
     public void stop() {
-        running.set(false);
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        PollingSchedulerSupport.stopScheduler(running, scheduler);
     }
 
-    /**
-     * 执行一轮完整的周期性清理与对账；各阶段独立容错，避免单阶段异常阻断后续阶段。
-     */
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    public MaintenanceWorkerProperties getConfig() {
+        return config;
+    }
+
+    // 各清理与对账阶段独立容错，避免单阶段异常阻断后续阶段
     public void runMaintenanceCycle() {
         Instant now = clock.instant();
-        int batchSize = Math.max(1, config.getBatchSize());
+        int batchSize = Math.max(1, config.batchSize());
 
         int purgedAuth = purgeAuthSessions(now, batchSize);
         int purgedIdempotency = purgeIdempotencyRequests(now, batchSize);
@@ -138,7 +116,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeAuthSessions(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.getAuthSessionRetentionDays())));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.authSessionRetentionDays())));
         return runBatchLoop(
                 "auth_sessions",
                 batchSize,
@@ -146,29 +124,25 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeIdempotencyRequests(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.getIdempotencyRetentionDays())));
-        int runReqs =
-                runBatchLoop(
-                        "run_requests",
-                        batchSize,
-                        () -> maintenanceMapper.deleteExpiredRunRequests(cutoff, batchSize));
-        int knowledgeReqs =
-                runBatchLoop(
-                        "knowledge_requests",
-                        batchSize,
-                        () -> maintenanceMapper.deleteExpiredKnowledgeRequests(cutoff, batchSize));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.idempotencyRetentionDays())));
+        int runReqs = runBatchLoop(
+                "run_requests",
+                batchSize,
+                () -> maintenanceMapper.deleteExpiredRunRequests(cutoff, batchSize));
+        int knowledgeReqs = runBatchLoop(
+                "knowledge_requests",
+                batchSize,
+                () -> maintenanceMapper.deleteExpiredKnowledgeRequests(cutoff, batchSize));
         return runReqs + knowledgeReqs;
     }
 
     private int purgeSoftDeletedSessions(Instant now, int batchSize) {
-        Instant cutoff =
-                now.minus(Duration.ofDays(Math.max(1, config.getSoftDeletedSessionRetentionDays())));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.softDeletedSessionRetentionDays())));
         return runBatchLoop(
                 "soft_deleted_sessions",
                 batchSize,
                 () -> {
-                    List<String> ids =
-                            maintenanceMapper.selectExpiredSoftDeletedSessionIds(cutoff, batchSize);
+                    List<String> ids = maintenanceMapper.selectExpiredSoftDeletedSessionIds(cutoff, batchSize);
                     if (ids == null || ids.isEmpty()) {
                         return 0;
                     }
@@ -177,14 +151,12 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeOrphanedEvalSessions(Instant now, int batchSize) {
-        Instant cutoff =
-                now.minus(Duration.ofHours(Math.max(1, config.getOrphanEvalSessionRetentionHours())));
+        Instant cutoff = now.minus(Duration.ofHours(Math.max(1, config.orphanEvalSessionRetentionHours())));
         return runBatchLoop(
                 "orphan_eval_sessions",
                 batchSize,
                 () -> {
-                    List<String> ids =
-                            maintenanceMapper.selectOrphanedEvalSessionIds(cutoff, batchSize);
+                    List<String> ids = maintenanceMapper.selectOrphanedEvalSessionIds(cutoff, batchSize);
                     if (ids == null || ids.isEmpty()) {
                         return 0;
                     }
@@ -193,15 +165,14 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int reconcileMemoryVectors() {
-        if (!config.isMemoryReconcileEnabled() || !memoryIndexService.isAvailable()) {
+        if (!config.memoryReconcileEnabled()) {
             return 0;
         }
         try {
-            ReconcileResult result =
-                    memoryIndexService.reconcileOrphanVectors(
-                            userMemoryMapper,
-                            config.getMemoryReconcilePageSize(),
-                            config.getMemoryReconcileMaxPages());
+            ReconcileResult result = memoryIndexService.reconcileOrphanVectors(
+                    userMemoryMapper,
+                    config.memoryReconcilePageSize(),
+                    config.memoryReconcileMaxPages());
             return result.deletedOrphans();
         } catch (Exception e) {
             log.warn("memory_qdrant_reconcile_failed err={}", e.getMessage());

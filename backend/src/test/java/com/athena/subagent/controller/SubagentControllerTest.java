@@ -1,16 +1,6 @@
 package com.athena.subagent.controller;
 
-
-
-
-import com.athena.access.enums.VisibilityScope;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static com.athena.subagent.SubagentPostgresTestSupport.DEFAULT_NOW;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -19,145 +9,151 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.athena.security.model.AuthContext;
-import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.security.model.AuthUser;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.security.enums.UserRole;
-import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
-import com.athena.subagent.model.SubagentModels.SubagentListResponse;
-import com.athena.subagent.model.SubagentModels.SubagentResponse;
-import com.athena.web.GlobalExceptionHandler;
+import com.athena.security.filter.AuthPrecheckFilter;
+import com.athena.security.model.AuthContext;
+import com.athena.subagent.SubagentPostgresTestSupport;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import java.time.Instant;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.subagent.service.SubagentService;
+import org.springframework.test.web.servlet.MvcResult;
 
 class SubagentControllerTest {
 
-    private SubagentService subagentService;
-    private MockMvc mvc;
-    private AuthContext adminAuth;
-    private final Instant now = Instant.parse("2026-06-01T00:00:00Z");
-
-    @BeforeEach
-    void setUp() {
-        subagentService = mock(SubagentService.class);
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.findAndRegisterModules();
-        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-        mvc =
-                MockMvcBuilders.standaloneSetup(new SubagentController(subagentService))
-                        .setControllerAdvice(new GlobalExceptionHandler())
-                        .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
-                        .build();
-
-        adminAuth =
-                new AuthContext(
-                        new AuthUser(
-                                "usr_admin",
-                                "admin@athena.local",
-                                "超管",
-                                UserStatus.ACTIVE,
-                                UserRole.SUPER_ADMIN,
-                                AuthProvider.LOCAL,
-                                null,
-                                null,
-                                now,
-                                now),
-                        "sess_1");
-    }
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void allSevenSubagentAdminEndpointsRouteCorrectly() throws Exception {
-        SubagentResponse item =
-                new SubagentResponse(
-                        "sub_1",
-                        "code-reviewer",
-                        "代码审查",
-                        "审查代码",
-                        "严格检查",
-                        null,
-                        List.of("builtin_knowledge_search"),
-                        true,
-                        VisibilityScope.COMPANY,
-                        null,
-                        List.of(),
-                        10,
-                        120,
-                        1,
-                        "usr_admin",
-                        now,
-                        now);
+    void allSevenSubagentAdminEndpointsWorkEndToEndWithPostgres() throws Exception {
+        SubagentPostgresTestSupport.withIsolatedSchema(
+                "subagent_ctrl",
+                ctx -> {
+                    SubagentPostgresTestSupport.seedUser(
+                            ctx.jdbc(),
+                            "usr_admin",
+                            "admin@athena.local",
+                            UserRole.SUPER_ADMIN,
+                            DEFAULT_NOW);
+                    SubagentPostgresTestSupport.seedMcpServer(
+                            ctx.jdbc(),
+                            "srv_1",
+                            "CRM MCP",
+                            true,
+                            VisibilityScope.COMPANY,
+                            null,
+                            DEFAULT_NOW);
+                    SubagentPostgresTestSupport.seedMcpTool(
+                            ctx.jdbc(),
+                            "tool_crm_1",
+                            "srv_1",
+                            "crm_query",
+                            "Query CRM",
+                            false,
+                            DEFAULT_NOW);
 
-        when(subagentService.listSubagents(any(), eq(0), eq(20), eq(null)))
-                .thenReturn(new SubagentListResponse(List.of(item), 1, 0, 20));
-        mvc.perform(
-                        get("/api/v1/admin/subagents")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].slug").value("code-reviewer"));
+                    AuthContext adminAuth =
+                            SubagentPostgresTestSupport.authContext(
+                                    "usr_admin", "admin@athena.local", UserRole.SUPER_ADMIN);
+                    MockMvc mvc = SubagentPostgresTestSupport.buildMockMvc(ctx.subagentController());
 
-        when(subagentService.listAvailableTools(any()))
-                .thenReturn(new SubagentAvailableToolsResponse(List.of()));
-        mvc.perform(
-                        get("/api/v1/admin/subagents/available-tools")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
-                .andExpect(status().isOk());
+                    // 1. GET /available-tools
+                    mvc.perform(
+                                    get("/api/v1/admin/subagents/available-tools")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.groups[0].group_key").value("builtin"))
+                            .andExpect(jsonPath("$.groups[1].group_key").value("mcp"))
+                            .andExpect(jsonPath("$.groups[1].items[0].tool_id").value("tool_crm_1"));
 
-        when(subagentService.createSubagent(any(), any())).thenReturn(item);
-        mvc.perform(
-                        post("/api/v1/admin/subagents")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(
-                                        """
-                                        {
-                                          "slug": "code-reviewer",
-                                          "name": "代码审查",
-                                          "description": "审查代码",
-                                          "system_prompt": "严格检查"
-                                        }
-                                        """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value("sub_1"));
+                    // 2. POST /
+                    MvcResult createdResult =
+                            mvc.perform(
+                                            post("/api/v1/admin/subagents")
+                                                    .requestAttr(
+                                                            AuthPrecheckFilter
+                                                                    .PRE_AUTH_CONTEXT_ATTR,
+                                                            adminAuth)
+                                                    .contentType(MediaType.APPLICATION_JSON)
+                                                    .content(
+                                                            """
+                                                            {
+                                                              "slug": "code-reviewer",
+                                                              "name": "代码审查",
+                                                              "description": "审查代码",
+                                                              "system_prompt": "严格检查",
+                                                              "allowed_tool_ids": ["builtin_knowledge_search", "tool_crm_1"]
+                                                            }
+                                                            """))
+                                    .andExpect(status().isCreated())
+                                    .andExpect(jsonPath("$.slug").value("code-reviewer"))
+                                    .andExpect(jsonPath("$.version").value(1))
+                                    .andReturn();
+                    JsonNode createdJson =
+                            JSON.readTree(createdResult.getResponse().getContentAsString());
+                    String subagentId = createdJson.get("id").asText();
 
-        when(subagentService.getSubagent(any(), eq("sub_1"))).thenReturn(item);
-        mvc.perform(
-                        get("/api/v1/admin/subagents/sub_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.slug").value("code-reviewer"));
+                    // 3. GET /
+                    mvc.perform(
+                                    get("/api/v1/admin/subagents")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.total").value(1))
+                            .andExpect(jsonPath("$.items[0].id").value(subagentId));
 
-        when(subagentService.updateSubagent(any(), eq("sub_1"), any())).thenReturn(item);
-        mvc.perform(
-                        patch("/api/v1/admin/subagents/sub_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"version\":1,\"name\":\"新名称\"}"))
-                .andExpect(status().isOk());
+                    // 4. GET /{subagent_id}
+                    mvc.perform(
+                                    get("/api/v1/admin/subagents/" + subagentId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.slug").value("code-reviewer"));
 
-        when(subagentService.setSubagentEnabled(any(), eq("sub_1"), any())).thenReturn(item);
-        mvc.perform(
-                        put("/api/v1/admin/subagents/sub_1/enabled")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"enabled\":false}"))
-                .andExpect(status().isOk());
+                    // 5. PATCH /{subagent_id}
+                    mvc.perform(
+                                    patch("/api/v1/admin/subagents/" + subagentId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content("{\"version\":1,\"name\":\"新名称\"}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.name").value("新名称"))
+                            .andExpect(jsonPath("$.version").value(2));
 
-        mvc.perform(
-                        delete("/api/v1/admin/subagents/sub_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
-                .andExpect(status().isNoContent());
-        verify(subagentService).deleteSubagent(any(), eq("sub_1"));
+                    // 6. PUT /{subagent_id}/enabled
+                    mvc.perform(
+                                    put("/api/v1/admin/subagents/" + subagentId + "/enabled")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content("{\"enabled\":false}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.enabled").value(false))
+                            .andExpect(jsonPath("$.version").value(3));
+
+                    // 7. DELETE /{subagent_id}
+                    mvc.perform(
+                                    delete("/api/v1/admin/subagents/" + subagentId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth))
+                            .andExpect(status().isNoContent());
+
+                    // Deleted resource returns 404
+                    mvc.perform(
+                                    get("/api/v1/admin/subagents/" + subagentId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                    adminAuth))
+                            .andExpect(status().isNotFound());
+                });
     }
 }

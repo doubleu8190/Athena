@@ -1,20 +1,17 @@
 package com.athena.tool.service;
 
+import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.enums.ResourceType;
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
+import com.athena.common.CommonUtils;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.mcp.entity.McpServerEntity;
-import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.mapper.UserMapper;
-import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.security.model.AuthContext;
-import com.athena.security.enums.UserRole;
+import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.PublicToolListResponse;
@@ -23,8 +20,6 @@ import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,7 +30,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import com.athena.tool.model.ToolModels;
 
 /**
  * 工具目录查询与管理员审批治理服务。
@@ -46,81 +40,56 @@ public class ToolGovernanceService {
     private final McpServerMapper serverMapper;
     private final McpToolMapper toolMapper;
     private final AccessPolicyService accessPolicyService;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final TransactionTemplate transactionTemplate;
-    private final Clock clock;
 
     @Autowired
     public ToolGovernanceService(
             McpServerMapper serverMapper,
             McpToolMapper toolMapper,
             AccessPolicyService accessPolicyService,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
-            TransactionTemplate transactionTemplate,
-            Clock clock) {
+            SuperAdminSessionVerifier sessionVerifier,
+            TransactionTemplate transactionTemplate) {
         this.serverMapper = serverMapper;
         this.toolMapper = toolMapper;
         this.accessPolicyService = accessPolicyService;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.transactionTemplate = transactionTemplate;
-        this.clock = clock;
     }
 
     /**
      * 普通用户：按 AccessPolicyService 实时权限与启用状态过滤读取可用工具目录（收口内部标识与 Schema）。
      */
+    @SuppressWarnings("null")
     public PublicToolListResponse listPublicTools(AuthContext actor, int page, int pageSize) {
         requireActiveUser(actor);
         validatePage(page, pageSize);
 
-        List<McpServerEntity> enabledServers =
-                serverMapper.selectList(
-                        new LambdaQueryWrapper<McpServerEntity>()
-                                .eq(McpServerEntity::getEnabled, true)
-                                .isNull(McpServerEntity::getDeletedAt));
+        List<McpServerEntity> enabledServers = serverMapper.selectList(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getEnabled, true)
+                        .isNull(McpServerEntity::getDeletedAt));
         if (enabledServers.isEmpty()) {
             return new PublicToolListResponse(List.of(), 0L, page, pageSize);
         }
 
-        List<ResourceAccessTarget> candidates =
-                enabledServers.stream().map(McpServerEntity::toAccessTarget).toList();
-        List<ResourceAccessTarget> readable =
-                accessPolicyService.filterReadableTargets(
-                        actor.user().id(), ResourceType.MCP_SERVER, candidates);
+        List<ResourceAccessTarget> candidates = enabledServers.stream().map(McpServerEntity::toAccessTarget).toList();
+        List<ResourceAccessTarget> readable = accessPolicyService.filterReadableTargets(
+                actor.user().id(), ResourceType.MCP_SERVER, candidates);
         if (readable.isEmpty()) {
             return new PublicToolListResponse(List.of(), 0L, page, pageSize);
         }
 
-        List<String> readableServerIds =
-                readable.stream().map(ResourceAccessTarget::resourceId).toList();
-        long offset = (long) (page - 1) * pageSize;
-
-        Long total =
-                toolMapper.selectCount(
-                        new LambdaQueryWrapper<McpToolEntity>()
-                                .in(McpToolEntity::getServerId, readableServerIds));
-        long totalCount = total != null ? total : 0L;
-        if (totalCount == 0L || offset >= totalCount) {
-            return new PublicToolListResponse(List.of(), totalCount, page, pageSize);
-        }
-
-        List<McpToolEntity> rows =
-                toolMapper.selectList(
-                        new LambdaQueryWrapper<McpToolEntity>()
-                                .in(McpToolEntity::getServerId, readableServerIds)
-                                .orderByAsc(McpToolEntity::getCreatedAt)
-                                .orderByAsc(McpToolEntity::getId)
-                                .last("LIMIT " + pageSize + " OFFSET " + offset));
-        List<PublicToolResponse> items = rows.stream().map(ToolModels::toPublicResponse).toList();
-        return new PublicToolListResponse(items, totalCount, page, pageSize);
+        List<String> readableServerIds = readable.stream().map(ResourceAccessTarget::resourceId).toList();
+        ToolPage toolPage = loadToolsPage(readableServerIds, page, pageSize);
+        List<PublicToolResponse> items = toolPage.rows().stream().map(ToolModels::toPublicResponse).toList();
+        return new PublicToolListResponse(items, toolPage.total(), page, pageSize);
     }
 
     /**
      * 普通用户：读取单个可读且所属 Server 已启用的工具投影；不可读或已停用返回 404。
      */
+    @SuppressWarnings("null")
     public PublicToolResponse getPublicTool(AuthContext actor, String toolId) {
         requireActiveUser(actor);
         if (toolId == null || toolId.isBlank()) {
@@ -130,12 +99,11 @@ public class ToolGovernanceService {
         if (tool == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
         }
-        McpServerEntity server =
-                serverMapper.selectOne(
-                        new LambdaQueryWrapper<McpServerEntity>()
-                                .eq(McpServerEntity::getId, tool.getServerId())
-                                .eq(McpServerEntity::getEnabled, true)
-                                .isNull(McpServerEntity::getDeletedAt));
+        McpServerEntity server = serverMapper.selectOne(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getId, tool.getServerId())
+                        .eq(McpServerEntity::getEnabled, true)
+                        .isNull(McpServerEntity::getDeletedAt));
         if (server == null
                 || !accessPolicyService.canReadTarget(
                         actor.user().id(), server.toAccessTarget())) {
@@ -147,43 +115,48 @@ public class ToolGovernanceService {
     /**
      * 管理员：分页读取全部未软删 Server 名下的工具来源与审批配置投影。
      */
+    @SuppressWarnings("null")
     public AdminToolListResponse listAdminTools(AuthContext actor, int page, int pageSize) {
         requireSuperAdmin(actor);
         validatePage(page, pageSize);
 
-        List<McpServerEntity> activeServers =
-                serverMapper.selectList(
-                        new LambdaQueryWrapper<McpServerEntity>()
-                                .isNull(McpServerEntity::getDeletedAt));
+        List<McpServerEntity> activeServers = serverMapper.selectList(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .isNull(McpServerEntity::getDeletedAt));
         if (activeServers.isEmpty()) {
             return new AdminToolListResponse(List.of(), 0L, page, pageSize);
         }
         List<String> activeServerIds = activeServers.stream().map(McpServerEntity::getId).toList();
-        long offset = (long) (page - 1) * pageSize;
+        ToolPage toolPage = loadToolsPage(activeServerIds, page, pageSize);
+        List<AdminToolResponse> items = toolPage.rows().stream().map(ToolModels::toAdminResponse).toList();
+        return new AdminToolListResponse(items, toolPage.total(), page, pageSize);
+    }
 
-        Long total =
-                toolMapper.selectCount(
-                        new LambdaQueryWrapper<McpToolEntity>()
-                                .in(McpToolEntity::getServerId, activeServerIds));
+    @SuppressWarnings("null")
+    private ToolPage loadToolsPage(List<String> serverIds, int page, int pageSize) {
+        long offset = (long) (page - 1) * pageSize;
+        Long total = toolMapper.selectCount(
+                new LambdaQueryWrapper<McpToolEntity>().in(McpToolEntity::getServerId, serverIds));
         long totalCount = total != null ? total : 0L;
         if (totalCount == 0L || offset >= totalCount) {
-            return new AdminToolListResponse(List.of(), totalCount, page, pageSize);
+            return new ToolPage(List.of(), totalCount);
         }
+        List<McpToolEntity> rows = toolMapper.selectList(
+                new LambdaQueryWrapper<McpToolEntity>()
+                        .in(McpToolEntity::getServerId, serverIds)
+                        .orderByAsc(McpToolEntity::getCreatedAt)
+                        .orderByAsc(McpToolEntity::getId)
+                        .last("LIMIT " + pageSize + " OFFSET " + offset));
+        return new ToolPage(rows, totalCount);
+    }
 
-        List<McpToolEntity> rows =
-                toolMapper.selectList(
-                        new LambdaQueryWrapper<McpToolEntity>()
-                                .in(McpToolEntity::getServerId, activeServerIds)
-                                .orderByAsc(McpToolEntity::getCreatedAt)
-                                .orderByAsc(McpToolEntity::getId)
-                                .last("LIMIT " + pageSize + " OFFSET " + offset));
-        List<AdminToolResponse> items = rows.stream().map(ToolModels::toAdminResponse).toList();
-        return new AdminToolListResponse(items, totalCount, page, pageSize);
+    private record ToolPage(List<McpToolEntity> rows, long total) {
     }
 
     /**
      * 管理员：读取单个未软删 Server 名下的工具详情。
      */
+    @SuppressWarnings("null")
     public AdminToolResponse getAdminTool(AuthContext actor, String toolId) {
         requireSuperAdmin(actor);
         if (toolId == null || toolId.isBlank()) {
@@ -193,11 +166,10 @@ public class ToolGovernanceService {
         if (tool == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
         }
-        McpServerEntity server =
-                serverMapper.selectOne(
-                        new LambdaQueryWrapper<McpServerEntity>()
-                                .eq(McpServerEntity::getId, tool.getServerId())
-                                .isNull(McpServerEntity::getDeletedAt));
+        McpServerEntity server = serverMapper.selectOne(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getId, tool.getServerId())
+                        .isNull(McpServerEntity::getDeletedAt));
         if (server == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
         }
@@ -210,34 +182,8 @@ public class ToolGovernanceService {
     public AdminToolResponse updateToolMetadata(
             AuthContext actor, String toolId, ToolMetadataPatch patch) {
         requireSuperAdmin(actor);
-        if (toolId == null || toolId.isEmpty() || toolId.length() > 64 || patch == null || !patch.hasUpdates()) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-        if (patch.requiresApprovalSet() && patch.requiresApproval() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-
-        ToolSideEffectLevel normalizedSideEffectLevel =
-                patch.sideEffectLevelSet()
-                        ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
-                        : null;
-        String normalizedDisplayName =
-                patch.displayNameSet()
-                        ? ToolModels.validateDisplayName(patch.displayName())
-                        : null;
-        String normalizedTemplate =
-                patch.approvalSummaryTemplateSet()
-                        ? ToolModels.validateApprovalSummaryTemplate(
-                                patch.approvalSummaryTemplate())
-                        : null;
-        Map<String, String> normalizedParamLabels =
-                patch.parameterLabelsSet()
-                        ? ToolModels.validateLabelsMapping(patch.parameterLabels())
-                        : null;
-        Map<String, String> normalizedResultLabels =
-                patch.resultLabelsSet()
-                        ? ToolModels.validateLabelsMapping(patch.resultLabels())
-                        : null;
+        validateMetadataUpdateRequest(toolId, patch);
+        NormalizedMetadataPatch normalized = normalizeMetadataPatch(patch);
 
         return transactionTemplate.execute(
                 status -> {
@@ -246,27 +192,74 @@ public class ToolGovernanceService {
                     if (locked == null) {
                         throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
                     }
-                    if (patch.requiresApprovalSet()) {
-                        locked.setRequiresApproval(patch.requiresApproval());
-                    }
-                    if (patch.sideEffectLevelSet()) {
-                        locked.setSideEffectLevel(normalizedSideEffectLevel);
-                    }
-                    if (patch.displayNameSet()) {
-                        locked.setDisplayName(normalizedDisplayName);
-                    }
-                    if (patch.approvalSummaryTemplateSet()) {
-                        locked.setApprovalSummaryTemplate(normalizedTemplate);
-                    }
-                    if (patch.parameterLabelsSet()) {
-                        locked.setParameterLabels(normalizedParamLabels);
-                    }
-                    if (patch.resultLabelsSet()) {
-                        locked.setResultLabels(normalizedResultLabels);
-                    }
+                    applyMetadataPatch(locked, patch, normalized);
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);
                 });
+    }
+
+    private record NormalizedMetadataPatch(
+            ToolSideEffectLevel sideEffectLevel,
+            String displayName,
+            String approvalSummaryTemplate,
+            Map<String, String> parameterLabels,
+            Map<String, String> resultLabels) {
+    }
+
+    private static void validateMetadataUpdateRequest(String toolId, ToolMetadataPatch patch) {
+        if (toolId == null
+                || toolId.isEmpty()
+                || toolId.length() > 64
+                || patch == null
+                || !patch.hasUpdates()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+        if (patch.requiresApprovalSet() && patch.requiresApproval() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+    }
+
+    private static NormalizedMetadataPatch normalizeMetadataPatch(ToolMetadataPatch patch) {
+        ToolSideEffectLevel sideEffectLevel = patch.sideEffectLevelSet()
+                ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
+                : null;
+        String displayName = patch.displayNameSet()
+                ? ToolModels.validateDisplayName(patch.displayName())
+                : null;
+        String template = patch.approvalSummaryTemplateSet()
+                ? ToolModels.validateApprovalSummaryTemplate(
+                        patch.approvalSummaryTemplate())
+                : null;
+        Map<String, String> paramLabels = patch.parameterLabelsSet()
+                ? ToolModels.validateLabelsMapping(patch.parameterLabels())
+                : null;
+        Map<String, String> resultLabels = patch.resultLabelsSet()
+                ? ToolModels.validateLabelsMapping(patch.resultLabels())
+                : null;
+        return new NormalizedMetadataPatch(
+                sideEffectLevel, displayName, template, paramLabels, resultLabels);
+    }
+
+    private static void applyMetadataPatch(
+            McpToolEntity locked, ToolMetadataPatch patch, NormalizedMetadataPatch normalized) {
+        if (patch.requiresApprovalSet()) {
+            locked.setRequiresApproval(patch.requiresApproval());
+        }
+        if (patch.sideEffectLevelSet()) {
+            locked.setSideEffectLevel(normalized.sideEffectLevel());
+        }
+        if (patch.displayNameSet()) {
+            locked.setDisplayName(normalized.displayName());
+        }
+        if (patch.approvalSummaryTemplateSet()) {
+            locked.setApprovalSummaryTemplate(normalized.approvalSummaryTemplate());
+        }
+        if (patch.parameterLabelsSet()) {
+            locked.setParameterLabels(normalized.parameterLabels());
+        }
+        if (patch.resultLabelsSet()) {
+            locked.setResultLabels(normalized.resultLabels());
+        }
     }
 
     /**
@@ -275,27 +268,7 @@ public class ToolGovernanceService {
     public List<AdminToolResponse> batchUpdateToolApproval(
             AuthContext actor, ToolBatchApprovalRequest request) {
         requireSuperAdmin(actor);
-        if (request == null
-                || request.toolIds() == null
-                || request.requiresApproval() == null
-                || request.toolIds().isEmpty()
-                || request.toolIds().size() > 100) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-        List<String> orderedIds = request.toolIds();
-        Set<String> seen = new HashSet<>(orderedIds.size());
-        for (String id : orderedIds) {
-            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-            }
-            for (int i = 0; i < id.length(); i++) {
-                if (Character.getType(id.charAt(i)) == Character.CONTROL) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-                }
-            }
-        }
+        List<String> orderedIds = validateBatchApprovalRequest(request);
         boolean requiresApproval = request.requiresApproval();
 
         return transactionTemplate.execute(
@@ -319,54 +292,39 @@ public class ToolGovernanceService {
                 });
     }
 
+    private static List<String> validateBatchApprovalRequest(ToolBatchApprovalRequest request) {
+        if (request == null
+                || request.toolIds() == null
+                || request.requiresApproval() == null
+                || request.toolIds().isEmpty()
+                || request.toolIds().size() > 100) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+        List<String> orderedIds = request.toolIds();
+        Set<String> seen = new HashSet<>(orderedIds.size());
+        for (String id : orderedIds) {
+            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id)
+                    || CommonUtils.containsControlChar(id)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+            }
+        }
+        return orderedIds;
+    }
+
     // ---------------- 内部权限复核 ----------------
 
     private void requireActiveUser(AuthContext actor) {
-        verifySessionAndRole(actor, false, HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
+        sessionVerifier.requireActiveUser(actor, "mcp_session_invalid");
     }
 
     private void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "mcp_admin_required");
-        }
-        verifySessionAndRole(actor, true, HttpStatus.FORBIDDEN, "mcp_admin_required");
+        sessionVerifier.requireSuperAdmin(actor, true, "mcp_session_invalid", "mcp_admin_required", true);
     }
 
     private void requireAdminInTransaction(AuthContext actor) {
-        verifySessionAndRole(actor, true, HttpStatus.FORBIDDEN, "mcp_authorization_changed");
-    }
-
-    private void verifySessionAndRole(
-            AuthContext actor,
-            boolean requireSuperAdmin,
-            HttpStatus forbiddenStatus,
-            String forbiddenCode) {
-        if (actor == null || actor.user() == null || actor.sessionId() == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session =
-                authSessionMapper.selectOne(
-                        new LambdaQueryWrapper<AuthSessionEntity>()
-                                .eq(AuthSessionEntity::getId, actor.sessionId())
-                                .eq(AuthSessionEntity::getUserId, actor.user().id())
-                                .isNull(AuthSessionEntity::getRevokedAt)
-                                .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        UserEntity user =
-                userMapper.selectOne(
-                        new LambdaQueryWrapper<UserEntity>()
-                                .eq(UserEntity::getId, actor.user().id())
-                                .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                                .isNull(UserEntity::getDeletedAt));
-        if (user == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        if (requireSuperAdmin && user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(forbiddenStatus, forbiddenCode);
-        }
+        sessionVerifier.requireSuperAdmin(
+                actor, false, "mcp_session_invalid", "mcp_authorization_changed", true);
     }
 
     private static void validatePage(int page, int pageSize) {

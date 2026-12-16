@@ -11,11 +11,9 @@ import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.web.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,7 +54,7 @@ public class RunController {
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @RequestBody RunSubmitRequest body) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         RunResponse created =
                 runService.createRun(sessionId, ctx.user().id(), ctx.sessionId(), body);
         return ResponseEntity.created(
@@ -70,7 +68,7 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.listRuns(sessionId, ctx.user().id(), cursor, limit);
     }
 
@@ -79,7 +77,7 @@ public class RunController {
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.getRun(sessionId, ctx.user().id(), runId);
     }
 
@@ -90,7 +88,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @RequestParam(value = "after_round", defaultValue = "0") int afterRound,
             @RequestParam(value = "limit", defaultValue = "8") int limit) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return reasoningService.listRounds(sessionId, ctx.user().id(), runId, afterRound, limit);
     }
 
@@ -99,7 +97,7 @@ public class RunController {
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.cancelRun(sessionId, ctx.user().id(), runId);
     }
 
@@ -109,7 +107,7 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
             @RequestBody RunRetryRequest body) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.retryRun(sessionId, ctx.user().id(), runId, ctx.sessionId(), body);
     }
 
@@ -120,7 +118,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @PathVariable("input_request_id") String inputRequestId,
             @RequestBody RunAnswerRequest body) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.answerInputRequest(
                 sessionId, ctx.user().id(), runId, inputRequestId, body);
     }
@@ -132,7 +130,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @RequestParam(value = "after_sequence", defaultValue = "0") long afterSequence,
             @RequestParam(value = "limit", defaultValue = "50") int limit) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.listEvents(sessionId, ctx.user().id(), runId, afterSequence, limit);
     }
 
@@ -143,7 +141,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @RequestParam(value = "after_ordinal", defaultValue = "0") long afterOrdinal,
             @RequestParam(value = "limit", defaultValue = "50") int limit) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.listToolCalls(sessionId, ctx.user().id(), runId, afterOrdinal, limit);
     }
 
@@ -153,7 +151,7 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
             @PathVariable("call_id") String callId) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.getToolCall(sessionId, ctx.user().id(), runId, callId);
     }
 
@@ -164,7 +162,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @PathVariable("call_id") String callId,
             @RequestBody RunToolApprovalRequest body) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.approveOrRejectToolCall(
                 sessionId, ctx.user().id(), runId, callId, body);
     }
@@ -176,7 +174,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @RequestParam(value = "after_cursor", required = false) String afterCursor,
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
-        AuthContext ctx = requireAuth(request);
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         String resumeCursor = resolveResumeCursor(afterCursor, lastEventId);
         SseEmitter emitter =
                 runStreamService.streamRun(sessionId, ctx.user().id(), runId, resumeCursor);
@@ -196,11 +194,4 @@ public class RunController {
         return null;
     }
 
-    private static AuthContext requireAuth(HttpServletRequest request) {
-        Object attr = request.getAttribute(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR);
-        if (attr instanceof AuthContext ctx) {
-            return ctx;
-        }
-        throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
-    }
 }

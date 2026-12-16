@@ -1,53 +1,38 @@
 package com.athena.skill.runtime;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+import com.athena.config.properties.SkillProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.skill.SkillIntegrationTestSupport;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class SkillPackageServiceTest {
 
-    private ObjectStorageService storage;
-    private SkillPackageService service;
+    private SkillPackageService offlineService;
 
     @BeforeEach
     void setUp() {
-        storage = mock(ObjectStorageService.class);
-        service = new SkillPackageService(storage);
-    }
-
-    private static byte[] buildZip(Map<String, String> entries) throws Exception {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
-            for (Map.Entry<String, String> e : entries.entrySet()) {
-                zos.putNextEntry(new ZipEntry(e.getKey()));
-                if (!e.getKey().endsWith("/")) {
-                    zos.write(e.getValue().getBytes(StandardCharsets.UTF_8));
-                }
-                zos.closeEntry();
-            }
-        }
-        return baos.toByteArray();
+        offlineService = new SkillPackageService(new ObjectStorageService(StorageProperties.defaults()));
     }
 
     @Test
-    void validateZipBytes_parsesValidPackageWithScriptsDependenciesAndIgnoredMetadata() throws Exception {
-        String skillMd = """
+    void validateZipBytes_parsesValidPackageWithScriptsDependenciesAndIgnoredMetadata()
+            throws Exception {
+        String skillMd =
+                """
                 \uFEFF---
                 slug: data-analyzer
                 name: Data Analyzer
@@ -77,66 +62,91 @@ class SkillPackageServiceTest {
         files.put("__MACOSX/._SKILL.md", "ignored");
         files.put("scripts/.DS_Store", "ignored");
 
-        ValidatedSkillPackage pkg = service.validateZipBytes(buildZip(files));
+        ValidatedSkillPackage pkg =
+                offlineService.validateZipBytes(SkillIntegrationTestSupport.buildZip(files));
         assertThat(pkg.slug()).isEqualTo("data-analyzer");
         assertThat(pkg.name()).isEqualTo("Data Analyzer");
         assertThat(pkg.dependencies()).containsExactly("pandas>=2.0");
         assertThat(pkg.scripts()).hasSize(1);
-        assertThat(pkg.files()).hasSize(4); // SKILL.md, scripts/run.py, references/doc.md, templates/out.bin
+        assertThat(pkg.files()).hasSize(4);
         assertThat(pkg.manifest().slug()).isEqualTo("data-analyzer");
         assertThat(pkg.manifest().scripts()).hasSize(1);
         assertThat(pkg.manifest().files()).hasSize(4);
+        assertThat(offlineService.getMaxCompressionRatio()).isEqualTo(200.0);
     }
 
     @Test
-    void validateZipBytes_rejectsInvalidZipsPathsFrontmatterAndScripts() throws Exception {
-        assertThatThrownBy(() -> service.validateZipBytes(null))
+    void validateZipBytes_respectsConfiguredCompressionRatioAndRejectsInvalidPackages()
+            throws Exception {
+        assertThatThrownBy(() -> offlineService.validateZipBytes(null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_zip_too_large");
-        assertThatThrownBy(() -> service.validateZipBytes(new byte[0]))
+        assertThatThrownBy(() -> offlineService.validateZipBytes(new byte[0]))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_zip_too_large");
 
-        // Missing SKILL.md
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("references/a.md", "hi"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("references/a.md", "hi"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_entry_missing");
 
-        // Unsupported root file
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", "x", "evil.txt", "y"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", "x", "evil.txt", "y"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_zip_path_unsupported");
 
-        // Unsupported folder
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", "x", "bin/run.sh", "y"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", "x", "bin/run.sh", "y"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_zip_path_unsupported");
 
-        // Case-insensitive duplicate path
         Map<String, String> dup = new LinkedHashMap<>();
         dup.put("references/a.md", "1");
         dup.put("references/A.md", "2");
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(dup)))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(dup)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_zip_path_duplicate");
 
-        // Missing frontmatter
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", "No frontmatter"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", "No frontmatter"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_frontmatter_missing");
 
-        // Invalid YAML
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", "---\n- not_a_map\n---\nbody"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", "---\n- not_a_map\n---\nbody"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_frontmatter_invalid");
 
-        // Invalid slug
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", "---\nslug: BAD_SLUG\nname: N\ndescription: D\n---\nbody"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of(
+                                                        "SKILL.md",
+                                                        "---\nslug: BAD_SLUG\nname: N\ndescription: D\n---\nbody"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_slug_invalid");
 
-        // Missing declared script file
-        String missingScript = """
+        String missingScript =
+                """
                 ---
                 slug: s1
                 name: N
@@ -148,12 +158,16 @@ class SkillPackageServiceTest {
                 ---
                 body
                 """;
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", missingScript))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", missingScript))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_script_missing");
 
-        // Invalid parameter schema type
-        String badSchema = """
+        String badSchema =
+                """
                 ---
                 slug: s1
                 name: N
@@ -167,19 +181,44 @@ class SkillPackageServiceTest {
                 ---
                 body
                 """;
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", badSchema, "scripts/run.py", "x"))))
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", badSchema, "scripts/run.py", "x"))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_parameter_schema_invalid");
 
-        // Invalid dependencies
-        String badDeps = "---\nslug: s1\nname: N\ndescription: D\ndependencies: not_a_list\n---\nbody";
-        assertThatThrownBy(() -> service.validateZipBytes(buildZip(Map.of("SKILL.md", badDeps))))
+        String badDeps =
+                "---\nslug: s1\nname: N\ndescription: D\ndependencies: not_a_list\n---\nbody";
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", badDeps))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("skill_dependencies_invalid");
+
+        // 显式配置极低压缩比阈值触发 skill_zip_ratio_exceeded
+        SkillProperties strictProps =
+                TestProperties.skill()
+                        .maxZipCompressionRatio(1.5)
+                        .build();
+        SkillPackageService strictService =
+                new SkillPackageService(new ObjectStorageService(StorageProperties.defaults()), strictProps);
+        assertThat(strictService.getMaxCompressionRatio()).isEqualTo(1.5);
+        String repetitiveBody = "---\nslug: ratio-test\nname: N\ndescription: D\n---\n" + "A".repeat(4096);
+        assertThatThrownBy(
+                        () ->
+                                strictService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", repetitiveBody))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("skill_zip_ratio_exceeded");
     }
 
     @Test
-    void validateMemberPath_andStorageDelegates() {
+    void validateMemberPath_andRealMinioStorageRoundTrip() throws Exception {
         assertThat(SkillPackageService.validateMemberPath("scripts/", true)).isEqualTo("scripts");
         assertThatThrownBy(() -> SkillPackageService.validateMemberPath("/", true))
                 .isInstanceOf(DomainException.class)
@@ -192,17 +231,24 @@ class SkillPackageServiceTest {
         assertThatThrownBy(() -> SkillPackageService.validateMemberPath("a\u0000b", false))
                 .isInstanceOf(DomainException.class);
 
-        byte[] data = new byte[] {1, 2, 3};
-        service.uploadPackage("skills/s1/v1.zip", data);
-        verify(storage).putBytes("skills/s1/v1.zip", data, "application/zip");
-
-        when(storage.getStream("skills/s1/v1.zip")).thenReturn(new ByteArrayInputStream(data));
-        assertThat(service.openPackageStream("skills/s1/v1.zip")).isNotNull();
-
-        service.deletePackageQuietly(null);
-        service.deletePackageQuietly(" ");
-        doThrow(new RuntimeException("ignore")).when(storage).delete("skills/s1/v1.zip");
-        service.deletePackageQuietly("skills/s1/v1.zip");
-        verify(storage).delete("skills/s1/v1.zip");
+        SkillIntegrationTestSupport.withMinio(
+                null,
+                (storage, service) -> {
+                    String key = "skills/test-pkg-" + UUID.randomUUID() + "/v1.zip";
+                    byte[] data = "zip-payload-roundtrip".getBytes(StandardCharsets.UTF_8);
+                    try {
+                        service.uploadPackage(key, data);
+                        try (InputStream in = service.openPackageStream(key)) {
+                            assertThat(in.readAllBytes()).isEqualTo(data);
+                        }
+                        service.deletePackageQuietly(null);
+                        service.deletePackageQuietly(" ");
+                        service.deletePackageQuietly(key);
+                        assertThatThrownBy(() -> service.openPackageStream(key))
+                                .isInstanceOf(DomainException.class);
+                    } finally {
+                        SkillIntegrationTestSupport.deleteQuietly(storage, key);
+                    }
+                });
     }
 }

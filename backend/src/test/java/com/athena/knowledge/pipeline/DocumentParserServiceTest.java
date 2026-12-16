@@ -7,13 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import static org.mockito.Mockito.mock;
-
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.web.DomainException;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -35,9 +34,22 @@ import org.springframework.http.HttpStatus;
  */
 class DocumentParserServiceTest {
 
+    private static final DocumentParserService.OcrEngine DISABLED_OCR =
+            new DocumentParserService.OcrEngine() {
+                @Override
+                public List<com.athena.knowledge.model.KnowledgeModels.TextBlock> recognize(
+                        byte[] imageBytes, String mediaType) {
+                    return List.of();
+                }
+
+                @Override
+                public boolean isEnabled() {
+                    return false;
+                }
+            };
+
     private final DocumentParserService parser =
-            new DocumentParserService(
-                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
+            new DocumentParserService(DISABLED_OCR, OcrProperties.defaults());
 
     @Test
     void parseTxtAndMarkdownWithHeadingStackAndFenceIsolation() {
@@ -195,7 +207,7 @@ class DocumentParserServiceTest {
                         return java.util.Map.of(1, "Full OCR content from scanned page");
                     }
                 };
-        DocumentParserService ocrParser = new DocumentParserService(ocrEngine, new AthenaProperties());
+        DocumentParserService ocrParser = new DocumentParserService(ocrEngine, OcrProperties.defaults());
 
         ParsedDocument parsed = ocrParser.parse("scanned.pdf", pdfBytes);
         assertEquals(1, parsed.blocks().size());

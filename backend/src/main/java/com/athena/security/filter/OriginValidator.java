@@ -12,7 +12,8 @@ public final class OriginValidator {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
 
-    private OriginValidator() {}
+    private OriginValidator() {
+    }
 
     /**
      * 把 http(s) origin 规范化为小写 scheme、host 和可选端口；非法格式返回 null。
@@ -23,36 +24,11 @@ public final class OriginValidator {
         }
         try {
             URI uri = URI.create(value.trim());
-            String scheme = uri.getScheme();
-            if (scheme == null) {
+            String lowerScheme = normalizeHttpScheme(uri.getScheme());
+            if (lowerScheme == null || !hasOriginOnlyComponents(uri)) {
                 return null;
             }
-            String lowerScheme = scheme.toLowerCase(Locale.ROOT);
-            if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) {
-                return null;
-            }
-            String host = uri.getHost();
-            if (host == null || host.isEmpty()) {
-                return null;
-            }
-            String path = uri.getRawPath();
-            if (path != null && !path.isEmpty() && !"/".equals(path)) {
-                return null;
-            }
-            if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-                return null;
-            }
-            if (uri.getRawUserInfo() != null) {
-                return null;
-            }
-            String lowerHost = host.toLowerCase(Locale.ROOT);
-            if (lowerHost.contains(":") && !lowerHost.startsWith("[")) {
-                lowerHost = "[" + lowerHost + "]";
-            }
-            int port = uri.getPort();
-            int defaultPort = "http".equals(lowerScheme) ? 80 : 443;
-            String netloc = (port == -1 || port == defaultPort) ? lowerHost : lowerHost + ":" + port;
-            return lowerScheme + "://" + netloc;
+            return lowerScheme + "://" + formatNetloc(lowerScheme, uri.getHost(), uri.getPort());
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -83,5 +59,36 @@ public final class OriginValidator {
         }
         String submitted = normalizeOrigin(suppliedOrigin);
         return submitted != null && allowed.contains(submitted);
+    }
+
+    private static String normalizeHttpScheme(String scheme) {
+        if (scheme == null) {
+            return null;
+        }
+        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
+        return ("http".equals(lowerScheme) || "https".equals(lowerScheme)) ? lowerScheme : null;
+    }
+
+    private static boolean hasOriginOnlyComponents(URI uri) {
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String path = uri.getRawPath();
+        if (path != null && !path.isEmpty() && !"/".equals(path)) {
+            return false;
+        }
+        return uri.getRawQuery() == null
+                && uri.getRawFragment() == null
+                && uri.getRawUserInfo() == null;
+    }
+
+    private static String formatNetloc(String lowerScheme, String host, int port) {
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        if (lowerHost.contains(":") && !lowerHost.startsWith("[")) {
+            lowerHost = "[" + lowerHost + "]";
+        }
+        int defaultPort = "http".equals(lowerScheme) ? 80 : 443;
+        return (port == -1 || port == defaultPort) ? lowerHost : lowerHost + ":" + port;
     }
 }

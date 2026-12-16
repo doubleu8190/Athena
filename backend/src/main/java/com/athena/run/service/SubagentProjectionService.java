@@ -10,7 +10,6 @@ import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.enums.RunStatus;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.PendingSubagentApprovalResponse;
 import com.athena.run.model.RunModels.PendingSubagentInputResponse;
 import com.athena.run.model.RunModels.RunInputInteractionResponse;
@@ -35,8 +34,8 @@ public class SubagentProjectionService {
             List<PendingSubagentInputResponse> pendingSubagentInputs,
             List<PendingSubagentApprovalResponse> pendingSubagentApprovals) {
 
-        public static final SubagentProjectionBundle EMPTY =
-                new SubagentProjectionBundle(List.of(), List.of(), List.of());
+        public static final SubagentProjectionBundle EMPTY = new SubagentProjectionBundle(List.of(), List.of(),
+                List.of());
     }
 
     private final RunMapper runMapper;
@@ -65,7 +64,7 @@ public class SubagentProjectionService {
      * 为主 Run 聚合并投影子智能体任务清单、待回复提问与待审批操作卡片。
      */
     public SubagentProjectionBundle projectForParentRun(RunEntity run) {
-        if (run == null || run.getId() == null || (run.getDepth() != null && run.getDepth() > 0)) {
+        if (run == null || run.getId() == null || run.isSubagent()) {
             return SubagentProjectionBundle.EMPTY;
         }
         List<RunEntity> children = runMapper.listByParentRunId(run.getId());
@@ -80,88 +79,111 @@ public class SubagentProjectionService {
 
         for (int i = 0; i < children.size(); i++) {
             RunEntity child = children.get(i);
-            int taskIndex = resolveTaskIndex(child, i + 1);
-            String taskSummary = resolveTaskSummary(child);
-            String subRunId = nonNull(child.getId());
-            String subagentSlug = nonNull(child.getSubagentSlug());
-            String subagentName = nonNull(child.getSubagentName());
-            String parentToolCallId = nonNull(child.getParentProtocolToolCallId());
-            Instant createdAt =
-                    child.getCreatedAt() != null ? child.getCreatedAt() : Instant.EPOCH;
-
-            tasks.add(
-                    new SubagentTaskResponse(
-                            subRunId,
-                            parentToolCallId,
-                            child.getSubagentProfileId(),
-                            subagentSlug,
-                            subagentName,
-                            taskIndex,
-                            taskSummary,
-                            child.getStatus(),
-                            child.getErrorCode(),
-                            createdAt,
-                            child.getFirstStartedAt(),
-                            child.getFinishedAt()));
-
+            SubagentContext ctx = SubagentContext.from(child, i + 1);
+            tasks.add(buildTaskResponse(child, ctx));
             if (child.getStatus() == RunStatus.WAITING_FOR_INPUT) {
-                RunInputRequestEntity pending =
-                        runInputRequestMapper.selectPendingByRunId(child.getId());
-                if (pending != null) {
-                    String questionText = extractMessageText(pending.getQuestionMessageId());
-                    Instant reqCreatedAt =
-                            pending.getCreatedAt() != null ? pending.getCreatedAt() : createdAt;
-                    pendingInputs.add(
-                            new PendingSubagentInputResponse(
-                                    subRunId,
-                                    subagentSlug,
-                                    subagentName,
-                                    taskIndex,
-                                    taskSummary,
-                                    nonNull(pending.getId()),
-                                    nonNull(pending.getQuestionMessageId()),
-                                    questionText,
-                                    reqCreatedAt));
-                }
-            }
-
-            if (child.getStatus() == RunStatus.WAITING_FOR_APPROVAL) {
-                List<RunToolCallEntity> approvals =
-                        runToolCallMapper.selectPendingApprovals(child.getId());
-                if (approvals != null) {
-                    for (RunToolCallEntity call : approvals) {
-                        ApprovalCardProjection card =
-                                toolCallProjectionHelper.buildToolCardProjection(
-                                        child, call, toolCallProjectionHelper.loadMcpToolMeta(call));
-                        pendingApprovals.add(
-                                new PendingSubagentApprovalResponse(
-                                        subRunId,
-                                        subagentSlug,
-                                        subagentName,
-                                        taskIndex,
-                                        taskSummary,
-                                        nonNull(call.getProtocolToolCallId()),
-                                        nonNull(call.getCallMessageId()),
-                                        call.getOrdinal() != null ? call.getOrdinal() : 0L,
-                                        nonNull(call.getFunctionName()),
-                                        card.displayName(),
-                                        card.approvalSummary(),
-                                        com.athena.tool.model.ToolModels.toFormattedArgumentMaps(
-                                                card.formattedArguments()),
-                                        card.hiddenArgumentCount(),
-                                        call.getToolKind(),
-                                        call.getApprovalRequestedAt() != null
-                                                ? call.getApprovalRequestedAt()
-                                                : createdAt,
-                                        call.getSafeSkillProjection(),
-                                        card.safeSandboxProjection()));
-                    }
-                }
+                collectPendingInput(child, ctx, pendingInputs);
+            } else if (child.getStatus() == RunStatus.WAITING_FOR_APPROVAL) {
+                collectPendingApprovals(child, ctx, pendingApprovals);
             }
         }
 
         return new SubagentProjectionBundle(
                 List.copyOf(tasks), List.copyOf(pendingInputs), List.copyOf(pendingApprovals));
+    }
+
+    private SubagentTaskResponse buildTaskResponse(RunEntity child, SubagentContext ctx) {
+        return new SubagentTaskResponse(
+                ctx.subRunId(),
+                nonNull(child.getParentProtocolToolCallId()),
+                child.getSubagentProfileId(),
+                ctx.subagentSlug(),
+                ctx.subagentName(),
+                ctx.taskIndex(),
+                ctx.taskSummary(),
+                child.getStatus(),
+                child.getErrorCode(),
+                ctx.createdAt(),
+                child.getFirstStartedAt(),
+                child.getFinishedAt());
+    }
+
+    private void collectPendingInput(
+            RunEntity child,
+            SubagentContext ctx,
+            List<PendingSubagentInputResponse> pendingInputs) {
+        RunInputRequestEntity pending = runInputRequestMapper.selectPendingByRunId(child.getId());
+        if (pending == null) {
+            return;
+        }
+        String questionText = extractMessageText(pending.getQuestionMessageId());
+        Instant reqCreatedAt = pending.getCreatedAt() != null ? pending.getCreatedAt() : ctx.createdAt();
+        pendingInputs.add(
+                new PendingSubagentInputResponse(
+                        ctx.subRunId(),
+                        ctx.subagentSlug(),
+                        ctx.subagentName(),
+                        ctx.taskIndex(),
+                        ctx.taskSummary(),
+                        nonNull(pending.getId()),
+                        nonNull(pending.getQuestionMessageId()),
+                        questionText,
+                        reqCreatedAt));
+    }
+
+    private void collectPendingApprovals(
+            RunEntity child,
+            SubagentContext ctx,
+            List<PendingSubagentApprovalResponse> pendingApprovals) {
+        List<RunToolCallEntity> approvals = runToolCallMapper.selectPendingApprovals(child.getId());
+        if (approvals == null || approvals.isEmpty()) {
+            return;
+        }
+        for (RunToolCallEntity call : approvals) {
+            ApprovalCardProjection card = toolCallProjectionHelper.buildToolCardProjection(
+                    child, call, toolCallProjectionHelper.loadMcpToolMeta(call));
+            pendingApprovals.add(
+                    new PendingSubagentApprovalResponse(
+                            ctx.subRunId(),
+                            ctx.subagentSlug(),
+                            ctx.subagentName(),
+                            ctx.taskIndex(),
+                            ctx.taskSummary(),
+                            nonNull(call.getProtocolToolCallId()),
+                            nonNull(call.getCallMessageId()),
+                            call.getOrdinal() != null ? call.getOrdinal() : 0L,
+                            nonNull(call.getFunctionName()),
+                            card.displayName(),
+                            card.approvalSummary(),
+                            com.athena.tool.model.ToolModels.toFormattedArgumentMaps(
+                                    card.formattedArguments()),
+                            card.hiddenArgumentCount(),
+                            call.getToolKind(),
+                            call.getApprovalRequestedAt() != null
+                                    ? call.getApprovalRequestedAt()
+                                    : ctx.createdAt(),
+                            call.getSafeSkillProjection(),
+                            card.safeSandboxProjection()));
+        }
+    }
+
+    private record SubagentContext(
+            String subRunId,
+            String subagentSlug,
+            String subagentName,
+            int taskIndex,
+            String taskSummary,
+            Instant createdAt) {
+
+        private static SubagentContext from(RunEntity child, int fallbackIndex) {
+            return new SubagentContext(
+                    nonNull(child.getId()),
+                    nonNull(child.getSubagentSlug()),
+                    nonNull(child.getSubagentName()),
+                    resolveTaskIndex(child, fallbackIndex),
+                    resolveTaskSummary(child),
+                    child.getCreatedAt() != null ? child.getCreatedAt() : Instant.EPOCH);
+        }
     }
 
     /**
@@ -178,10 +200,9 @@ public class SubagentProjectionService {
         List<RunInputInteractionResponse> result = new ArrayList<>(rows.size());
         for (RunInputRequestEntity row : rows) {
             String questionText = extractMessageText(row.getQuestionMessageId());
-            String answerText =
-                    row.getAnswerMessageId() != null
-                            ? extractMessageText(row.getAnswerMessageId())
-                            : null;
+            String answerText = row.getAnswerMessageId() != null
+                    ? extractMessageText(row.getAnswerMessageId())
+                    : null;
             Instant createdAt = row.getCreatedAt() != null ? row.getCreatedAt() : Instant.EPOCH;
             result.add(
                     new RunInputInteractionResponse(

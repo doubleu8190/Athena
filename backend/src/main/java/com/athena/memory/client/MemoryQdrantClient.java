@@ -1,21 +1,18 @@
 package com.athena.memory.client;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
+import com.athena.config.QdrantRestSupport;
+import com.athena.config.QdrantRestSupport.ScoredPoint;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.RequestBody;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -25,32 +22,27 @@ import org.springframework.stereotype.Component;
 @Component
 public class MemoryQdrantClient {
 
-    private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
-    private static final MediaType APPLICATION_JSON = MediaType.get("application/json");
+    private static final List<String> KEYWORD_INDEX_FIELDS = List.of("memory_id", "user_id", "scope", "project_id",
+            "category");
 
-    private final AthenaProperties.QdrantProperties config;
-    private final OkHttpClient http;
-    private final int dimensions;
+    private final QdrantRestSupport rest;
     private final ReentrantLock initLock = new ReentrantLock();
     private volatile boolean initialized;
 
-    public MemoryQdrantClient(AthenaProperties properties, OkHttpClient http) {
-        this.config = properties.getQdrant();
-        this.dimensions = properties.getEmbedding().getDimensions();
-        String collection = config.getMemoryCollection();
-        if (config.getUrl() == null
-                || config.getUrl().isBlank()
-                || collection == null
-                || !collection.matches("[A-Za-z0-9_-]+")
-                || config.getTimeoutSeconds() < 1) {
-            throw new IllegalArgumentException("qdrant_memory_configuration_invalid");
-        }
-        this.http =
-                http.newBuilder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .callTimeout(config.getTimeoutSeconds(), TimeUnit.SECONDS)
-                        .build();
+    @Autowired
+    public MemoryQdrantClient(
+            QdrantProperties config, EmbeddingProperties embeddingProperties, OkHttpClient http) {
+        this.rest = new QdrantRestSupport(
+                config.url(),
+                config.memoryCollection(),
+                config.apiKey(),
+                embeddingProperties.dimensions(),
+                config.timeoutSeconds(),
+                http,
+                "qdrant_memory",
+                (code, cause) -> cause == null
+                        ? new MemoryQdrantException(code)
+                        : new MemoryQdrantException(code, cause));
     }
 
     public record MemoryPoint(
@@ -61,11 +53,13 @@ public class MemoryQdrantClient {
             String category,
             boolean pinned,
             String indexText,
-            float[] vector) {}
+            float[] vector) {
+    }
 
-    public record RankedMemoryPoint(String memoryId, double score) {}
+    public record RankedMemoryPoint(String memoryId, double score) {
+    }
 
-    public static class MemoryQdrantException extends RuntimeException {
+    public static class MemoryQdrantException extends QdrantRestSupport.QdrantRestException {
         public MemoryQdrantException(String code) {
             super(code);
         }
@@ -76,8 +70,7 @@ public class MemoryQdrantClient {
     }
 
     public static String pointId(String memoryId) {
-        return UUID.nameUUIDFromBytes(("athena:memory:" + memoryId).getBytes(StandardCharsets.UTF_8))
-                .toString();
+        return QdrantRestSupport.pointId("athena:memory:", memoryId);
     }
 
     /**
@@ -94,84 +87,46 @@ public class MemoryQdrantClient {
         if (initialized) {
             return;
         }
-        boolean locked;
-        if (deadlineNanos > 0L) {
-            long waitMs = remainingMillis(deadlineNanos);
-            if (waitMs <= 0L) {
-                throw new MemoryQdrantException("qdrant_memory_timeout");
-            }
-            try {
-                locked = initLock.tryLock(waitMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new MemoryQdrantException("qdrant_memory_interrupted", e);
-            }
-            if (!locked) {
-                throw new MemoryQdrantException("qdrant_memory_timeout");
-            }
-        } else {
-            initLock.lock();
-        }
+        acquireInitLock(deadlineNanos);
         try {
             if (initialized) {
                 return;
             }
-            JsonNode exists = request("GET", "", null, true, stepTimeoutMs(deadlineNanos));
-            if (exists == null) {
-                request(
-                        "PUT",
-                        "",
-                        Map.of("vectors", Map.of("dense", Map.of("size", dimensions, "distance", "Cosine"))),
-                        false,
-                        stepTimeoutMs(deadlineNanos));
-            } else {
-                JsonNode dense =
-                        exists.path("result").path("config").path("params").path("vectors").path("dense");
-                if (dense.path("size").asInt() != dimensions
-                        || !"Cosine".equals(dense.path("distance").asText())) {
-                    throw new MemoryQdrantException("qdrant_memory_vector_configuration_mismatch");
-                }
-            }
-            for (String field : List.of("memory_id", "user_id", "scope", "project_id", "category")) {
-                request(
-                        "PUT",
-                        "/index?wait=true",
-                        Map.of("field_name", field, "field_schema", "keyword"),
-                        false,
-                        stepTimeoutMs(deadlineNanos));
-            }
-            request(
-                    "PUT",
-                    "/index?wait=true",
-                    Map.of("field_name", "pinned", "field_schema", "bool"),
-                    false,
-                    stepTimeoutMs(deadlineNanos));
-            request(
-                    "PUT",
-                    "/index?wait=true",
-                    Map.of(
-                            "field_name",
-                            "index_text",
-                            "field_schema",
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "tokenizer",
-                                    "whitespace",
-                                    "min_token_len",
-                                    1,
-                                    "max_token_len",
-                                    2048,
-                                    "lowercase",
-                                    true,
-                                    "scoring",
-                                    Map.of("type", "bm25"))),
-                    false,
-                    stepTimeoutMs(deadlineNanos));
+            rest.ensureCollectionExists(stepTimeoutMs(deadlineNanos));
+            ensurePayloadIndexes(deadlineNanos);
             initialized = true;
         } finally {
             initLock.unlock();
         }
+    }
+
+    private void acquireInitLock(long deadlineNanos) {
+        if (deadlineNanos <= 0L) {
+            initLock.lock();
+            return;
+        }
+        long waitMs = remainingMillis(deadlineNanos);
+        if (waitMs <= 0L) {
+            throw new MemoryQdrantException("qdrant_memory_timeout");
+        }
+        boolean locked;
+        try {
+            locked = initLock.tryLock(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MemoryQdrantException("qdrant_memory_interrupted", e);
+        }
+        if (!locked) {
+            throw new MemoryQdrantException("qdrant_memory_timeout");
+        }
+    }
+
+    private void ensurePayloadIndexes(long deadlineNanos) {
+        for (String field : KEYWORD_INDEX_FIELDS) {
+            rest.createPayloadIndex(field, "keyword", stepTimeoutMs(deadlineNanos));
+        }
+        rest.createPayloadIndex("pinned", "bool", stepTimeoutMs(deadlineNanos));
+        rest.createBm25TextIndex(2048, stepTimeoutMs(deadlineNanos));
     }
 
     private static long remainingMillis(long deadlineNanos) {
@@ -196,14 +151,7 @@ public class MemoryQdrantClient {
         initialize();
         Map<String, Object> vector = new LinkedHashMap<>();
         if (point.vector() != null) {
-            if (point.vector().length != dimensions) {
-                throw new MemoryQdrantException("qdrant_memory_vector_dimensions_invalid");
-            }
-            for (float value : point.vector()) {
-                if (!Float.isFinite(value)) {
-                    throw new MemoryQdrantException("qdrant_memory_vector_invalid");
-                }
-            }
+            rest.validateVector(point.vector());
             vector.put("dense", point.vector());
         }
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -217,28 +165,13 @@ public class MemoryQdrantClient {
         payload.put("pinned", point.pinned());
         payload.put("index_text", point.indexText() != null ? point.indexText() : "");
 
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", pointId(point.memoryId()));
-        row.put("vector", vector);
-        row.put("payload", payload);
-
-        JsonNode result = request("PUT", "/points?wait=true", Map.of("points", List.of(row)), false, 0);
-        completed(result);
+        Map<String, Object> row = Map.of("id", pointId(point.memoryId()), "vector", vector, "payload", payload);
+        rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", List.of(row)), false, 0));
     }
 
     public void deleteByMemoryId(String memoryId) {
-        if (memoryId == null || memoryId.isBlank()) {
-            return;
-        }
-        JsonNode result =
-                request(
-                        "POST",
-                        "/points/delete?wait=true",
-                        Map.of("points", List.of(pointId(memoryId))),
-                        true,
-                        0);
-        if (result != null) {
-            completed(result);
+        if (memoryId != null && !memoryId.isBlank()) {
+            deletePoints(Map.of("points", List.of(pointId(memoryId))));
         }
     }
 
@@ -246,23 +179,16 @@ public class MemoryQdrantClient {
         if (userId == null || userId.isBlank() || projectId == null || projectId.isBlank()) {
             return;
         }
-        Map<String, Object> filter =
-                Map.of(
-                        "must",
-                        List.of(
-                                Map.of("key", "user_id", "match", Map.of("value", userId)),
-                                Map.of("key", "scope", "match", Map.of("value", "project")),
-                                Map.of("key", "project_id", "match", Map.of("value", projectId))));
-        JsonNode result =
-                request("POST", "/points/delete?wait=true", Map.of("filter", filter), true, 0);
-        if (result != null) {
-            completed(result);
-        }
+        Map<String, Object> filter = Map.of("must", List.of(
+                match("user_id", userId), match("scope", "project"), match("project_id", projectId)));
+        deletePoints(Map.of("filter", filter));
     }
 
-    public record ScrolledMemoryPoint(String pointId, String memoryId) {}
+    public record ScrolledMemoryPoint(String pointId, String memoryId) {
+    }
 
-    public record ScrollPage(List<ScrolledMemoryPoint> points, String nextOffset) {}
+    public record ScrollPage(List<ScrolledMemoryPoint> points, String nextOffset) {
+    }
 
     /**
      * 分页遍历记忆 Collection 中的点 ID 与 memory_id（用于离线/周期性孤儿向量对账）。
@@ -276,7 +202,7 @@ public class MemoryQdrantClient {
         if (offset != null && !offset.isBlank()) {
             body.put("offset", offset);
         }
-        JsonNode result = request("POST", "/points/scroll", body, true, 0);
+        JsonNode result = rest.request("POST", "/points/scroll", body, true, 0);
         if (result == null) {
             return new ScrollPage(List.of(), null);
         }
@@ -290,35 +216,27 @@ public class MemoryQdrantClient {
                 if (pointId == null || pointId.isBlank()) {
                     continue;
                 }
-                String memoryId = item.path("payload").path("memory_id").asText(null);
-                items.add(new ScrolledMemoryPoint(pointId, memoryId));
+                items.add(new ScrolledMemoryPoint(pointId, item.path("payload").path("memory_id").asText(null)));
             }
         }
         JsonNode nextNode = data.path("next_page_offset");
-        String nextOffset =
-                nextNode.isMissingNode() || nextNode.isNull() ? null : nextNode.asText(null);
-        if (nextOffset != null && nextOffset.isBlank()) {
-            nextOffset = null;
-        }
-        return new ScrollPage(List.copyOf(items), nextOffset);
+        String nextOffset = nextNode.isMissingNode() || nextNode.isNull() ? null : nextNode.asText(null);
+        return new ScrollPage(List.copyOf(items), nextOffset != null && !nextOffset.isBlank() ? nextOffset : null);
     }
 
     /**
      * 按 Qdrant Point ID 批量删除孤儿记忆点。
      */
     public void deleteByPointIds(List<String> pointIds) {
-        if (pointIds == null || pointIds.isEmpty()) {
-            return;
+        if (pointIds != null && !pointIds.isEmpty()) {
+            deletePoints(Map.of("points", pointIds));
         }
-        JsonNode result =
-                request(
-                        "POST",
-                        "/points/delete?wait=true",
-                        Map.of("points", pointIds),
-                        true,
-                        0);
+    }
+
+    private void deletePoints(Map<String, Object> body) {
+        JsonNode result = rest.request("POST", "/points/delete?wait=true", body, true, 0);
         if (result != null) {
-            completed(result);
+            rest.completed(result);
         }
     }
 
@@ -326,20 +244,12 @@ public class MemoryQdrantClient {
      * 在强制 user_id + scope/project_id 隔离条件下执行向量 + BM25 RRF 混合检索。
      */
     public List<RankedMemoryPoint> hybridSearch(
-            String userId,
-            String projectId,
-            String scopeFilter,
-            String category,
-            Boolean pinnedFilter,
-            String keywords,
-            float[] vector,
-            int limit,
-            long timeoutMs) {
+            String userId, String projectId, String scopeFilter, String category,
+            Boolean pinnedFilter, String keywords, float[] vector, int limit, long timeoutMs) {
         if (userId == null || userId.isBlank() || limit <= 0) {
             return List.of();
         }
-        long deadlineNanos =
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(100L, timeoutMs));
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(100L, timeoutMs));
         initialize(deadlineNanos);
 
         Map<String, Object> filter = buildScopeFilter(userId, projectId, scopeFilter, category, pinnedFilter);
@@ -347,147 +257,44 @@ public class MemoryQdrantClient {
         List<Map<String, Object>> branches = new ArrayList<>();
 
         if (keywords != null && !keywords.isBlank()) {
-            branches.add(
-                    Map.of(
-                            "query",
-                            Map.of("text", keywords),
-                            "using",
-                            "index_text",
-                            "filter",
-                            filter,
-                            "limit",
-                            branchLimit));
+            branches.add(Map.of("query", Map.of("text", keywords), "using", "index_text",
+                    "filter", filter, "limit", branchLimit));
         }
         if (vector != null) {
-            Map<String, Object> semantic = new LinkedHashMap<>();
-            semantic.put("query", vector);
-            semantic.put("using", "dense");
-            semantic.put("filter", filter);
-            semantic.put("limit", branchLimit);
-            branches.add(semantic);
+            branches.add(Map.of("query", vector, "using", "dense", "filter", filter, "limit", branchLimit));
         }
-        if (branches.isEmpty()) {
-            return List.of();
-        }
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        if (branches.size() == 2) {
-            body.put("prefetch", branches);
-            body.put("query", Map.of("fusion", "rrf"));
-        } else {
-            body.putAll(branches.get(0));
-        }
-        body.put("limit", limit);
-        body.put("with_payload", List.of("memory_id"));
-        body.put("with_vector", false);
-
-        JsonNode rows =
-                request("POST", "/points/query", body, false, stepTimeoutMs(deadlineNanos))
-                        .path("result")
-                        .path("points");
-        if (!rows.isArray()) {
-            throw new MemoryQdrantException("qdrant_memory_response_invalid");
-        }
-        List<RankedMemoryPoint> results = new ArrayList<>();
-        for (JsonNode row : rows) {
-            String memoryId = row.path("payload").path("memory_id").asText();
-            double score = row.path("score").asDouble(Double.NaN);
-            if (memoryId.isBlank() || !Double.isFinite(score)) {
-                throw new MemoryQdrantException("qdrant_memory_response_invalid");
-            }
-            results.add(new RankedMemoryPoint(memoryId, score));
-        }
-        return results;
+        List<ScoredPoint> rows = rest.queryPoints(branches, limit, "memory_id", stepTimeoutMs(deadlineNanos));
+        return rows.stream().map(r -> new RankedMemoryPoint(r.id(), r.score())).toList();
     }
 
     static Map<String, Object> buildScopeFilter(
-            String userId,
-            String projectId,
-            String scopeFilter,
-            String category,
-            Boolean pinnedFilter) {
+            String userId, String projectId, String scopeFilter, String category, Boolean pinnedFilter) {
         List<Map<String, Object>> must = new ArrayList<>();
-        must.add(Map.of("key", "user_id", "match", Map.of("value", userId)));
+        must.add(match("user_id", userId));
 
         String normalizedScope = scopeFilter != null ? scopeFilter.trim().toLowerCase() : "all";
         boolean hasProject = projectId != null && !projectId.isBlank();
         if ("personal".equals(normalizedScope) || (!hasProject && !"project".equals(normalizedScope))) {
-            must.add(Map.of("key", "scope", "match", Map.of("value", "personal")));
+            must.add(match("scope", "personal"));
         } else if ("project".equals(normalizedScope)) {
-            must.add(Map.of("key", "scope", "match", Map.of("value", "project")));
-            must.add(Map.of("key", "project_id", "match", Map.of("value", projectId)));
+            must.add(match("scope", "project"));
+            must.add(match("project_id", projectId));
         } else {
             // scopeFilter == all 且存在当前项目：允许 personal 或当前 project
-            must.add(
-                    Map.of(
-                            "should",
-                            List.of(
-                                    Map.of("key", "scope", "match", Map.of("value", "personal")),
-                                    Map.of(
-                                            "must",
-                                            List.of(
-                                                    Map.of("key", "scope", "match", Map.of("value", "project")),
-                                                    Map.of("key", "project_id", "match", Map.of("value", projectId)))))));
+            must.add(Map.of("should", List.of(
+                    match("scope", "personal"),
+                    Map.of("must", List.of(match("scope", "project"), match("project_id", projectId))))));
         }
         if (category != null && !category.isBlank()) {
-            must.add(Map.of("key", "category", "match", Map.of("value", category.trim().toLowerCase())));
+            must.add(match("category", category.trim().toLowerCase()));
         }
         if (pinnedFilter != null) {
-            must.add(Map.of("key", "pinned", "match", Map.of("value", pinnedFilter)));
+            must.add(match("pinned", pinnedFilter));
         }
         return Map.of("must", must);
     }
 
-    private static void completed(JsonNode response) {
-        if (!"completed".equals(response.path("result").path("status").asText())) {
-            throw new MemoryQdrantException("qdrant_memory_write_incomplete");
-        }
-    }
-
-    private JsonNode request(
-            String method, String suffix, Object body, boolean allowMissing, long timeoutMs) {
-        try {
-            OkHttpClient client =
-                    timeoutMs > 0
-                            ? http.newBuilder()
-                                    .callTimeout(Math.max(100L, timeoutMs), TimeUnit.MILLISECONDS)
-                                    .build()
-                            : http;
-            Request.Builder request =
-                    new Request.Builder()
-                            .url(
-                                    config.getUrl().replaceAll("/+$", "")
-                                            + "/collections/"
-                                            + config.getMemoryCollection()
-                                            + suffix);
-            if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
-                request.header("api-key", config.getApiKey());
-            }
-            request.method(
-                    method,
-                    body == null
-                            ? null
-                            : RequestBody.create(JSON.writeValueAsBytes(body), APPLICATION_JSON));
-            try (var response = client.newCall(request.build()).execute()) {
-                if (allowMissing && response.code() == 404) {
-                    return null;
-                }
-                if (!response.isSuccessful()) {
-                    throw new MemoryQdrantException("qdrant_memory_http_" + response.code());
-                }
-                if (response.body() == null) {
-                    throw new MemoryQdrantException("qdrant_memory_response_invalid");
-                }
-                JsonNode result = JSON.readTree(response.body().byteStream());
-                if (result == null || !"ok".equals(result.path("status").asText())) {
-                    throw new MemoryQdrantException("qdrant_memory_response_invalid");
-                }
-                return result;
-            }
-        } catch (MemoryQdrantException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new MemoryQdrantException("qdrant_memory_request_failed", e);
-        }
+    private static Map<String, Object> match(String key, Object value) {
+        return Map.of("key", key, "match", Map.of("value", value));
     }
 }

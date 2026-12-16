@@ -95,7 +95,8 @@ public class AutoTitleService {
                             null,
                             AUTO_TITLE_MAX_OUTPUT_TOKENS,
                             0.2,
-                            AUTO_TITLE_TIMEOUT_SECONDS);
+                            AUTO_TITLE_TIMEOUT_SECONDS,
+                            null);
             CompleteResult result = llmClient.complete(runtime, req);
             title = sanitizeGeneratedTitle(result.content());
         } catch (Exception e) {

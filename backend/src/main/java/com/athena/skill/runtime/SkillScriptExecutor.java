@@ -1,16 +1,17 @@
 package com.athena.skill.runtime;
 
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
+import com.athena.common.JsonSchemaArgumentsValidator;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import com.athena.config.JacksonConfig;
-import com.athena.sandbox.LocalProcessSandboxClient;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxExecutionClient;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
-import com.athena.sandbox.SandboxWorkspaceService;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
@@ -19,8 +20,6 @@ import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.storage.ObjectStorageService;
-import com.athena.tool.runtime.ToolArgumentsValidator;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
@@ -32,7 +31,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.slf4j.Logger;
@@ -49,91 +47,63 @@ public class SkillScriptExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(SkillScriptExecutor.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
     private static final int MAX_LOG_BYTES = SandboxModels.MAX_LOG_BYTES;
     private static final int MAX_OUTPUT_CHARS = SandboxModels.MAX_OUTPUT_CHARS;
     private static final int MAX_RESOURCE_TEXT_BYTES = 512 * 1024;
 
-    private final AthenaProperties properties;
     private final SkillPackageService packageService;
     private final ObjectStorageService objectStorageService;
     private final SkillExecutionMapper executionMapper;
     private final Duration executionTimeout;
-    private final ToolArgumentsValidator argumentsValidator;
+    private final JsonSchemaArgumentsValidator argumentsValidator;
     private final SandboxExecutionClient sandboxExecutionClient;
-    private final SandboxWorkspaceService workspaceService;
+    private final SandboxToolExecutor sandboxToolExecutor;
 
     @Autowired
     public SkillScriptExecutor(
-            AthenaProperties properties,
+            SkillProperties skillProperties,
             SkillPackageService packageService,
             ObjectStorageService objectStorageService,
             SkillExecutionMapper executionMapper,
-            ToolArgumentsValidator argumentsValidator,
+            JsonSchemaArgumentsValidator argumentsValidator,
             SandboxExecutionClient sandboxExecutionClient,
-            SandboxWorkspaceService workspaceService) {
+            SandboxToolExecutor sandboxToolExecutor) {
         this(
-                properties,
                 packageService,
                 objectStorageService,
                 executionMapper,
-                DEFAULT_TIMEOUT,
+                resolveTimeout(skillProperties),
                 argumentsValidator,
                 sandboxExecutionClient,
-                workspaceService);
+                sandboxToolExecutor);
     }
 
-    SkillScriptExecutor(
-            AthenaProperties properties,
-            SkillPackageService packageService,
-            ObjectStorageService objectStorageService,
-            SkillExecutionMapper executionMapper,
-            Duration executionTimeout) {
-        this(
-                properties,
-                packageService,
-                objectStorageService,
-                executionMapper,
-                executionTimeout,
-                new ToolArgumentsValidator());
-    }
-
-    SkillScriptExecutor(
-            AthenaProperties properties,
+    public SkillScriptExecutor(
             SkillPackageService packageService,
             ObjectStorageService objectStorageService,
             SkillExecutionMapper executionMapper,
             Duration executionTimeout,
-            ToolArgumentsValidator argumentsValidator) {
-        this(
-                properties,
-                packageService,
-                objectStorageService,
-                executionMapper,
-                executionTimeout,
-                argumentsValidator,
-                new LocalProcessSandboxClient(properties, executionTimeout),
-                null);
-    }
-
-    SkillScriptExecutor(
-            AthenaProperties properties,
-            SkillPackageService packageService,
-            ObjectStorageService objectStorageService,
-            SkillExecutionMapper executionMapper,
-            Duration executionTimeout,
-            ToolArgumentsValidator argumentsValidator,
+            JsonSchemaArgumentsValidator argumentsValidator,
             SandboxExecutionClient sandboxExecutionClient,
-            SandboxWorkspaceService workspaceService) {
-        this.properties = properties;
-        this.packageService = packageService;
-        this.objectStorageService = objectStorageService;
-        this.executionMapper = executionMapper;
-        this.executionTimeout = executionTimeout != null ? executionTimeout : DEFAULT_TIMEOUT;
-        this.argumentsValidator =
-                Objects.requireNonNullElseGet(argumentsValidator, ToolArgumentsValidator::new);
-        this.sandboxExecutionClient = sandboxExecutionClient;
-        this.workspaceService = workspaceService;
+            SandboxToolExecutor sandboxToolExecutor) {
+        this.packageService = Objects.requireNonNull(packageService, "packageService");
+        this.objectStorageService = Objects.requireNonNull(objectStorageService, "objectStorageService");
+        this.executionMapper = Objects.requireNonNull(executionMapper, "executionMapper");
+        this.executionTimeout = Objects.requireNonNull(executionTimeout, "executionTimeout");
+        this.argumentsValidator = Objects.requireNonNull(argumentsValidator, "argumentsValidator");
+        this.sandboxExecutionClient = Objects.requireNonNull(sandboxExecutionClient, "sandboxExecutionClient");
+        this.sandboxToolExecutor = sandboxToolExecutor;
+    }
+
+    public Duration getExecutionTimeout() {
+        return executionTimeout;
+    }
+
+    private static Duration resolveTimeout(SkillProperties properties) {
+        int seconds = properties != null && properties.executionTimeoutSeconds() > 0
+                ? properties.executionTimeoutSeconds()
+                : SkillProperties.defaults().executionTimeoutSeconds();
+        return Duration.ofSeconds(seconds);
     }
 
     /**
@@ -158,16 +128,21 @@ public class SkillScriptExecutor {
         if ("SKILL.md".equals(normalizedPath)) {
             return loadSkillGuide(skill, version);
         }
-        List<SkillModels.SkillPackageResourceResponse> files =
-                version.getManifest() != null ? version.getManifest().files() : List.of();
-        SkillModels.SkillPackageResourceResponse target =
-                files.stream()
-                        .filter(f -> normalizedPath.equals(f.path()))
-                        .findFirst()
-                        .orElseThrow(
-                                () ->
-                                        new DomainException(
-                                                HttpStatus.NOT_FOUND, "skill_resource_not_found"));
+        validateTextResourceMetadata(version, normalizedPath);
+        return extractZipTextEntry(version.getObjectKey(), normalizedPath);
+    }
+
+    private static void validateTextResourceMetadata(
+            SkillVersionEntity version, String normalizedPath) {
+        List<SkillModels.SkillPackageResourceResponse> files = version.getManifest() != null
+                ? version.getManifest().files()
+                : List.of();
+        SkillModels.SkillPackageResourceResponse target = files.stream()
+                .filter(f -> normalizedPath.equals(f.path()))
+                .findFirst()
+                .orElseThrow(
+                        () -> new DomainException(
+                                HttpStatus.NOT_FOUND, "skill_resource_not_found"));
         if (!target.text()) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_resource_not_text");
@@ -175,24 +150,15 @@ public class SkillScriptExecutor {
         if (version.getObjectKey() == null || version.getObjectKey().isBlank()) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_resource_not_found");
         }
+    }
 
-        try (InputStream pkgStream = packageService.openPackageStream(version.getObjectKey());
+    private String extractZipTextEntry(String objectKey, String normalizedPath) {
+        try (InputStream pkgStream = packageService.openPackageStream(objectKey);
                 ZipInputStream zis = new ZipInputStream(pkgStream, StandardCharsets.UTF_8)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 if (!entry.isDirectory() && normalizedPath.equals(entry.getName())) {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    byte[] buf = new byte[8192];
-                    int read;
-                    int total = 0;
-                    while ((read = zis.read(buf)) != -1) {
-                        total += read;
-                        if (total > MAX_RESOURCE_TEXT_BYTES) {
-                            break;
-                        }
-                        out.write(buf, 0, read);
-                    }
-                    return out.toString(StandardCharsets.UTF_8);
+                    return readBoundedUtf8(zis);
                 }
                 zis.closeEntry();
             }
@@ -205,6 +171,28 @@ public class SkillScriptExecutor {
         throw new DomainException(HttpStatus.NOT_FOUND, "skill_resource_not_found");
     }
 
+    private static String readBoundedUtf8(ZipInputStream zis) throws IOException {
+        return new String(readBoundedBytes(zis, MAX_RESOURCE_TEXT_BYTES, false), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readBoundedBytes(InputStream in, long maxBytes, boolean throwOnOverflow) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16 * 1024];
+        long total = 0L;
+        int read;
+        while ((read = in.read(buf)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                if (throwOnOverflow) {
+                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
+                }
+                break;
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
     /**
      * 脚本执行结果模型。
      */
@@ -214,11 +202,6 @@ public class SkillScriptExecutor {
             String outputText,
             String errorCode,
             List<SavedArtifactInfo> artifacts) {
-
-        public ScriptExecutionOutcome(
-                boolean success, String executionId, String outputText, String errorCode) {
-            this(success, executionId, outputText, errorCode, List.of());
-        }
     }
 
     /**
@@ -258,6 +241,47 @@ public class SkillScriptExecutor {
             Map<String, Object> parameters,
             List<String> inputFileIds,
             String ownerId) {
+        String normalizedScript = validateScriptExecutionRequest(toolCallRecordId, version, scriptPath, parameters);
+        String paramsJson = serializeParameters(parameters);
+        SkillExecutionEntity record = insertRunningExecution(
+                runId,
+                sessionId,
+                toolCallRecordId,
+                skill,
+                version,
+                normalizedScript,
+                paramsJson,
+                inputFileIds);
+
+        SandboxRunOutcome runOutcome = runInSandbox(
+                record.getId(),
+                sessionId,
+                toolCallRecordId,
+                version,
+                normalizedScript,
+                paramsJson,
+                inputFileIds,
+                ownerId);
+
+        LogUploadOutcome logOutcome = uploadExecutionLog(runId, record.getId(), runOutcome.capturedOutput(),
+                runOutcome.truncated());
+
+        finalizeExecution(record, runOutcome, logOutcome);
+
+        String safeText = truncateOutput(runOutcome.capturedOutput());
+        return new ScriptExecutionOutcome(
+                runOutcome.status() == SkillExecutionStatus.SUCCEEDED,
+                record.getId(),
+                safeText,
+                runOutcome.errorCode(),
+                runOutcome.savedArtifacts());
+    }
+
+    private String validateScriptExecutionRequest(
+            String toolCallRecordId,
+            SkillVersionEntity version,
+            String scriptPath,
+            Map<String, Object> parameters) {
         if (toolCallRecordId == null || toolCallRecordId.isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "tool_context_invalid");
         }
@@ -266,20 +290,17 @@ public class SkillScriptExecutor {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_script_path_invalid");
         }
-        List<SkillModels.SkillScriptResponse> scripts =
-                version.getManifest() != null ? version.getManifest().scripts() : List.of();
-        SkillModels.SkillScriptResponse scriptDef =
-                scripts.stream()
-                        .filter(s -> normalizedScript.equals(s.path()))
-                        .findFirst()
-                        .orElseThrow(
-                                () ->
-                                        new DomainException(
-                                                HttpStatus.NOT_FOUND, "skill_script_not_found"));
+        List<SkillModels.SkillScriptResponse> scripts = version.getManifest() != null ? version.getManifest().scripts()
+                : List.of();
+        SkillModels.SkillScriptResponse scriptDef = scripts.stream()
+                .filter(s -> normalizedScript.equals(s.path()))
+                .findFirst()
+                .orElseThrow(
+                        () -> new DomainException(
+                                HttpStatus.NOT_FOUND, "skill_script_not_found"));
         if (scriptDef.parameters() != null && !scriptDef.parameters().isEmpty()) {
-            ValidationResult validation =
-                    argumentsValidator.validateMap(
-                            parameters, scriptDef.parameters(), "parameters");
+            ValidationOutcome validation = argumentsValidator.validateMapArguments(
+                    parameters, scriptDef.parameters(), "parameters");
             if (!validation.valid()) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "tool_arguments_invalid");
@@ -289,24 +310,18 @@ public class SkillScriptExecutor {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_package_missing");
         }
+        return normalizedScript;
+    }
 
-        String paramsJson;
-        try {
-            paramsJson =
-                    JSON_MAPPER.writeValueAsString(
-                            parameters != null ? parameters : Map.of());
-        } catch (Exception e) {
-            paramsJson = "{}";
-        }
-        String paramsSha256 =
-                MarkdownSkillParser.sha256Hex(paramsJson.getBytes(StandardCharsets.UTF_8));
-        String pythonVersion =
-                version.getDependencyCheck() != null
-                                && version.getDependencyCheck().pythonVersion() != null
-                                && !version.getDependencyCheck().pythonVersion().isBlank()
-                        ? version.getDependencyCheck().pythonVersion()
-                        : "3.12";
-
+    private SkillExecutionEntity insertRunningExecution(
+            String runId,
+            String sessionId,
+            String toolCallRecordId,
+            SkillEntity skill,
+            SkillVersionEntity version,
+            String normalizedScript,
+            String paramsJson,
+            List<String> inputFileIds) {
         String executionId = Ids.newId("skillexec");
         Instant now = Instant.now();
         SkillExecutionEntity record = new SkillExecutionEntity();
@@ -318,8 +333,9 @@ public class SkillScriptExecutor {
         record.setSkillVersionId(version.getId());
         record.setScriptPath(normalizedScript);
         record.setInputFileIds(inputFileIds != null ? inputFileIds : List.of());
-        record.setParametersSha256(paramsSha256);
-        record.setPythonVersion(pythonVersion);
+        record.setParametersSha256(
+                MarkdownSkillParser.sha256Hex(paramsJson.getBytes(StandardCharsets.UTF_8)));
+        record.setPythonVersion(resolvePythonVersion(version));
         record.setDependencyCheck(
                 version.getDependencyCheck() != null
                         ? version.getDependencyCheck()
@@ -329,31 +345,40 @@ public class SkillScriptExecutor {
         record.setResultArtifacts(List.of());
         record.setCreatedAt(now);
         executionMapper.insert(record);
+        return record;
+    }
 
+    private SandboxRunOutcome runInSandbox(
+            String executionId,
+            String sessionId,
+            String toolCallRecordId,
+            SkillVersionEntity version,
+            String normalizedScript,
+            String paramsJson,
+            List<String> inputFileIds,
+            String ownerId) {
         SkillExecutionStatus finalStatus = SkillExecutionStatus.FAILED;
         String errorCode = null;
         String capturedOutput = "";
         boolean truncated = false;
         List<SavedArtifactInfo> savedArtifacts = List.of();
+        boolean hasWorkspace = sandboxToolExecutor != null && ownerId != null && !ownerId.isBlank();
 
         try {
             byte[] packageZipBytes = readPackageBytes(version.getObjectKey());
-            List<SandboxInputFile> mountedInputs =
-                    (workspaceService != null && ownerId != null && !ownerId.isBlank())
-                            ? workspaceService.loadInputFiles(sessionId, ownerId, inputFileIds)
-                            : List.of();
+            List<SandboxInputFile> mountedInputs = hasWorkspace
+                    ? sandboxToolExecutor.loadInputFiles(sessionId, ownerId, inputFileIds)
+                    : List.of();
 
-            String runtime = SandboxModels.inferRuntimeFromPath(normalizedScript);
-            SandboxExecutionRequest request =
-                    new SandboxExecutionRequest(
-                            executionId,
-                            runtime,
-                            normalizedScript,
-                            packageZipBytes,
-                            null,
-                            paramsJson,
-                            executionTimeout,
-                            mountedInputs);
+            SandboxExecutionRequest request = new SandboxExecutionRequest(
+                    executionId,
+                    SandboxModels.inferRuntimeFromPath(normalizedScript),
+                    normalizedScript,
+                    packageZipBytes,
+                    null,
+                    paramsJson,
+                    executionTimeout,
+                    mountedInputs);
 
             SandboxExecutionResult result = sandboxExecutionClient.execute(request);
             capturedOutput = result.output() != null ? result.output() : "";
@@ -367,83 +392,97 @@ public class SkillScriptExecutor {
                 finalStatus = SkillExecutionStatus.SUCCEEDED;
             }
 
-            if (workspaceService != null
-                    && ownerId != null
-                    && !ownerId.isBlank()
-                    && result.artifacts() != null
-                    && !result.artifacts().isEmpty()) {
-                savedArtifacts =
-                        workspaceService.persistArtifacts(
-                                sessionId, ownerId, toolCallRecordId, result.artifacts());
+            if (hasWorkspace && result.artifacts() != null && !result.artifacts().isEmpty()) {
+                savedArtifacts = sandboxToolExecutor.persistArtifacts(
+                        sessionId, ownerId, toolCallRecordId, result.artifacts());
             }
         } catch (DomainException e) {
-            errorCode =
-                    "sandbox_timeout".equals(e.getCode())
-                            ? "skill_execution_timeout"
-                            : e.getCode();
+            errorCode = "sandbox_timeout".equals(e.getCode())
+                    ? "skill_execution_timeout"
+                    : e.getCode();
         } catch (Exception e) {
             log.error("skill_script_execution_error execution_id={}", executionId, e);
             errorCode = "skill_execution_failed";
         }
+        return new SandboxRunOutcome(finalStatus, errorCode, capturedOutput, truncated, savedArtifacts);
+    }
 
-        // 尝试上传执行日志到对象存储 skill-logs/ 前缀
-        String logObjectKey = null;
-        String logErrorCode = null;
-        if (!capturedOutput.isEmpty()) {
-            String candidateKey = "skill-logs/" + runId + "/" + executionId + ".log";
-            try {
-                byte[] logBytes = capturedOutput.getBytes(StandardCharsets.UTF_8);
-                if (logBytes.length > MAX_LOG_BYTES) {
-                    byte[] sliced = new byte[MAX_LOG_BYTES];
-                    System.arraycopy(logBytes, 0, sliced, 0, MAX_LOG_BYTES);
-                    logBytes = sliced;
-                    truncated = true;
-                }
-                objectStorageService.putBytes(candidateKey, logBytes, "text/plain; charset=utf-8");
-                logObjectKey = candidateKey;
-            } catch (Exception e) {
-                log.warn("skill_log_upload_failed execution_id={}", executionId, e);
-                logErrorCode = "skill_log_upload_failed";
-            }
+    private LogUploadOutcome uploadExecutionLog(
+            String runId, String executionId, String capturedOutput, boolean initialTruncated) {
+        if (capturedOutput.isEmpty()) {
+            return new LogUploadOutcome(null, null, initialTruncated);
         }
+        String candidateKey = "skill-logs/" + runId + "/" + executionId + ".log";
+        boolean truncated = initialTruncated;
+        try {
+            byte[] logBytes = capturedOutput.getBytes(StandardCharsets.UTF_8);
+            if (logBytes.length > MAX_LOG_BYTES) {
+                byte[] sliced = new byte[MAX_LOG_BYTES];
+                System.arraycopy(logBytes, 0, sliced, 0, MAX_LOG_BYTES);
+                logBytes = sliced;
+                truncated = true;
+            }
+            objectStorageService.putBytes(candidateKey, logBytes, "text/plain; charset=utf-8");
+            return new LogUploadOutcome(candidateKey, null, truncated);
+        } catch (Exception e) {
+            log.warn("skill_log_upload_failed execution_id={}", executionId, e);
+            return new LogUploadOutcome(null, "skill_log_upload_failed", truncated);
+        }
+    }
 
-        record.setStatus(finalStatus);
-        record.setErrorCode(errorCode);
+    private void finalizeExecution(
+            SkillExecutionEntity record,
+            SandboxRunOutcome runOutcome,
+            LogUploadOutcome logOutcome) {
+        record.setStatus(runOutcome.status());
+        record.setErrorCode(runOutcome.errorCode());
         record.setCleanupErrorCode(null);
-        record.setLogObjectKey(logObjectKey);
-        record.setLogTruncated(truncated);
-        record.setLogErrorCode(logErrorCode);
-        record.setResultArtifacts(savedArtifacts);
+        record.setLogObjectKey(logOutcome.logObjectKey());
+        record.setLogTruncated(logOutcome.truncated());
+        record.setLogErrorCode(logOutcome.logErrorCode());
+        record.setResultArtifacts(runOutcome.savedArtifacts());
         record.setFinishedAt(Instant.now());
         executionMapper.updateById(record);
+    }
 
-        String safeText =
-                capturedOutput.length() > MAX_OUTPUT_CHARS
-                        ? capturedOutput.substring(0, MAX_OUTPUT_CHARS)
-                        : capturedOutput;
-        return new ScriptExecutionOutcome(
-                finalStatus == SkillExecutionStatus.SUCCEEDED,
-                executionId,
-                safeText,
-                errorCode,
-                savedArtifacts);
+    private static String serializeParameters(Map<String, Object> parameters) {
+        try {
+            return JSON_MAPPER.writeValueAsString(parameters != null ? parameters : Map.of());
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private static String resolvePythonVersion(SkillVersionEntity version) {
+        if (version.getDependencyCheck() != null
+                && version.getDependencyCheck().pythonVersion() != null
+                && !version.getDependencyCheck().pythonVersion().isBlank()) {
+            return version.getDependencyCheck().pythonVersion();
+        }
+        return "3.12";
+    }
+
+    private static String truncateOutput(String capturedOutput) {
+        return capturedOutput.length() > MAX_OUTPUT_CHARS
+                ? capturedOutput.substring(0, MAX_OUTPUT_CHARS)
+                : capturedOutput;
     }
 
     private byte[] readPackageBytes(String objectKey) throws IOException {
-        try (InputStream pkgStream = packageService.openPackageStream(objectKey);
-                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[16 * 1024];
-            long total = 0L;
-            int read;
-            while ((read = pkgStream.read(buf)) != -1) {
-                total += read;
-                if (total > SkillModels.MAX_PACKAGE_ZIP_BYTES) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
-                }
-                out.write(buf, 0, read);
-            }
-            return out.toByteArray();
+        try (InputStream pkgStream = packageService.openPackageStream(objectKey)) {
+            return readBoundedBytes(pkgStream, SkillModels.MAX_PACKAGE_ZIP_BYTES, true);
         }
+    }
+
+    private record SandboxRunOutcome(
+            SkillExecutionStatus status,
+            String errorCode,
+            String capturedOutput,
+            boolean truncated,
+            List<SavedArtifactInfo> savedArtifacts) {
+    }
+
+    private record LogUploadOutcome(
+            String logObjectKey, String logErrorCode, boolean truncated) {
     }
 }

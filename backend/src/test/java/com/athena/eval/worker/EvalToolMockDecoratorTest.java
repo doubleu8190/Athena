@@ -4,12 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.eval.enums.EvalMockStatus;
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

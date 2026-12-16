@@ -15,7 +15,7 @@ import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalVersionRequest;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
-import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;

@@ -472,6 +472,14 @@ public class RunEntity {
         this.evalTrialId = evalTrialId;
     }
 
+    public boolean isSubagent() {
+        return depth != null && depth > 0;
+    }
+
+    public long effectiveEpoch(long defaultEpoch) {
+        return executionEpoch != null ? executionEpoch : defaultEpoch;
+    }
+
     /**
      * 构造处于 queued 初始状态的 Run 实体并填充公共初始字段。
      */

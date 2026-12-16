@@ -36,6 +36,7 @@ public class MessageService {
     /**
      * 按所有者隔离分页读取主 Run 对话历史（不返回内部执行轨迹与 metadata）。
      */
+    @SuppressWarnings("null")
     public ConversationMessageListResponse listConversation(
             String sessionId, String viewerId, Long beforeSequence, int limit) {
         requireIdentifier(sessionId, "invalid_session_id", MAX_SESSION_ID_LENGTH);
@@ -56,13 +57,11 @@ public class MessageService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        List<ConversationMessageEntity> fetched =
-                conversationMessageMapper.listMainRunMessages(sessionId, beforeSequence, limit + 1);
+        List<ConversationMessageEntity> fetched = conversationMessageMapper.listMainRunMessages(sessionId,
+                beforeSequence, limit + 1);
         boolean hasMore = fetched.size() > limit;
-        List<ConversationMessageEntity> pageRows =
-                new ArrayList<>(hasMore ? fetched.subList(0, limit) : fetched);
-        Long nextBeforeSequence =
-                hasMore && !pageRows.isEmpty() ? pageRows.getLast().getSequence() : null;
+        List<ConversationMessageEntity> pageRows = new ArrayList<>(hasMore ? fetched.subList(0, limit) : fetched);
+        Long nextBeforeSequence = hasMore && !pageRows.isEmpty() ? pageRows.getLast().getSequence() : null;
         // 查询为 sequence DESC，返回给前端时反转为正序时间线
         Collections.reverse(pageRows);
 

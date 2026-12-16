@@ -5,10 +5,11 @@ import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.typehandler.ChunkLocatorTypeHandler;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Result;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
@@ -22,80 +23,15 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
     /**
      * 检索与详情投影行（仅投影正文、来源定位与文档归属字段）。
      */
-    class ChunkProjection {
-        private String id;
-        private String documentId;
-        private String versionId;
-        private Integer ordinal;
-        private String content;
-        private ChunkLocator locator;
-        private String title;
-        private String knowledgeBaseId;
-
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
-
-        public String getDocumentId() {
-            return documentId;
-        }
-
-        public void setDocumentId(String documentId) {
-            this.documentId = documentId;
-        }
-
-        public String getVersionId() {
-            return versionId;
-        }
-
-        public void setVersionId(String versionId) {
-            this.versionId = versionId;
-        }
-
-        public Integer getOrdinal() {
-            return ordinal;
-        }
-
-        public void setOrdinal(Integer ordinal) {
-            this.ordinal = ordinal;
-        }
-
-        public String getContent() {
-            return content;
-        }
-
-        public void setContent(String content) {
-            this.content = content;
-        }
-
-        public ChunkLocator getLocator() {
-            return locator;
-        }
-
-        public void setLocator(ChunkLocator locator) {
-            this.locator = locator;
-        }
-
-        public String getTitle() {
-            return title;
-        }
-
-        public void setTitle(String title) {
-            this.title = title;
-        }
-
-        public String getKnowledgeBaseId() {
-            return knowledgeBaseId;
-        }
-
-        public void setKnowledgeBaseId(String knowledgeBaseId) {
-            this.knowledgeBaseId = knowledgeBaseId;
-        }
-    }
+    record ChunkProjection(
+            String id,
+            String documentId,
+            String versionId,
+            Integer ordinal,
+            String content,
+            ChunkLocator locator,
+            String title,
+            String knowledgeBaseId) {}
 
     @Insert("""
             INSERT INTO knowledge_chunks(id, document_id, version_id, ordinal, content, locator, token_count)
@@ -122,15 +58,16 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
               AND kb.deleted_at IS NULL
               AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
             """)
-    @Results(id = "chunkProjectionMap", value = {
-        @Result(column = "id", property = "id"),
-        @Result(column = "document_id", property = "documentId"),
-        @Result(column = "version_id", property = "versionId"),
-        @Result(column = "ordinal", property = "ordinal"),
-        @Result(column = "content", property = "content"),
-        @Result(column = "locator", property = "locator", typeHandler = ChunkLocatorTypeHandler.class),
-        @Result(column = "title", property = "title"),
-        @Result(column = "knowledge_base_id", property = "knowledgeBaseId")
+    @Results(id = "chunkProjectionMap", value = {})
+    @ConstructorArgs({
+        @Arg(column = "id", javaType = String.class, id = true),
+        @Arg(column = "document_id", javaType = String.class),
+        @Arg(column = "version_id", javaType = String.class),
+        @Arg(column = "ordinal", javaType = Integer.class),
+        @Arg(column = "content", javaType = String.class),
+        @Arg(column = "locator", javaType = ChunkLocator.class, typeHandler = ChunkLocatorTypeHandler.class),
+        @Arg(column = "title", javaType = String.class),
+        @Arg(column = "knowledge_base_id", javaType = String.class)
     })
     ChunkProjection getVisibleChunk(
             @Param("ownerId") String ownerId,

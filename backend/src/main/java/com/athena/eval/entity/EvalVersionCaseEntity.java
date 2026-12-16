@@ -1,8 +1,9 @@
 package com.athena.eval.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
-import com.athena.eval.typehandler.EvalCasePayloadTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -25,7 +26,7 @@ public class EvalVersionCaseEntity {
     private EvalCaseSeverity severity;
     private Integer sortOrder;
 
-    @TableField(typeHandler = EvalCasePayloadTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private EvalCasePayload payload;
 
     public String getId() {

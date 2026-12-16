@@ -1,21 +1,24 @@
 package com.athena.mcp.model;
 
-import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.GrantTargetType;
 import com.athena.access.enums.VisibilityScope;
+import com.athena.access.model.AccessModels.VisibilityGrant;
+import com.athena.access.model.AccessModels.VisibilityGrantInput;
+import com.athena.common.StrictJsonNodes;
 import com.athena.common.enums.SecretPurpose;
+import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -41,37 +44,18 @@ import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 
 /**
- * MCP Server 请求/响应 DTO、连接配置校验与秘密合并规则。
+ * MCP Server 请求/响应 DTO、连接配置密封类型与工具目录投影模型。
  */
 public final class McpModels {
 
-    private McpModels() {}
+    private McpModels() {
+    }
 
     public static final String FUNCTION_NAME_PREFIX = "mcp__";
     public static final int MAX_NAME_LENGTH = 120;
     public static final int MAX_TOOL_DESCRIPTION_LENGTH = 8192;
     public static final int MAX_REMOTE_NAME_LENGTH = 256;
     public static final int MAX_TOOL_SCHEMA_BYTES = 256 * 1024;
-
-    private static final Pattern SECRET_PLACEHOLDER_PATTERN =
-            Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)\\}");
-
-    private static final Set<String> RESERVED_HTTP_SECRET_NAMES =
-            Set.of(
-                    "host",
-                    "content-length",
-                    "connection",
-                    "transfer-encoding",
-                    "accept",
-                    "content-type",
-                    "mcp-protocol-version",
-                    "mcp-method",
-                    "mcp-name",
-                    "mcp-session-id",
-                    "last-event-id");
-
-    private static final Set<String> CLOUD_METADATA_IPS =
-            Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254");
 
     /**
      * 严格连接配置密封接口（按 JSONB 互斥键 url / command 无判别字段反序列化）。
@@ -122,7 +106,8 @@ public final class McpModels {
             }
             for (String arg : args) {
                 if (arg == null || arg.indexOf('\0') >= 0) {
-                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
                 }
             }
             if (cwd != null && (!cwd.startsWith("/") || cwd.indexOf('\0') >= 0)) {
@@ -158,58 +143,51 @@ public final class McpModels {
             if (node == null || node.isNull()) {
                 return null;
             }
-            if (!node.isObject()) {
+            boolean hasUrl = node.isObject() && node.hasNonNull("url");
+            boolean hasCommand = node.isObject() && node.hasNonNull("command");
+            if (hasUrl == hasCommand) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
-            boolean hasUrl = node.hasNonNull("url");
-            boolean hasCommand = node.hasNonNull("command");
-            if (hasUrl && hasCommand) {
+            try {
+                if (hasUrl) {
+                    return new StreamableHttpConfig(requireText(p, node.get("url")));
+                }
+                return new StdioConfig(
+                        requireText(p, node.get("command")),
+                        readStdioArgs(p, node.get("args")),
+                        optionalText(p, node.get("cwd")));
+            } catch (DomainException e) {
+                throw JsonMappingException.from(p, e.getCode(), e);
+            }
+        }
+
+        private static String requireText(JsonParser p, JsonNode value) throws JsonMappingException {
+            if (!value.isTextual()) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
-            if (hasUrl) {
-                JsonNode urlNode = node.get("url");
-                if (!urlNode.isTextual()) {
-                    throw JsonMappingException.from(p, "mcp_config_invalid");
-                }
-                try {
-                    return new StreamableHttpConfig(urlNode.textValue());
-                } catch (DomainException e) {
-                    throw JsonMappingException.from(p, e.getCode(), e);
-                }
+            return value.textValue();
+        }
+
+        private static String optionalText(JsonParser p, JsonNode value) throws JsonMappingException {
+            if (value == null || value.isNull()) {
+                return null;
             }
-            if (hasCommand) {
-                JsonNode cmdNode = node.get("command");
-                if (!cmdNode.isTextual()) {
-                    throw JsonMappingException.from(p, "mcp_config_invalid");
-                }
-                List<String> args = new ArrayList<>();
-                JsonNode argsNode = node.get("args");
-                if (argsNode != null && !argsNode.isNull()) {
-                    if (!argsNode.isArray()) {
-                        throw JsonMappingException.from(p, "mcp_config_invalid");
-                    }
-                    for (JsonNode item : argsNode) {
-                        if (!item.isTextual()) {
-                            throw JsonMappingException.from(p, "mcp_config_invalid");
-                        }
-                        args.add(item.textValue());
-                    }
-                }
-                JsonNode cwdNode = node.get("cwd");
-                String cwd = null;
-                if (cwdNode != null && !cwdNode.isNull()) {
-                    if (!cwdNode.isTextual()) {
-                        throw JsonMappingException.from(p, "mcp_config_invalid");
-                    }
-                    cwd = cwdNode.textValue();
-                }
-                try {
-                    return new StdioConfig(cmdNode.textValue(), args, cwd);
-                } catch (DomainException e) {
-                    throw JsonMappingException.from(p, e.getCode(), e);
-                }
+            return requireText(p, value);
+        }
+
+        private static List<String> readStdioArgs(JsonParser p, JsonNode argsNode)
+                throws JsonMappingException {
+            if (argsNode == null || argsNode.isNull()) {
+                return List.of();
             }
-            throw JsonMappingException.from(p, "mcp_config_invalid");
+            if (!argsNode.isArray()) {
+                throw JsonMappingException.from(p, "mcp_config_invalid");
+            }
+            List<String> args = new ArrayList<>(argsNode.size());
+            for (JsonNode item : argsNode) {
+                args.add(requireText(p, item));
+            }
+            return args;
         }
     }
 
@@ -218,11 +196,6 @@ public final class McpModels {
             String description,
             Map<String, Object> inputSchema,
             ToolSideEffectLevel sideEffectLevel) {
-
-        public DiscoveredMcpTool(
-                String remoteName, String description, Map<String, Object> inputSchema) {
-            this(remoteName, description, inputSchema, ToolSideEffectLevel.UNKNOWN);
-        }
     }
 
     public record VisibilityGrantRequest(
@@ -297,42 +270,68 @@ public final class McpModels {
             Set<String> changedFields) {
 
         private static final Set<String> MUTABLE_FIELDS = Set.of(
-                "name", "config", "secrets_upsert", "secrets_remove", "visibility_scope",
-                "owner_department_id", "visibility_grants", "enabled");
+                "name",
+                "config",
+                "secrets_upsert",
+                "secrets_remove",
+                "visibility_scope",
+                "owner_department_id",
+                "visibility_grants",
+                "enabled");
 
         public McpServerPatchRequest {
             changedFields = Set.copyOf(changedFields);
         }
 
+        private static final String INVALID_CODE = "mcp_request_invalid";
+
         public static McpServerPatchRequest fromJsonNode(JsonNode body) {
-            if (body == null || !body.isObject()) {
-                throw invalidPatch();
+            StrictJsonNodes.requireObject(body, INVALID_CODE);
+            Set<String> changedFields = extractChangedFields(body);
+            int expectedVersion = StrictJsonNodes.requireInt(body.get("expected_config_version"), INVALID_CODE);
+            if (expectedVersion < 1) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
             }
+            String scope = body.has("visibility_scope")
+                    ? StrictJsonNodes.requireText(body.get("visibility_scope"), INVALID_CODE)
+                    : null;
+            return new McpServerPatchRequest(
+                    expectedVersion,
+                    body.has("name") ? StrictJsonNodes.requireText(body.get("name"), INVALID_CODE) : null,
+                    body.has("config")
+                            ? jsonObjectToMap(
+                                    StrictJsonNodes.requireObject(body.get("config"), INVALID_CODE))
+                            : null,
+                    body.hasNonNull("secrets_upsert")
+                            ? StrictJsonNodes.readStringMap(body.get("secrets_upsert"), INVALID_CODE)
+                            : null,
+                    body.hasNonNull("secrets_remove")
+                            ? StrictJsonNodes.readStringList(body.get("secrets_remove"), INVALID_CODE)
+                            : null,
+                    scope == null ? null : parseVisibilityScope(scope),
+                    body.hasNonNull("owner_department_id")
+                            ? StrictJsonNodes.requireText(body.get("owner_department_id"), INVALID_CODE)
+                            : null,
+                    body.hasNonNull("visibility_grants")
+                            ? readGrants(body.get("visibility_grants"))
+                            : null,
+                    body.has("enabled")
+                            ? StrictJsonNodes.requireBoolean(body.get("enabled"), INVALID_CODE)
+                            : null,
+                    body.has("rediscover")
+                            && StrictJsonNodes.requireBoolean(body.get("rediscover"), INVALID_CODE),
+                    changedFields);
+        }
+
+        private static Set<String> extractChangedFields(JsonNode body) {
             Set<String> changedFields = new HashSet<>();
             body.fieldNames().forEachRemaining(changedFields::add);
             changedFields.remove("expected_config_version");
             changedFields.remove("rediscover");
             if (!MUTABLE_FIELDS.containsAll(changedFields)) {
-                throw invalidPatch();
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
             }
-            JsonNode version = body.path("expected_config_version");
-            if (!version.isIntegralNumber() || version.asInt() < 1) {
-                throw invalidPatch();
-            }
-
-            String scope = body.has("visibility_scope") ? readText(body.get("visibility_scope")) : null;
-            return new McpServerPatchRequest(
-                    version.asInt(),
-                    body.has("name") ? readText(body.get("name")) : null,
-                    body.has("config") ? jsonObjectToMap(requireObject(body.get("config"))) : null,
-                    body.hasNonNull("secrets_upsert") ? readSecrets(body.get("secrets_upsert")) : null,
-                    body.hasNonNull("secrets_remove") ? readNames(body.get("secrets_remove")) : null,
-                    scope == null ? null : parseVisibilityScope(scope),
-                    body.hasNonNull("owner_department_id") ? readText(body.get("owner_department_id")) : null,
-                    body.hasNonNull("visibility_grants") ? readGrants(body.get("visibility_grants")) : null,
-                    body.has("enabled") ? readBoolean(body.get("enabled")) : null,
-                    body.has("rediscover") && readBoolean(body.get("rediscover")),
-                    changedFields);
+            return changedFields;
         }
 
         public boolean hasMutation() {
@@ -347,81 +346,39 @@ public final class McpModels {
             return changedFields.contains("visibility_grants");
         }
 
-        private static Map<String, String> readSecrets(JsonNode node) {
-            Map<String, String> secrets = new LinkedHashMap<>();
-            requireObject(node).properties().forEach(entry ->
-                    secrets.put(entry.getKey(), readText(entry.getValue())));
-            return secrets;
-        }
-
-        private static List<String> readNames(JsonNode node) {
-            List<String> names = new ArrayList<>();
-            for (JsonNode item : requireArray(node)) {
-                names.add(readText(item));
-            }
-            return names;
-        }
-
         private static List<VisibilityGrantInput> readGrants(JsonNode node) {
             List<VisibilityGrantInput> grants = new ArrayList<>();
-            for (JsonNode item : requireArray(node)) {
-                requireObject(item);
+            for (JsonNode item : StrictJsonNodes.requireArray(node, INVALID_CODE)) {
+                StrictJsonNodes.requireObject(item, INVALID_CODE);
                 String rawType = item.path("target_type").textValue();
                 GrantTargetType targetType;
                 try {
                     targetType = rawType != null ? GrantTargetType.fromValue(rawType) : null;
                 } catch (IllegalArgumentException e) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
                 }
-                grants.add(new VisibilityGrantRequest(
-                        targetType,
-                        item.path("target_id").textValue(),
-                        item.path("include_subdepartments").booleanValue()).toDomain());
+                grants.add(
+                        new VisibilityGrantRequest(
+                                targetType,
+                                item.path("target_id").textValue(),
+                                item.path("include_subdepartments").booleanValue())
+                                .toDomain());
             }
             return grants;
         }
-
-        private static String readText(JsonNode node) {
-            if (!node.isTextual()) {
-                throw invalidPatch();
-            }
-            return node.textValue();
-        }
-
-        private static boolean readBoolean(JsonNode node) {
-            if (!node.isBoolean()) {
-                throw invalidPatch();
-            }
-            return node.booleanValue();
-        }
-
-        private static JsonNode requireObject(JsonNode node) {
-            if (!node.isObject()) {
-                throw invalidPatch();
-            }
-            return node;
-        }
-
-        private static JsonNode requireArray(JsonNode node) {
-            if (!node.isArray()) {
-                throw invalidPatch();
-            }
-            return node;
-        }
-
-        private static DomainException invalidPatch() {
-            return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-        }
     }
 
-    public record McpServerEnabledRequest(Boolean enabled, Integer expectedConfigVersion) {}
+    public record McpServerEnabledRequest(Boolean enabled, Integer expectedConfigVersion) {
+    }
 
-    public record McpHttpConfigResponse(String url) {}
+    public record McpHttpConfigResponse(String url) {
+    }
 
-    public record McpStdioConfigResponse(String command, List<String> args, String cwd) {}
+    public record McpStdioConfigResponse(String command, List<String> args, String cwd) {
+    }
 
-    public record McpSecretMetadataResponse(String name, boolean hasValue) {}
+    public record McpSecretMetadataResponse(String name, boolean hasValue) {
+    }
 
     public record McpServerResponse(
             String id,
@@ -437,12 +394,84 @@ public final class McpModels {
             String createdBy,
             Instant createdAt,
             Instant updatedAt,
-            Instant toolsDiscoveredAt) {}
+            Instant toolsDiscoveredAt) {
+    }
 
     public record McpServerListResponse(
-            List<McpServerResponse> items, long total, int page, int pageSize) {}
+            List<McpServerResponse> items, long total, int page, int pageSize) {
+    }
 
-    // ---------------- 校验与转换辅助方法 ----------------
+    /**
+     * MCP Server 名下工具来源投影（与管理端工具目录 JSON 契约保持完全一致）。
+     */
+    public record McpServerToolResponse(
+            String toolId,
+            String functionName,
+            String description,
+            Map<String, Object> inputSchema,
+            String serverId,
+            String remoteName,
+            boolean requiresApproval,
+            ToolSideEffectLevel sideEffectLevel,
+            String displayName,
+            String approvalSummaryTemplate,
+            Map<String, String> parameterLabels,
+            Map<String, String> resultLabels) {
+    }
+
+    public record McpServerToolListResponse(
+            List<McpServerToolResponse> items, long total, int page, int pageSize) {
+    }
+
+    public static McpServerToolResponse toServerToolResponse(McpToolEntity row) {
+        return new McpServerToolResponse(
+                row.getId(),
+                row.getFunctionName(),
+                row.getDescription() != null ? row.getDescription() : "",
+                row.getInputSchema() != null ? row.getInputSchema() : Map.of(),
+                row.getServerId(),
+                row.getRemoteName(),
+                Boolean.TRUE.equals(row.getRequiresApproval()),
+                normalizeSideEffectLevel(row.getSideEffectLevel()),
+                row.getDisplayName(),
+                row.getApprovalSummaryTemplate(),
+                safeStringMap(row.getParameterLabels()),
+                safeStringMap(row.getResultLabels()));
+    }
+
+    public static ToolSideEffectLevel normalizeSideEffectLevel(ToolSideEffectLevel level) {
+        return level != null ? level : ToolSideEffectLevel.UNKNOWN;
+    }
+
+    private static Map<String, String> safeStringMap(Map<String, String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(raw));
+    }
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
+    };
+    private static final Pattern SECRET_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)\\}");
+    private static final Pattern HTTP_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9!#$%&'*+\\-.^_`|~]+");
+    private static final Pattern ENV_NAME_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+
+    private static final Set<String> RESERVED_HTTP_SECRET_NAMES = Set.of(
+            "host",
+            "content-length",
+            "connection",
+            "transfer-encoding",
+            "accept",
+            "content-type",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
+            "mcp-session-id",
+            "last-event-id");
+
+    private static final Set<String> CLOUD_METADATA_IPS = Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200",
+            "fd00:ec2::254");
 
     public static McpServerConfig buildConfig(
             McpTransport transport, String url, String command, List<String> args, String cwd) {
@@ -451,28 +480,14 @@ public final class McpModels {
         }
         if (transport == McpTransport.STREAMABLE_HTTP) {
             if (url == null || command != null || args != null || cwd != null) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+                throw invalidConfig();
             }
             return new StreamableHttpConfig(url);
         }
         if (command == null || url != null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+            throw invalidConfig();
         }
         return new StdioConfig(command, args != null ? args : List.of(), cwd);
-    }
-
-    public static McpServerConfig buildConfig(
-            String transportRaw, String url, String command, List<String> args, String cwd) {
-        if (transportRaw == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-        }
-        McpTransport transport;
-        try {
-            transport = McpTransport.fromValue(transportRaw);
-        } catch (IllegalArgumentException e) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-        }
-        return buildConfig(transport, url, command, args, cwd);
     }
 
     public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
@@ -484,8 +499,6 @@ public final class McpModels {
         }
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
     }
-
-
 
     public static VisibilityScope parseVisibilityScope(String raw) {
         if (raw == null || raw.isBlank()) {
@@ -502,13 +515,11 @@ public final class McpModels {
 
     public static String validateServerName(String rawName) {
         if (rawName == null) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_server_name_invalid");
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_server_name_invalid");
         }
         String normalized = rawName.trim();
         if (normalized.isEmpty() || normalized.length() > MAX_NAME_LENGTH) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_server_name_invalid");
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_server_name_invalid");
         }
         for (int i = 0; i < normalized.length(); i++) {
             if (normalized.charAt(i) < 32) {
@@ -524,34 +535,11 @@ public final class McpModels {
         Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         long totalBytes = 0;
         Set<String> lowerHttpKeys = new HashSet<>();
+        boolean isHttp = config instanceof StreamableHttpConfig;
         for (Map.Entry<String, String> entry : safeSecrets.entrySet()) {
             String key = entry.getKey();
             String val = entry.getValue();
-            if (key == null
-                    || val == null
-                    || key.indexOf('\0') >= 0
-                    || val.indexOf('\0') >= 0) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
-            }
-            if (config instanceof StreamableHttpConfig) {
-                if (!isValidHttpSecretName(key)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
-                }
-                if (!lowerHttpKeys.add(key.toLowerCase(Locale.ROOT))) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
-                }
-                if (val.indexOf('\r') >= 0 || val.indexOf('\n') >= 0) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
-                }
-            } else {
-                if (!isValidEnvironmentName(key)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
-                }
-            }
+            validateSecretEntry(key, val, isHttp, lowerHttpKeys);
             totalBytes += key.getBytes(StandardCharsets.UTF_8).length;
             totalBytes += val.getBytes(StandardCharsets.UTF_8).length;
         }
@@ -562,34 +550,51 @@ public final class McpModels {
         return Collections.unmodifiableMap(new LinkedHashMap<>(safeSecrets));
     }
 
-    public static void validateSecretPlaceholders(
-            McpServerConfig config, Map<String, String> secrets) {
+    private static void validateSecretEntry(
+            String key, String val, boolean isHttp, Set<String> lowerHttpKeys) {
+        if (key == null || val == null || key.indexOf('\0') >= 0 || val.indexOf('\0') >= 0) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
+        }
+        if (isHttp) {
+            if (!isValidHttpSecretName(key)
+                    || !lowerHttpKeys.add(key.toLowerCase(Locale.ROOT))) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
+            }
+            if (val.indexOf('\r') >= 0 || val.indexOf('\n') >= 0) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
+            }
+            return;
+        }
+        if (!isValidEnvironmentName(key)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
+        }
+    }
+
+    static void validateSecretPlaceholders(McpServerConfig config, Map<String, String> secrets) {
         Set<String> referenced = extractConfigSecretPlaceholders(config);
         if (referenced.isEmpty()) {
             return;
         }
         if (config instanceof StreamableHttpConfig) {
-            Set<String> availableLower = new HashSet<>();
-            for (String key : secrets.keySet()) {
-                availableLower.add(key.toLowerCase(Locale.ROOT));
-            }
+            Set<String> availableLower = toLowerSet(secrets.keySet());
             for (String ref : referenced) {
                 if (!availableLower.contains(ref.toLowerCase(Locale.ROOT))) {
                     throw new DomainException(
                             HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_placeholder_missing");
                 }
             }
-        } else {
-            for (String ref : referenced) {
-                if (!secrets.containsKey(ref)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_placeholder_missing");
-                }
+            return;
+        }
+        for (String ref : referenced) {
+            if (!secrets.containsKey(ref)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_placeholder_missing");
             }
         }
     }
 
-    public static Set<String> extractConfigSecretPlaceholders(McpServerConfig config) {
+    static Set<String> extractConfigSecretPlaceholders(McpServerConfig config) {
         List<String> texts = new ArrayList<>();
         if (config instanceof StreamableHttpConfig http) {
             texts.add(http.url());
@@ -613,75 +618,85 @@ public final class McpModels {
     public static McpServerConfig mergeServerConfig(
             McpServerConfig existing, Map<String, Object> patch) {
         if (patch == null || patch.isEmpty()) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+            throw invalidConfig();
         }
         if (existing instanceof StreamableHttpConfig) {
-            Set<String> keys = patch.keySet();
-            if (!Set.of("transport", "url").containsAll(keys) || !patch.containsKey("url")) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            if (patch.containsKey("transport")
-                    && !"streamable_http".equals(patch.get("transport"))) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            Object url = patch.get("url");
-            if (!(url instanceof String urlStr)) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            return new StreamableHttpConfig(urlStr);
+            return mergeHttpConfig(patch);
         }
         if (existing instanceof StdioConfig stdio) {
-            Set<String> keys = patch.keySet();
-            if (!Set.of("transport", "command", "args", "cwd").containsAll(keys)) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            boolean hasField =
-                    patch.containsKey("command")
-                            || patch.containsKey("args")
-                            || patch.containsKey("cwd");
-            if (!hasField) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            if (patch.containsKey("transport") && !"stdio".equals(patch.get("transport"))) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            String command = stdio.command();
-            if (patch.containsKey("command")) {
-                if (!(patch.get("command") instanceof String cmdStr)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-                }
-                command = cmdStr;
-            }
-            List<String> args = stdio.args();
-            if (patch.containsKey("args")) {
-                Object rawArgs = patch.get("args");
-                if (!(rawArgs instanceof List<?> list)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-                }
-                List<String> nextArgs = new ArrayList<>(list.size());
-                for (Object item : list) {
-                    if (!(item instanceof String s)) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-                    }
-                    nextArgs.add(s);
-                }
-                args = nextArgs;
-            }
-            String cwd = stdio.cwd();
-            if (patch.containsKey("cwd")) {
-                Object rawCwd = patch.get("cwd");
-                if (rawCwd != null && !(rawCwd instanceof String)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-                }
-                cwd = (String) rawCwd;
-            }
-            return new StdioConfig(command, args, cwd);
+            return mergeStdioConfig(stdio, patch);
         }
-        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+        throw invalidConfig();
+    }
+
+    private static StreamableHttpConfig mergeHttpConfig(Map<String, Object> patch) {
+        if (!Set.of("transport", "url").containsAll(patch.keySet()) || !patch.containsKey("url")) {
+            throw invalidConfig();
+        }
+        if (patch.containsKey("transport") && !"streamable_http".equals(patch.get("transport"))) {
+            throw invalidConfig();
+        }
+        if (!(patch.get("url") instanceof String urlStr)) {
+            throw invalidConfig();
+        }
+        return new StreamableHttpConfig(urlStr);
+    }
+
+    private static StdioConfig mergeStdioConfig(StdioConfig stdio, Map<String, Object> patch) {
+        if (!Set.of("transport", "command", "args", "cwd").containsAll(patch.keySet())) {
+            throw invalidConfig();
+        }
+        boolean hasField = patch.containsKey("command")
+                || patch.containsKey("args")
+                || patch.containsKey("cwd");
+        if (!hasField) {
+            throw invalidConfig();
+        }
+        if (patch.containsKey("transport") && !"stdio".equals(patch.get("transport"))) {
+            throw invalidConfig();
+        }
+        String command = readPatchedCommand(stdio.command(), patch);
+        List<String> args = readPatchedArgs(stdio.args(), patch);
+        String cwd = readPatchedCwd(stdio.cwd(), patch);
+        return new StdioConfig(command, args, cwd);
+    }
+
+    private static String readPatchedCommand(String current, Map<String, Object> patch) {
+        if (!patch.containsKey("command")) {
+            return current;
+        }
+        if (!(patch.get("command") instanceof String cmdStr)) {
+            throw invalidConfig();
+        }
+        return cmdStr;
+    }
+
+    private static List<String> readPatchedArgs(List<String> current, Map<String, Object> patch) {
+        if (!patch.containsKey("args")) {
+            return current;
+        }
+        if (!(patch.get("args") instanceof List<?> list)) {
+            throw invalidConfig();
+        }
+        List<String> nextArgs = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof String s)) {
+                throw invalidConfig();
+            }
+            nextArgs.add(s);
+        }
+        return nextArgs;
+    }
+
+    private static String readPatchedCwd(String current, Map<String, Object> patch) {
+        if (!patch.containsKey("cwd")) {
+            return current;
+        }
+        Object rawCwd = patch.get("cwd");
+        if (rawCwd != null && !(rawCwd instanceof String)) {
+            throw invalidConfig();
+        }
+        return (String) rawCwd;
     }
 
     public static Map<String, String> mergeSecrets(
@@ -689,67 +704,13 @@ public final class McpModels {
             McpTransport transport,
             Map<String, String> secretsUpsert,
             List<String> secretsRemove) {
-        Map<String, String> upsertMap = new LinkedHashMap<>();
-        if (secretsUpsert != null) {
-            for (Map.Entry<String, String> e : secretsUpsert.entrySet()) {
-                if (e.getKey() == null || e.getValue() == null || e.getKey().isEmpty()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
-                }
-                upsertMap.put(e.getKey(), e.getValue());
-            }
-        }
-        List<String> removeKeys = new ArrayList<>();
-        if (secretsRemove != null) {
-            for (String k : secretsRemove) {
-                if (k == null || k.isEmpty() || k.indexOf('\0') >= 0) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
-                }
-                removeKeys.add(k);
-            }
-        }
-
-        // 拒绝 upsert 与 remove 存在交集键（HTTP Header 额外做大小写不敏感交集检查）
-        for (String rk : removeKeys) {
-            if (upsertMap.containsKey(rk)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_overlap");
-            }
-        }
-        if (transport == McpTransport.STREAMABLE_HTTP) {
-            Set<String> upsertLower = new HashSet<>();
-            for (String uk : upsertMap.keySet()) {
-                upsertLower.add(uk.toLowerCase(Locale.ROOT));
-            }
-            for (String rk : removeKeys) {
-                if (upsertLower.contains(rk.toLowerCase(Locale.ROOT))) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_overlap");
-                }
-            }
-        }
+        Map<String, String> upsertMap = copyValidatedUpserts(secretsUpsert);
+        List<String> removeKeys = copyValidatedRemovals(secretsRemove);
+        ensureNoSecretOverlap(transport, upsertMap, removeKeys);
 
         Map<String, String> merged = new LinkedHashMap<>(existingSecrets);
         if (transport == McpTransport.STREAMABLE_HTTP) {
-            Set<String> removeLower = new HashSet<>();
-            for (String rk : removeKeys) {
-                removeLower.add(rk.toLowerCase(Locale.ROOT));
-            }
-            Set<String> upsertLower = new HashSet<>();
-            for (String uk : upsertMap.keySet()) {
-                upsertLower.add(uk.toLowerCase(Locale.ROOT));
-            }
-            var it = merged.keySet().iterator();
-            while (it.hasNext()) {
-                String oldKey = it.next();
-                String oldLower = oldKey.toLowerCase(Locale.ROOT);
-                if (removeKeys.contains(oldKey)
-                        || removeLower.contains(oldLower)
-                        || upsertLower.contains(oldLower)) {
-                    it.remove();
-                }
-            }
+            removeHttpMatchedKeys(merged, removeKeys, upsertMap.keySet());
         } else {
             for (String rk : removeKeys) {
                 merged.remove(rk);
@@ -759,48 +720,116 @@ public final class McpModels {
         return merged;
     }
 
-    private static void validateHttpUrl(String url) {
-        if (url == null || url.isEmpty() || url.contains("?") || url.contains("#")) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+    private static Map<String, String> copyValidatedUpserts(Map<String, String> secretsUpsert) {
+        Map<String, String> upsertMap = new LinkedHashMap<>();
+        if (secretsUpsert == null) {
+            return upsertMap;
         }
-        for (int i = 0; i < url.length(); i++) {
-            char ch = url.charAt(i);
-            if (ch < 32 || ch == 127) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+        for (Map.Entry<String, String> e : secretsUpsert.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null || e.getKey().isEmpty()) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
+            }
+            upsertMap.put(e.getKey(), e.getValue());
+        }
+        return upsertMap;
+    }
+
+    private static List<String> copyValidatedRemovals(List<String> secretsRemove) {
+        List<String> removeKeys = new ArrayList<>();
+        if (secretsRemove == null) {
+            return removeKeys;
+        }
+        for (String k : secretsRemove) {
+            if (k == null || k.isEmpty() || k.indexOf('\0') >= 0) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
+            }
+            removeKeys.add(k);
+        }
+        return removeKeys;
+    }
+
+    private static void ensureNoSecretOverlap(
+            McpTransport transport, Map<String, String> upsertMap, List<String> removeKeys) {
+        for (String rk : removeKeys) {
+            if (upsertMap.containsKey(rk)) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_overlap");
             }
         }
-        try {
-            URI uri = URI.create(url);
-            String scheme = uri.getScheme();
-            String host = uri.getHost();
-            String authority = uri.getRawAuthority();
-            int port = uri.getPort();
-            if (scheme == null
-                    || !"https".equalsIgnoreCase(scheme)
-                    || host == null
-                    || host.isEmpty()
-                    || uri.getRawUserInfo() != null
-                    || (authority != null && authority.contains("@"))
-                    || uri.getRawQuery() != null
-                    || uri.getRawFragment() != null
-                    || (port != -1 && (port < 1 || port > 65535))
-                    || isCloudMetadataLiteral(host)) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+        if (transport == McpTransport.STREAMABLE_HTTP) {
+            Set<String> upsertLower = toLowerSet(upsertMap.keySet());
+            for (String rk : removeKeys) {
+                if (upsertLower.contains(rk.toLowerCase(Locale.ROOT))) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_overlap");
+                }
             }
-        } catch (IllegalArgumentException e) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
         }
     }
 
+    private static void removeHttpMatchedKeys(
+            Map<String, String> merged, List<String> removeKeys, Set<String> upsertKeys) {
+        Set<String> removeLower = toLowerSet(removeKeys);
+        Set<String> upsertLower = toLowerSet(upsertKeys);
+        merged.keySet()
+                .removeIf(
+                        oldKey -> {
+                            String oldLower = oldKey.toLowerCase(Locale.ROOT);
+                            return removeKeys.contains(oldKey)
+                                    || removeLower.contains(oldLower)
+                                    || upsertLower.contains(oldLower);
+                        });
+    }
+
+    static void validateHttpUrl(String url) {
+        if (url == null || url.isEmpty() || url.contains("?") || url.contains("#")) {
+            throw invalidConfig();
+        }
+        if (containsAsciiControl(url)) {
+            throw invalidConfig();
+        }
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw invalidConfig();
+        }
+        if (!isAllowedHttpsUri(uri)) {
+            throw invalidConfig();
+        }
+    }
+
+    private static boolean containsAsciiControl(String url) {
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch < 32 || ch == 127) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedHttpsUri(URI uri) {
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        String authority = uri.getRawAuthority();
+        int port = uri.getPort();
+        if (scheme == null || !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        if (host == null || host.isEmpty() || isCloudMetadataLiteral(host)) {
+            return false;
+        }
+        if (uri.getRawUserInfo() != null || (authority != null && authority.contains("@"))) {
+            return false;
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return false;
+        }
+        return port == -1 || (port >= 1 && port <= 65535);
+    }
+
     private static boolean isCloudMetadataLiteral(String rawHost) {
-        String host = rawHost;
-        if (host.startsWith("[") && host.endsWith("]")) {
-            host = host.substring(1, host.length() - 1);
-        }
-        int zoneIdx = host.indexOf('%');
-        if (zoneIdx >= 0) {
-            host = host.substring(0, zoneIdx);
-        }
+        String host = stripBracketsAndZone(rawHost);
         if (CLOUD_METADATA_IPS.contains(host.toLowerCase(Locale.ROOT))) {
             return true;
         }
@@ -808,38 +837,50 @@ public final class McpModels {
         if (!isIpLiteral(host)) {
             return false;
         }
+        return isMetadataIpAddress(host);
+    }
+
+    private static String stripBracketsAndZone(String rawHost) {
+        String host = rawHost;
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        int zoneIdx = host.indexOf('%');
+        return zoneIdx >= 0 ? host.substring(0, zoneIdx) : host;
+    }
+
+    private static boolean isMetadataIpAddress(String host) {
         try {
             InetAddress addr = InetAddress.getByName(host);
-            String normalized = addr.getHostAddress().toLowerCase(Locale.ROOT);
-            if (CLOUD_METADATA_IPS.contains(normalized)) {
+            if (CLOUD_METADATA_IPS.contains(addr.getHostAddress().toLowerCase(Locale.ROOT))) {
                 return true;
             }
             if (addr instanceof Inet6Address inet6) {
-                byte[] bytes = inet6.getAddress();
-                // 检查 IPv4-mapped IPv6 ::ffff:a.b.c.d
-                boolean isV4Mapped = true;
-                for (int i = 0; i < 10; i++) {
-                    if (bytes[i] != 0) {
-                        isV4Mapped = false;
-                        break;
-                    }
-                }
-                if (isV4Mapped && bytes[10] == (byte) 0xff && bytes[11] == (byte) 0xff) {
-                    String mappedV4 =
-                            (bytes[12] & 0xff)
-                                    + "."
-                                    + (bytes[13] & 0xff)
-                                    + "."
-                                    + (bytes[14] & 0xff)
-                                    + "."
-                                    + (bytes[15] & 0xff);
-                    return CLOUD_METADATA_IPS.contains(mappedV4);
-                }
+                String mappedV4 = extractIpv4MappedAddress(inet6.getAddress());
+                return mappedV4 != null && CLOUD_METADATA_IPS.contains(mappedV4);
             }
         } catch (UnknownHostException ignored) {
             return false;
         }
         return false;
+    }
+
+    private static String extractIpv4MappedAddress(byte[] bytes) {
+        for (int i = 0; i < 10; i++) {
+            if (bytes[i] != 0) {
+                return null;
+            }
+        }
+        if (bytes[10] != (byte) 0xff || bytes[11] != (byte) 0xff) {
+            return null;
+        }
+        return (bytes[12] & 0xff)
+                + "."
+                + (bytes[13] & 0xff)
+                + "."
+                + (bytes[14] & 0xff)
+                + "."
+                + (bytes[15] & 0xff);
     }
 
     private static boolean isIpLiteral(String host) {
@@ -851,98 +892,47 @@ public final class McpModels {
             return false;
         }
         for (String p : parts) {
-            if (p.isEmpty() || p.length() > 3) {
+            if (p.isEmpty() || p.length() > 3 || !isAllDigits(p)) {
                 return false;
             }
-            for (int i = 0; i < p.length(); i++) {
-                if (!Character.isDigit(p.charAt(i))) {
-                    return false;
-                }
+        }
+        return true;
+    }
+
+    private static boolean isAllDigits(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) {
+                return false;
             }
         }
         return true;
     }
 
     private static boolean isValidHttpSecretName(String name) {
-        if (name.isEmpty()) {
+        if (!HTTP_TOKEN_PATTERN.matcher(name).matches()) {
             return false;
         }
         String lower = name.toLowerCase(Locale.ROOT);
-        if (RESERVED_HTTP_SECRET_NAMES.contains(lower) || lower.startsWith("mcp-param-")) {
-            return false;
-        }
-        for (int i = 0; i < name.length(); i++) {
-            char ch = name.charAt(i);
-            boolean ok =
-                    (ch >= 'A' && ch <= 'Z')
-                            || (ch >= 'a' && ch <= 'z')
-                            || (ch >= '0' && ch <= '9')
-                            || "!#$%&'*+-.^_`|~".indexOf(ch) >= 0;
-            if (!ok) {
-                return false;
-            }
-        }
-        return true;
+        return !RESERVED_HTTP_SECRET_NAMES.contains(lower) && !lower.startsWith("mcp-param-");
     }
 
     private static boolean isValidEnvironmentName(String name) {
-        if (name.isEmpty()) {
-            return false;
-        }
-        char first = name.charAt(0);
-        if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || first == '_')) {
-            return false;
-        }
-        for (int i = 1; i < name.length(); i++) {
-            char ch = name.charAt(i);
-            boolean ok =
-                    (ch >= 'A' && ch <= 'Z')
-                            || (ch >= 'a' && ch <= 'z')
-                            || (ch >= '0' && ch <= '9')
-                            || ch == '_';
-            if (!ok) {
-                return false;
-            }
-        }
-        return true;
+        return ENV_NAME_PATTERN.matcher(name).matches();
     }
 
-    private static Map<String, Object> jsonObjectToMap(JsonNode node) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        var fields = node.fields();
-        while (fields.hasNext()) {
-            var e = fields.next();
-            map.put(e.getKey(), jsonNodeToJava(e.getValue()));
+    private static Set<String> toLowerSet(Iterable<String> keys) {
+        Set<String> result = new HashSet<>();
+        for (String key : keys) {
+            result.add(key.toLowerCase(Locale.ROOT));
         }
-        return map;
+        return result;
     }
 
-    private static Object jsonNodeToJava(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isBoolean()) {
-            return node.asBoolean();
-        }
-        if (node.isIntegralNumber()) {
-            return node.asLong();
-        }
-        if (node.isFloatingPointNumber()) {
-            return node.asDouble();
-        }
-        if (node.isTextual()) {
-            return node.asText();
-        }
-        if (node.isArray()) {
-            List<Object> list = new ArrayList<>(node.size());
-            for (JsonNode item : node) {
-                list.add(jsonNodeToJava(item));
-            }
-            return list;
-        }
-        if (node.isObject()) {
-            return jsonObjectToMap(node);
-        }
-        return node.asText();
+    static Map<String, Object> jsonObjectToMap(JsonNode node) {
+        return JSON_MAPPER.convertValue(node, MAP_TYPE);
+    }
+
+    private static DomainException invalidConfig() {
+        return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
     }
 }

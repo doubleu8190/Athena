@@ -1,7 +1,10 @@
 package com.athena.skill.runtime;
 
+import com.athena.common.ArchivePaths;
 import com.athena.common.Hashes;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels;
+import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.PackageResource;
 import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
@@ -18,7 +21,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,12 +31,10 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
-import com.athena.skill.model.SkillModels;
+
 
 /**
  * 企业 Skill ZIP 归档校验与对象存储服务（Zip Slip 防护、防压缩炸弹、SKILL.md 契约解析）。
@@ -44,40 +44,50 @@ public class SkillPackageService {
 
     private static final Logger log = LoggerFactory.getLogger(SkillPackageService.class);
 
-    private static final double DEFAULT_MAXIMUM_RATIO = 200.0;
     private static final double PER_ENTRY_MAX_RATIO = 1000.0;
-    private static final int SAFE_MEMBER_PATH_CHARACTERS = 240;
     private static final Set<String> ALLOWED_ROOTS = Set.of("scripts", "templates", "references");
     private static final Set<String> ROOT_IGNORED_METADATA = Set.of("readme.md", "requirements.txt");
-    private static final Set<String> TEXT_EXTENSIONS =
-            Set.of(
-                    ".md",
-                    ".txt",
-                    ".py",
-                    ".sh",
-                    ".bash",
-                    ".js",
-                    ".mjs",
-                    ".cjs",
-                    ".json",
-                    ".yaml",
-                    ".yml",
-                    ".csv",
-                    ".tsv",
-                    ".html",
-                    ".xml",
-                    ".sql");
-    private static final Pattern FRONTMATTER_PATTERN =
-            Pattern.compile(
-                    "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
-                    Pattern.DOTALL);
-    private static final Pattern SLUG_PATTERN =
-            Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
+    private static final Set<String> TEXT_EXTENSIONS = Set.of(
+            ".md",
+            ".txt",
+            ".py",
+            ".sh",
+            ".bash",
+            ".js",
+            ".mjs",
+            ".cjs",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".csv",
+            ".tsv",
+            ".html",
+            ".xml",
+            ".sql");
+    private static final Pattern FRONTMATTER_PATTERN = Pattern.compile(
+            "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
+            Pattern.DOTALL);
+    private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
 
     private final ObjectStorageService objectStorageService;
+    private final double maxCompressionRatio;
+
+    @Autowired
+    public SkillPackageService(
+            ObjectStorageService objectStorageService, SkillProperties skillProperties) {
+        this.objectStorageService = objectStorageService;
+        double configured = skillProperties != null
+                ? skillProperties.maxZipCompressionRatio()
+                : SkillProperties.defaults().maxZipCompressionRatio();
+        this.maxCompressionRatio = configured > 0 ? configured : SkillProperties.defaults().maxZipCompressionRatio();
+    }
 
     public SkillPackageService(ObjectStorageService objectStorageService) {
-        this.objectStorageService = objectStorageService;
+        this(objectStorageService, SkillProperties.defaults());
+    }
+
+    public double getMaxCompressionRatio() {
+        return maxCompressionRatio;
     }
 
     /**
@@ -88,15 +98,31 @@ public class SkillPackageService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
         }
         String packageSha256 = Hashes.sha256Hex(zipBytes);
+        ZipScanResult scan = scanZipArchive(zipBytes);
 
+        if (scan.resources().isEmpty() || scan.skillMdBytes() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_entry_missing");
+        }
+        if ((double) scan.totalUncompressed() / zipBytes.length > maxCompressionRatio) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_ratio_exceeded");
+        }
+
+        return parseAndAssemblePackage(
+                scan.skillMdBytes(),
+                scan.resources(),
+                packageSha256,
+                zipBytes.length,
+                scan.totalUncompressed());
+    }
+
+    private ZipScanResult scanZipArchive(byte[] zipBytes) {
         List<PackageResource> resources = new ArrayList<>();
         Set<String> normalizedPaths = new HashSet<>();
         byte[] skillMdBytes = null;
-        int entityCount = 0;
+        int entryCount = 0;
         long totalUncompressed = 0;
 
-        try (ZipInputStream zis =
-                new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 String path = validateMemberPath(entry.getName(), entry.isDirectory());
@@ -104,71 +130,82 @@ public class SkillPackageService {
                     zis.closeEntry();
                     continue;
                 }
-
-                entityCount++;
-                if (entityCount > SkillModels.MAX_PACKAGE_FILES) {
+                entryCount++;
+                if (entryCount > SkillModels.MAX_PACKAGE_FILES) {
                     throw memberError("skill_package_file_count_exceeded", path);
                 }
-
-                // 实际流式读取并计数，防止伪造 ZipEntry.getSize() 绕过限制
-                ByteArrayOutputStream entryOut = new ByteArrayOutputStream();
-                byte[] buffer = new byte[16 * 1024];
-                int read;
-                long entrySize = 0;
-                while ((read = zis.read(buffer)) != -1) {
-                    entrySize += read;
-                    totalUncompressed += read;
-                    if (entrySize > SkillModels.MAX_PACKAGE_FILE_BYTES) {
-                        throw memberError("skill_file_too_large", path);
-                    }
-                    if (totalUncompressed > SkillModels.MAX_PACKAGE_UNCOMPRESSED_BYTES) {
-                        throw memberError("skill_package_too_large", path);
-                    }
-                    entryOut.write(buffer, 0, read);
-                }
+                byte[] fileBytes = readEntryBytes(zis, path, totalUncompressed);
                 zis.closeEntry();
-
-                long compressedSize = entry.getCompressedSize();
-                if (entrySize > 0 && compressedSize > 0 && (double) entrySize / compressedSize > PER_ENTRY_MAX_RATIO) {
-                    throw memberError("skill_zip_ratio_exceeded", path);
-                }
+                totalUncompressed += fileBytes.length;
+                verifyEntryCompressionRatio(entry, fileBytes.length, path);
 
                 String[] segments = path.split("/");
                 if (isIgnoredMetadata(segments)) {
                     continue;
                 }
-
-                String normalized = Normalizer.normalize(path, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
-                if (!normalizedPaths.add(normalized)) {
-                    throw memberError("skill_zip_path_duplicate", path);
-                }
-                validateManifestPath(path, segments);
-
-                byte[] fileBytes = entryOut.toByteArray();
+                recordResource(path, segments, fileBytes, normalizedPaths, resources);
                 if ("SKILL.md".equals(path)) {
                     skillMdBytes = fileBytes;
                 }
-                resources.add(
-                        new PackageResource(
-                                path,
-                                entrySize,
-                                Hashes.sha256Hex(fileBytes),
-                                isTextResource(path)));
             }
         } catch (DomainException e) {
             throw e;
         } catch (IOException | IllegalArgumentException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_invalid");
         }
+        return new ZipScanResult(resources, skillMdBytes, totalUncompressed);
+    }
 
-        if (resources.isEmpty() || skillMdBytes == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_entry_missing");
+    private static byte[] readEntryBytes(
+            ZipInputStream zis, String path, long existingUncompressed) throws IOException {
+        // 实际流式读取并计数，防止伪造 ZipEntry.getSize() 绕过限制
+        ByteArrayOutputStream entryOut = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int read;
+        long entrySize = 0;
+        while ((read = zis.read(buffer)) != -1) {
+            entrySize += read;
+            if (entrySize > SkillModels.MAX_PACKAGE_FILE_BYTES) {
+                throw memberError("skill_file_too_large", path);
+            }
+            if (existingUncompressed + entrySize > SkillModels.MAX_PACKAGE_UNCOMPRESSED_BYTES) {
+                throw memberError("skill_package_too_large", path);
+            }
+            entryOut.write(buffer, 0, read);
         }
-        if ((double) totalUncompressed / zipBytes.length > DEFAULT_MAXIMUM_RATIO) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_ratio_exceeded");
-        }
+        return entryOut.toByteArray();
+    }
 
-        return parseAndAssemblePackage(skillMdBytes, resources, packageSha256, zipBytes.length, totalUncompressed);
+    private static void verifyEntryCompressionRatio(ZipEntry entry, long entrySize, String path) {
+        long compressedSize = entry.getCompressedSize();
+        if (entrySize > 0
+                && compressedSize > 0
+                && (double) entrySize / compressedSize > PER_ENTRY_MAX_RATIO) {
+            throw memberError("skill_zip_ratio_exceeded", path);
+        }
+    }
+
+    private static void recordResource(
+            String path,
+            String[] segments,
+            byte[] fileBytes,
+            Set<String> normalizedPaths,
+            List<PackageResource> resources) {
+        String normalized = Normalizer.normalize(path, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+        if (!normalizedPaths.add(normalized)) {
+            throw memberError("skill_zip_path_duplicate", path);
+        }
+        validateManifestPath(path, segments);
+        resources.add(
+                new PackageResource(
+                        path,
+                        fileBytes.length,
+                        Hashes.sha256Hex(fileBytes),
+                        isTextResource(path)));
+    }
+
+    private record ZipScanResult(
+            List<PackageResource> resources, byte[] skillMdBytes, long totalUncompressed) {
     }
 
     /**
@@ -223,8 +260,7 @@ public class SkillPackageService {
         }
 
         String name = requiredText(metadata, "name", SkillModels.MAX_SKILL_NAME_CHARACTERS);
-        String description =
-                requiredText(metadata, "description", SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
+        String description = requiredText(metadata, "description", SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
         String slug = requiredText(metadata, "slug", 64);
         if (!SLUG_PATTERN.matcher(slug).matches()) {
             throw memberError("skill_slug_invalid", "SKILL.md");
@@ -248,25 +284,22 @@ public class SkillPackageService {
             }
         }
 
-        List<SkillScriptResponse> scriptResponses =
-                scripts.stream()
-                        .map(s -> new SkillScriptResponse(s.path(), s.label(), s.purpose(), s.parameters()))
-                        .toList();
-        List<SkillPackageResourceResponse> fileResponses =
-                resources.stream()
-                        .map(r -> new SkillPackageResourceResponse(r.path(), r.sizeBytes(), r.sha256(), r.text()))
-                        .toList();
+        List<SkillScriptResponse> scriptResponses = scripts.stream()
+                .map(s -> new SkillScriptResponse(s.path(), s.label(), s.purpose(), s.parameters()))
+                .toList();
+        List<SkillPackageResourceResponse> fileResponses = resources.stream()
+                .map(r -> new SkillPackageResourceResponse(r.path(), r.sizeBytes(), r.sha256(), r.text()))
+                .toList();
 
-        SkillManifest manifest =
-                new SkillManifest(
-                        1,
-                        slug,
-                        name,
-                        description,
-                        dependencies,
-                        guide,
-                        scriptResponses,
-                        fileResponses);
+        SkillManifest manifest = new SkillManifest(
+                1,
+                slug,
+                name,
+                description,
+                dependencies,
+                guide,
+                scriptResponses,
+                fileResponses);
 
         return new ValidatedSkillPackage(
                 slug,
@@ -286,31 +319,7 @@ public class SkillPackageService {
      * 严格校验 ZIP 成员路径，阻断 Zip Slip（路径遍历、绝对路径、反斜杠、控制字符）。
      */
     public static String validateMemberPath(String rawName, boolean isDirectory) {
-        if (rawName == null || rawName.isEmpty() || rawName.length() > SAFE_MEMBER_PATH_CHARACTERS) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        if (rawName.contains("\\") || rawName.startsWith("/") || rawName.contains(":")) {
-            throw memberError("skill_zip_path_invalid", rawName);
-        }
-        if (MarkdownSkillParser.containsAnyControlChar(rawName)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        String trimmed = isDirectory && rawName.endsWith("/")
-                ? rawName.substring(0, rawName.length() - 1)
-                : rawName;
-        if (trimmed.isEmpty()) {
-            if (isDirectory) {
-                return "";
-            }
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        String[] parts = trimmed.split("/", -1);
-        for (String part : parts) {
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) {
-                throw memberError("skill_zip_path_invalid", rawName);
-            }
-        }
-        return trimmed;
+        return ArchivePaths.validateMemberPath(rawName, isDirectory);
     }
 
     private static boolean isIgnoredMetadata(String[] segments) {
@@ -354,26 +363,7 @@ public class SkillPackageService {
     }
 
     private static Map<String, Object> loadPackageYaml(String yamlText) {
-        LoaderOptions options = new LoaderOptions();
-        options.setMaxAliasesForCollections(30);
-        options.setNestingDepthLimit(15);
-        Yaml yaml = new Yaml(new SafeConstructor(options));
-        Object parsed;
-        try {
-            parsed = yaml.load(yamlText);
-        } catch (Exception e) {
-            throw memberError("skill_frontmatter_invalid", "SKILL.md");
-        }
-        if (!(parsed instanceof Map<?, ?> rawMap)) {
-            throw memberError("skill_frontmatter_invalid", "SKILL.md");
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() instanceof String key) {
-                result.put(key, entry.getValue());
-            }
-        }
-        return result;
+        return MarkdownSkillParser.loadYamlMap(yamlText, 30, 15, "SKILL.md", false);
     }
 
     private static String requiredText(Map<String, Object> metadata, String key, int maxLen) {
@@ -413,10 +403,9 @@ public class SkillPackageService {
             if (label.isEmpty() || label.length() > 160 || purpose.isEmpty() || purpose.length() > 1000) {
                 throw memberError("skill_scripts_invalid", "SKILL.md");
             }
-            Map<String, Object> params =
-                    m.get("parameters") instanceof Map<?, ?> p
-                            ? (Map<String, Object>) p
-                            : Map.of("type", "object", "properties", Map.of());
+            Map<String, Object> params = m.get("parameters") instanceof Map<?, ?> p
+                    ? (Map<String, Object>) p
+                    : Map.of("type", "object", "properties", Map.of());
             Object typeVal = params.getOrDefault("type", "object");
             if (!"object".equals(typeVal)) {
                 throw memberError("skill_parameter_schema_invalid", "SKILL.md");

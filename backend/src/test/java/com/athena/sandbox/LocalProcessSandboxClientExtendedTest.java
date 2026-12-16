@@ -3,7 +3,9 @@ package com.athena.sandbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
@@ -20,10 +22,10 @@ class LocalProcessSandboxClientExtendedTest {
 
     @Test
     void execute_coversValidationInlineBashArtifactsDedupeTruncationAndZipExtract() throws Exception {
-        AthenaProperties props = new AthenaProperties();
-        props.getSandbox().setMaxArtifacts(2);
-        props.getSandbox().setMaxArtifactBytes(50L);
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        SandboxProperties sandboxProps =
+                TestProperties.sandbox().maxArtifacts(2).maxArtifactBytes(50L).build();
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(sandboxProps, SkillProperties.defaults());
         assertThat(client.isRemote()).isFalse();
         assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
 

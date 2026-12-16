@@ -2,7 +2,8 @@ package com.athena.mcp.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.JsonbStringMapTypeHandler;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -28,13 +29,17 @@ public class McpToolEntity {
 
     private Boolean requiresApproval;
     private ToolSideEffectLevel sideEffectLevel;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String displayName;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String approvalSummaryTemplate;
 
-    @TableField(typeHandler = JsonbStringMapTypeHandler.class)
+    @TableField(typeHandler = JsonbStringMapTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
     private Map<String, String> parameterLabels;
 
-    @TableField(typeHandler = JsonbStringMapTypeHandler.class)
+    @TableField(typeHandler = JsonbStringMapTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
     private Map<String, String> resultLabels;
 
     private Instant createdAt;

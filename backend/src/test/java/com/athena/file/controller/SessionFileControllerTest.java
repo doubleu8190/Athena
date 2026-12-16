@@ -1,17 +1,12 @@
 package com.athena.file.controller;
 
-
-
-
-
-import com.athena.file.enums.SessionFileSource;
-import com.athena.file.enums.FileExtractionStatus;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static com.athena.file.SessionFileIntegrationTestSupport.DEFAULT_NOW;
+import static com.athena.file.SessionFileIntegrationTestSupport.buildMockMvc;
+import static com.athena.file.SessionFileIntegrationTestSupport.copyStoragePropertiesWithBucket;
+import static com.athena.file.SessionFileIntegrationTestSupport.memberContext;
+import static com.athena.file.SessionFileIntegrationTestSupport.seedUserAndSession;
+import static com.athena.file.SessionFileIntegrationTestSupport.withIsolatedPgAndMinio;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -19,174 +14,192 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.athena.file.model.FileModels.DownloadedFileStream;
-import com.athena.file.model.FileModels.SessionFileContentResponse;
-import com.athena.file.model.FileModels.SessionFileListResponse;
-import com.athena.file.model.FileModels.SessionFileResponse;
-import com.athena.security.model.AuthContext;
+import com.athena.config.properties.StorageProperties;
+import com.athena.file.service.SessionFileService;
 import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.security.model.AuthUser;
-import com.athena.security.enums.UserRole;
-import com.athena.web.DomainException;
-import com.athena.web.GlobalExceptionHandler;
+import com.athena.security.model.AuthContext;
+import com.athena.storage.ObjectStorageService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.file.service.SessionFileService;
+import org.springframework.test.web.servlet.MvcResult;
 
 class SessionFileControllerTest {
 
-    private SessionFileService sessionFileService;
-    private MockMvc mvc;
-
-    @BeforeEach
-    void setUp() {
-        sessionFileService = mock(SessionFileService.class);
-
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.findAndRegisterModules();
-        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-        SessionFileController controller = new SessionFileController(sessionFileService);
-        mvc = MockMvcBuilders.standaloneSetup(controller)
-                .setControllerAdvice(new GlobalExceptionHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
-                .build();
-    }
-
-    private static AuthContext memberContext() {
-        return new AuthContext(
-                new AuthUser(
-                        "usr_m1",
-                        "m1@corp.com",
-                        "Member",
-                        UserStatus.ACTIVE,
-                        UserRole.MEMBER,
-                        AuthProvider.LOCAL,
-                        null,
-                        null,
-                        Instant.now(),
-                        Instant.now()),
-                "ses_m1");
-    }
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void uploadListGetDownloadPreviewAndContent() throws Exception {
-        AuthContext ctx = memberContext();
-        Instant now = Instant.parse("2026-01-01T00:00:00Z");
-        SessionFileResponse txtFile = new SessionFileResponse(
-                "file_1",
-                "sess_1",
-                SessionFileSource.UPLOAD,
-                "notes.txt",
-                null,
-                "text/plain",
-                12L,
-                FileExtractionStatus.NONE,
-                null,
-                null,
-                now);
+    void uploadListGetDownloadPreviewAndContent_endToEnd() throws Exception {
+        withIsolatedPgAndMinio(
+                "file_ctrl",
+                ctx -> {
+                    seedUserAndSession(ctx.jdbc(), "usr_m1", "sess_1", DEFAULT_NOW);
+                    AuthContext auth = memberContext("usr_m1");
+                    MockMvc mvc = buildMockMvc(ctx.sessionFileService());
 
-        when(sessionFileService.upload(eq("sess_1"), eq("usr_m1"), eq("idem_1"), any()))
-                .thenReturn(txtFile);
+                    // 1. Upload text file
+                    MockMultipartFile txtMultipart =
+                            new MockMultipartFile(
+                                    "file",
+                                    "notes.txt",
+                                    "text/plain",
+                                    "hello world!".getBytes(StandardCharsets.UTF_8));
+                    MvcResult uploadResult =
+                            mvc.perform(
+                                            multipart("/api/v1/sessions/sess_1/files")
+                                                    .file(txtMultipart)
+                                                    .header("Idempotency-Key", "idem_1")
+                                                    .requestAttr(
+                                                            AuthPrecheckFilter
+                                                                    .PRE_AUTH_CONTEXT_ATTR,
+                                                            auth))
+                                    .andExpect(status().isCreated())
+                                    .andExpect(jsonPath("$.mime_type").value("text/plain"))
+                                    .andExpect(jsonPath("$.size_bytes").value(12))
+                                    .andExpect(jsonPath("$.extraction_status").value("none"))
+                                    .andReturn();
+                    JsonNode uploaded =
+                            JSON.readTree(uploadResult.getResponse().getContentAsString());
+                    String txtFileId = uploaded.get("id").asText();
 
-        MockMultipartFile multipart = new MockMultipartFile(
-                "file", "notes.txt", "text/plain", "hello world!".getBytes(StandardCharsets.UTF_8));
-        mvc.perform(
-                        multipart("/api/v1/sessions/sess_1/files")
-                                .file(multipart)
-                                .header("Idempotency-Key", "idem_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value("file_1"))
-                .andExpect(jsonPath("$.mime_type").value("text/plain"))
-                .andExpect(jsonPath("$.size_bytes").value(12))
-                .andExpect(jsonPath("$.extraction_status").value("none"));
+                    // 2. List files
+                    mvc.perform(
+                                    get("/api/v1/sessions/sess_1/files")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.items[0].id").value(txtFileId))
+                            .andExpect(jsonPath("$.items[0].filename").value("notes.txt"))
+                            .andExpect(jsonPath("$.next_after_file_id").doesNotExist());
 
-        when(sessionFileService.list("sess_1", "usr_m1", null, 50))
-                .thenReturn(new SessionFileListResponse(List.of(txtFile), null));
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].filename").value("notes.txt"))
-                .andExpect(jsonPath("$.next_after_file_id").doesNotExist());
+                    // 3. Get metadata
+                    mvc.perform(
+                                    get("/api/v1/sessions/sess_1/files/" + txtFileId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.id").value(txtFileId));
 
-        when(sessionFileService.get("sess_1", "usr_m1", "file_1")).thenReturn(txtFile);
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value("file_1"));
+                    // 4. Download text file
+                    MvcResult dlResult =
+                            mvc.perform(
+                                            get("/api/v1/sessions/sess_1/files/"
+                                                            + txtFileId
+                                                            + "/download")
+                                                    .requestAttr(
+                                                            AuthPrecheckFilter
+                                                                    .PRE_AUTH_CONTEXT_ATTR,
+                                                            auth))
+                                    .andExpect(status().isOk())
+                                    .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                                    .andExpect(
+                                            header().string(
+                                                            HttpHeaders.CONTENT_DISPOSITION,
+                                                            containsString("attachment")))
+                                    .andReturn();
+                    // Execute StreamingResponseBody asynchronously in standalone MockMvc
+                    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                    .asyncDispatch(dlResult))
+                            .andExpect(status().isOk())
+                            .andExpect(content().string("hello world!"));
 
-        when(sessionFileService.openDownload("sess_1", "usr_m1", "file_1"))
-                .thenReturn(
-                        new DownloadedFileStream(
-                                txtFile,
-                                new ByteArrayInputStream("hello world!".getBytes(StandardCharsets.UTF_8))));
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_1/download")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
-                .andExpect(content().string("hello world!"));
+                    // 5. Preview text file -> 415
+                    mvc.perform(
+                                    get("/api/v1/sessions/sess_1/files/" + txtFileId + "/preview")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isUnsupportedMediaType())
+                            .andExpect(jsonPath("$.detail").value("file_preview_unsupported"));
 
-        when(sessionFileService.openPreview("sess_1", "usr_m1", "file_1"))
-                .thenThrow(
-                        new DomainException(
-                                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_preview_unsupported"));
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_1/preview")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isUnsupportedMediaType())
-                .andExpect(jsonPath("$.detail").value("file_preview_unsupported"));
+                    // 6. Content read for text file
+                    mvc.perform(
+                                    get("/api/v1/sessions/sess_1/files/" + txtFileId + "/content")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isOk())
+                            .andExpect(
+                                    header().string(HttpHeaders.CACHE_CONTROL, "private, no-store"))
+                            .andExpect(jsonPath("$.source_kind").value("raw_text"))
+                            .andExpect(jsonPath("$.content").value("hello world!"))
+                            .andExpect(jsonPath("$.next_offset").value(12))
+                            .andExpect(jsonPath("$.eof").value(true));
 
-        SessionFileContentResponse slice = new SessionFileContentResponse(
-                txtFile, "raw_text", 0L, 12L, "hello world!", true, false);
-        when(sessionFileService.readText("sess_1", "usr_m1", "file_1", 0L, 65536))
-                .thenReturn(slice);
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_1/content")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, no-store"))
-                .andExpect(jsonPath("$.source_kind").value("raw_text"))
-                .andExpect(jsonPath("$.next_offset").value(12))
-                .andExpect(jsonPath("$.eof").value(true));
-    }
+                    // 7. Upload PNG -> preview succeeds with CSP, content returns 415
+                    byte[] pngBytes =
+                            new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 7, 8};
+                    MockMultipartFile pngMultipart =
+                            new MockMultipartFile("file", "pic.png", "image/png", pngBytes);
+                    MvcResult pngUpload =
+                            mvc.perform(
+                                            multipart("/api/v1/sessions/sess_1/files")
+                                                    .file(pngMultipart)
+                                                    .header("Idempotency-Key", "idem_png")
+                                                    .requestAttr(
+                                                            AuthPrecheckFilter
+                                                                    .PRE_AUTH_CONTEXT_ATTR,
+                                                            auth))
+                                    .andExpect(status().isCreated())
+                                    .andReturn();
+                    String pngFileId =
+                            JSON.readTree(pngUpload.getResponse().getContentAsString())
+                                    .get("id")
+                                    .asText();
 
-    @Test
-    void readTextNonTextReturns415AndStorageUnavailableReturns503() throws Exception {
-        AuthContext ctx = memberContext();
-        when(sessionFileService.readText("sess_1", "usr_m1", "file_img", 0L, 65536))
-                .thenThrow(new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text"));
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_img/content")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isUnsupportedMediaType())
-                .andExpect(jsonPath("$.detail").value("file_not_text"));
+                    MvcResult previewResult =
+                            mvc.perform(
+                                            get("/api/v1/sessions/sess_1/files/"
+                                                            + pngFileId
+                                                            + "/preview")
+                                                    .requestAttr(
+                                                            AuthPrecheckFilter
+                                                                    .PRE_AUTH_CONTEXT_ATTR,
+                                                            auth))
+                                    .andExpect(status().isOk())
+                                    .andExpect(
+                                            header().string(
+                                                            "Content-Security-Policy",
+                                                            "default-src 'none'; sandbox"))
+                                    .andReturn();
+                    mvc.perform(
+                                    org.springframework.test.web.servlet.request
+                                            .MockMvcRequestBuilders.asyncDispatch(previewResult))
+                            .andExpect(status().isOk())
+                            .andExpect(content().bytes(pngBytes));
 
-        when(sessionFileService.openDownload("sess_1", "usr_m1", "file_1"))
-                .thenThrow(
-                        new DomainException(
-                                HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable"));
-        mvc.perform(
-                        get("/api/v1/sessions/sess_1/files/file_1/download")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.detail").value("file_storage_unavailable"));
+                    mvc.perform(
+                                    get("/api/v1/sessions/sess_1/files/" + pngFileId + "/content")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isUnsupportedMediaType())
+                            .andExpect(jsonPath("$.detail").value("file_not_text"));
+
+                    // 8. Real ObjectStorageService pointing to missing bucket -> 503
+                    StorageProperties brokenProps =
+                            copyStoragePropertiesWithBucket(
+                                    ctx.storageProperties(),
+                                    "missing-bucket-" + UUID.randomUUID().toString().substring(0, 8));
+                    SessionFileService brokenStorageService =
+                            new SessionFileService(
+                                    ctx.sessionFileMapper(),
+                                    ctx.sessionMapper(),
+                                    new ObjectStorageService(brokenProps),
+                                    ctx.transactionTemplate(),
+                                    ctx.clock());
+                    MockMvc brokenMvc = buildMockMvc(brokenStorageService);
+                    brokenMvc
+                            .perform(
+                                    get("/api/v1/sessions/sess_1/files/"
+                                                    + txtFileId
+                                                    + "/download")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
+                            .andExpect(status().isServiceUnavailable())
+                            .andExpect(jsonPath("$.detail").value("file_storage_unavailable"));
+                });
     }
 }

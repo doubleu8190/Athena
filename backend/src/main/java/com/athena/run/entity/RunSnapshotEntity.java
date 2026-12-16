@@ -1,12 +1,11 @@
 package com.athena.run.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
-import com.athena.run.typehandler.ModelSnapshotTypeHandler;
-import com.athena.run.typehandler.RunSkillSnapshotTypeHandler;
-import com.athena.run.typehandler.RunToolSnapshotTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -21,13 +20,13 @@ public class RunSnapshotEntity {
     @TableId
     private String runId;
 
-    @TableField(typeHandler = ModelSnapshotTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private ModelSnapshot modelSnapshot;
 
-    @TableField(typeHandler = RunSkillSnapshotTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private RunSkillSnapshot skillSnapshot;
 
-    @TableField(typeHandler = RunToolSnapshotTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private RunToolSnapshot toolSnapshot;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)

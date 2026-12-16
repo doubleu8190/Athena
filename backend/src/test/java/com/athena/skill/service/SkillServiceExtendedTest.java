@@ -1,334 +1,413 @@
 package com.athena.skill.service;
 
-
-
-
-import com.athena.skill.enums.SkillExecutionStatus;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
-import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.AccessModels.UserAccessSnapshot;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.GrantTargetType;
-import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
-import com.athena.access.service.AccessPolicyService;
-import com.athena.security.model.AuthContext;
-import com.athena.security.model.AuthUser;
 import com.athena.security.enums.UserRole;
-import com.athena.access.enums.VisibilityScope;
+import com.athena.security.model.AuthContext;
+import com.athena.skill.SkillIntegrationTestSupport;
 import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.enums.SkillExecutionStatus;
-import com.athena.skill.enums.SkillFormat;
-import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.mapper.SkillExecutionMapper;
-import com.athena.skill.mapper.SkillMapper;
-import com.athena.skill.mapper.SkillVersionMapper;
-import com.athena.skill.model.SkillModels;
+import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownVersionRequest;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillConfigurationRequest;
-import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
-import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalVersionRequest;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
-import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
-import com.athena.skill.runtime.MarkdownSkillParser;
-import com.athena.skill.runtime.SkillPackageService;
-import com.athena.storage.ObjectStorageService;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.web.DomainException;
-import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.junit.jupiter.api.io.TempDir;
 
 class SkillServiceExtendedTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
-
-    private SkillMapper skillMapper;
-    private SkillVersionMapper versionMapper;
-    private SkillExecutionMapper executionMapper;
-    private MarkdownSkillParser markdownParser;
-    private SkillPackageService packageService;
-    private AccessPolicyService accessPolicyService;
-    private ObjectStorageService objectStorageService;
-    private SkillService skillService;
-    private PersonalSkillService personalSkillService;
-    private AuthContext adminActor;
-    private AuthContext memberActor;
-
-    @BeforeEach
-    void setUp() {
-        skillMapper = mock(SkillMapper.class);
-        versionMapper = mock(SkillVersionMapper.class);
-        executionMapper = mock(SkillExecutionMapper.class);
-        markdownParser = new MarkdownSkillParser();
-        packageService = mock(SkillPackageService.class);
-        accessPolicyService = mock(AccessPolicyService.class);
-        objectStorageService = mock(ObjectStorageService.class);
-
-        skillService = new SkillService(
-                skillMapper,
-                versionMapper,
-                executionMapper,
-                markdownParser,
-                packageService,
-                accessPolicyService,
-                objectStorageService);
-        personalSkillService = new PersonalSkillService(
-                skillService, skillMapper, versionMapper, markdownParser);
-
-        adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
-                "ses_1");
-        memberActor = new AuthContext(
-                new AuthUser("u_mem", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW),
-                "ses_2");
-    }
-
-    private static SkillEntity skill(String id, String slug, String scope, String format, String ownerId) {
-        SkillEntity s = new SkillEntity();
-        s.setId(id);
-        s.setSlug(slug);
-        s.setVisibilityScope(VisibilityScope.fromValue(scope));
-        s.setOwnerId(ownerId);
-        s.setFormat(SkillFormat.fromValue(format));
-        s.setCurrentVersionId("ver_1");
-        s.setEnabled(true);
-        s.setScriptRequiresApproval(false);
-        s.setFeatured(false);
-        s.setVersion(1);
-        s.setCreatedBy("u_admin");
-        s.setCreatedAt(NOW);
-        s.setUpdatedAt(NOW);
-        return s;
-    }
-
-    private static SkillVersionEntity version(String id, String skillId, int ordinal) {
-        SkillVersionEntity v = new SkillVersionEntity();
-        v.setId(id);
-        v.setSkillId(skillId);
-        v.setOrdinal(ordinal);
-        v.setLabel("v" + ordinal);
-        v.setGuide("Guide text");
-        v.setManifest(new SkillManifest(1, "my-skill", "My Skill", "Desc", List.of(), "Guide text", List.of(), List.of()));
-        v.setDependencyRequirements(List.of());
-        v.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(NOW));
-        v.setCreatedBy("u_admin");
-        v.setCreatedAt(NOW);
-        return v;
-    }
+    @TempDir Path tempDir;
 
     @Test
-    void directoryAndAdminListAndParseMarkdown() {
-        SkillEntity s1 = skill("sk_1", "code-review", "company", "markdown", null);
-        when(skillMapper.selectList(any())).thenReturn(List.of(s1));
-        when(accessPolicyService.filterReadableTargets(eq("u_mem"), eq(ResourceType.SKILL), any()))
-                .thenReturn(List.of(new ResourceAccessTarget(ResourceType.SKILL, "sk_1", VisibilityScope.COMPANY, null, null)));
-        when(accessPolicyService.listGrantsForResources(eq(ResourceType.SKILL), any())).thenReturn(Map.of());
-        when(versionMapper.selectById("ver_1")).thenReturn(version("ver_1", "sk_1", 1));
+    void fullAdminPackageMarkdownPersonalAndExecutionLifecycleWithRealPgAndMinio() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_ext",
+                props -> props.tempRoot(tempDir.toString()),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext adminActor =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_admin", UserRole.SUPER_ADMIN, now);
+                    AuthContext memberActor =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_mem", UserRole.MEMBER, now);
+                    SkillIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_1", "平台研发部", null, now);
+                    SkillIntegrationTestSupport.seedUserDepartment(
+                            ctx.jdbc(), "u_mem", "dept_1", true, now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u_admin", "sess_1", "run_1", "call_1", now);
 
-        SkillListResponse dir = skillService.userDirectory(memberActor);
-        assertThat(dir.items()).hasSize(1);
-        assertThat(skillService.listEnabledSkillsForUser("u_mem")).hasSize(1);
-        assertThat(skillService.getVersionEntity(null)).isNull();
-        assertThat(skillService.getVersionEntity("ver_1")).isNotNull();
+                    // 1. 解析 Markdown 文档
+                    byte[] md =
+                            "---\nname: My Skill\ndescription: Helpful\n---\n# Guide\nDo X"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    assertThat(ctx.skillService().parseAdminMarkdown(adminActor, "my.md", md).name())
+                            .isEqualTo("My Skill");
+                    assertThat(
+                                    ctx.personalSkillService()
+                                            .parsePersonalDocument("my.md", md)
+                                            .name())
+                            .isEqualTo("My Skill");
+                    assertThatThrownBy(() -> ctx.skillService().listAdmin(memberActor))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
 
-        // Admin list
-        assertThatThrownBy(() -> skillService.listAdmin(memberActor))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("admin_required");
-        when(accessPolicyService.getUserSnapshot("u_admin"))
-                .thenReturn(new UserAccessSnapshot("u_admin", UserRole.SUPER_ADMIN, true, Set.of(), Set.of(), Set.of(), Set.of()));
-        assertThat(skillService.listAdmin(adminActor).items()).hasSize(1);
+                    // 2. 管理端导入部门级 ZIP 技能包（含可执行脚本）+ 幂等重放 + 冲突拦截
+                    String pkgMd =
+                            """
+                            ---
+                            slug: data-skill
+                            name: Data Skill
+                            description: Desc
+                            scripts:
+                              - path: scripts/run.sh
+                                label: Run
+                                purpose: Runs check
+                                parameters:
+                                  type: object
+                            ---
+                            # Guide
+                            """;
+                    byte[] zipV1 =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            pkgMd,
+                                            "scripts/run.sh",
+                                            "#!/usr/bin/env bash\necho log output\n"));
+                    List<VisibilityGrantRequestDto> grants =
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.DEPARTMENT, "dept_1", true));
+                    SkillAdminDetailsResponse imported =
+                            ctx.skillService()
+                                    .importPackage(
+                                            adminActor,
+                                            zipV1,
+                                            "key_imp_1",
+                                            "v1",
+                                            "department",
+                                            "dept_1",
+                                            grants);
+                    assertThat(imported.slug()).isEqualTo("data-skill");
+                    assertThat(imported.visibilityGrants()).hasSize(1);
 
-        // Parse markdown
-        byte[] md = "---\nname: My Skill\ndescription: Helpful\n---\n# Guide\nDo X".getBytes(StandardCharsets.UTF_8);
-        assertThat(skillService.parseAdminMarkdown(adminActor, "my.md", md).name()).isEqualTo("My Skill");
-        assertThat(personalSkillService.parsePersonalDocument("my.md", md).name()).isEqualTo("My Skill");
-    }
+                    // 同幂等键重放返回同一技能
+                    SkillAdminDetailsResponse replay =
+                            ctx.skillService()
+                                    .importPackage(
+                                            adminActor,
+                                            zipV1,
+                                            "key_imp_1",
+                                            "v1",
+                                            "department",
+                                            "dept_1",
+                                            grants);
+                    assertThat(replay.id()).isEqualTo(imported.id());
 
-    @Test
-    void importPackage_createAdminMarkdown_addVersions_configure_andDelete() {
-        byte[] zip = new byte[] {1, 2, 3};
-        ValidatedSkillPackage pkg = new ValidatedSkillPackage(
-                "data-skill", "Data Skill", "Desc", "Guide", List.of(), List.of(), List.of(),
-                new SkillManifest(1, "data-skill", "Data Skill", "Desc", List.of(), "Guide", List.of(), List.of()),
-                "sha256_pkg", 3, 10);
-        when(packageService.validateZipBytes(zip)).thenReturn(pkg);
-        when(accessPolicyService.resolveAndValidateVisibility(any(), eq(ResourceType.SKILL), any(), any(), any(), eq(true), any(), eq(false)))
-                .thenReturn(new ResolvedVisibilityConfig(
-                        VisibilityScope.DEPARTMENT, "dept_1",
-                        List.of(new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "dept_1", true))));
-        when(accessPolicyService.canCreateResource("u_admin", ResourceType.SKILL, VisibilityScope.DEPARTMENT, "dept_1"))
-                .thenReturn(true);
-        when(skillMapper.selectCount(any())).thenReturn(0L);
-        when(versionMapper.selectOne(any())).thenReturn(null);
-        when(versionMapper.selectList(any())).thenReturn(List.of(version("ver_1", "sk_1", 1)));
-        when(accessPolicyService.listGrants(eq(ResourceType.SKILL), any())).thenReturn(List.of());
+                    // 同 slug 重复导入触发 409 skill_slug_conflict
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.skillService()
+                                                    .importPackage(
+                                                            adminActor,
+                                                            zipV1,
+                                                            "key_imp_2",
+                                                            "v1",
+                                                            "department",
+                                                            "dept_1",
+                                                            grants))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_slug_conflict");
 
-        SkillAdminDetailsResponse imported = skillService.importPackage(
-                adminActor, zip, "key_imp_1", "v1", "department", "dept_1", null);
-        assertThat(imported.slug()).isEqualTo("data-skill");
-        verify(packageService).uploadPackage(any(), eq(zip));
-        verify(accessPolicyService).replaceResourceGrants(eq(ResourceType.SKILL), any(), any());
+                    // 添加包新版本 v2 并激活
+                    SkillAdminDetailsResponse addedPkg =
+                            ctx.skillService()
+                                    .addAdminVersion(
+                                            adminActor,
+                                            imported.id(),
+                                            zipV1,
+                                            "key_av_1",
+                                            "v2",
+                                            true);
+                    assertThat(addedPkg.version()).isEqualTo(2);
 
-        // DB insert failure triggers package cleanup and 409 conflict
-        when(skillMapper.insert(any(SkillEntity.class))).thenThrow(new DataIntegrityViolationException("dup"));
-        assertThatThrownBy(() -> skillService.importPackage(adminActor, zip, "key_imp_2", "v1", "department", "dept_1", null))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_slug_conflict");
-        verify(packageService).deletePackageQuietly(any());
+                    // 3. 管理端创建部门级 Markdown 技能 + 发版 + 版本分页 + 配置 + 软删除
+                    AdminSkillMarkdownCreateRequest mdReq =
+                            new AdminSkillMarkdownCreateRequest(
+                                    "Prompt Helper",
+                                    "Helps write prompts",
+                                    "# Steps\n1. Think",
+                                    VisibilityScope.DEPARTMENT,
+                                    "dept_1",
+                                    grants,
+                                    "prompt-helper",
+                                    true,
+                                    true,
+                                    "Help me");
+                    SkillAdminDetailsResponse mdCreated =
+                            ctx.skillService().createAdminMarkdown(adminActor, mdReq, "key_md_1");
+                    assertThat(mdCreated.slug()).isEqualTo("prompt-helper");
 
-        // Reset insert stub for createAdminMarkdown
-        org.mockito.Mockito.reset(skillMapper);
-        when(skillMapper.selectCount(any())).thenReturn(0L);
-        AdminSkillMarkdownCreateRequest mdReq = new AdminSkillMarkdownCreateRequest(
-                "Prompt Helper", "Helps write prompts", "# Steps\n1. Think",
-                VisibilityScope.DEPARTMENT, "dept_1", null, "prompt-helper", true, true, "Help me");
-        SkillAdminDetailsResponse mdCreated = skillService.createAdminMarkdown(adminActor, mdReq, "key_md_1");
-        assertThat(mdCreated.slug()).isEqualTo("prompt-helper");
+                    // 普通成员可见已启用的部门技能
+                    SkillListResponse dir = ctx.skillService().userDirectory(memberActor);
+                    assertThat(dir.items())
+                            .extracting(i -> i.slug())
+                            .contains("prompt-helper");
+                    assertThat(ctx.skillService().listEnabledSkillsForUser("u_mem")).hasSize(1);
+                    assertThat(ctx.skillService().getVersionEntity(null)).isNull();
+                    assertThat(ctx.skillService().getVersionEntity(mdCreated.currentVersionId()))
+                            .isNotNull();
+                    assertThat(ctx.skillService().listAdmin(adminActor).items()).hasSize(2);
 
-        // addAdminVersion (package)
-        SkillEntity pkgSkill = skill("sk_pkg", "data-skill", "department", "package", null);
-        pkgSkill.setOwnerDepartmentId("dept_1");
-        when(skillMapper.selectByIdForUpdate("sk_pkg")).thenReturn(pkgSkill);
-        when(versionMapper.selectMaxOrdinal("sk_pkg")).thenReturn(1);
-        SkillAdminDetailsResponse addedPkg = skillService.addAdminVersion(adminActor, "sk_pkg", zip, "key_av_1", "v2", true);
-        assertThat(addedPkg.version()).isEqualTo(2);
+                    SkillAdminDetailsResponse addedMd =
+                            ctx.skillService()
+                                    .addAdminMarkdownVersion(
+                                            adminActor,
+                                            mdCreated.id(),
+                                            new AdminSkillMarkdownVersionRequest(
+                                                    "Prompt Helper v2",
+                                                    "Desc v2",
+                                                    "Guide v2",
+                                                    1,
+                                                    "v2",
+                                                    true),
+                                            "key_amv_1");
+                    assertThat(addedMd.version()).isEqualTo(2);
 
-        // addAdminMarkdownVersion
-        SkillEntity mdSkill = skill("sk_md", "prompt-helper", "department", "markdown", null);
-        mdSkill.setOwnerDepartmentId("dept_1");
-        when(skillMapper.selectByIdForUpdate("sk_md")).thenReturn(mdSkill);
-        when(versionMapper.selectMaxOrdinal("sk_md")).thenReturn(1);
-        AdminSkillMarkdownVersionRequest mvReq = new AdminSkillMarkdownVersionRequest(
-                "Prompt Helper v2", "Desc v2", "Guide v2", 1, "v2", true);
-        SkillAdminDetailsResponse addedMd = skillService.addAdminMarkdownVersion(adminActor, "sk_md", mvReq, "key_amv_1");
-        assertThat(addedMd.version()).isEqualTo(2);
+                    SkillVersionListResponse vList =
+                            ctx.skillService().listVersions(adminActor, mdCreated.id(), 1, 10);
+                    assertThat(vList.total()).isEqualTo(2);
+                    assertThat(
+                                    ctx.skillService()
+                                            .getVersion(
+                                                    adminActor,
+                                                    mdCreated.id(),
+                                                    mdCreated.currentVersionId())
+                                            .id())
+                            .isEqualTo(mdCreated.currentVersionId());
 
-        // listVersions & getVersion
-        when(skillMapper.selectById("sk_md")).thenReturn(mdSkill);
-        when(versionMapper.selectById("ver_1")).thenReturn(version("ver_1", "sk_md", 1));
-        SkillVersionListResponse vList = skillService.listVersions(adminActor, "sk_md", 1, 10);
-        assertThat(vList.total()).isEqualTo(1);
-        assertThat(skillService.getVersion(adminActor, "sk_md", "ver_1").id()).isEqualTo("ver_1");
+                    SkillAdminDetailsResponse configured =
+                            ctx.skillService()
+                                    .configureSkill(
+                                            adminActor,
+                                            mdCreated.id(),
+                                            new SkillConfigurationRequest(
+                                                    2,
+                                                    mdCreated.currentVersionId(),
+                                                    true,
+                                                    true,
+                                                    null,
+                                                    true,
+                                                    "Start"));
+                    assertThat(configured.version()).isEqualTo(3);
+                    assertThat(ctx.skillMapper().selectById(mdCreated.id()).getStarterPrompt())
+                            .isEqualTo("Start");
 
-        // configureSkill
-        when(accessPolicyService.resolveAndValidateVisibility(any(), eq(ResourceType.SKILL), any(), any(), any(), eq(false), any(), eq(true)))
-                .thenReturn(new ResolvedVisibilityConfig(VisibilityScope.DEPARTMENT, "dept_1", null));
-        SkillConfigurationRequest cfgReq = new SkillConfigurationRequest(2, "ver_1", true, true, null, true, "Start");
-        SkillAdminDetailsResponse configured = skillService.configureSkill(adminActor, "sk_md", cfgReq);
-        assertThat(configured.version()).isEqualTo(3);
+                    // 传入空字符串清空开场提示并真实写入 PostgreSQL NULL
+                    SkillAdminDetailsResponse clearedByBlank =
+                            ctx.skillService()
+                                    .configureSkill(
+                                            adminActor,
+                                            mdCreated.id(),
+                                            new SkillConfigurationRequest(
+                                                    3,
+                                                    mdCreated.currentVersionId(),
+                                                    true,
+                                                    true,
+                                                    null,
+                                                    true,
+                                                    "   "));
+                    assertThat(clearedByBlank.version()).isEqualTo(4);
+                    assertThat(clearedByBlank.starterPrompt()).isNull();
+                    assertThat(ctx.skillMapper().selectById(mdCreated.id()).getStarterPrompt())
+                            .isNull();
 
-        // deleteAdminSkill: company skill rejected, dept skill succeeds
-        SkillEntity compSkill = skill("sk_comp", "c1", "company", "markdown", null);
-        when(skillMapper.selectByIdForUpdate("sk_comp")).thenReturn(compSkill);
-        assertThatThrownBy(() -> skillService.deleteAdminSkill(adminActor, "sk_comp", 1))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("company_skill_delete_unsupported");
+                    // 重新写入后：省略 starterPrompt 保留原值，显式 null 清空并落库 NULL
+                    ctx.skillService()
+                            .configureSkill(
+                                    adminActor,
+                                    mdCreated.id(),
+                                    new SkillConfigurationRequest(
+                                            4,
+                                            mdCreated.currentVersionId(),
+                                            true,
+                                            true,
+                                            null,
+                                            true,
+                                            "Again"));
+                    SkillAdminDetailsResponse preserved =
+                            ctx.skillService()
+                                    .configureSkill(
+                                            adminActor,
+                                            mdCreated.id(),
+                                            new SkillConfigurationRequest(
+                                                    5,
+                                                    mdCreated.currentVersionId(),
+                                                    true,
+                                                    true,
+                                                    null,
+                                                    true,
+                                                    null,
+                                                    false));
+                    assertThat(preserved.starterPrompt()).isEqualTo("Again");
+                    assertThat(ctx.skillMapper().selectById(mdCreated.id()).getStarterPrompt())
+                            .isEqualTo("Again");
 
-        skillService.deleteAdminSkill(adminActor, "sk_md", 3);
-        assertThat(mdSkill.getDeletedAt()).isNotNull();
-    }
+                    SkillAdminDetailsResponse clearedByExplicitNull =
+                            ctx.skillService()
+                                    .configureSkill(
+                                            adminActor,
+                                            mdCreated.id(),
+                                            new SkillConfigurationRequest(
+                                                    6,
+                                                    mdCreated.currentVersionId(),
+                                                    true,
+                                                    true,
+                                                    null,
+                                                    true,
+                                                    null,
+                                                    true));
+                    assertThat(clearedByExplicitNull.version()).isEqualTo(7);
+                    assertThat(clearedByExplicitNull.starterPrompt()).isNull();
+                    assertThat(ctx.skillMapper().selectById(mdCreated.id()).getStarterPrompt())
+                            .isNull();
 
-    @Test
-    void getExecution_andOpenExecutionLog() {
-        when(executionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> skillService.getExecution(adminActor, "call_missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_execution_not_found");
+                    // 公司级技能禁止软删除，部门级技能允许软删除
+                    SkillAdminDetailsResponse companySkill =
+                            ctx.skillService()
+                                    .createAdminMarkdown(
+                                            adminActor,
+                                            new AdminSkillMarkdownCreateRequest(
+                                                    "Company Skill",
+                                                    "Desc",
+                                                    "Guide",
+                                                    VisibilityScope.COMPANY,
+                                                    null,
+                                                    null,
+                                                    "company-skill",
+                                                    true,
+                                                    false,
+                                                    null),
+                                            "key_comp_1");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.skillService()
+                                                    .deleteAdminSkill(
+                                                            adminActor, companySkill.id(), 1))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("company_skill_delete_unsupported");
 
-        SkillExecutionEntity exec = new SkillExecutionEntity();
-        exec.setId("exec_1");
-        exec.setToolCallId("call_1");
-        exec.setSkillId("sk_1");
-        exec.setSkillVersionId("ver_1");
-        exec.setRunId("run_1");
-        exec.setScriptPath("scripts/run.py");
-        exec.setStatus(SkillExecutionStatus.SUCCEEDED);
-        exec.setLogObjectKey("skill-logs/exec_1.log");
-        exec.setCreatedAt(NOW);
-        when(executionMapper.selectOne(any())).thenReturn(exec);
+                    ctx.skillService().deleteAdminSkill(adminActor, mdCreated.id(), 7);
+                    assertThat(ctx.skillMapper().selectById(mdCreated.id()).getDeletedAt())
+                            .isNotNull();
 
-        SkillEntity s1 = skill("sk_1", "s1", "company", "package", null);
-        when(skillMapper.selectById("sk_1")).thenReturn(s1);
-        SkillExecutionResponse resp = skillService.getExecution(adminActor, "call_1");
-        assertThat(resp.status()).isEqualTo(SkillExecutionStatus.SUCCEEDED);
+                    // 4. 真实脚本执行 + getExecution + openExecutionLog
+                    assertThatThrownBy(
+                                    () -> ctx.skillService().getExecution(adminActor, "call_missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_execution_not_found");
 
-        when(objectStorageService.getStream("skill-logs/exec_1.log"))
-                .thenReturn(new ByteArrayInputStream("log output".getBytes(StandardCharsets.UTF_8)));
-        assertThat(skillService.openExecutionLog(adminActor, "call_1")).isNotNull();
+                    SkillEntity pkgEntity = ctx.skillMapper().selectById(imported.id());
+                    SkillVersionEntity pkgVer =
+                            ctx.versionMapper().selectById(addedPkg.currentVersionId());
+                    var outcome =
+                            ctx.scriptExecutor()
+                                    .executeScript(
+                                            "run_1",
+                                            "sess_1",
+                                            "call_1",
+                                            pkgEntity,
+                                            pkgVer,
+                                            "scripts/run.sh",
+                                            Map.of(),
+                                            List.of(),
+                                            "u_admin");
+                    assertThat(outcome.success()).isTrue();
 
-        exec.setLogObjectKey(null);
-        assertThatThrownBy(() -> skillService.openExecutionLog(adminActor, "call_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_execution_log_not_found");
-    }
+                    SkillExecutionResponse execResp =
+                            ctx.skillService().getExecution(adminActor, "call_1");
+                    assertThat(execResp.status()).isEqualTo(SkillExecutionStatus.SUCCEEDED);
+                    try (InputStream logIn =
+                            ctx.skillService().openExecutionLog(adminActor, "call_1")) {
+                        String logText = new String(logIn.readAllBytes(), StandardCharsets.UTF_8);
+                        assertThat(logText).contains("log output");
+                    }
 
-    @Test
-    void personalSkillService_fullLifecycle() {
-        when(versionMapper.selectOne(any())).thenReturn(null);
-        SkillPersonalCreateRequest createReq = new SkillPersonalCreateRequest("My Note Skill", "Desc", "Guide");
-        SkillAdminDetailsResponse created = personalSkillService.createPersonal(memberActor, createReq, "p_key_1");
-        assertThat(created.visibilityScope()).isEqualTo(VisibilityScope.PERSONAL);
-        verify(skillMapper).insert(any(SkillEntity.class));
+                    // 5. 个人技能完整生命周期（创建/列表/详情/发版/启停/软删）
+                    SkillAdminDetailsResponse pCreated =
+                            ctx.personalSkillService()
+                                    .createPersonal(
+                                            memberActor,
+                                            new SkillPersonalCreateRequest(
+                                                    "My Note Skill", "Desc", "Guide"),
+                                            "p_key_1");
+                    assertThat(pCreated.visibilityScope()).isEqualTo(VisibilityScope.PERSONAL);
+                    assertThat(ctx.personalSkillService().listPersonal(memberActor).items())
+                            .hasSize(1);
+                    assertThat(
+                                    ctx.personalSkillService()
+                                            .getPersonal(memberActor, pCreated.id())
+                                            .id())
+                            .isEqualTo(pCreated.id());
 
-        SkillEntity pSkill = skill("sk_p1", "my-note", "personal", "markdown", "u_mem");
-        when(skillMapper.selectList(any())).thenReturn(List.of(pSkill));
-        when(accessPolicyService.listGrantsForResources(eq(ResourceType.SKILL), any())).thenReturn(Map.of());
-        when(versionMapper.selectById("ver_1")).thenReturn(version("ver_1", "sk_p1", 1));
-        assertThat(personalSkillService.listPersonal(memberActor).items()).hasSize(1);
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.personalSkillService()
+                                                    .publishPersonalVersion(
+                                                            memberActor,
+                                                            pCreated.id(),
+                                                            new SkillPersonalVersionRequest(
+                                                                    "N2", "D2", "G2", 99),
+                                                            "p_pub_1"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_revision_conflict");
 
-        when(skillMapper.selectById("sk_p1")).thenReturn(pSkill);
-        when(versionMapper.selectList(any())).thenReturn(List.of(version("ver_1", "sk_p1", 1)));
-        when(accessPolicyService.listGrants(ResourceType.SKILL, "sk_p1")).thenReturn(List.of());
-        assertThat(personalSkillService.getPersonal(memberActor, "sk_p1").id()).isEqualTo("sk_p1");
+                    SkillAdminDetailsResponse pPub =
+                            ctx.personalSkillService()
+                                    .publishPersonalVersion(
+                                            memberActor,
+                                            pCreated.id(),
+                                            new SkillPersonalVersionRequest("N2", "D2", "G2", 1),
+                                            "p_pub_2");
+                    assertThat(pPub.version()).isEqualTo(2);
 
-        // publishPersonalVersion: conflict + success
-        when(skillMapper.selectByIdForUpdate("sk_p1")).thenReturn(pSkill);
-        assertThatThrownBy(() -> personalSkillService.publishPersonalVersion(
-                memberActor, "sk_p1", new SkillPersonalVersionRequest("N2", "D2", "G2", 99), "p_pub_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_revision_conflict");
+                    SkillAdminDetailsResponse pToggled =
+                            ctx.personalSkillService()
+                                    .togglePersonal(
+                                            memberActor,
+                                            pCreated.id(),
+                                            new SkillPersonalToggleRequest(false, 2));
+                    assertThat(pToggled.enabled()).isFalse();
 
-        when(versionMapper.selectMaxOrdinal("sk_p1")).thenReturn(1);
-        SkillAdminDetailsResponse pub = personalSkillService.publishPersonalVersion(
-                memberActor, "sk_p1", new SkillPersonalVersionRequest("N2", "D2", "G2", 1), "p_pub_2");
-        assertThat(pub.version()).isEqualTo(2);
-
-        // togglePersonal
-        SkillAdminDetailsResponse toggled = personalSkillService.togglePersonal(
-                memberActor, "sk_p1", new SkillPersonalToggleRequest(false, 2));
-        assertThat(toggled.enabled()).isFalse();
-
-        // deletePersonal
-        assertThatThrownBy(() -> personalSkillService.deletePersonal(memberActor, "sk_p1", 0))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_revision_invalid");
-        personalSkillService.deletePersonal(memberActor, "sk_p1", 3);
-        assertThat(pSkill.getDeletedAt()).isNotNull();
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.personalSkillService()
+                                                    .deletePersonal(memberActor, pCreated.id(), 0))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_revision_invalid");
+                    ctx.personalSkillService().deletePersonal(memberActor, pCreated.id(), 3);
+                    assertThat(ctx.skillMapper().selectById(pCreated.id()).getDeletedAt())
+                            .isNotNull();
+                });
     }
 }

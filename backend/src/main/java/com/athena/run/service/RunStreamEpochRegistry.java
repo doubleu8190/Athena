@@ -1,18 +1,17 @@
 package com.athena.run.service;
 
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunStreamProperties;
+import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,9 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class RunStreamEpochRegistry {
-
-    public static final Duration KEY_RETENTION = Duration.ofDays(7);
-    public static final long DEFAULT_MAX_PAYLOAD_BYTES = 16L * 1024L * 1024L;
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
@@ -84,38 +80,26 @@ public class RunStreamEpochRegistry {
     private final Duration epochRetention;
     private final long maxPayloadBytes;
 
+    RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
+        this(runMapper, redisTemplate, clock, RunStreamProperties.defaults());
+    }
+
     @Autowired
     public RunStreamEpochRegistry(
             RunMapper runMapper,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
-            AthenaProperties properties) {
-        this(
-                runMapper,
-                redisTemplateProvider.getIfAvailable(),
-                clock,
-                properties);
-    }
-
-    RunStreamEpochRegistry(RunMapper runMapper, StringRedisTemplate redisTemplate, Clock clock) {
-        this(runMapper, redisTemplate, clock, new AthenaProperties());
-    }
-
-    RunStreamEpochRegistry(
-            RunMapper runMapper,
-            StringRedisTemplate redisTemplate,
-            Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this.runMapper = runMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties streamProps = properties.getRunStream();
-        this.epochRetention = Duration.ofDays(Math.max(1, streamProps.getEpochRetentionDays()));
-        this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
+        RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
+        this.epochRetention = Duration.ofDays(Math.max(1, effective.epochRetentionDays()));
+        this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
     }
 
-    public static String keyForRun(String runId) {
-        return RunStreamProtocol.epochKey(runId);
+    public long getMaxPayloadBytes() {
+        return maxPayloadBytes;
     }
 
     /**

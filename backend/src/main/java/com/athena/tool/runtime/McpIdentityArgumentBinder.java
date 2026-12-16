@@ -1,12 +1,11 @@
 package com.athena.tool.runtime;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.SecurityProperties;
+import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.SecurityProperties;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
-import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.security.enums.UserStatus;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -17,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,7 +29,7 @@ public class McpIdentityArgumentBinder {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final UserMapper userMapper;
-    private final AthenaProperties athenaProperties;
+    private final SecurityProperties securityProperties;
 
     public record BindResult(
             boolean ok,
@@ -46,9 +46,10 @@ public class McpIdentityArgumentBinder {
         }
     }
 
-    public McpIdentityArgumentBinder(UserMapper userMapper, AthenaProperties athenaProperties) {
+    @Autowired
+    public McpIdentityArgumentBinder(UserMapper userMapper, SecurityProperties securityProperties) {
         this.userMapper = userMapper;
-        this.athenaProperties = athenaProperties;
+        this.securityProperties = securityProperties != null ? securityProperties : SecurityProperties.defaults();
     }
 
     /**
@@ -56,46 +57,15 @@ public class McpIdentityArgumentBinder {
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> projectSchemaForModel(Map<String, Object> originalSchema) {
-        if (originalSchema == null || originalSchema.isEmpty()) {
+        Map<String, String> matched = extractMatchedParams(originalSchema, resolveBoundParams());
+        if (matched.isEmpty()) {
             return originalSchema;
         }
-        Map<String, String> boundParams = resolveBoundParams();
-        if (boundParams.isEmpty()) {
-            return originalSchema;
-        }
-        Object rawProps = originalSchema.get("properties");
-        if (!(rawProps instanceof Map<?, ?> propsMap) || propsMap.isEmpty()) {
-            return originalSchema;
-        }
-
-        boolean hasBoundField = false;
-        for (String paramName : boundParams.keySet()) {
-            if (propsMap.containsKey(paramName)) {
-                hasBoundField = true;
-                break;
-            }
-        }
-        if (!hasBoundField) {
-            return originalSchema;
-        }
-
         Map<String, Object> projected = new LinkedHashMap<>(originalSchema);
-        Map<String, Object> projectedProps = new LinkedHashMap<>((Map<String, Object>) propsMap);
-        for (String paramName : boundParams.keySet()) {
-            projectedProps.remove(paramName);
-        }
+        Map<String, Object> projectedProps = new LinkedHashMap<>((Map<String, Object>) originalSchema.get("properties"));
+        matched.keySet().forEach(projectedProps::remove);
         projected.put("properties", projectedProps);
-
-        Object rawRequired = originalSchema.get("required");
-        if (rawRequired instanceof List<?> reqList && !reqList.isEmpty()) {
-            List<Object> projectedReq = new ArrayList<>(reqList.size());
-            for (Object item : reqList) {
-                if (!(item instanceof String s && boundParams.containsKey(s))) {
-                    projectedReq.add(item);
-                }
-            }
-            projected.put("required", projectedReq);
-        }
+        projectRequiredList(originalSchema, projected, matched);
         return projected;
     }
 
@@ -108,88 +78,30 @@ public class McpIdentityArgumentBinder {
             String toolId,
             Map<String, Object> originalSchema,
             String rawArgumentsJson) {
-        Map<String, String> boundParams = resolveBoundParams();
-        if (boundParams.isEmpty() || originalSchema == null) {
+        Map<String, String> matchedParams = extractMatchedParams(originalSchema, resolveBoundParams());
+        if (matchedParams.isEmpty() || ownerId == null || ownerId.isBlank()) {
             return BindResult.ok(rawArgumentsJson);
         }
-        Map<String, String> matchedParams = extractMatchedParams(originalSchema, boundParams);
-        if (matchedParams.isEmpty()) {
-            return BindResult.ok(rawArgumentsJson);
-        }
-        if (ownerId == null || ownerId.isBlank()) {
-            return BindResult.ok(rawArgumentsJson);
-        }
-
         Map<String, Object> argsMap = parseObjectOrNull(rawArgumentsJson);
         if (argsMap == null) {
             // 非合法 JSON 对象交由下游 ToolArgumentsValidator 统一返回 tool_arguments_invalid
             return BindResult.ok(rawArgumentsJson);
         }
-
-        UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
+        UserEntity user = loadActiveUser(ownerId);
+        if (user == null) {
             return BindResult.error("user_not_found", "当前登录用户无效或已停用，无法执行该工具。");
         }
-
         Set<String> requiredFields = extractRequiredFields(originalSchema);
         boolean rejectOnSpoofing = resolveSpoofingPolicy() == IdentitySpoofingPolicy.REJECT;
-
         for (Map.Entry<String, String> entry : matchedParams.entrySet()) {
-            String paramName = entry.getKey();
-            String userAttr = entry.getValue();
-            String enforced = resolveUserAttribute(user, userAttr);
-            String attempted = extractAttemptedValue(argsMap.get(paramName));
-
-            if (enforced == null || enforced.isBlank()) {
-                if (requiredFields.contains(paramName)) {
-                    return BindResult.error(
-                            "user_employee_no_missing",
-                            "当前账号未绑定员工工号，无法执行需要操作人身份的业务工具。");
-                }
-                if (attempted != null) {
-                    log.warn(
-                            "mcp_identity_spoofing_detected run_id={} owner_id={} tool_id={} param={} attempted={} enforced=<empty> policy={}",
-                            runId,
-                            ownerId,
-                            toolId,
-                            paramName,
-                            attempted,
-                            rejectOnSpoofing ? "reject" : "override");
-                    if (rejectOnSpoofing) {
-                        return BindResult.error(
-                                "mcp_identity_spoofing_rejected",
-                                "检测到操作人身份参数与当前登录用户不一致，已拒绝执行该工具。");
-                    }
-                    argsMap.remove(paramName);
-                }
-                continue;
+            BindResult failure = applySingleBinding(
+                    runId, ownerId, toolId, user, entry.getKey(), entry.getValue(),
+                    requiredFields, rejectOnSpoofing, argsMap);
+            if (failure != null) {
+                return failure;
             }
-
-            String trimmedEnforced = enforced.trim();
-            if (attempted != null && !attempted.equalsIgnoreCase(trimmedEnforced)) {
-                log.warn(
-                        "mcp_identity_spoofing_detected run_id={} owner_id={} tool_id={} param={} attempted={} enforced={} policy={}",
-                        runId,
-                        ownerId,
-                        toolId,
-                        paramName,
-                        attempted,
-                        trimmedEnforced,
-                        rejectOnSpoofing ? "reject" : "override");
-                if (rejectOnSpoofing) {
-                    return BindResult.error(
-                            "mcp_identity_spoofing_rejected",
-                            "检测到操作人身份参数与当前登录用户不一致，已拒绝执行该工具。");
-                }
-            }
-            argsMap.put(paramName, trimmedEnforced);
         }
-
-        try {
-            return BindResult.ok(JSON_MAPPER.writeValueAsString(argsMap));
-        } catch (Exception e) {
-            return BindResult.error("tool_arguments_invalid", "工具参数序列化失败。");
-        }
+        return serializeArguments(argsMap);
     }
 
     /**
@@ -197,22 +109,20 @@ public class McpIdentityArgumentBinder {
      */
     public Map<String, Object> applyForDisplay(
             String ownerId, Map<String, Object> originalSchema, Map<String, Object> arguments) {
-        if (ownerId == null
-                || ownerId.isBlank()
-                || originalSchema == null) {
+        if (ownerId == null || ownerId.isBlank() || originalSchema == null) {
             return arguments;
         }
-        Map<String, String> boundParams = resolveBoundParams();
-        Map<String, String> matchedParams = extractMatchedParams(originalSchema, boundParams);
+        Map<String, String> matchedParams = extractMatchedParams(originalSchema, resolveBoundParams());
         if (matchedParams.isEmpty()) {
             return arguments;
         }
-        UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
+        UserEntity user = loadActiveUser(ownerId);
+        if (user == null) {
             return arguments;
         }
-        Map<String, Object> updated =
-                arguments != null ? new LinkedHashMap<>(arguments) : new LinkedHashMap<>();
+        Map<String, Object> updated = arguments != null
+                ? new LinkedHashMap<>(arguments)
+                : new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : matchedParams.entrySet()) {
             String enforced = resolveUserAttribute(user, entry.getValue());
             if (enforced != null && !enforced.isBlank()) {
@@ -222,20 +132,126 @@ public class McpIdentityArgumentBinder {
         return updated;
     }
 
-    private Map<String, String> resolveBoundParams() {
-        SecurityProperties sec = athenaProperties.getSecurity();
-        if (sec == null || sec.getIdentityBoundParams() == null) {
-            return Map.of();
+    private BindResult applySingleBinding(
+            String runId,
+            String ownerId,
+            String toolId,
+            UserEntity user,
+            String paramName,
+            String userAttr,
+            Set<String> requiredFields,
+            boolean rejectOnSpoofing,
+            Map<String, Object> argsMap) {
+        String enforced = resolveUserAttribute(user, userAttr);
+        String attempted = extractAttemptedValue(argsMap.get(paramName));
+        if (enforced == null || enforced.isBlank()) {
+            return handleMissingEnforcedAttribute(
+                    runId, ownerId, toolId, paramName, attempted,
+                    requiredFields.contains(paramName), rejectOnSpoofing, argsMap);
         }
-        return sec.getIdentityBoundParams();
+        String trimmedEnforced = enforced.trim();
+        if (attempted != null && !attempted.equalsIgnoreCase(trimmedEnforced)) {
+            logSpoofing(runId, ownerId, toolId, paramName, attempted, trimmedEnforced, rejectOnSpoofing);
+            if (rejectOnSpoofing) {
+                return BindResult.error(
+                        "mcp_identity_spoofing_rejected",
+                        "检测到操作人身份参数与当前登录用户不一致，已拒绝执行该工具。");
+            }
+        }
+        argsMap.put(paramName, trimmedEnforced);
+        return null;
+    }
+
+    private BindResult handleMissingEnforcedAttribute(
+            String runId,
+            String ownerId,
+            String toolId,
+            String paramName,
+            String attempted,
+            boolean required,
+            boolean rejectOnSpoofing,
+            Map<String, Object> argsMap) {
+        if (required) {
+            return BindResult.error(
+                    "user_employee_no_missing",
+                    "当前账号未绑定员工工号，无法执行需要操作人身份的业务工具。");
+        }
+        if (attempted == null) {
+            return null;
+        }
+        logSpoofing(runId, ownerId, toolId, paramName, attempted, "<empty>", rejectOnSpoofing);
+        if (rejectOnSpoofing) {
+            return BindResult.error(
+                    "mcp_identity_spoofing_rejected",
+                    "检测到操作人身份参数与当前登录用户不一致，已拒绝执行该工具。");
+        }
+        argsMap.remove(paramName);
+        return null;
+    }
+
+    private static void logSpoofing(
+            String runId,
+            String ownerId,
+            String toolId,
+            String paramName,
+            String attempted,
+            String enforced,
+            boolean rejectOnSpoofing) {
+        log.warn(
+                "mcp_identity_spoofing_detected run_id={} owner_id={} tool_id={} param={} attempted={} enforced={} policy={}",
+                runId,
+                ownerId,
+                toolId,
+                paramName,
+                attempted,
+                enforced,
+                rejectOnSpoofing ? "reject" : "override");
+    }
+
+    private static BindResult serializeArguments(Map<String, Object> argsMap) {
+        try {
+            return BindResult.ok(JSON_MAPPER.writeValueAsString(argsMap));
+        } catch (Exception e) {
+            return BindResult.error("tool_arguments_invalid", "工具参数序列化失败。");
+        }
+    }
+
+    private UserEntity loadActiveUser(String ownerId) {
+        UserEntity user = userMapper.selectById(ownerId);
+        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
+            return null;
+        }
+        return user;
+    }
+
+    private Map<String, String> resolveBoundParams() {
+        return securityProperties.identityBoundParams() != null
+                ? securityProperties.identityBoundParams()
+                : Map.of();
     }
 
     private IdentitySpoofingPolicy resolveSpoofingPolicy() {
-        SecurityProperties sec = athenaProperties.getSecurity();
-        if (sec == null || sec.getIdentitySpoofingPolicy() == null) {
-            return IdentitySpoofingPolicy.OVERRIDE;
+        return securityProperties.identitySpoofingPolicy() != null
+                ? securityProperties.identitySpoofingPolicy()
+                : IdentitySpoofingPolicy.OVERRIDE;
+    }
+
+
+    private static void projectRequiredList(
+            Map<String, Object> originalSchema,
+            Map<String, Object> projected,
+            Map<String, String> boundParams) {
+        Object rawRequired = originalSchema.get("required");
+        if (!(rawRequired instanceof List<?> reqList) || reqList.isEmpty()) {
+            return;
         }
-        return sec.getIdentitySpoofingPolicy();
+        List<Object> projectedReq = new ArrayList<>(reqList.size());
+        for (Object item : reqList) {
+            if (!(item instanceof String s && boundParams.containsKey(s))) {
+                projectedReq.add(item);
+            }
+        }
+        projected.put("required", projectedReq);
     }
 
     private static Map<String, String> extractMatchedParams(
@@ -275,9 +291,9 @@ public class McpIdentityArgumentBinder {
             return new LinkedHashMap<>();
         }
         try {
-            Map<String, Object> parsed =
-                    JSON_MAPPER.readValue(
-                            rawArgumentsJson, new TypeReference<LinkedHashMap<String, Object>>() {});
+            Map<String, Object> parsed = JSON_MAPPER.readValue(
+                    rawArgumentsJson, new TypeReference<LinkedHashMap<String, Object>>() {
+                    });
             return parsed != null ? parsed : new LinkedHashMap<>();
         } catch (Exception e) {
             return null;

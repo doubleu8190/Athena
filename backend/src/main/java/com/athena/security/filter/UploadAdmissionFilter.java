@@ -14,12 +14,10 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.IdentityHashMap;
-import java.util.Map;
-import java.util.Set;
+import java.util.List;
+import java.util.function.Predicate;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -35,25 +33,41 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
     private static final long PERSONAL_MARKDOWN_MULTIPART_OVERHEAD = 64L * 1024L;
     private static final long PERSONAL_JSON_MAXIMUM = 2L * 1024L * 1024L;
 
-    public record UploadPolicy(String kind, long maximumBytes, String overflowCode) {}
+    public record UploadPolicy(String kind, long maximumBytes, String overflowCode) {
+    }
 
-    private static final Map<String, UploadPolicy> UPLOAD_POLICIES = Map.of(
-            "knowledge",
-            new UploadPolicy("knowledge", 22L * 1024L * 1024L, "document_file_too_large"),
-            "skill",
-            new UploadPolicy("skill", 26L * 1024L * 1024L, "skill_zip_too_large"),
-            "session_file",
-            new UploadPolicy("session_file", 52L * 1024L * 1024L, "document_file_too_large"),
-            "personal_markdown",
-            new UploadPolicy(
-                    "personal_markdown",
-                    MAX_PERSONAL_MARKDOWN_BYTES + PERSONAL_MARKDOWN_MULTIPART_OVERHEAD,
-                    "skill_markdown_too_large"),
-            "personal_json",
-            new UploadPolicy(
-                    "personal_json",
-                    PERSONAL_JSON_MAXIMUM,
-                    "skill_personal_request_too_large"));
+    private record UploadRule(Predicate<String> pathMatcher, UploadPolicy policy) {
+    }
+
+    private static final List<UploadRule> UPLOAD_RULES = List.of(
+            new UploadRule(
+                    path -> path.startsWith("/api/v1/knowledge-bases/")
+                            && (path.endsWith("/documents/upload") || path.endsWith("/versions/upload")),
+                    new UploadPolicy("knowledge", 22L * 1024L * 1024L, "document_file_too_large")),
+            new UploadRule(
+                    path -> "/api/v1/admin/skills/import".equals(path)
+                            || (path.startsWith("/api/v1/admin/skills/") && path.endsWith("/versions")),
+                    new UploadPolicy("skill", 26L * 1024L * 1024L, "skill_zip_too_large")),
+            new UploadRule(
+                    path -> path.startsWith("/api/v1/sessions/") && path.endsWith("/files"),
+                    new UploadPolicy("session_file", 52L * 1024L * 1024L, "document_file_too_large")),
+            new UploadRule(
+                    path -> "/api/v1/me/skills/parse".equals(path)
+                            || "/api/v1/admin/skills/parse-markdown".equals(path),
+                    new UploadPolicy(
+                            "personal_markdown",
+                            MAX_PERSONAL_MARKDOWN_BYTES + PERSONAL_MARKDOWN_MULTIPART_OVERHEAD,
+                            "skill_markdown_too_large")),
+            new UploadRule(
+                    path -> "/api/v1/me/skills".equals(path)
+                            || "/api/v1/admin/skills/markdown".equals(path)
+                            || (path.startsWith("/api/v1/me/skills/") && path.endsWith("/versions"))
+                            || (path.startsWith("/api/v1/admin/skills/")
+                                    && path.endsWith("/versions/markdown")),
+                    new UploadPolicy(
+                            "personal_json",
+                            PERSONAL_JSON_MAXIMUM,
+                            "skill_personal_request_too_large")));
 
     @Override
     protected void doFilterInternal(
@@ -70,7 +84,8 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
         Long contentLength = parseContentLength(request);
         if (contentLength != null) {
             if (contentLength > policy.maximumBytes()) {
-                writePayloadTooLargeResponse(response, policy.overflowCode());
+                AuthPrecheckFilter.writeJsonError(
+                        response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, policy.overflowCode());
                 return;
             }
             filterChain.doFilter(request, response);
@@ -82,13 +97,12 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
                 request, policy.maximumBytes(), policy.overflowCode());
         try {
             filterChain.doFilter(wrappedRequest, response);
-        } catch (PayloadTooLargeException ex) {
-            writePayloadTooLargeResponse(response, ex.getOverflowCode());
         } catch (ServletException | RuntimeException | IOException ex) {
             // 排查 ServletException / MultipartException 等外层异常包装的 PayloadTooLargeException
-            PayloadTooLargeException cause = findPayloadTooLargeException(ex);
+            PayloadTooLargeException cause = AuthPrecheckFilter.findCause(ex, PayloadTooLargeException.class);
             if (cause != null) {
-                writePayloadTooLargeResponse(response, cause.getOverflowCode());
+                AuthPrecheckFilter.writeJsonError(
+                        response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, cause.getOverflowCode());
                 return;
             }
             throw ex;
@@ -102,27 +116,10 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
         if (method == null || !"POST".equalsIgnoreCase(method) || path == null) {
             return null;
         }
-        if (path.startsWith("/api/v1/knowledge-bases/")
-                && (path.endsWith("/documents/upload") || path.endsWith("/versions/upload"))) {
-            return UPLOAD_POLICIES.get("knowledge");
-        }
-        if ("/api/v1/admin/skills/import".equals(path)
-                || (path.startsWith("/api/v1/admin/skills/") && path.endsWith("/versions"))) {
-            return UPLOAD_POLICIES.get("skill");
-        }
-        if (path.startsWith("/api/v1/sessions/") && path.endsWith("/files")) {
-            return UPLOAD_POLICIES.get("session_file");
-        }
-        if ("/api/v1/me/skills/parse".equals(path)
-                || "/api/v1/admin/skills/parse-markdown".equals(path)) {
-            return UPLOAD_POLICIES.get("personal_markdown");
-        }
-        if ("/api/v1/me/skills".equals(path)
-                || "/api/v1/admin/skills/markdown".equals(path)
-                || (path.startsWith("/api/v1/me/skills/") && path.endsWith("/versions"))
-                || (path.startsWith("/api/v1/admin/skills/")
-                        && path.endsWith("/versions/markdown"))) {
-            return UPLOAD_POLICIES.get("personal_json");
+        for (UploadRule rule : UPLOAD_RULES) {
+            if (rule.pathMatcher().test(path)) {
+                return rule.policy();
+            }
         }
         return null;
     }
@@ -151,37 +148,6 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
         return largest;
     }
 
-    /**
-     * 统一输出 HTTP 413 JSON 错误响应；若响应已提交则跳过写入。
-     */
-    private static void writePayloadTooLargeResponse(
-            HttpServletResponse response, String overflowCode) throws IOException {
-        if (response.isCommitted()) {
-            return;
-        }
-        byte[] body = ("{\"detail\":\"" + overflowCode + "\"}")
-                .getBytes(StandardCharsets.UTF_8);
-        response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentLength(body.length);
-        response.getOutputStream().write(body);
-    }
-
-    /**
-     * 沿异常 cause 链提取 PayloadTooLargeException（防止循环引用死循环）。
-     */
-    private static PayloadTooLargeException findPayloadTooLargeException(Throwable throwable) {
-        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        Throwable current = throwable;
-        while (current != null && visited.add(current)) {
-            if (current instanceof PayloadTooLargeException payloadTooLarge) {
-                return payloadTooLarge;
-            }
-            current = current.getCause();
-        }
-        return null;
-    }
 
     /**
      * 流式读取请求体超过上传体积上限时抛出的异常。

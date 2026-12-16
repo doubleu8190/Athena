@@ -22,14 +22,11 @@ public class TextChunker {
     public static final int CHUNK_TOKEN_LIMIT = 512;
     public static final int CHUNK_TOKEN_OVERLAP = 64;
 
-    private static final Set<Character> SENTENCE_END_PUNCTUATION =
-            Set.of('。', '！', '？', '；', '.', '!', '?', ';');
-    private static final Set<Character> CLAUSE_AND_SPACE_SEPARATORS =
-            Set.of('，', ',', ' ', '\t');
-    private static final Set<String> IGNORED_CONTEXT_HEADINGS =
-            Set.of("normal", "body text", "default paragraph font", "正文");
-    private static final Pattern TABLE_PLACEHOLDER_HEADING =
-            Pattern.compile("^table \\d+$", Pattern.CASE_INSENSITIVE);
+    private static final Set<Character> SENTENCE_END_PUNCTUATION = Set.of('。', '！', '？', '；', '.', '!', '?', ';');
+    private static final Set<Character> CLAUSE_AND_SPACE_SEPARATORS = Set.of('，', ',', ' ', '\t');
+    private static final Set<String> IGNORED_CONTEXT_HEADINGS = Set.of("normal", "body text", "default paragraph font",
+            "正文");
+    private static final Pattern TABLE_PLACEHOLDER_HEADING = Pattern.compile("^table \\d+$", Pattern.CASE_INSENSITIVE);
 
     private final TokenCounter tokenCounter;
 
@@ -37,12 +34,27 @@ public class TextChunker {
         this.tokenCounter = tokenCounter;
     }
 
-    public record ChunkPiece(String content, ChunkLocator locator, int tokenCount) {}
+    public record ChunkPiece(String content, ChunkLocator locator, int tokenCount) {
+    }
 
     private record RegionKey(
-            ChunkLocatorKind kind, Integer page, String heading, Integer slide, String sheet, String mediaId) {}
+            ChunkLocatorKind kind, Integer page, String heading, Integer slide, String sheet, String mediaId) {
+    }
 
-    private record TableKey(ChunkLocatorKind kind, String sheet, String shape) {}
+    private record TableKey(ChunkLocatorKind kind, String sheet, String shape) {
+    }
+
+    private static final class TableState {
+        TableKey key;
+        String header;
+        int headerTokens;
+
+        void reset() {
+            key = null;
+            header = null;
+            headerTokens = 0;
+        }
+    }
 
     private final class ChunkBuffer {
         final StringBuilder text = new StringBuilder();
@@ -105,9 +117,7 @@ public class TextChunker {
         }
 
         ChunkBuffer buf = new ChunkBuffer();
-        TableKey currentTableKey = null;
-        String currentTableHeader = null;
-        int currentTableHeaderTokens = 0;
+        TableState tableState = new TableState();
 
         for (TextBlock block : blocks) {
             if (block == null || block.text() == null) {
@@ -117,65 +127,80 @@ public class TextChunker {
             if (text.isEmpty()) {
                 continue;
             }
-            ChunkLocator locator = block.locator();
-            boolean isCode = block.kind() == TextBlockKind.CODE;
-            boolean isTableRow =
-                    block.kind() == TextBlockKind.TABLE_ROW
-                            || locator.kind() == ChunkLocatorKind.XLSX;
-
-            if (isCode) {
-                buf.flushTo(output);
-                currentTableKey = null;
-                currentTableHeader = null;
-                currentTableHeaderTokens = 0;
-                emitOrSplit(text, locator, null, null, "", buf, output);
-                continue;
-            }
-
-            if (isTableRow) {
-                TableKey tKey = new TableKey(locator.kind(), locator.sheet(), locator.shape());
-                if (!Objects.equals(currentTableKey, tKey)) {
-                    currentTableKey = tKey;
-                    currentTableHeader = text;
-                    currentTableHeaderTokens = countTokens(text);
-                }
-                if (Objects.equals(buf.tableKey, tKey) && buf.tryAppend(text, locator)) {
-                    continue;
-                }
-                boolean sameTableOverflow = buf.count > 0 && Objects.equals(buf.tableKey, tKey);
-                buf.flushTo(output);
-                String prefix =
-                        sameTableOverflow
-                                        && currentTableHeader != null
-                                        && !currentTableHeader.equals(text)
-                                        && currentTableHeaderTokens <= CHUNK_TOKEN_LIMIT / 2
-                                ? currentTableHeader + "\n"
-                                : "";
-                emitOrSplit(text, locator, null, tKey, prefix, buf, output);
-                continue;
-            }
-
-            currentTableKey = null;
-            currentTableHeader = null;
-            currentTableHeaderTokens = 0;
-
-            RegionKey region =
-                    new RegionKey(
-                            locator.kind(),
-                            locator.page(),
-                            locator.heading(),
-                            locator.slide(),
-                            locator.sheet(),
-                            locator.mediaId());
-            if (Objects.equals(buf.region, region) && buf.tryAppend(text, locator)) {
-                continue;
-            }
-            buf.flushTo(output);
-            emitOrSplit(text, locator, region, null, "", buf, output);
+            processBlock(block, text, buf, tableState, output);
         }
 
         buf.flushTo(output);
         return output;
+    }
+
+    private void processBlock(
+            TextBlock block,
+            String text,
+            ChunkBuffer buf,
+            TableState tableState,
+            List<ChunkPiece> output) {
+        ChunkLocator locator = block.locator();
+        if (block.kind() == TextBlockKind.CODE) {
+            buf.flushTo(output);
+            tableState.reset();
+            emitOrSplit(text, locator, null, null, "", buf, output);
+            return;
+        }
+        if (block.kind() == TextBlockKind.TABLE_ROW || locator.kind() == ChunkLocatorKind.XLSX) {
+            handleTableRow(text, locator, buf, tableState, output);
+            return;
+        }
+        tableState.reset();
+        handleRegularBlock(text, locator, buf, output);
+    }
+
+    private void handleTableRow(
+            String text,
+            ChunkLocator locator,
+            ChunkBuffer buf,
+            TableState tableState,
+            List<ChunkPiece> output) {
+        TableKey tKey = new TableKey(locator.kind(), locator.sheet(), locator.shape());
+        if (!Objects.equals(tableState.key, tKey)) {
+            tableState.key = tKey;
+            tableState.header = text;
+            tableState.headerTokens = countTokens(text);
+        }
+        if (Objects.equals(buf.tableKey, tKey) && buf.tryAppend(text, locator)) {
+            return;
+        }
+        boolean sameTableOverflow = buf.count > 0 && Objects.equals(buf.tableKey, tKey);
+        buf.flushTo(output);
+        String prefix = resolveTableHeaderPrefix(sameTableOverflow, tableState, text);
+        emitOrSplit(text, locator, null, tKey, prefix, buf, output);
+    }
+
+    private static String resolveTableHeaderPrefix(
+            boolean sameTableOverflow, TableState tableState, String rowText) {
+        if (!sameTableOverflow
+                || tableState.header == null
+                || tableState.header.equals(rowText)
+                || tableState.headerTokens > CHUNK_TOKEN_LIMIT / 2) {
+            return "";
+        }
+        return tableState.header + "\n";
+    }
+
+    private void handleRegularBlock(
+            String text, ChunkLocator locator, ChunkBuffer buf, List<ChunkPiece> output) {
+        RegionKey region = new RegionKey(
+                locator.kind(),
+                locator.page(),
+                locator.heading(),
+                locator.slide(),
+                locator.sheet(),
+                locator.mediaId());
+        if (Objects.equals(buf.region, region) && buf.tryAppend(text, locator)) {
+            return;
+        }
+        buf.flushTo(output);
+        emitOrSplit(text, locator, region, null, "", buf, output);
     }
 
     private void emitOrSplit(
@@ -208,40 +233,31 @@ public class TextChunker {
             contextParts.add(title.trim());
         }
         if (locator != null) {
-            if (locator.heading() != null && !locator.heading().isBlank()) {
-                String heading = locator.heading().trim();
-                if (!IGNORED_CONTEXT_HEADINGS.contains(heading.toLowerCase(Locale.ROOT))
-                        && !TABLE_PLACEHOLDER_HEADING.matcher(heading).matches()) {
-                    contextParts.add(heading);
-                }
-            }
-            if (locator.sheet() != null && !locator.sheet().isBlank()) {
-                contextParts.add("Sheet: " + locator.sheet().trim());
-            }
-            if (locator.slide() != null) {
-                contextParts.add("Slide " + locator.slide());
-            }
+            appendLocatorContext(contextParts, locator);
         }
         return contextParts.isEmpty() ? content : String.join(" | ", contextParts) + "\n" + content;
     }
 
+    private static void appendLocatorContext(List<String> contextParts, ChunkLocator locator) {
+        if (locator.heading() != null && !locator.heading().isBlank()) {
+            String heading = locator.heading().trim();
+            if (!IGNORED_CONTEXT_HEADINGS.contains(heading.toLowerCase(Locale.ROOT))
+                    && !TABLE_PLACEHOLDER_HEADING.matcher(heading).matches()) {
+                contextParts.add(heading);
+            }
+        }
+        if (locator.sheet() != null && !locator.sheet().isBlank()) {
+            contextParts.add("Sheet: " + locator.sheet().trim());
+        }
+        if (locator.slide() != null) {
+            contextParts.add("Slide " + locator.slide());
+        }
+    }
+
     private static ChunkLocator mergeLocators(ChunkLocator first, ChunkLocator last) {
         Integer endLine = last.endLine() != null ? last.endLine() : last.startLine();
-        String cellRange = first.cellRange();
-        if (first.cellRange() != null && last.cellRange() != null) {
-            String firstStart = first.cellRange().split(":", 2)[0];
-            int lastColon = last.cellRange().lastIndexOf(':');
-            String lastEnd = lastColon >= 0 ? last.cellRange().substring(lastColon + 1) : last.cellRange();
-            cellRange = firstStart + ":" + lastEnd;
-        } else if (last.cellRange() != null) {
-            cellRange = last.cellRange();
-        }
-        String shape =
-                Objects.equals(first.shape(), last.shape())
-                        ? first.shape()
-                        : (first.shape() != null && last.shape() != null
-                                ? first.shape() + "-" + last.shape()
-                                : (first.shape() != null ? first.shape() : last.shape()));
+        String cellRange = mergeCellRange(first.cellRange(), last.cellRange());
+        String shape = mergeShape(first.shape(), last.shape());
         return new ChunkLocator(
                 first.kind(),
                 first.page(),
@@ -255,23 +271,36 @@ public class TextChunker {
                 first.mediaId());
     }
 
+    private static String mergeCellRange(String firstRange, String lastRange) {
+        if (firstRange != null && lastRange != null) {
+            String firstStart = firstRange.split(":", 2)[0];
+            int lastColon = lastRange.lastIndexOf(':');
+            String lastEnd = lastColon >= 0 ? lastRange.substring(lastColon + 1) : lastRange;
+            return firstStart + ":" + lastEnd;
+        }
+        return firstRange != null ? firstRange : lastRange;
+    }
+
+    private static String mergeShape(String firstShape, String lastShape) {
+        if (Objects.equals(firstShape, lastShape)) {
+            return firstShape;
+        }
+        if (firstShape != null && lastShape != null) {
+            return firstShape + "-" + lastShape;
+        }
+        return firstShape != null ? firstShape : lastShape;
+    }
+
     private void splitLongTextWithCursor(
             String text, ChunkLocator locator, List<ChunkPiece> output, String prefix) {
         int total = text.length();
         int pos = 0;
-        int overlapBudget =
-                prefix != null && !prefix.isEmpty()
-                        ? Math.min(CHUNK_TOKEN_OVERLAP, Math.max(1, (CHUNK_TOKEN_LIMIT - countTokens(prefix)) / 4))
-                        : CHUNK_TOKEN_OVERLAP;
+        int overlapBudget = computeOverlapBudget(prefix);
 
         while (pos < total) {
             int maxEnd = largestPrefixFrom(text, pos, CHUNK_TOKEN_LIMIT, prefix);
             if (maxEnd >= total) {
-                String piece = text.substring(pos).stripTrailing();
-                if (!piece.isEmpty()) {
-                    String chunkText = prefix + piece;
-                    output.add(new ChunkPiece(chunkText, locator, countTokens(chunkText)));
-                }
+                emitTailPiece(text, pos, locator, prefix, output);
                 break;
             }
             int splitEnd = findNaturalSplitEnd(text, pos, maxEnd);
@@ -282,24 +311,46 @@ public class TextChunker {
             }
             String chunkText = prefix + piece;
             output.add(new ChunkPiece(chunkText, locator, countTokens(chunkText)));
-
-            int nextPos = pos + largestSuffixStart(piece, overlapBudget);
-            if (pos < nextPos
-                    && nextPos < splitEnd
-                    && isAsciiAlphaNum(text.charAt(nextPos - 1))
-                    && isAsciiAlphaNum(text.charAt(nextPos))) {
-                int adjusted = nextPos;
-                while (adjusted < splitEnd && !Character.isWhitespace(text.charAt(adjusted))) {
-                    adjusted++;
-                }
-                adjusted = skipWhitespace(text, adjusted, splitEnd);
-                if (adjusted < splitEnd) {
-                    nextPos = adjusted;
-                }
-            }
-            nextPos = skipWhitespace(text, nextPos, splitEnd);
-            pos = nextPos <= pos ? skipWhitespace(text, splitEnd, total) : nextPos;
+            pos = computeNextOverlapPos(text, pos, splitEnd, total, piece, overlapBudget);
         }
+    }
+
+    private int computeOverlapBudget(String prefix) {
+        if (prefix == null || prefix.isEmpty()) {
+            return CHUNK_TOKEN_OVERLAP;
+        }
+        return Math.min(CHUNK_TOKEN_OVERLAP, Math.max(1, (CHUNK_TOKEN_LIMIT - countTokens(prefix)) / 4));
+    }
+
+    private void emitTailPiece(
+            String text, int pos, ChunkLocator locator, String prefix, List<ChunkPiece> output) {
+        String piece = text.substring(pos).stripTrailing();
+        if (!piece.isEmpty()) {
+            String chunkText = prefix + piece;
+            output.add(new ChunkPiece(chunkText, locator, countTokens(chunkText)));
+        }
+    }
+
+    private int computeNextOverlapPos(
+            String text, int pos, int splitEnd, int total, String piece, int overlapBudget) {
+        int nextPos = pos + largestSuffixStart(piece, overlapBudget);
+        if (pos < nextPos
+                && nextPos < splitEnd
+                && isAsciiAlphaNum(text.charAt(nextPos - 1))
+                && isAsciiAlphaNum(text.charAt(nextPos))) {
+            nextPos = advancePastWord(text, nextPos, splitEnd);
+        }
+        nextPos = skipWhitespace(text, nextPos, splitEnd);
+        return nextPos <= pos ? skipWhitespace(text, splitEnd, total) : nextPos;
+    }
+
+    private static int advancePastWord(String text, int start, int limit) {
+        int adjusted = start;
+        while (adjusted < limit && !Character.isWhitespace(text.charAt(adjusted))) {
+            adjusted++;
+        }
+        adjusted = skipWhitespace(text, adjusted, limit);
+        return adjusted < limit ? adjusted : start;
     }
 
     private static int skipWhitespace(String text, int idx, int limit) {
@@ -361,34 +412,66 @@ public class TextChunker {
         if (lineIdx >= minEnd) {
             return lineIdx + 1;
         }
+        int sentenceEnd = findSentenceBreak(text, minEnd, maxEnd);
+        if (sentenceEnd >= 0) {
+            return sentenceEnd;
+        }
+        int clauseEnd = findClauseBreak(text, minEnd, maxEnd);
+        return clauseEnd >= 0 ? clauseEnd : maxEnd;
+    }
+
+    private static int findSentenceBreak(String text, int minEnd, int maxEnd) {
         int textLen = text.length();
         for (int idx = maxEnd - 1; idx >= minEnd; idx--) {
             char ch = text.charAt(idx);
             if (!SENTENCE_END_PUNCTUATION.contains(ch)) {
                 continue;
             }
-            if (ch == '.'
-                    && idx > 0
-                    && idx + 1 < textLen
-                    && Character.isDigit(text.charAt(idx - 1))
-                    && Character.isDigit(text.charAt(idx + 1))) {
+            if (isDecimalPoint(text, idx, textLen, ch)) {
                 continue;
             }
             return idx + 1;
         }
+        return -1;
+    }
+
+    private static boolean isDecimalPoint(String text, int idx, int textLen, char ch) {
+        return ch == '.'
+                && idx > 0
+                && idx + 1 < textLen
+                && Character.isDigit(text.charAt(idx - 1))
+                && Character.isDigit(text.charAt(idx + 1));
+    }
+
+    private static int findClauseBreak(String text, int minEnd, int maxEnd) {
         for (int idx = maxEnd - 1; idx >= minEnd; idx--) {
             if (CLAUSE_AND_SPACE_SEPARATORS.contains(text.charAt(idx))) {
                 return idx + 1;
             }
         }
-        return maxEnd;
+        return -1;
+    }
+
+    public static int countTokens(TokenCounter counter, String text) {
+        return text == null || text.isEmpty() ? 0 : counter.countTokens(text);
+    }
+
+    public static int largestTokenPrefix(TokenCounter counter, String text, int budget) {
+        int low = 0;
+        int high = text.length();
+        while (low < high) {
+            int mid = (low + high + 1) >>> 1;
+            if (countTokens(counter, text.substring(0, mid)) <= budget) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return low;
     }
 
     private int countTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        return tokenCounter.countTokens(text);
+        return countTokens(tokenCounter, text);
     }
 
     private static boolean isAsciiAlphaNum(char ch) {

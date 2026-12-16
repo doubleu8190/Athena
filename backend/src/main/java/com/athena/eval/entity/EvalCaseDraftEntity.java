@@ -1,5 +1,7 @@
 package com.athena.eval.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import java.time.Instant;
 import java.util.List;
 
@@ -9,8 +11,6 @@ import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
-import com.athena.eval.typehandler.ApprovalPolicyTypeHandler;
-import com.athena.eval.typehandler.ContextSetupTypeHandler;
 import com.athena.eval.typehandler.EvalTurnListTypeHandler;
 import com.athena.eval.typehandler.GraderSpecListTypeHandler;
 import com.athena.eval.typehandler.ToolMockRuleListTypeHandler;
@@ -35,7 +35,7 @@ public class EvalCaseDraftEntity {
     private EvalCaseSeverity severity;
     private Boolean enabled;
 
-    @TableField(typeHandler = ContextSetupTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private ContextSetup contextSetup;
 
     @TableField(typeHandler = EvalTurnListTypeHandler.class)
@@ -44,7 +44,7 @@ public class EvalCaseDraftEntity {
     @TableField(typeHandler = ToolMockRuleListTypeHandler.class)
     private List<ToolMockRule> toolMocks;
 
-    @TableField(typeHandler = ApprovalPolicyTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private ApprovalPolicy approvalPolicy;
 
     @TableField(typeHandler = GraderSpecListTypeHandler.class)

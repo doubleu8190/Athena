@@ -35,27 +35,38 @@ public class KnowledgeIndexService {
         var rows = chunks.versionChunks(versionId);
         var saved = stages.load(versionId);
         boolean reusable = saved.size() == rows.size() && saved.stream().allMatch(s -> title.equals(s.indexedTitle()));
-        List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.getContent(),
-                c.getLocator() != null ? c.getLocator() : new ChunkLocator(ChunkLocatorKind.TEXT), title)).toList();
+        List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.content(),
+                c.locator() != null ? c.locator() : new ChunkLocator(ChunkLocatorKind.TEXT), title)).toList();
         List<float[]> vectors =
                 !reusable && embeddings.isConfigured() && embeddings.profileId().equals(profileId)
-                        ? embeddings.embed(texts)
+                        ? embedBatch(embeddings, texts)
                         : List.of();
-        if (!vectors.isEmpty() && vectors.size() != rows.size()) {
-            throw new IllegalStateException("embedding_count_mismatch");
-        }
         List<QdrantClient.IndexPoint> points = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
             float[] vector = reusable ? vector(saved.get(i).vector()) : vectors.isEmpty() ? null : vectors.get(i);
-            String text = tokenizer.buildSearchDocumentText(texts.get(i));
-            points.add(new QdrantClient.IndexPoint(
-                    row.getId(), baseId, row.getDocumentId(), versionId, profileId, text, vector));
+            points.add(buildIndexPoint(row.id(), baseId, row.documentId(), versionId, profileId, texts.get(i), vector));
         }
         if (points.isEmpty()) {
             throw new IllegalStateException("knowledge_index_chunks_missing");
         }
         qdrant.upsert(points);
+    }
+
+    public QdrantClient.IndexPoint buildIndexPoint(
+            String chunkId, String baseId, String documentId, String versionId,
+            String profileId, String indexText, float[] vector) {
+        return new QdrantClient.IndexPoint(
+                chunkId, baseId, documentId, versionId, profileId,
+                tokenizer.buildSearchDocumentText(indexText), vector);
+    }
+
+    public static List<float[]> embedBatch(RemoteEmbeddingClient embeddings, List<String> texts) {
+        List<float[]> vectors = embeddings.embed(texts);
+        if (vectors.size() != texts.size()) {
+            throw new RemoteEmbeddingClient.EmbeddingException("embedding_count_mismatch", false);
+        }
+        return vectors;
     }
 
     public static String json(Object value) {

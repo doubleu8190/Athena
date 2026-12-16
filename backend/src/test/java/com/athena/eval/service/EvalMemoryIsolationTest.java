@@ -1,123 +1,101 @@
 package com.athena.eval.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-
-import com.athena.memory.enums.MemoryScope;
-import com.athena.memory.enums.MemoryCategory;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.eval.EvalIntegrationTestSupport;
 import com.athena.memory.enums.SaveMemoryStatus;
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
-import com.athena.memory.service.MemoryIndexService;
-import com.athena.memory.service.MemoryService;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
 import com.athena.preference.entity.UserMemoryEntity;
-import com.athena.preference.mapper.UserMemoryMapper;
-import com.athena.preference.mapper.UserWorkProfileMapper;
 import com.athena.preference.enums.UserMemorySource;
-import com.athena.project.mapper.ProjectMapper;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import com.athena.security.model.AuthContext;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class EvalMemoryIsolationTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
+    @Test
+    void evalSaveSetsEvalTrialIdAndSkipsQdrantIndexing() throws Exception {
+        EvalIntegrationTestSupport.withIsolatedPg(
+                "eval_mem_save",
+                ctx -> {
+                    AuthContext admin =
+                            EvalIntegrationTestSupport.seedAdmin(
+                                    ctx.jdbc(), "usr_mem_1", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    String userId = admin.user().id();
 
-    private UserMemoryMapper memoryMapper;
-    private UserWorkProfileMapper profileMapper;
-    private UserMapper userMapper;
-    private ProjectMapper projectMapper;
-    private MemoryIndexService indexService;
-    private MemoryService memoryService;
+                    SaveMemoryOutcome outcome =
+                            ctx.memoryService()
+                                    .saveMemory(
+                                            userId,
+                                            "评测初始记忆：用户偏好中文回复",
+                                            "personal",
+                                            null,
+                                            "preference",
+                                            true,
+                                            UserMemorySource.MANUAL,
+                                            "sess_eval_1",
+                                            "etrial_123");
 
-    @BeforeEach
-    void setUp() {
-        memoryMapper = mock(UserMemoryMapper.class);
-        profileMapper = mock(UserWorkProfileMapper.class);
-        userMapper = mock(UserMapper.class);
-        projectMapper = mock(ProjectMapper.class);
-        indexService = mock(MemoryIndexService.class);
-        memoryService =
-                new MemoryService(
-                        memoryMapper,
-                        profileMapper,
-                        userMapper,
-                        projectMapper,
-                        indexService,
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                    assertEquals(SaveMemoryStatus.CREATED, outcome.status());
+                    UserMemoryEntity saved =
+                            ctx.userMemoryMapper().selectById(outcome.memory().id());
+                    assertNotNull(saved);
+                    assertEquals("etrial_123", saved.getEvalTrialId());
+                    assertEquals(0, ctx.qdrantSentinel().requestCount());
+                });
     }
 
     @Test
-    void evalSaveSetsEvalTrialIdAndSkipsQdrantIndexing() {
-        UserEntity user = new UserEntity();
-        user.setId("user_admin");
-        when(userMapper.selectByIdForUpdate("user_admin")).thenReturn(user);
-        when(memoryMapper.selectOne(any())).thenReturn(null);
-        when(memoryMapper.selectCount(any())).thenReturn(0L);
+    void evalSearchSkipsQdrantAndUsesPostgresTrialScope() throws Exception {
+        EvalIntegrationTestSupport.withIsolatedPg(
+                "eval_mem_search",
+                ctx -> {
+                    AuthContext admin =
+                            EvalIntegrationTestSupport.seedAdmin(
+                                    ctx.jdbc(), "usr_mem_2", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    String userId = admin.user().id();
 
-        SaveMemoryOutcome outcome =
-                memoryService.saveMemory(
-                        "user_admin",
-                        "评测临时偏好：回答控制在三句话以内",
-                        "personal",
-                        null,
-                        "preference",
-                        true,
-                        UserMemorySource.CHAT_EXPLICIT,
-                        "sess_eval_1",
-                        "etrial_123");
+                    ctx.memoryService()
+                            .saveMemory(
+                                    userId,
+                                    "评测专属记忆：北京总部电话 010-1234",
+                                    "personal",
+                                    null,
+                                    "fact",
+                                    false,
+                                    UserMemorySource.MANUAL,
+                                    "sess_eval_1",
+                                    "etrial_123");
+                    ctx.memoryService()
+                            .saveMemory(
+                                    userId,
+                                    "其他评测记忆：北京分部电话 010-9999",
+                                    "personal",
+                                    null,
+                                    "fact",
+                                    false,
+                                    UserMemorySource.MANUAL,
+                                    "sess_eval_2",
+                                    "etrial_other");
 
-        assertThat(outcome.status()).isEqualTo(SaveMemoryStatus.CREATED);
-        ArgumentCaptor<UserMemoryEntity> captor = ArgumentCaptor.forClass(UserMemoryEntity.class);
-        verify(memoryMapper).insert(captor.capture());
-        assertThat(captor.getValue().getEvalTrialId()).isEqualTo("etrial_123");
-        verify(indexService, never()).indexMemoryAsync(any());
-    }
+                    SearchMemoriesOutcome result =
+                            ctx.memoryService()
+                                    .searchMemories(
+                                            userId,
+                                            null,
+                                            "北京",
+                                            "all",
+                                            null,
+                                            null,
+                                            10,
+                                            1000L,
+                                            false,
+                                            "etrial_123");
 
-    @Test
-    void evalSearchSkipsQdrantAndUsesPostgresTrialScope() {
-        when(indexService.isAvailable()).thenReturn(true);
-        UserMemoryEntity row = new UserMemoryEntity();
-        row.setId("umem_eval_1");
-        row.setUserId("user_admin");
-        row.setScope(MemoryScope.PERSONAL);
-        row.setCategory(MemoryCategory.FACT);
-        row.setPinned(false);
-        row.setContent("评测隔离事实");
-        row.setSource(UserMemorySource.MANUAL);
-        row.setEvalTrialId("etrial_123");
-        row.setCreatedAt(NOW);
-        row.setUpdatedAt(NOW);
-        when(memoryMapper.selectList(any())).thenReturn(List.of(row));
-
-        SearchMemoriesOutcome outcome =
-                memoryService.searchMemories(
-                        "user_admin",
-                        null,
-                        "隔离",
-                        "all",
-                        null,
-                        null,
-                        5,
-                        1500L,
-                        true,
-                        "etrial_123");
-
-        assertThat(outcome.items()).hasSize(1);
-        assertThat(outcome.items().get(0).id()).isEqualTo("umem_eval_1");
-        verify(indexService, never())
-                .searchCandidates(any(), any(), any(), any(), any(), any(), any(Integer.class), any(Long.class));
+                    assertEquals(1, result.items().size());
+                    assertEquals("评测专属记忆：北京总部电话 010-1234", result.items().getFirst().content());
+                    assertEquals(0, ctx.qdrantSentinel().requestCount());
+                });
     }
 }

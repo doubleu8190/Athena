@@ -1,5 +1,6 @@
 package com.athena.auth.mapper;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
 import org.apache.ibatis.annotations.Mapper;
@@ -44,4 +45,20 @@ public interface AuthSessionMapper extends BaseMapper<AuthSessionEntity> {
             "UPDATE auth_sessions SET expires_at = #{newExpiresAt} "
                     + "WHERE id = #{sessionId} AND revoked_at IS NULL")
     int extendExpiry(@Param("sessionId") String sessionId, @Param("newExpiresAt") Instant newExpiresAt);
+
+    /**
+     * 查询指定用户与会话 ID 对应的未撤销且未过期活跃会话。
+     */
+    @SuppressWarnings("null")
+    default AuthSessionEntity findActiveSession(String userId, String sessionId, Instant now) {
+        if (userId == null || sessionId == null || now == null) {
+            return null;
+        }
+        return selectOne(
+                new LambdaQueryWrapper<AuthSessionEntity>()
+                        .eq(AuthSessionEntity::getId, sessionId)
+                        .eq(AuthSessionEntity::getUserId, userId)
+                        .isNull(AuthSessionEntity::getRevokedAt)
+                        .gt(AuthSessionEntity::getExpiresAt, now));
+    }
 }

@@ -3,6 +3,7 @@ package com.athena.security.crypto;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.McpProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,20 @@ public class SecretCipher {
     }
 
     /**
+     * 从 MCP/LLM 共享密钥配置初始化加密器；未配置密钥时返回 {@code null}。
+     */
+    public static SecretCipher initCipher(McpProperties mcpProperties) {
+        if (mcpProperties == null) {
+            return null;
+        }
+        String key = mcpProperties.secretKey();
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        return fromEncodedKey(key, mcpProperties.secretKeyVersion());
+    }
+
+    /**
      * 从环境变量或配置值解析 Base64 编码的 32 字节主密钥及正整数版本号。
      */
     public static SecretCipher fromEncodedKey(String encodedKey, int keyVersion) {
@@ -58,26 +73,6 @@ public class SecretCipher {
         } catch (IllegalArgumentException e) {
             throw new SecretCipherException("mcp_secret_key_invalid", e);
         }
-    }
-
-    /**
-     * 从标准环境变量 ATHENA_MCP_SECRET_KEY / ATHENA_MCP_SECRET_KEY_VERSION 构建。
-     */
-    public static SecretCipher fromEnvironment() {
-        String encodedKey = System.getenv("ATHENA_MCP_SECRET_KEY");
-        String rawVersion = System.getenv("ATHENA_MCP_SECRET_KEY_VERSION");
-        if (encodedKey == null || encodedKey.isEmpty()) {
-            throw new SecretCipherException("mcp_secret_key_missing");
-        }
-        int version = 1;
-        if (rawVersion != null && !rawVersion.isEmpty()) {
-            try {
-                version = Integer.parseInt(rawVersion.trim());
-            } catch (NumberFormatException e) {
-                throw new SecretCipherException("mcp_secret_key_invalid", e);
-            }
-        }
-        return fromEncodedKey(encodedKey, version);
     }
 
     public int getKeyVersion() {

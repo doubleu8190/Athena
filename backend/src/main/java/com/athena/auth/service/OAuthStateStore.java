@@ -6,10 +6,8 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +30,6 @@ public class OAuthStateStore {
 
     private static final Logger log = LoggerFactory.getLogger(OAuthStateStore.class);
     private static final String KEY_PREFIX = "athena:oauth:state:";
-    private static final Duration DEFAULT_TTL = Duration.ofSeconds(300);
     private static final int MAX_RETURN_TO_LENGTH = 1024;
     private static final int MAX_STATE_LENGTH = 256;
     private static final int MAX_IN_MEMORY_STATES = 2048;
@@ -44,15 +41,18 @@ public class OAuthStateStore {
                     + "return val",
             String.class);
 
-    public record StatePayload(String provider, String returnTo) {}
+    public record StatePayload(String provider, String returnTo) {
+    }
 
-    private record MemoryEntry(StatePayload payload, long expiresAtMillis) {}
+    private record MemoryEntry(StatePayload payload, long expiresAtMillis) {
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final boolean production;
+    private final Duration stateTtl;
     private final Clock clock;
     private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
-    private final SecureRandom secureRandom = new SecureRandom();
+
     private final Map<String, MemoryEntry> memoryEntries = new LinkedHashMap<>();
 
     @Autowired
@@ -60,13 +60,46 @@ public class OAuthStateStore {
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             AthenaProperties properties,
             Clock clock) {
-        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
+        this(
+                redisTemplateProvider.getIfAvailable(),
+                properties.isProduction(),
+                Duration.ofSeconds(properties.getOauthStateTtlSeconds()),
+                clock);
     }
 
-    OAuthStateStore(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
+    public OAuthStateStore(
+            StringRedisTemplate redisTemplate,
+            boolean production,
+            Duration stateTtl,
+            Clock clock) {
+        if (stateTtl == null || stateTtl.isZero() || stateTtl.isNegative()) {
+            throw new IllegalArgumentException("oauth_state_ttl_must_be_positive");
+        }
         this.redisTemplate = redisTemplate;
         this.production = production;
+        this.stateTtl = stateTtl;
         this.clock = clock;
+    }
+
+    /**
+     * 返回当前是否启用 Redis 后端。
+     */
+    public boolean isRedisBacked() {
+        return redisTemplate != null;
+    }
+
+    /**
+     * 返回配置的 OAuth state 有效期。
+     */
+    public Duration getStateTtl() {
+        return stateTtl;
+    }
+
+    /**
+     * 返回当前内存降级表中的 state 条目数。
+     */
+    public synchronized int inMemoryStateCount() {
+        return memoryEntries.size();
     }
 
     /**
@@ -100,26 +133,22 @@ public class OAuthStateStore {
     }
 
     /**
-     * 签发高熵随机 state 并写入存储（TTL 300s）。
+     * 签发高熵随机 state 并写入存储。
      */
     public String issue(String provider, String returnTo) {
         String safeReturnTo = validateSafeReturnTo(returnTo);
-        String state = generateToken();
+        String state = AuthService.generateRandomToken();
         StatePayload payload = new StatePayload(provider, safeReturnTo);
 
         if (redisTemplate != null) {
-            try {
+            executeRedis("issue", () -> {
                 String json = objectMapper.writeValueAsString(payload);
-                redisTemplate.opsForValue().set(KEY_PREFIX + state, json, DEFAULT_TTL);
-                return state;
-            } catch (JsonProcessingException | DataAccessException | IllegalStateException e) {
-                log.warn("oauth_state_unavailable operation=issue type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-            }
+                redisTemplate.opsForValue().set(KEY_PREFIX + state, json, stateTtl);
+                return null;
+            });
+            return state;
         }
-        if (production) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-        }
+        requireNonProdFallback();
         issueInMemory(state, payload);
         return state;
     }
@@ -132,30 +161,40 @@ public class OAuthStateStore {
             return null;
         }
         if (redisTemplate != null) {
-            String raw;
-            try {
-                raw = redisTemplate.execute(GET_AND_DEL_SCRIPT, List.of(KEY_PREFIX + state));
-            } catch (DataAccessException | IllegalStateException e) {
-                log.warn("oauth_state_unavailable operation=consume type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-            }
+            String raw = executeRedis(
+                    "consume", () -> redisTemplate.execute(GET_AND_DEL_SCRIPT, List.of(KEY_PREFIX + state)));
             if (raw == null || raw.isBlank()) {
                 return null;
             }
             try {
                 StatePayload payload = objectMapper.readValue(raw, StatePayload.class);
-                if (payload == null || !provider.equals(payload.provider())) {
-                    return null;
-                }
-                return payload;
+                return payload != null && provider.equals(payload.provider()) ? payload : null;
             } catch (JsonProcessingException e) {
                 return null;
             }
         }
+        requireNonProdFallback();
+        return consumeInMemory(state, provider);
+    }
+
+    @FunctionalInterface
+    private interface RedisAction<T> {
+        T run() throws JsonProcessingException;
+    }
+
+    private <T> T executeRedis(String operation, RedisAction<T> action) {
+        try {
+            return action.run();
+        } catch (JsonProcessingException | DataAccessException | IllegalStateException e) {
+            log.warn("oauth_state_unavailable operation={} type={}", operation, e.getClass().getSimpleName());
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
+        }
+    }
+
+    private void requireNonProdFallback() {
         if (production) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
         }
-        return consumeInMemory(state, provider);
     }
 
     private synchronized void issueInMemory(String state, StatePayload payload) {
@@ -168,7 +207,7 @@ public class OAuthStateStore {
                 it.remove();
             }
         }
-        memoryEntries.put(state, new MemoryEntry(payload, now + DEFAULT_TTL.toMillis()));
+        memoryEntries.put(state, new MemoryEntry(payload, now + stateTtl.toMillis()));
     }
 
     private synchronized StatePayload consumeInMemory(String state, String provider) {
@@ -182,12 +221,6 @@ public class OAuthStateStore {
 
     private void purgeExpired(long now) {
         memoryEntries.entrySet().removeIf(entry -> now >= entry.getValue().expiresAtMillis());
-    }
-
-    private String generateToken() {
-        byte[] bytes = new byte[32];
-        secureRandom.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private static boolean isValidStateToken(String state) {

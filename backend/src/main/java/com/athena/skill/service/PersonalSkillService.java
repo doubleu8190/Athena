@@ -9,7 +9,6 @@ import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
-import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.skill.model.SkillModels.SkillListResponse;
@@ -24,7 +23,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -55,15 +53,15 @@ public class PersonalSkillService {
     /**
      * 列出当前用户的全部个人 Markdown 技能。
      */
+    @SuppressWarnings("null")
     public SkillListResponse listPersonal(AuthContext actor) {
-        List<SkillEntity> rows =
-                skillMapper.selectList(
-                        new LambdaQueryWrapper<SkillEntity>()
-                                .eq(SkillEntity::getVisibilityScope, VisibilityScope.PERSONAL)
-                                .eq(SkillEntity::getOwnerId, actor.user().id())
-                                .isNull(SkillEntity::getDeletedAt)
-                                .orderByDesc(SkillEntity::getUpdatedAt)
-                                .orderByAsc(SkillEntity::getId));
+        List<SkillEntity> rows = skillMapper.selectList(
+                new LambdaQueryWrapper<SkillEntity>()
+                        .eq(SkillEntity::getVisibilityScope, VisibilityScope.PERSONAL)
+                        .eq(SkillEntity::getOwnerId, actor.user().id())
+                        .isNull(SkillEntity::getDeletedAt)
+                        .orderByDesc(SkillEntity::getUpdatedAt)
+                        .orderByAsc(SkillEntity::getId));
         return new SkillListResponse(skillService.buildSummaries(rows));
     }
 
@@ -83,21 +81,15 @@ public class PersonalSkillService {
         String userId = actor.user().id();
         String normKey = SkillService.requireIdempotencyKey(idempotencyKey);
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                SkillService.computeFingerprint(
-                        Map.of(
-                                "op",
-                                SkillRequestOperation.PERSONAL_CREATE.value(),
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
+        String fingerprint = SkillService.computeFingerprint(
+                "op", SkillRequestOperation.PERSONAL_CREATE.value(),
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide());
 
         // 幂等重放检查
-        SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint);
+        SkillVersionEntity existingOp = skillService.findIdempotentVersion(
+                userId, SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
@@ -107,45 +99,27 @@ public class PersonalSkillService {
         String skillId = Ids.newId("skill");
         String slug = SkillService.buildGeneratedSlug(draft.name(), skillId);
         String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        SkillManifest manifest =
-                markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
+        String guideSha256 = MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
+        SkillManifest manifest = markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
 
         SkillEntity skill = new SkillEntity();
         skill.setId(skillId);
         skill.setSlug(slug);
         skill.setVisibilityScope(VisibilityScope.PERSONAL);
         skill.setOwnerId(userId);
-        skill.setOwnerDepartmentId(null);
-        skill.setDeletedAt(null);
-        skill.setCurrentVersionId(null);
         skill.setEnabled(true);
         skill.setScriptRequiresApproval(false);
         skill.setFormat(SkillFormat.MARKDOWN);
         skill.setFeatured(false);
-        skill.setStarterPrompt(null);
         skill.setVersion(1);
         skill.setCreatedBy(userId);
         skill.setCreatedAt(now);
         skill.setUpdatedAt(now);
         skillMapper.insert(skill);
 
-        SkillVersionEntity version =
-                skillService.insertMarkdownVersion(
-                        versionId,
-                        skillId,
-                        1,
-                        "v1",
-                        draft,
-                        manifest,
-                        guideSha256,
-                        userId,
-                        SkillRequestOperation.PERSONAL_CREATE,
-                        normKey,
-                        fingerprint,
-                        null,
-                        now);
+        SkillVersionEntity version = skillService.insertMarkdownVersion(
+                versionId, skillId, 1, "v1", draft, manifest, guideSha256, userId,
+                SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint, null, now);
 
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
@@ -165,68 +139,34 @@ public class PersonalSkillService {
      */
     @Transactional
     public SkillAdminDetailsResponse publishPersonalVersion(
-            AuthContext actor,
-            String skillId,
-            SkillPersonalVersionRequest req,
-            String idempotencyKey) {
+            AuthContext actor, String skillId, SkillPersonalVersionRequest req, String idempotencyKey) {
         String userId = actor.user().id();
         String normKey = SkillService.requireIdempotencyKey(idempotencyKey);
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                SkillService.computeFingerprint(
-                        Map.of(
-                                "op",
-                                SkillRequestOperation.PERSONAL_PUBLISH.value(),
-                                "skill_id",
-                                skillId,
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
+        String fingerprint = SkillService.computeFingerprint(
+                "op", SkillRequestOperation.PERSONAL_PUBLISH.value(),
+                "skill_id", skillId,
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide());
 
-        SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint);
+        SkillVersionEntity existingOp = skillService.findIdempotentVersion(
+                userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
         }
 
-        // 加行锁并核对个人归属与乐观锁版本号
-        SkillEntity skill = skillService.lockSkillForUpdate(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || skill.getVisibilityScope() != VisibilityScope.PERSONAL
-                || !userId.equals(skill.getOwnerId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        if (!Objects.equals(skill.getVersion(), req.expectedVersion())) {
-            throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
-        }
-
+        SkillEntity skill = lockPersonalSkillForRevision(userId, skillId, req.expectedVersion());
         int nextOrdinal = versionMapper.selectMaxOrdinal(skillId) + 1;
         Instant now = Instant.now();
         String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        SkillManifest manifest =
-                markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
+        String guideSha256 = MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
+        SkillManifest manifest = markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
 
         skillService.insertMarkdownVersion(
-                versionId,
-                skillId,
-                nextOrdinal,
-                "v" + nextOrdinal,
-                draft,
-                manifest,
-                guideSha256,
-                userId,
-                SkillRequestOperation.PERSONAL_PUBLISH,
-                normKey,
-                fingerprint,
-                skillId,
-                now);
+                versionId, skillId, nextOrdinal, "v" + nextOrdinal, draft, manifest, guideSha256,
+                userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint, skillId, now);
 
         skill.setCurrentVersionId(versionId);
         skill.setVersion(skill.getVersion() + 1);
@@ -241,17 +181,7 @@ public class PersonalSkillService {
     @Transactional
     public SkillAdminDetailsResponse togglePersonal(
             AuthContext actor, String skillId, SkillPersonalToggleRequest req) {
-        String userId = actor.user().id();
-        SkillEntity skill = skillService.lockSkillForUpdate(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || skill.getVisibilityScope() != VisibilityScope.PERSONAL
-                || !userId.equals(skill.getOwnerId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        if (!Objects.equals(skill.getVersion(), req.expectedVersion())) {
-            throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
-        }
+        SkillEntity skill = lockPersonalSkillForRevision(actor.user().id(), skillId, req.expectedVersion());
         skill.setEnabled(Boolean.TRUE.equals(req.enabled()));
         skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(Instant.now());
@@ -267,7 +197,17 @@ public class PersonalSkillService {
         if (expectedVersion < 1) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_revision_invalid");
         }
-        String userId = actor.user().id();
+        SkillEntity skill = lockPersonalSkillForRevision(actor.user().id(), skillId, expectedVersion);
+        Instant now = Instant.now();
+        skill.setEnabled(false);
+        skill.setDeletedAt(now);
+        skill.setVersion(skill.getVersion() + 1);
+        skill.setUpdatedAt(now);
+        skillMapper.updateById(skill);
+    }
+
+    private SkillEntity lockPersonalSkillForRevision(String userId, String skillId, Integer expectedVersion) {
+        // 加行锁并核对个人归属与乐观锁版本号
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
@@ -278,11 +218,6 @@ public class PersonalSkillService {
         if (!Objects.equals(skill.getVersion(), expectedVersion)) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
         }
-        Instant now = Instant.now();
-        skill.setEnabled(false);
-        skill.setDeletedAt(now);
-        skill.setVersion(skill.getVersion() + 1);
-        skill.setUpdatedAt(now);
-        skillMapper.updateById(skill);
+        return skill;
     }
 }

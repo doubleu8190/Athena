@@ -7,6 +7,8 @@ import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.service.ScopedResourceSupport;
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
@@ -38,7 +40,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 知识库目录 CRUD、三层权限校验与项目知识库绑定服务（文档管理与检索职责已分别拆分至 {@link KnowledgeDocumentService} 与 {@link KnowledgeSearchService}）。
+ * 知识库目录 CRUD、三层权限校验与项目知识库绑定服务（文档管理与检索职责已分别拆分至 {@link KnowledgeDocumentService}
+ * 与 {@link KnowledgeSearchService}）。
  */
 @Service
 public class KnowledgeService {
@@ -73,29 +76,27 @@ public class KnowledgeService {
     /**
      * 创建知识库并按统一权限引擎校验可见层级、归属部门与默认授权。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public KnowledgeBaseResponse createBase(String ownerId, KnowledgeBaseRequest req) {
         String owner = requireText(ownerId, "owner_id_required");
         String name = cleanText(req.name(), 120, "knowledge_base_name_invalid");
-        String description =
-                req.description() != null
-                        ? cleanText(req.description(), 500, "knowledge_base_description_invalid")
-                        : null;
+        String description = req.description() != null
+                ? cleanText(req.description(), 500, "knowledge_base_description_invalid")
+                : null;
 
-        List<VisibilityGrantInput> grantInputs =
-                req.visibilityGrants() == null
-                        ? null
-                        : req.visibilityGrants().stream().map(VisibilityGrantRequest::toInput).toList();
-        ResolvedVisibilityConfig resolved =
-                accessPolicyService.resolveAndValidateVisibility(
-                        owner,
-                        ResourceType.KNOWLEDGE_BASE,
-                        req.resolvedScope(),
-                        req.ownerDepartmentId(),
-                        grantInputs,
-                        true,
-                        null,
-                        false);
+        List<VisibilityGrantInput> grantInputs = req.visibilityGrants() == null
+                ? null
+                : req.visibilityGrants().stream().map(VisibilityGrantRequest::toInput).toList();
+        ResolvedVisibilityConfig resolved = accessPolicyService.resolveAndValidateVisibility(
+                owner,
+                ResourceType.KNOWLEDGE_BASE,
+                req.resolvedScope(),
+                req.ownerDepartmentId(),
+                grantInputs,
+                true,
+                null,
+                false);
 
         Instant now = clock.instant();
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
@@ -112,9 +113,8 @@ public class KnowledgeService {
 
         List<VisibilityGrant> savedGrants = List.of();
         if (resolved.grants() != null) {
-            savedGrants =
-                    accessPolicyService.replaceResourceGrants(
-                            ResourceType.KNOWLEDGE_BASE, entity.getId(), resolved.grants());
+            savedGrants = accessPolicyService.replaceResourceGrants(
+                    ResourceType.KNOWLEDGE_BASE, entity.getId(), resolved.grants());
         }
         return KnowledgeBaseResponse.fromEntity(entity, savedGrants);
     }
@@ -122,6 +122,7 @@ public class KnowledgeService {
     /**
      * 分页列出当前用户全部可读知识库（支持按可见层级与归属部门筛选）。
      */
+    @SuppressWarnings("null")
     public KnowledgeBaseListResponse listBases(
             String ownerId,
             int page,
@@ -132,8 +133,8 @@ public class KnowledgeService {
         if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
         }
-        LambdaQueryWrapper<KnowledgeBaseEntity> qw =
-                new LambdaQueryWrapper<KnowledgeBaseEntity>().isNull(KnowledgeBaseEntity::getDeletedAt);
+        LambdaQueryWrapper<KnowledgeBaseEntity> qw = new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                .isNull(KnowledgeBaseEntity::getDeletedAt);
         if (visibilityScope != null && !visibilityScope.isBlank()) {
             qw.eq(KnowledgeBaseEntity::getVisibilityScope, VisibilityScope.fromValue(visibilityScope));
         }
@@ -149,18 +150,15 @@ public class KnowledgeService {
         int toIndex = Math.min(fromIndex + pageSize, readable.size());
         List<KnowledgeBaseEntity> paged = readable.subList(fromIndex, toIndex);
         List<String> ids = paged.stream().map(KnowledgeBaseEntity::getId).toList();
-        Map<String, List<VisibilityGrant>> grantsMap =
-                ids.isEmpty()
-                        ? Map.of()
-                        : accessPolicyService.listGrantsForResources(ResourceType.KNOWLEDGE_BASE, ids);
+        Map<String, List<VisibilityGrant>> grantsMap = ids.isEmpty()
+                ? Map.of()
+                : accessPolicyService.listGrantsForResources(ResourceType.KNOWLEDGE_BASE, ids);
 
-        List<KnowledgeBaseResponse> items =
-                paged.stream()
-                        .map(
-                                e ->
-                                        KnowledgeBaseResponse.fromEntity(
-                                                e, grantsMap.getOrDefault(e.getId(), List.of())))
-                        .toList();
+        List<KnowledgeBaseResponse> items = paged.stream()
+                .map(
+                        e -> KnowledgeBaseResponse.fromEntity(
+                                e, grantsMap.getOrDefault(e.getId(), List.of())))
+                .toList();
         return new KnowledgeBaseListResponse(items, page, pageSize);
     }
 
@@ -169,8 +167,7 @@ public class KnowledgeService {
      */
     public KnowledgeBaseResponse getBase(String ownerId, String baseId) {
         KnowledgeBaseEntity base = requireReadableBase(ownerId, baseId);
-        List<VisibilityGrant> grants =
-                accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, base.getId());
+        List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, base.getId());
         return KnowledgeBaseResponse.fromEntity(base, grants);
     }
 
@@ -181,16 +178,8 @@ public class KnowledgeService {
     public KnowledgeBaseResponse updateBase(
             String ownerId, String baseId, KnowledgeBasePatchRequest req) {
         String owner = requireText(ownerId, "owner_id_required");
-        boolean hasVisibilityPatch =
-                req.isVisibilityScopeSet()
-                        || req.isOwnerDepartmentIdSet()
-                        || req.isVisibilityGrantsSet();
-        if (req.getName() == null && req.getDescription() == null && !hasVisibilityPatch) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_base_patch_empty");
-        }
-        if (req.isVisibilityScopeSet() && req.getVisibilityScope() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_scope_invalid");
-        }
+        boolean hasVisibilityPatch = hasVisibilityPatch(req);
+        validateBasePatchRequest(req, hasVisibilityPatch);
 
         // 先鉴权再加行锁，保持与既有控制面一致的 404/403 边界
         requireManageableBase(owner, baseId);
@@ -199,70 +188,76 @@ public class KnowledgeService {
             throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
         }
 
-        String nextName =
-                req.getName() != null
-                        ? cleanText(req.getName(), 120, "knowledge_base_name_invalid")
-                        : current.getName();
-        String nextDescription =
-                req.getDescription() != null
-                        ? cleanText(req.getDescription(), 500, "knowledge_base_description_invalid")
-                        : current.getDescription();
-
-        current.setName(nextName);
-        current.setDescription(nextDescription);
+        if (req.getName() != null) {
+            current.setName(cleanText(req.getName(), 120, "knowledge_base_name_invalid"));
+        }
+        if (req.getDescription() != null) {
+            current.setDescription(
+                    cleanText(req.getDescription(), 500, "knowledge_base_description_invalid"));
+        }
         current.setUpdatedAt(clock.instant());
 
         if (!hasVisibilityPatch) {
             baseMapper.updateById(current);
-            List<VisibilityGrant> grants =
-                    accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, baseId);
+            List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, baseId);
             return KnowledgeBaseResponse.fromEntity(current, grants);
         }
+        return applyVisibilityPatch(owner, baseId, current, req);
+    }
 
-        VisibilityScope targetScope =
-                req.isVisibilityScopeSet()
-                        ? req.getVisibilityScope()
-                        : current.getVisibilityScope();
-        String targetDept;
-        if (!req.isOwnerDepartmentIdSet()) {
-            targetDept =
-                    targetScope == VisibilityScope.DEPARTMENT
-                            ? current.getOwnerDepartmentId()
-                            : null;
-        } else {
-            targetDept = req.getOwnerDepartmentId();
+    private static boolean hasVisibilityPatch(KnowledgeBasePatchRequest req) {
+        return req.isVisibilityScopeSet()
+                || req.isOwnerDepartmentIdSet()
+                || req.isVisibilityGrantsSet();
+    }
+
+    private static void validateBasePatchRequest(
+            KnowledgeBasePatchRequest req, boolean hasVisibilityPatch) {
+        if (req.getName() == null && req.getDescription() == null && !hasVisibilityPatch) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_base_patch_empty");
         }
-        List<VisibilityGrantInput> explicitGrants =
-                !req.isVisibilityGrantsSet() || req.getVisibilityGrants() == null
-                        ? null
-                        : req.getVisibilityGrants().stream()
-                                .map(VisibilityGrantRequest::toInput)
-                                .toList();
+        if (req.isVisibilityScopeSet() && req.getVisibilityScope() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_scope_invalid");
+        }
+    }
 
-        ResolvedVisibilityConfig resolved =
-                accessPolicyService.resolveAndValidateVisibility(
-                        owner,
-                        ResourceType.KNOWLEDGE_BASE,
-                        targetScope,
-                        targetDept,
-                        explicitGrants,
-                        false,
-                        toAccessTarget(current),
-                        !req.isVisibilityGrantsSet());
+    @SuppressWarnings("null")
+    private KnowledgeBaseResponse applyVisibilityPatch(
+            String owner, String baseId, KnowledgeBaseEntity current, KnowledgeBasePatchRequest req) {
+        VisibilityScope targetScope = req.isVisibilityScopeSet() ? req.getVisibilityScope()
+                : current.getVisibilityScope();
+        String targetDept = resolveTargetDepartment(req, targetScope, current);
+        List<VisibilityGrantInput> explicitGrants = !req.isVisibilityGrantsSet() || req.getVisibilityGrants() == null
+                ? null
+                : req.getVisibilityGrants().stream()
+                        .map(VisibilityGrantRequest::toInput)
+                        .toList();
+
+        ResolvedVisibilityConfig resolved = ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
+                owner,
+                ResourceType.KNOWLEDGE_BASE,
+                toAccessTarget(current),
+                targetScope,
+                targetDept,
+                req.isVisibilityGrantsSet(),
+                explicitGrants);
 
         current.setVisibilityScope(resolved.visibilityScope());
         current.setOwnerDepartmentId(resolved.ownerDepartmentId());
         baseMapper.updateById(current);
 
-        List<VisibilityGrant> grants;
-        if (resolved.grants() != null) {
-            grants =
-                    accessPolicyService.replaceResourceGrants(
-                            ResourceType.KNOWLEDGE_BASE, baseId, resolved.grants());
-        } else {
-            grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, baseId);
-        }
+        List<VisibilityGrant> grants = ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.KNOWLEDGE_BASE, baseId, resolved);
         return KnowledgeBaseResponse.fromEntity(current, grants);
+    }
+
+    private static String resolveTargetDepartment(
+            KnowledgeBasePatchRequest req, VisibilityScope targetScope, KnowledgeBaseEntity current) {
+        if (req.isOwnerDepartmentIdSet()) {
+            return req.getOwnerDepartmentId();
+        }
+        return targetScope == VisibilityScope.DEPARTMENT ? current.getOwnerDepartmentId() : null;
     }
 
     /**
@@ -292,6 +287,7 @@ public class KnowledgeService {
     /**
      * 列出当前用户项目关联且仍具实时可读权限的知识库列表。
      */
+    @SuppressWarnings("null")
     public List<KnowledgeBaseResponse> listProjectBases(String ownerId, String projectId) {
         String owner = requireText(ownerId, "owner_id_required");
         projectService.get(owner, projectId);
@@ -301,15 +297,13 @@ public class KnowledgeService {
         }
         List<KnowledgeBaseEntity> readable = filterReadableBases(owner, bound);
         List<String> ids = readable.stream().map(KnowledgeBaseEntity::getId).toList();
-        Map<String, List<VisibilityGrant>> grantsMap =
-                ids.isEmpty()
-                        ? Map.of()
-                        : accessPolicyService.listGrantsForResources(ResourceType.KNOWLEDGE_BASE, ids);
+        Map<String, List<VisibilityGrant>> grantsMap = ids.isEmpty()
+                ? Map.of()
+                : accessPolicyService.listGrantsForResources(ResourceType.KNOWLEDGE_BASE, ids);
         return readable.stream()
                 .map(
-                        b ->
-                                KnowledgeBaseResponse.fromEntity(
-                                        b, grantsMap.getOrDefault(b.getId(), List.of())))
+                        b -> KnowledgeBaseResponse.fromEntity(
+                                b, grantsMap.getOrDefault(b.getId(), List.of())))
                 .toList();
     }
 
@@ -346,29 +340,30 @@ public class KnowledgeService {
     // 3. 共享权限校验与基础辅助方法（供同包 KnowledgeDocumentService / KnowledgeSearchService 复用）
     // =========================================================================
 
+    @SuppressWarnings("null")
     KnowledgeBaseEntity requireReadableBase(String ownerId, String baseId) {
         String owner = requireText(ownerId, "owner_id_required");
-        KnowledgeBaseEntity base =
-                baseMapper.selectOne(
-                        new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                                .eq(KnowledgeBaseEntity::getId, baseId)
-                                .isNull(KnowledgeBaseEntity::getDeletedAt));
+        KnowledgeBaseEntity base = baseMapper.selectOne(
+                new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                        .eq(KnowledgeBaseEntity::getId, baseId)
+                        .isNull(KnowledgeBaseEntity::getDeletedAt));
         accessPolicyService.requireReadableOrNotFound(
                 owner, base != null ? toAccessTarget(base) : null, "knowledge_base_not_found");
         return base;
     }
 
+    @SuppressWarnings("null")
     void requireManageableBase(String ownerId, String baseId) {
         String owner = requireText(ownerId, "owner_id_required");
-        KnowledgeBaseEntity base =
-                baseMapper.selectOne(
-                        new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                                .eq(KnowledgeBaseEntity::getId, baseId)
-                                .isNull(KnowledgeBaseEntity::getDeletedAt));
+        KnowledgeBaseEntity base = baseMapper.selectOne(
+                new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                        .eq(KnowledgeBaseEntity::getId, baseId)
+                        .isNull(KnowledgeBaseEntity::getDeletedAt));
         accessPolicyService.requireManageable(
                 owner, base != null ? toAccessTarget(base) : null, "knowledge_base_not_found");
     }
 
+    @SuppressWarnings("null")
     List<KnowledgeBaseEntity> filterReadableBases(
             String ownerId, List<KnowledgeBaseEntity> candidates) {
         return com.athena.access.service.ScopedResourceSupport.filterReadable(
@@ -380,15 +375,15 @@ public class KnowledgeService {
                 KnowledgeBaseEntity::getId);
     }
 
+    @SuppressWarnings("null")
     Set<String> filterReadableBaseIds(String ownerId, List<String> baseIds) {
         if (baseIds == null || baseIds.isEmpty()) {
             return Set.of();
         }
-        List<KnowledgeBaseEntity> bases =
-                baseMapper.selectList(
-                        new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                                .in(KnowledgeBaseEntity::getId, baseIds)
-                                .isNull(KnowledgeBaseEntity::getDeletedAt));
+        List<KnowledgeBaseEntity> bases = baseMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                        .in(KnowledgeBaseEntity::getId, baseIds)
+                        .isNull(KnowledgeBaseEntity::getDeletedAt));
         List<KnowledgeBaseEntity> readable = filterReadableBases(ownerId, bases);
         Set<String> ids = new LinkedHashSet<>();
         for (KnowledgeBaseEntity b : readable) {
@@ -425,7 +420,7 @@ public class KnowledgeService {
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {
-        return com.athena.access.service.ScopedResourceSupport.accessTarget(
+        return new ResourceAccessTarget(
                 ResourceType.KNOWLEDGE_BASE,
                 entity.getId(),
                 entity.getVisibilityScope(),
@@ -445,13 +440,8 @@ public class KnowledgeService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
         }
         String normalized = value.trim();
-        if (normalized.isEmpty() || normalized.length() > maxLen) {
+        if (normalized.isEmpty() || normalized.length() > maxLen || CommonUtils.containsControlChar(normalized)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
-        }
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.getType(normalized.charAt(i)) == Character.CONTROL) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
-            }
         }
         return normalized;
     }

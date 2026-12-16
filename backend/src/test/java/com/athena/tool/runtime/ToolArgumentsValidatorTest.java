@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -17,14 +17,14 @@ class ToolArgumentsValidatorTest {
     @Test
     void normalizesEmptyInputAndRejectsMalformedTrailingOrNonObjectJson() {
         // 空串 / null 归一化为空对象
-        ValidationResult emptyOk =
+        ValidationOutcome emptyOk =
                 validator.parseAndValidate("", Map.of("type", "object", "properties", Map.of()));
         assertTrue(emptyOk.valid());
         assertEquals(Map.of(), emptyOk.arguments());
         assertNull(emptyOk.errorMessage());
 
         // 空串遇到 required 仍报错
-        ValidationResult emptyMissingRequired =
+        ValidationOutcome emptyMissingRequired =
                 validator.parseAndValidate(
                         "   ",
                         Map.of(
@@ -35,19 +35,19 @@ class ToolArgumentsValidatorTest {
         assertTrue(emptyMissingRequired.errorMessage().contains("缺少必填参数 \"q\""));
 
         // 非法 JSON 语法
-        ValidationResult syntaxErr = validator.parseAndValidate("{\"q\":", Map.of());
+        ValidationOutcome syntaxErr = validator.parseAndValidate("{\"q\":", Map.of());
         assertFalse(syntaxErr.valid());
         assertTrue(syntaxErr.errorMessage().contains("不是合法的 JSON 对象"));
 
         // 拼接尾随 token
-        ValidationResult trailingErr =
+        ValidationOutcome trailingErr =
                 validator.parseAndValidate("{\"q\":\"a\"}{\"b\":2}", Map.of());
         assertFalse(trailingErr.valid());
         assertTrue(trailingErr.errorMessage().contains("不是合法的 JSON 对象"));
 
         // 非 object 根节点（数组 / 标量 / null）
         for (String nonObj : List.of("[]", "\"hello\"", "123", "true", "null")) {
-            ValidationResult res = validator.parseAndValidate(nonObj, Map.of());
+            ValidationOutcome res = validator.parseAndValidate(nonObj, Map.of());
             assertFalse(res.valid(), "应拒绝非 object 根节点: " + nonObj);
             assertTrue(res.errorMessage().contains("参数根节点必须是 JSON 对象（object）"));
         }
@@ -68,7 +68,7 @@ class ToolArgumentsValidatorTest {
                                         "meta", Map.of("type", "object"),
                                         "empty", Map.of("type", "null")));
 
-        ValidationResult valid =
+        ValidationOutcome valid =
                 validator.parseAndValidate(
                         "{\"count\":3,\"ratio\":1.5,\"flag\":true,\"name\":\"ok\",\"tags\":[],\"meta\":{},\"empty\":null}",
                         schema);
@@ -100,12 +100,12 @@ class ToolArgumentsValidatorTest {
         assertTrue(
                 validator.parseAndValidate("{\"name\":\"a\",\"x_retry\":2}", schema).valid());
 
-        ValidationResult extraErr =
+        ValidationOutcome extraErr =
                 validator.parseAndValidate("{\"name\":\"a\",\"unknown\":1}", schema);
         assertFalse(extraErr.valid());
         assertTrue(extraErr.errorMessage().contains("包含未声明的额外参数 \"unknown\""));
 
-        ValidationResult patternErr =
+        ValidationOutcome patternErr =
                 validator.parseAndValidate("{\"name\":\"a\",\"x_retry\":\"bad\"}", schema);
         assertFalse(patternErr.valid());
         assertTrue(patternErr.errorMessage().contains("x_retry"));
@@ -147,13 +147,13 @@ class ToolArgumentsValidatorTest {
                                                 Map.of("type", "string", "pattern", "[unclosed")));
 
         // emoji 占用 2 个 UTF-16 char 但只有 1 个 Unicode 码点，应按码点计长
-        ValidationResult shortEmoji =
+        ValidationOutcome shortEmoji =
                 validator.parseAndValidate("{\"month\":\"😀\"}", schema);
         assertFalse(shortEmoji.valid());
         assertTrue(shortEmoji.errorMessage().contains("长度不能少于 2 个字符"));
 
         // 2 个 emoji（2 码点）满足 minLength=2 但不匹配月份正则
-        ValidationResult twoEmojis =
+        ValidationOutcome twoEmojis =
                 validator.parseAndValidate("{\"month\":\"😀😀\"}", schema);
         assertFalse(twoEmojis.valid());
         assertTrue(twoEmojis.errorMessage().contains("正则表达式"));
@@ -236,7 +236,7 @@ class ToolArgumentsValidatorTest {
         assertFalse(validator.parseAndValidate("{\"list\":[]}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"list\":[1,2,3,4]}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"prefix\":[\"a\",1,\"bad\"]}", schema).valid());
-        ValidationResult tupleErr =
+        ValidationOutcome tupleErr =
                 validator.parseAndValidate("{\"tuple\":[\"x\",9,\"extra\"]}", schema);
         assertFalse(tupleErr.valid());
         assertTrue(tupleErr.errorMessage().contains("tuple[2]"));
@@ -328,14 +328,14 @@ class ToolArgumentsValidatorTest {
         assertFalse(validator.parseAndValidate("{\"mode\":\"other\"}", schema).valid());
 
         // anyOf(["string(minLength:3)", "null"]) 在收到非 null 错误值时应透出非 null 分支的具体错误
-        ValidationResult anyOfSpecific =
+        ValidationOutcome anyOfSpecific =
                 validator.parseAndValidate("{\"employee_no\":123}", schema);
         assertFalse(anyOfSpecific.valid());
         assertTrue(anyOfSpecific.errorMessage().contains("employee_no"));
         assertTrue(anyOfSpecific.errorMessage().contains("期望 string"));
 
         // oneOf 同时命中两个分支（4 <= 5 且 4 >= 3）必须报错
-        ValidationResult oneOfOverlap = validator.parseAndValidate("{\"choice\":4}", schema);
+        ValidationOutcome oneOfOverlap = validator.parseAndValidate("{\"choice\":4}", schema);
         assertFalse(oneOfOverlap.valid());
         assertTrue(oneOfOverlap.errorMessage().contains("oneOf"));
 
@@ -371,7 +371,7 @@ class ToolArgumentsValidatorTest {
                                 "{\"head\":{\"val\":1,\"next\":{\"val\":2}}}", localSchema)
                         .valid());
 
-        ValidationResult nestedErr =
+        ValidationOutcome nestedErr =
                 validator.parseAndValidate(
                         "{\"head\":{\"val\":1,\"next\":{\"val\":\"bad\"}}}", localSchema);
         assertFalse(nestedErr.valid());
@@ -388,12 +388,12 @@ class ToolArgumentsValidatorTest {
                             "type", "object",
                             "definitions", Map.of("ExternalRef", Map.of("$ref", externalRef)),
                             "properties", Map.of("ext", Map.of("$ref", "#/definitions/ExternalRef")));
-            ValidationResult extRes = validator.parseAndValidate("{\"ext\":\"anything\"}", extSchema);
+            ValidationOutcome extRes = validator.parseAndValidate("{\"ext\":\"anything\"}", extSchema);
             assertFalse(extRes.valid(), "应拒绝外部 $ref: " + externalRef);
             assertTrue(extRes.errorMessage().contains("外部 $ref"));
         }
 
-        ValidationResult recursiveRefErr =
+        ValidationOutcome recursiveRefErr =
                 validator.parseAndValidate(
                         "{\"ext\":\"anything\"}",
                         Map.of(
@@ -421,16 +421,16 @@ class ToolArgumentsValidatorTest {
                         "properties", Map.of("month", Map.of("type", "string", "minLength", 7)),
                         "required", List.of("month"));
 
-        ValidationResult res =
+        ValidationOutcome res =
                 validator.validateMap(Map.of("month", "2026"), paramSchema, "parameters");
         assertFalse(res.valid());
         assertTrue(res.errorMessage().contains("parameters.month"));
 
-        ValidationResult missing = validator.validateMap(Map.of(), paramSchema, "parameters");
+        ValidationOutcome missing = validator.validateMap(Map.of(), paramSchema, "parameters");
         assertFalse(missing.valid());
         assertTrue(missing.errorMessage().contains("parameters.month"));
 
-        ValidationResult nanRes =
+        ValidationOutcome nanRes =
                 validator.validateMap(
                         Map.of("month", "2026-11", "ratio", Double.NaN),
                         paramSchema,
@@ -491,7 +491,7 @@ class ToolArgumentsValidatorTest {
                                 "{\"ticket_type\":null,\"days\":1.5,\"is_blank_contract\":false}",
                                 hroaLeaveSchema)
                         .valid());
-        ValidationResult badBool =
+        ValidationOutcome badBool =
                 validator.parseAndValidate(
                         "{\"ticket_type\":\"leave\",\"days\":1,\"is_blank_contract\":\"yes\"}",
                         hroaLeaveSchema);
@@ -517,7 +517,7 @@ class ToolArgumentsValidatorTest {
                                 "{\"credit_card\":\"4111\",\"billing_address\":\"Beijing\",\"tags\":[\"a\",1]}",
                                 dependentSchema)
                         .valid());
-        ValidationResult missingDep =
+        ValidationOutcome missingDep =
                 validator.parseAndValidate("{\"credit_card\":\"4111\"}", dependentSchema);
         assertFalse(missingDep.valid());
         assertTrue(missingDep.errorMessage().contains("billing_address"));

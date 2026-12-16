@@ -1,8 +1,8 @@
 package com.athena.security.filter;
 
 
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -102,13 +102,13 @@ class AuthPrecheckFilterTest {
 
         mvc.perform(
                         get("/api/v1/me/preferences")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "bad-token")))
+                                .cookie(new Cookie("athena_session", "bad-token")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail").value("not_authenticated"));
 
         mvc.perform(
                         get("/api/v1/me/preferences")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "valid-member")))
+                                .cookie(new Cookie("athena_session", "valid-member")))
                 .andExpect(status().isOk());
     }
 
@@ -126,18 +126,18 @@ class AuthPrecheckFilterTest {
 
         mvc.perform(
                         get("/api/v1/admin/org/users")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "dept-token")))
+                                .cookie(new Cookie("athena_session", "dept-token")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.detail").value("admin_required"));
 
         mvc.perform(
                         get("/api/v1/admin/skills")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "dept-token")))
+                                .cookie(new Cookie("athena_session", "dept-token")))
                 .andExpect(status().isOk());
 
         mvc.perform(
                         get("/api/v1/admin/org/users")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "super-token")))
+                                .cookie(new Cookie("athena_session", "super-token")))
                 .andExpect(status().isOk());
     }
 
@@ -149,7 +149,7 @@ class AuthPrecheckFilterTest {
 
         mvc.perform(
                         get("/api/v1/me/preferences")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "any")))
+                                .cookie(new Cookie("athena_session", "any")))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.detail").value("database_unavailable"));
     }

@@ -1,7 +1,9 @@
 package com.athena.tool.model;
 
+import com.athena.common.CommonUtils;
+import com.athena.common.StrictJsonNodes;
 import com.athena.mcp.entity.McpToolEntity;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Collections;
@@ -16,7 +18,8 @@ import org.springframework.http.HttpStatus;
  */
 public final class ToolModels {
 
-    private ToolModels() {}
+    private ToolModels() {
+    }
 
     public static final int MAX_TOOL_DISPLAY_NAME_LENGTH = 120;
     public static final int MAX_APPROVAL_SUMMARY_TEMPLATE_LENGTH = 500;
@@ -25,10 +28,9 @@ public final class ToolModels {
     public static final int MAX_PARAMETER_LABEL_VALUE_LENGTH = 120;
 
     public static final ToolSideEffectLevel SIDE_EFFECT_READ_ONLY = ToolSideEffectLevel.READ_ONLY;
-    public static final ToolSideEffectLevel SIDE_EFFECT_WRITE = ToolSideEffectLevel.WRITE;
-    public static final ToolSideEffectLevel SIDE_EFFECT_UNKNOWN = ToolSideEffectLevel.UNKNOWN;
 
-    public record PublicToolResponse(String toolId, String displayName, String description) {}
+    public record PublicToolResponse(String toolId, String displayName, String description) {
+    }
 
     public record AdminToolResponse(
             String toolId,
@@ -43,47 +45,25 @@ public final class ToolModels {
             String approvalSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, String> resultLabels) {
-
-        public AdminToolResponse(
-                String toolId,
-                String modelName,
-                String description,
-                Map<String, Object> inputSchema,
-                String serverId,
-                String remoteName,
-                boolean requiresApproval,
-                String displayName,
-                String approvalSummaryTemplate,
-                Map<String, String> parameterLabels,
-                Map<String, String> resultLabels) {
-            this(
-                    toolId,
-                    modelName,
-                    description,
-                    inputSchema,
-                    serverId,
-                    remoteName,
-                    requiresApproval,
-                    SIDE_EFFECT_UNKNOWN,
-                    displayName,
-                    approvalSummaryTemplate,
-                    parameterLabels,
-                    resultLabels);
-        }
     }
 
     public record PublicToolListResponse(
-            List<PublicToolResponse> items, long total, int page, int pageSize) {}
+            List<PublicToolResponse> items, long total, int page, int pageSize) {
+    }
 
     public record AdminToolListResponse(
-            List<AdminToolResponse> items, long total, int page, int pageSize) {}
+            List<AdminToolResponse> items, long total, int page, int pageSize) {
+    }
 
-    public record ToolBatchApprovalRequest(List<String> toolIds, Boolean requiresApproval) {}
+    public record ToolBatchApprovalRequest(List<String> toolIds, Boolean requiresApproval) {
+    }
 
     public record AdminToolBatchApprovalResponse(
-            int updatedCount, List<AdminToolResponse> items) {}
+            int updatedCount, List<AdminToolResponse> items) {
+    }
 
-    public record FormattedToolArgument(String key, String label, String value) {}
+    public record FormattedToolArgument(String key, String label, String value) {
+    }
 
     public record ApprovalCardProjection(
             String displayName,
@@ -144,90 +124,49 @@ public final class ToolModels {
                     resultLabels);
         }
 
+        private static final Set<String> ALLOWED_FIELDS = Set.of(
+                "requires_approval",
+                "side_effect_level",
+                "display_name",
+                "approval_summary_template",
+                "parameter_labels",
+                "result_labels");
+
         public static ToolMetadataPatch fromJsonNode(JsonNode body) {
-            if (body == null || !body.isObject() || body.isEmpty()) {
+            StrictJsonNodes.validateAllowedFields(body, ALLOWED_FIELDS, "mcp_request_invalid");
+            if (body.isEmpty()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            Set<String> allowed =
-                    Set.of(
-                            "requires_approval",
-                            "side_effect_level",
-                            "display_name",
-                            "approval_summary_template",
-                            "parameter_labels",
-                            "result_labels");
-            var fieldNames = body.fieldNames();
-            while (fieldNames.hasNext()) {
-                if (!allowed.contains(fieldNames.next())) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
             }
 
             boolean requiresApprovalSet = body.has("requires_approval");
-            Boolean requiresApproval = null;
-            if (requiresApprovalSet) {
-                JsonNode ra = body.get("requires_approval");
-                if (ra.isNull() || !ra.isBoolean()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                requiresApproval = ra.asBoolean();
-            }
+            Boolean requiresApproval = requiresApprovalSet
+                    ? StrictJsonNodes.requireBoolean(body.get("requires_approval"), "mcp_request_invalid")
+                    : null;
 
             boolean sideEffectLevelSet = body.has("side_effect_level");
-            ToolSideEffectLevel sideEffectLevel = null;
-            if (sideEffectLevelSet) {
-                JsonNode sel = body.get("side_effect_level");
-                if (sel.isNull() || !sel.isTextual() || sel.asText().isBlank()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                try {
-                    sideEffectLevel = ToolSideEffectLevel.fromValue(sel.asText());
-                } catch (IllegalArgumentException e) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-                }
-            }
+            ToolSideEffectLevel sideEffectLevel = sideEffectLevelSet
+                    ? parseSideEffectLevel(body.get("side_effect_level"))
+                    : null;
 
             boolean displayNameSet = body.has("display_name");
-            String displayName = null;
-            if (displayNameSet) {
-                JsonNode dn = body.get("display_name");
-                if (!dn.isNull()) {
-                    if (!dn.isTextual()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    displayName = dn.asText();
-                }
-            }
+            String displayName = displayNameSet
+                    ? StrictJsonNodes.optionalText(body.get("display_name"), "mcp_request_invalid")
+                    : null;
 
             boolean templateSet = body.has("approval_summary_template");
-            String template = null;
-            if (templateSet) {
-                JsonNode tpl = body.get("approval_summary_template");
-                if (!tpl.isNull()) {
-                    if (!tpl.isTextual()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    template = tpl.asText();
-                }
-            }
+            String template = templateSet
+                    ? StrictJsonNodes.optionalText(body.get("approval_summary_template"), "mcp_request_invalid")
+                    : null;
 
             boolean paramLabelsSet = body.has("parameter_labels");
-            Map<String, String> paramLabels = null;
-            if (paramLabelsSet) {
-                paramLabels = parseStringMap(body.get("parameter_labels"));
-            }
+            Map<String, String> paramLabels = paramLabelsSet
+                    ? StrictJsonNodes.optionalStringMap(body.get("parameter_labels"), "mcp_request_invalid")
+                    : null;
 
             boolean resultLabelsSet = body.has("result_labels");
-            Map<String, String> resultLabels = null;
-            if (resultLabelsSet) {
-                resultLabels = parseStringMap(body.get("result_labels"));
-            }
+            Map<String, String> resultLabels = resultLabelsSet
+                    ? StrictJsonNodes.optionalStringMap(body.get("result_labels"), "mcp_request_invalid")
+                    : null;
 
             return new ToolMetadataPatch(
                     requiresApprovalSet,
@@ -244,6 +183,19 @@ public final class ToolModels {
                     resultLabels);
         }
 
+        private static ToolSideEffectLevel parseSideEffectLevel(JsonNode node) {
+            String raw = StrictJsonNodes.requireText(node, "mcp_request_invalid");
+            if (raw.isBlank()) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+            }
+            try {
+                return ToolSideEffectLevel.fromValue(raw);
+            } catch (IllegalArgumentException e) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+            }
+        }
+
         public boolean hasUpdates() {
             return requiresApprovalSet
                     || sideEffectLevelSet
@@ -251,26 +203,6 @@ public final class ToolModels {
                     || approvalSummaryTemplateSet
                     || parameterLabelsSet
                     || resultLabelsSet;
-        }
-
-        private static Map<String, String> parseStringMap(JsonNode node) {
-            if (node == null || node.isNull()) {
-                return null;
-            }
-            if (!node.isObject()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            Map<String, String> map = new LinkedHashMap<>();
-            var fields = node.fields();
-            while (fields.hasNext()) {
-                var e = fields.next();
-                if (!e.getValue().isTextual()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                map.put(e.getKey(), e.getValue().asText());
-            }
-            return map;
         }
     }
 
@@ -320,11 +252,9 @@ public final class ToolModels {
         if (value == null) {
             return null;
         }
-        for (int i = 0; i < value.length(); i++) {
-            if (Character.getType(value.charAt(i)) == Character.CONTROL) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-            }
+        if (CommonUtils.containsControlChar(value)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
         }
         String normalized = value.trim();
         if (normalized.isEmpty() || normalized.length() > MAX_TOOL_DISPLAY_NAME_LENGTH) {
@@ -338,15 +268,9 @@ public final class ToolModels {
         if (value == null) {
             return null;
         }
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (Character.getType(ch) == Character.CONTROL
-                    && ch != '\n'
-                    && ch != '\r'
-                    && ch != '\t') {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-            }
+        if (CommonUtils.containsControlChar(value, true)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
         }
         String normalized = value.trim();
         if (normalized.isEmpty()
@@ -373,7 +297,7 @@ public final class ToolModels {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
             }
-            if (containsControlChar(rawKey) || containsControlChar(rawLabel)) {
+            if (CommonUtils.containsControlChar(rawKey) || CommonUtils.containsControlChar(rawLabel)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
             }
@@ -392,14 +316,6 @@ public final class ToolModels {
         return Collections.unmodifiableMap(normalized);
     }
 
-    private static boolean containsControlChar(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            if (Character.getType(s.charAt(i)) == Character.CONTROL) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     /**
      * 将格式化工具参数/结果条目转换为前端卡片展示结构。

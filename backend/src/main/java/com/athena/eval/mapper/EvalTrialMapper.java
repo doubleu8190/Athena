@@ -17,40 +17,38 @@ public interface EvalTrialMapper extends BaseMapper<EvalTrialEntity> {
     long countEvalTrialCalls(@Param("trialId") String trialId);
 
     /**
+     * 使用 PostgreSQL FOR UPDATE SKIP LOCKED 抢占下一条指定状态的 Trial 并原子推进至目标状态。
+     */
+    @Select("""
+            UPDATE eval_trials SET status = #{toStatus}
+            WHERE id = (
+                SELECT t.id FROM eval_trials t
+                JOIN eval_runs r ON r.id = t.eval_run_id
+                WHERE t.status = #{fromStatus}
+                  AND r.status IN ('queued', 'running')
+                ORDER BY t.created_at ASC, t.id ASC
+                FOR UPDATE OF t SKIP LOCKED
+                LIMIT 1
+            )
+            RETURNING *
+            """)
+    @ResultMap("mybatis-plus_EvalTrialEntity")
+    EvalTrialEntity claimNextTrial(
+            @Param("fromStatus") String fromStatus, @Param("toStatus") String toStatus);
+
+    /**
      * 使用 PostgreSQL FOR UPDATE SKIP LOCKED 抢占下一条待执行的 Trial（受 EvalWorkerScheduler 全局并发上限控制）。
      */
-    @Select(
-            "UPDATE eval_trials SET status = 'running' "
-                    + "WHERE id = ("
-                    + "    SELECT t.id FROM eval_trials t "
-                    + "    JOIN eval_runs r ON r.id = t.eval_run_id "
-                    + "    WHERE t.status = 'pending' "
-                    + "      AND r.status IN ('queued', 'running') "
-                    + "    ORDER BY t.created_at ASC, t.id ASC "
-                    + "    FOR UPDATE OF t SKIP LOCKED "
-                    + "    LIMIT 1"
-                    + ") "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_EvalTrialEntity")
-    EvalTrialEntity claimNextPendingTrial();
+    default EvalTrialEntity claimNextPendingTrial() {
+        return claimNextTrial("pending", "running");
+    }
 
     /**
      * 使用 PostgreSQL FOR UPDATE SKIP LOCKED 抢占下一条待评判的 Trial（受阶段二并发上限控制）。
      */
-    @Select(
-            "UPDATE eval_trials SET status = 'grading' "
-                    + "WHERE id = ("
-                    + "    SELECT t.id FROM eval_trials t "
-                    + "    JOIN eval_runs r ON r.id = t.eval_run_id "
-                    + "    WHERE t.status = 'awaiting_grading' "
-                    + "      AND r.status IN ('queued', 'running') "
-                    + "    ORDER BY t.created_at ASC, t.id ASC "
-                    + "    FOR UPDATE OF t SKIP LOCKED "
-                    + "    LIMIT 1"
-                    + ") "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_EvalTrialEntity")
-    EvalTrialEntity claimNextAwaitingGradingTrial();
+    default EvalTrialEntity claimNextAwaitingGradingTrial() {
+        return claimNextTrial("awaiting_grading", "grading");
+    }
 
     /**
      * 取消指定 Run 下所有尚未进入终态且未在执行/评判中的 Trial（pending 与 awaiting_grading）。

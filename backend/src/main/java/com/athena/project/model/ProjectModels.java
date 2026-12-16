@@ -1,13 +1,21 @@
 package com.athena.project.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import jakarta.validation.constraints.NotNull;
-import java.time.Instant;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import com.athena.project.entity.ProjectEntity;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+import jakarta.validation.constraints.NotNull;
+import java.io.IOException;
+import java.time.Instant;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * 项目管理 HTTP DTO 模型。
@@ -24,61 +32,71 @@ public final class ProjectModels {
             List<String> defaultSkillIds) {}
 
     /**
-     * 局部更新项目请求：通过 setter 追踪显式传入的字段集合，区分未传与显式传 null。
+     * 局部更新项目请求：使用 Optional 表达三态语义（未传为 null，显式 null 为 Optional.empty()，非空值为 Optional.of(v)）。
      */
-    @JsonIgnoreProperties(ignoreUnknown = false)
-    public static final class ProjectUpdateRequest {
-
-        private String name;
-        private String description;
-        private String instructions;
-        private List<String> defaultSkillIds;
-
-        @JsonIgnore
-        private final Set<String> suppliedFields = new HashSet<>();
-
-        public String getName() {
-            return name;
-        }
-
-        public void setName(String name) {
-            this.name = name;
-            this.suppliedFields.add("name");
-        }
-
-        public String getDescription() {
-            return description;
-        }
-
-        public void setDescription(String description) {
-            this.description = description;
-            this.suppliedFields.add("description");
-        }
-
-        public String getInstructions() {
-            return instructions;
-        }
-
-        public void setInstructions(String instructions) {
-            this.instructions = instructions;
-            this.suppliedFields.add("instructions");
-        }
-
-        public List<String> getDefaultSkillIds() {
-            return defaultSkillIds;
-        }
-
-        public void setDefaultSkillIds(List<String> defaultSkillIds) {
-            this.defaultSkillIds = defaultSkillIds;
-            this.suppliedFields.add("default_skill_ids");
-        }
-
-        public boolean hasField(String fieldName) {
-            return suppliedFields.contains(fieldName);
-        }
+    @JsonDeserialize(using = ProjectUpdateRequestDeserializer.class)
+    public record ProjectUpdateRequest(
+            Optional<String> name,
+            Optional<String> description,
+            Optional<String> instructions,
+            Optional<List<String>> defaultSkillIds) {
 
         public boolean hasAnyField() {
-            return !suppliedFields.isEmpty();
+            return name != null
+                    || description != null
+                    || instructions != null
+                    || defaultSkillIds != null;
+        }
+    }
+
+    static final class ProjectUpdateRequestDeserializer extends StdDeserializer<ProjectUpdateRequest> {
+
+        private static final List<Object> KNOWN_FIELDS =
+                List.of("name", "description", "instructions", "default_skill_ids");
+
+        ProjectUpdateRequestDeserializer() {
+            super(ProjectUpdateRequest.class);
+        }
+
+        @Override
+        public ProjectUpdateRequest deserialize(JsonParser p, DeserializationContext ctxt)
+                throws IOException {
+            JsonNode root = p.readValueAsTree();
+            if (root == null || !root.isObject()) {
+                return (ProjectUpdateRequest) ctxt.handleUnexpectedToken(ProjectUpdateRequest.class, p);
+            }
+            Optional<String> name = null;
+            Optional<String> description = null;
+            Optional<String> instructions = null;
+            Optional<List<String>> defaultSkillIds = null;
+            JavaType stringListType =
+                    ctxt.getTypeFactory().constructCollectionType(List.class, String.class);
+            Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                String key = entry.getKey();
+                JsonNode val = entry.getValue();
+                switch (key) {
+                    case "name" -> name = readOptionalString(val, ctxt);
+                    case "description" -> description = readOptionalString(val, ctxt);
+                    case "instructions" -> instructions = readOptionalString(val, ctxt);
+                    case "default_skill_ids" -> defaultSkillIds =
+                            val == null || val.isNull()
+                                    ? Optional.empty()
+                                    : Optional.of(ctxt.readTreeAsValue(val, stringListType));
+                    default -> throw UnrecognizedPropertyException.from(
+                            p, ProjectUpdateRequest.class, key, KNOWN_FIELDS);
+                }
+            }
+            return new ProjectUpdateRequest(name, description, instructions, defaultSkillIds);
+        }
+
+        private static Optional<String> readOptionalString(
+                JsonNode node, DeserializationContext ctxt) throws IOException {
+            if (node == null || node.isNull()) {
+                return Optional.empty();
+            }
+            return Optional.of(ctxt.readTreeAsValue(node, String.class));
         }
     }
 

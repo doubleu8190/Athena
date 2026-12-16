@@ -1,15 +1,14 @@
 package com.athena.tool.runtime;
 
-import com.athena.run.entity.RunEntity;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.config.JsonSchemas;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,20 +20,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class SubagentToolProvider implements ToolProvider {
 
-    private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS =
-            Map.of(
-                    "type",
-                    "object",
-                    "properties",
-                    Map.of(
-                            "subagent_slug",
-                            Map.of("type", "string", "minLength", 1),
-                            "task",
-                            Map.of("type", "string", "minLength", 1)),
-                    "required",
-                    List.of("subagent_slug", "task"),
-                    "additionalProperties",
-                    false);
+    private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS = JsonSchemas.parseObject("""
+            {
+              "type": "object",
+              "properties": {
+                "subagent_slug": {"type": "string", "minLength": 1},
+                "task": {"type": "string", "minLength": 1}
+              },
+              "required": ["subagent_slug", "task"],
+              "additionalProperties": false
+            }""");
 
     private final SubagentService subagentService;
     private final ToolArgumentsValidator argumentsValidator;
@@ -51,32 +46,29 @@ public class SubagentToolProvider implements ToolProvider {
     }
 
     @Override
-    public List<ToolDescriptor> listTools(RunEntity run, ToolOptions options) {
-        int depth = run.getDepth() != null ? run.getDepth() : 0;
-        if (depth >= SubagentModels.MAX_SUBAGENT_DEPTH) {
+    public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
+        if (run.effectiveDepth() >= SubagentModels.MAX_SUBAGENT_DEPTH) {
             return List.of();
         }
-        List<SubagentEntity> visibleSubagents =
-                subagentService.listEnabledSubagentsForUser(run.getOwnerId()).stream()
-                        .filter(agent -> options.allowsSubagent(agent.getId()))
-                        .toList();
+        List<SubagentEntity> visibleSubagents = subagentService.listEnabledSubagentsForUser(run.ownerId()).stream()
+                .filter(agent -> options.allowsSubagent(agent.getId()))
+                .toList();
         if (visibleSubagents.isEmpty()) {
             return List.of();
         }
-        StringBuilder subHint =
-                new StringBuilder(
-                        "委派任务给专业子智能体异步执行（可在同一轮中发起多个委派并发执行；单轮最多并发 "
-                                + SubagentModels.MAX_SUBAGENTS_PER_ROUND
-                                + " 个，单次任务累计最多 "
-                                + SubagentModels.MAX_SUBAGENTS_PER_RUN
-                                + " 个）。可用子智能体: ");
+        StringBuilder subHint = new StringBuilder(
+                "委派任务给专业子智能体异步执行（可在同一轮中发起多个委派并发执行；单轮最多并发 "
+                        + SubagentModels.MAX_SUBAGENTS_PER_ROUND
+                        + " 个，单次任务累计最多 "
+                        + SubagentModels.MAX_SUBAGENTS_PER_RUN
+                        + " 个）。可用子智能体: ");
         for (int i = 0; i < visibleSubagents.size(); i++) {
             SubagentEntity sa = visibleSubagents.get(i);
             if (i > 0) {
                 subHint.append("；");
             }
             subHint.append(sa.getSlug()).append("（").append(sa.getName());
-            String subDesc = truncateHint(sa.getDescription(), 80);
+            String subDesc = ToolProvider.truncateHint(sa.getDescription(), 80);
             if (!subDesc.isBlank()) {
                 subHint.append("：").append(subDesc);
             }
@@ -104,7 +96,7 @@ public class SubagentToolProvider implements ToolProvider {
 
     @Override
     public PreparedToolCall prepare(
-            RunEntity run,
+            ToolRunView run,
             ToolExecutionContext context,
             boolean isSubagentRun,
             Set<String> subagentAllowedToolIds) {
@@ -112,14 +104,10 @@ public class SubagentToolProvider implements ToolProvider {
         if (isSubagentRun
                 && !ToolProvider.isToolAllowedForSubagent(
                         subagentAllowedToolIds, SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, name)) {
-            return PreparedToolCall.failed(
-                    SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
-                    "builtin",
-                    false,
-                    ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+            return ToolProvider.subagentForbidden(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "builtin", false, name);
         }
-        ValidationResult validation =
-                argumentsValidator.parseAndValidate(context.argumentsJson(), SCHEMA_DISPATCH_SUBAGENTS);
+        ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
+                SCHEMA_DISPATCH_SUBAGENTS);
         if (!validation.valid()) {
             return PreparedToolCall.failed(
                     SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
@@ -136,20 +124,8 @@ public class SubagentToolProvider implements ToolProvider {
                 ToolInterceptTarget.BUILTIN,
                 validation.arguments(),
                 null,
-                (execCtx, remainingTimeout) ->
-                        ToolExecutionResult.error(
-                                "subagent_async_dispatch_required",
-                                "子智能体委派须由异步 RunExecutor 调度执行。"));
-    }
-
-    private static String truncateHint(String text, int maxLen) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (normalized.length() <= maxLen) {
-            return normalized;
-        }
-        return normalized.substring(0, maxLen) + "...";
+                (execCtx, remainingTimeout) -> ToolExecutionResult.error(
+                        "subagent_async_dispatch_required",
+                        "子智能体委派须由异步 RunExecutor 调度执行。"));
     }
 }

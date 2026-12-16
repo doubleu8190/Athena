@@ -35,6 +35,11 @@ public class LlmJudgeGrader {
 
     private static final Logger log = LoggerFactory.getLogger(LlmJudgeGrader.class);
     private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
+    private static final String SYSTEM_PROMPT = "你是一个严谨的 AI Agent 评测裁判。请严格根据提供的对话记录、工具轨迹和评分标准进行客观打分，"
+            + "并仅输出合法的 JSON 对象，不要包含任何额外说明或 Markdown 标记。"
+            + "JSON 格式: {\"score\": <0.0到1.0之间的浮点数>, \"passed\": <boolean>, "
+            + "\"reasoning\": \"<中文简明理由>\", \"evidence\": [\"...\"]}";
+    private static final String DEFAULT_RUBRIC = "评估助手回复是否准确、完整、有依据地回答了用户问题。";
 
     private final ModelProfileService modelProfileService;
     private final OpenAiStreamingClient llmClient;
@@ -54,14 +59,40 @@ public class LlmJudgeGrader {
             Instant now) {
         String judgeModelId = resolveJudgeModelId(graderDef, evidence.judgeConfig());
         double passThreshold = graderDef != null ? graderDef.effectivePassThreshold() : 0.7;
-        String rubric =
-                graderDef != null && graderDef.rubric() != null
-                        ? graderDef.rubric()
-                        : "评估助手回复是否准确、完整、有依据地回答了用户问题。";
+        String rubric = resolveRubric(graderDef);
         String referenceAnswer = graderDef != null ? graderDef.referenceAnswer() : null;
-
         String prompt = buildJudgePrompt(evidence, rubric, referenceAnswer);
 
+        EvalGraderResultEntity result = createBaseResult(trialId, graderName, judgeModelId, now);
+        Integer inputTokens = null;
+        Integer outputTokens = null;
+        try {
+            int timeoutSeconds = resolveTimeoutSeconds(evidence.deadline(), now);
+            RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
+            if (runtime != null) {
+                result.setJudgeModelProfileId(runtime.id());
+            }
+            CompleteResult completion = llmClient.complete(runtime, buildJudgeRequest(prompt, timeoutSeconds));
+            if (completion != null && completion.usage() != null) {
+                inputTokens = completion.usage().inputTokens();
+                outputTokens = completion.usage().outputTokens();
+            }
+            String raw = completion != null ? completion.content() : "";
+            applyParsedScore(result, raw, passThreshold, inputTokens, outputTokens);
+        } catch (Exception ex) {
+            log.warn("llm_judge_failed trial_id={} grader={} err={}", trialId, graderName, ex.getMessage());
+            result.setScore(BigDecimal.ZERO);
+            result.setPassed(false);
+            result.setReasoning("LLM Judge 调用或解析失败: " + ex.getMessage());
+            result.setEvidence(
+                    GraderEvidence.llmJudgeError(
+                            inputTokens, outputTokens, ex.getClass().getSimpleName()));
+        }
+        return result;
+    }
+
+    private static EvalGraderResultEntity createBaseResult(
+            String trialId, String graderName, String judgeModelId, Instant now) {
         EvalGraderResultEntity result = new EvalGraderResultEntity();
         result.setId(Ids.newId("escore"));
         result.setTrialId(trialId);
@@ -70,85 +101,81 @@ public class LlmJudgeGrader {
         result.setMaxScore(BigDecimal.ONE);
         result.setJudgeModelProfileId(judgeModelId);
         result.setCreatedAt(now);
-
-        Integer inputTokens = null;
-        Integer outputTokens = null;
-        try {
-            int timeoutSeconds = 120;
-            if (evidence.deadline() != null) {
-                long remainingMs = Duration.between(now, evidence.deadline()).toMillis();
-                if (remainingMs <= 0) {
-                    throw new IllegalStateException("eval_grading_timeout");
-                }
-                timeoutSeconds = Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
-            }
-            RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
-            if (runtime != null) {
-                result.setJudgeModelProfileId(runtime.id());
-            }
-            ChatCompletionRequest req =
-                    new ChatCompletionRequest(
-                            List.of(
-                                    ChatMessage.ofText(
-                                            "system",
-                                            "你是一个严谨的 AI Agent 评测裁判。请严格根据提供的对话记录、工具轨迹和评分标准进行客观打分，"
-                                                    + "并仅输出合法的 JSON 对象，不要包含任何额外说明或 Markdown 标记。"
-                                                    + "JSON 格式: {\"score\": <0.0到1.0之间的浮点数>, \"passed\": <boolean>, \"reasoning\": \"<中文简明理由>\", \"evidence\": [\"...\"]}"),
-                                    ChatMessage.ofText("user", prompt)),
-                            null,
-                            null,
-                            1024,
-                            0.0,
-                            timeoutSeconds,
-                            timeoutSeconds);
-            CompleteResult completion = llmClient.complete(runtime, req);
-            if (completion != null && completion.usage() != null) {
-                inputTokens = completion.usage().inputTokens();
-                outputTokens = completion.usage().outputTokens();
-            }
-            String raw = completion != null ? completion.content() : "";
-            JsonNode node = parseJsonLenient(raw);
-            if (node == null
-                    || !node.isObject()
-                    || !node.has("score")
-                    || !node.get("score").isNumber()
-                    || !Double.isFinite(node.get("score").asDouble())) {
-                throw new IllegalStateException("llm_judge_missing_numeric_score");
-            }
-            double rawScore = node.get("score").asDouble();
-            if (!Double.isFinite(rawScore) || rawScore < 0.0 || rawScore > 1.0) {
-                throw new IllegalStateException("llm_judge_score_out_of_range");
-            }
-            if (node.has("passed") && !node.get("passed").isBoolean()) {
-                throw new IllegalStateException("llm_judge_invalid_passed_flag");
-            }
-            double score = rawScore;
-            boolean passed =
-                    node.has("passed")
-                            ? node.get("passed").asBoolean() && score >= passThreshold
-                            : score >= passThreshold;
-            String reasoning =
-                    node.has("reasoning") ? node.get("reasoning").asText("") : raw;
-
-            List<Object> judgeEvidence =
-                    node.has("evidence")
-                            ? JSON.convertValue(
-                                    node.get("evidence"), new TypeReference<List<Object>>() {})
-                            : null;
-            result.setScore(BigDecimal.valueOf(score).setScale(4, RoundingMode.HALF_UP));
-            result.setPassed(passed);
-            result.setReasoning(reasoning);
-            result.setEvidence(
-                    GraderEvidence.llmJudge(inputTokens, outputTokens, passThreshold, judgeEvidence));
-        } catch (Exception ex) {
-            log.warn("llm_judge_failed trial_id={} grader={} err={}", trialId, graderName, ex.getMessage());
-            result.setScore(BigDecimal.ZERO);
-            result.setPassed(false);
-            result.setReasoning("LLM Judge 调用或解析失败: " + ex.getMessage());
-            result.setEvidence(
-                    GraderEvidence.llmJudgeError(inputTokens, outputTokens, ex.getClass().getSimpleName()));
-        }
         return result;
+    }
+
+    private static String resolveRubric(GraderSpec graderDef) {
+        return graderDef != null && graderDef.rubric() != null ? graderDef.rubric() : DEFAULT_RUBRIC;
+    }
+
+    private static int resolveTimeoutSeconds(Instant deadline, Instant now) {
+        if (deadline == null) {
+            return 120;
+        }
+        long remainingMs = Duration.between(now, deadline).toMillis();
+        if (remainingMs <= 0) {
+            throw new IllegalStateException("eval_grading_timeout");
+        }
+        return Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
+    }
+
+    private static ChatCompletionRequest buildJudgeRequest(String prompt, int timeoutSeconds) {
+        return new ChatCompletionRequest(
+                List.of(
+                        ChatMessage.ofText("system", SYSTEM_PROMPT),
+                        ChatMessage.ofText("user", prompt)),
+                null,
+                null,
+                1024,
+                0.0,
+                timeoutSeconds,
+                timeoutSeconds);
+    }
+
+    private static void applyParsedScore(
+            EvalGraderResultEntity result,
+            String raw,
+            double passThreshold,
+            Integer inputTokens,
+            Integer outputTokens)
+            throws Exception {
+        JsonNode node = parseJsonLenient(raw);
+        double score = extractValidatedScore(node);
+        boolean passed = resolvePassedFlag(node, score, passThreshold);
+        String reasoning = node.has("reasoning") ? node.get("reasoning").asText("") : raw;
+        List<Object> judgeEvidence = node.has("evidence")
+                ? JSON.convertValue(node.get("evidence"), new TypeReference<List<Object>>() {
+                })
+                : null;
+        result.setScore(BigDecimal.valueOf(score).setScale(4, RoundingMode.HALF_UP));
+        result.setPassed(passed);
+        result.setReasoning(reasoning);
+        result.setEvidence(
+                GraderEvidence.llmJudge(inputTokens, outputTokens, passThreshold, judgeEvidence));
+    }
+
+    private static double extractValidatedScore(JsonNode node) {
+        if (node == null || !node.isObject() || !node.has("score") || !node.get("score").isNumber()) {
+            throw new IllegalStateException("llm_judge_missing_numeric_score");
+        }
+        double rawScore = node.get("score").asDouble();
+        if (!Double.isFinite(rawScore)) {
+            throw new IllegalStateException("llm_judge_missing_numeric_score");
+        }
+        if (rawScore < 0.0 || rawScore > 1.0) {
+            throw new IllegalStateException("llm_judge_score_out_of_range");
+        }
+        return rawScore;
+    }
+
+    private static boolean resolvePassedFlag(JsonNode node, double score, double passThreshold) {
+        if (!node.has("passed")) {
+            return score >= passThreshold;
+        }
+        if (!node.get("passed").isBoolean()) {
+            throw new IllegalStateException("llm_judge_invalid_passed_flag");
+        }
+        return node.get("passed").asBoolean() && score >= passThreshold;
     }
 
     private static String resolveJudgeModelId(GraderSpec graderDef, JudgeConfig judgeConfig) {
@@ -174,21 +201,24 @@ public class LlmJudgeGrader {
             sb.append(i + 1).append(". ").append(turns.get(i)).append('\n');
         }
         sb.append("\n## 工具调用轨迹\n");
-        List<RunToolCallEntity> calls = evidence.toolCalls() != null ? evidence.toolCalls() : List.of();
-        if (calls.isEmpty()) {
-            sb.append("(无工具调用)\n");
-        } else {
-            for (RunToolCallEntity tc : calls) {
-                sb.append("- ")
-                        .append(tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId())
-                        .append(" [status=").append(tc.getStatus())
-                        .append(Boolean.TRUE.equals(tc.getMocked()) ? ", MOCKED" : "")
-                        .append("]\n");
-            }
-        }
+        appendToolCalls(sb, evidence.toolCalls());
         sb.append("\n## 被测助手最终回复\n")
                 .append(evidence.finalAssistantReply() != null ? evidence.finalAssistantReply() : "(空)");
         return sb.toString();
+    }
+
+    private static void appendToolCalls(StringBuilder sb, List<RunToolCallEntity> calls) {
+        if (calls == null || calls.isEmpty()) {
+            sb.append("(无工具调用)\n");
+            return;
+        }
+        for (RunToolCallEntity tc : calls) {
+            sb.append("- ")
+                    .append(tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId())
+                    .append(" [status=").append(tc.getStatus())
+                    .append(Boolean.TRUE.equals(tc.getMocked()) ? ", MOCKED" : "")
+                    .append("]\n");
+        }
     }
 
     private static JsonNode parseJsonLenient(String raw) throws Exception {

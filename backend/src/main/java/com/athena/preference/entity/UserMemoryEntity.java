@@ -1,7 +1,7 @@
 package com.athena.preference.entity;
 
-import com.athena.memory.enums.MemoryCategory;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;

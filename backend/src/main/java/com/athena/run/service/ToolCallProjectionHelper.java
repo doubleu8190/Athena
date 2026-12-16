@@ -1,5 +1,6 @@
 package com.athena.run.service;
 
+import com.athena.config.JacksonConfig;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -79,39 +80,34 @@ public class ToolCallProjectionHelper {
         Map<String, Object> arguments = extractCallArguments(call);
         String metaDisplayName = mcpTool != null ? mcpTool.getDisplayName() : null;
         String summaryTemplate = mcpTool != null ? mcpTool.getApprovalSummaryTemplate() : null;
-        Map<String, String> parameterLabels =
-                mcpTool != null && mcpTool.getParameterLabels() != null
-                        ? mcpTool.getParameterLabels()
-                        : Map.of();
+        Map<String, String> parameterLabels = mcpTool != null && mcpTool.getParameterLabels() != null
+                ? mcpTool.getParameterLabels()
+                : Map.of();
         Map<String, Object> formattedSourceArgs = arguments;
         if (mcpTool != null && run != null) {
-            formattedSourceArgs =
-                    identityArgumentBinder.applyForDisplay(
-                            run.getOwnerId(), mcpTool.getInputSchema(), formattedSourceArgs);
+            formattedSourceArgs = identityArgumentBinder.applyForDisplay(
+                    run.getOwnerId(), mcpTool.getInputSchema(), formattedSourceArgs);
         }
         Map<String, Object> safeSandboxProjection = null;
         if (mcpTool == null && isSandboxExecuteCall(call)) {
-            boolean hasPurpose =
-                    arguments.get("purpose") instanceof String p && !p.isBlank();
-            summaryTemplate =
-                    hasPurpose
-                            ? "在隔离沙盒中运行 {runtime} 脚本：{purpose}"
-                            : "在隔离沙盒中运行 {runtime} 脚本";
+            boolean hasPurpose = arguments.get("purpose") instanceof String p && !p.isBlank();
+            summaryTemplate = hasPurpose
+                    ? "在隔离沙盒中运行 {runtime} 脚本：{purpose}"
+                    : "在隔离沙盒中运行 {runtime} 脚本";
             parameterLabels = SANDBOX_PARAMETER_LABELS;
             Map<String, Object> withoutScript = new LinkedHashMap<>(arguments);
             withoutScript.remove("script");
             formattedSourceArgs = withoutScript;
             safeSandboxProjection = buildSafeSandboxProjection(run, arguments).toMap();
         }
-        ApprovalCardProjection base =
-                toolApprovalFormatter.formatApprovalCard(
-                        call.getToolId(),
-                        call.getToolKind() != null ? call.getToolKind().value() : null,
-                        call.getFunctionName(),
-                        metaDisplayName,
-                        summaryTemplate,
-                        parameterLabels,
-                        formattedSourceArgs);
+        ApprovalCardProjection base = toolApprovalFormatter.formatApprovalCard(
+                call.getToolId(),
+                call.getToolKind() != null ? call.getToolKind().value() : null,
+                call.getFunctionName(),
+                metaDisplayName,
+                summaryTemplate,
+                parameterLabels,
+                formattedSourceArgs);
         if (safeSandboxProjection == null) {
             return base;
         }
@@ -130,16 +126,14 @@ public class ToolCallProjectionHelper {
         if (!isSandboxExecuteCall(call)) {
             return null;
         }
-        SafeSandboxApprovalProjection projection =
-                buildSafeSandboxProjection(run, extractCallArguments(call));
+        SafeSandboxApprovalProjection projection = buildSafeSandboxProjection(run, extractCallArguments(call));
         return projection.canApprove() ? projection.scriptSha256() : null;
     }
 
     private static SafeSandboxApprovalProjection buildSafeSandboxProjection(
             RunEntity run, Map<String, Object> arguments) {
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        String rawRuntime =
-                safeArgs.get("runtime") instanceof String s && !s.isBlank() ? s : "python";
+        String rawRuntime = safeArgs.get("runtime") instanceof String s && !s.isBlank() ? s : "python";
         String normalizedRuntime = "python";
         boolean validRuntime = true;
         try {
@@ -149,25 +143,20 @@ public class ToolCallProjectionHelper {
             normalizedRuntime = rawRuntime.trim();
         }
 
-        String purpose =
-                safeArgs.get("purpose") instanceof String p && !p.isBlank() ? p.trim() : null;
+        String purpose = safeArgs.get("purpose") instanceof String p && !p.isBlank() ? p.trim() : null;
         String script = safeArgs.get("script") instanceof String s ? s : "";
-        boolean validScript =
-                !script.isBlank()
-                        && script.length() <= SandboxModels.MAX_INLINE_SCRIPT_CHARS
-                        && script.indexOf('\0') < 0;
-        List<String> mergedInputIds =
-                SandboxModels.mergeInputFileIds(
-                        run != null ? run.getInputFileIds() : null,
-                        safeArgs.get("input_file_ids"));
-        Integer explicitTimeout =
-                SandboxModels.extractExplicitTimeoutSeconds(safeArgs.get("timeout_seconds"));
+        boolean validScript = !script.isBlank()
+                && script.length() <= SandboxModels.MAX_INLINE_SCRIPT_CHARS
+                && script.indexOf('\0') < 0;
+        List<String> mergedInputIds = SandboxModels.mergeInputFileIds(
+                run != null ? run.getInputFileIds() : null,
+                safeArgs.get("input_file_ids"));
+        Integer explicitTimeout = SandboxModels.extractExplicitTimeoutSeconds(safeArgs.get("timeout_seconds"));
         boolean canApprove = validRuntime && validScript;
-        String sha256 =
-                canApprove
-                        ? SandboxModels.computeSandboxApprovalHash(
-                                normalizedRuntime, script, mergedInputIds, explicitTimeout)
-                        : "";
+        String sha256 = canApprove
+                ? SandboxModels.computeSandboxApprovalHash(
+                        normalizedRuntime, script, mergedInputIds, explicitTimeout)
+                : "";
         return new SafeSandboxApprovalProjection(
                 canApprove,
                 normalizedRuntime,
@@ -192,35 +181,43 @@ public class ToolCallProjectionHelper {
         if (mcpTool == null || outcome == null) {
             return List.of();
         }
-        List<FormattedToolArgument> resultItems =
-                toolApprovalFormatter.projectWhitelistedResults(
-                        outcome,
-                        mcpTool.getResultLabels() != null
-                                ? mcpTool.getResultLabels()
-                                : Map.of());
+        List<FormattedToolArgument> resultItems = toolApprovalFormatter.projectWhitelistedResults(
+                outcome,
+                mcpTool.getResultLabels() != null
+                        ? mcpTool.getResultLabels()
+                        : Map.of());
         return ToolModels.toFormattedArgumentMaps(resultItems);
     }
 
     public Map<String, Object> extractCallArguments(RunToolCallEntity call) {
+        return parseArgumentsJson(objectMapper, extractCallArgumentsJson(executionMessageMapper, call));
+    }
+
+    public static String extractCallArgumentsJson(
+            ExecutionMessageMapper executionMessageMapper, RunToolCallEntity call) {
         if (call == null
                 || call.getCallMessageId() == null
                 || call.getProtocolToolCallId() == null) {
-            return Map.of();
+            return null;
         }
         ExecutionMessageEntity msg = executionMessageMapper.selectById(call.getCallMessageId());
         if (msg == null || msg.getParts() == null) {
-            return Map.of();
+            return null;
         }
-        return parseArgumentsJson(
-                MessageModels.findToolCallArgumentsJson(msg.getParts(), call.getProtocolToolCallId()));
+        return MessageModels.findToolCallArgumentsJson(msg.getParts(), call.getProtocolToolCallId());
     }
 
-    private Map<String, Object> parseArgumentsJson(String json) {
+    public static Map<String, Object> parseArgumentsJson(String json) {
+        return parseArgumentsJson(JacksonConfig.sharedJsonMapper(), json);
+    }
+
+    private static Map<String, Object> parseArgumentsJson(ObjectMapper mapper, String json) {
         if (json == null || json.isBlank()) {
             return Map.of();
         }
         try {
-            Map<String, Object> parsed = objectMapper.readValue(json, new TypeReference<>() {});
+            Map<String, Object> parsed = mapper.readValue(json, new TypeReference<>() {
+            });
             return parsed != null ? parsed : Map.of();
         } catch (Exception ignored) {
             return Map.of();

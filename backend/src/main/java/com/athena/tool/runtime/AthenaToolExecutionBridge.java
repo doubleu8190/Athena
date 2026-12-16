@@ -1,15 +1,9 @@
 package com.athena.tool.runtime;
 
-import com.athena.run.entity.RunEntity;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.service.RunSnapshotService;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolProvider.ToolDescriptor;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,22 +18,19 @@ import org.springframework.stereotype.Component;
 public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     private final List<ToolProvider> providers;
-    private final RunMapper runMapper;
-    private final RunSnapshotService runSnapshotService;
+    private final ToolRunResolver runResolver;
 
     public AthenaToolExecutionBridge(
             List<ToolProvider> providers,
-            RunMapper runMapper,
-            RunSnapshotService runSnapshotService) {
-        this.providers =
-                providers.stream().sorted(Comparator.comparingInt(ToolProvider::order)).toList();
-        this.runMapper = runMapper;
-        this.runSnapshotService = runSnapshotService;
+            ToolRunResolver runResolver) {
+        this.providers = providers.stream().sorted(Comparator.comparingInt(ToolProvider::order)).toList();
+        this.runResolver = runResolver;
     }
 
+    @SuppressWarnings("null")
     @Override
-    public List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options) {
-        if (run == null || run.getOwnerId() == null || run.getOwnerId().isBlank()) {
+    public List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options) {
+        if (run == null || run.ownerId() == null || run.ownerId().isBlank()) {
             return List.of();
         }
         ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
@@ -48,12 +39,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             descriptors.addAll(provider.listTools(run, effectiveOptions));
         }
 
-        int depth = run.getDepth() != null ? run.getDepth() : 0;
-        if (depth < SubagentModels.MAX_SUBAGENT_DEPTH) {
+        if (run.effectiveDepth() < SubagentModels.MAX_SUBAGENT_DEPTH) {
             return descriptors.stream().map(ToolDescriptor::definition).toList();
         }
 
-        Set<String> allowedIds = resolveSubagentAllowedToolIds(run);
+        Set<String> allowedIds = run.allowedToolIds();
         if (allowedIds.isEmpty()) {
             return List.of();
         }
@@ -68,7 +58,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     @Override
-    public PreparedToolCall prepareToolCall(RunEntity run, ToolExecutionContext context) {
+    public PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context) {
         if (context == null || context.toolName() == null || context.toolName().isBlank()) {
             return PreparedToolCall.failed(
                     null,
@@ -77,10 +67,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     ToolExecutionResult.error("tool_unavailable", "工具名称无效。"));
         }
         String name = context.toolName().trim();
-        RunEntity currentRun = resolveAndHydrateRun(run, context.runId());
-        boolean isSubagentRun = currentRun != null
-                && currentRun.getDepth() != null
-                && currentRun.getDepth() > 0;
+        ToolRunView currentRun = resolveRunView(run, context.runId());
+        boolean isSubagentRun = currentRun != null && currentRun.isSubagentRun();
         if (isSubagentRun && SubagentModels.FORBIDDEN_TOOL_IDS.contains(name)) {
             return PreparedToolCall.failed(
                     SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
@@ -88,7 +76,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     false,
                     ToolExecutionResult.error("subagent_tool_forbidden", "子智能体禁止嵌套委派。"));
         }
-        Set<String> subagentAllowedIds = isSubagentRun ? resolveSubagentAllowedToolIds(currentRun) : Set.of();
+        Set<String> subagentAllowedIds = isSubagentRun ? currentRun.allowedToolIds() : Set.of();
 
         for (ToolProvider provider : providers) {
             if (provider.supports(name)) {
@@ -135,33 +123,18 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     @Override
-    public ToolExecutionResult executeToolCall(RunEntity run, ToolExecutionContext context) {
+    public ToolExecutionResult executeToolCall(ToolRunView run, ToolExecutionContext context) {
         PreparedToolCall prepared = prepareToolCall(run, context);
         return executePreparedToolCall(prepared, context);
     }
 
-    private RunEntity resolveAndHydrateRun(RunEntity runOverride, String runId) {
-        RunEntity currentRun = runOverride != null
-                ? runOverride
-                : (runId != null ? runMapper.selectById(runId) : null);
-        if (currentRun != null && currentRun.getModelSnapshot() == null) {
-            runSnapshotService.hydrate(currentRun);
+    private ToolRunView resolveRunView(ToolRunView runOverride, String runId) {
+        if (runOverride != null) {
+            return runOverride;
         }
-        return currentRun;
-    }
-
-    private static Set<String> resolveSubagentAllowedToolIds(RunEntity run) {
-        if (run == null
-                || run.getToolSnapshot() == null
-                || run.getToolSnapshot().allowedToolIds() == null) {
-            return Set.of();
+        if (runId == null || runId.isBlank() || runResolver == null) {
+            return null;
         }
-        Set<String> ids = new LinkedHashSet<>();
-        for (String item : run.getToolSnapshot().allowedToolIds()) {
-            if (item != null && !item.isBlank()) {
-                ids.add(item.trim());
-            }
-        }
-        return Set.copyOf(ids);
+        return runResolver.resolveByRunId(runId).orElse(null);
     }
 }

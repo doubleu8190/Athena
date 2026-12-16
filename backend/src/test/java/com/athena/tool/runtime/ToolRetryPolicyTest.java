@@ -1,12 +1,12 @@
 package com.athena.tool.runtime;
 
 
-import com.athena.tool.enums.ToolSideEffectLevel;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties;
+import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.config.properties.ToolProperties;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.web.DomainException;
 import java.io.FileNotFoundException;
@@ -21,7 +21,7 @@ class ToolRetryPolicyTest {
 
     @Test
     void enforcesReadOnlySafetyBoundaryForBuiltinAndMcpTools() {
-        ToolRetryPolicy policy = ToolRetryPolicy.from(new AthenaProperties());
+        ToolRetryPolicy policy = ToolRetryPolicy.from(ToolProperties.defaults());
 
         assertTrue(policy.isRetryableReadOnlyBuiltin("knowledge_search"));
         assertTrue(policy.isRetryableReadOnlyBuiltin("memory_search"));

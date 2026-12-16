@@ -1,6 +1,7 @@
 package com.athena.eval.model;
 
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.CommonUtils;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.llm.enums.ReasoningEffort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -12,8 +13,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -51,42 +50,11 @@ public final class EvalRunModels {
                 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null);
 
-        public ExecutionOverrides(
-                String modelProfileId,
-                Double temperature,
-                Double topP,
-                Integer maxTokens,
-                ReasoningEffort reasoningEffort,
-                String systemPromptOverride,
-                String projectInstructionsOverride,
-                List<String> skillIds,
-                List<String> mcpServerIds,
-                List<String> subagentIds,
-                Integer topK,
-                Boolean rerankEnabled,
-                Double scoreThreshold) {
-            this(
-                    modelProfileId,
-                    temperature,
-                    topP,
-                    maxTokens,
-                    reasoningEffort,
-                    systemPromptOverride,
-                    projectInstructionsOverride,
-                    skillIds,
-                    mcpServerIds,
-                    subagentIds,
-                    topK,
-                    rerankEnabled,
-                    scoreThreshold,
-                    null);
-        }
-
         public ExecutionOverrides {
-            modelProfileId = normalizeBlank(modelProfileId);
-            skillIds = copyNullableList(skillIds);
-            mcpServerIds = copyNullableList(mcpServerIds);
-            subagentIds = copyNullableList(subagentIds);
+            modelProfileId = CommonUtils.trimToNull(modelProfileId);
+            skillIds = CommonUtils.copyNullableList(skillIds);
+            mcpServerIds = CommonUtils.copyNullableList(mcpServerIds);
+            subagentIds = CommonUtils.copyNullableList(subagentIds);
         }
     }
 
@@ -101,7 +69,7 @@ public final class EvalRunModels {
         public static final JudgeConfig EMPTY = new JudgeConfig(null);
 
         public JudgeConfig {
-            modelProfileId = normalizeBlank(modelProfileId);
+            modelProfileId = CommonUtils.trimToNull(modelProfileId);
         }
     }
 
@@ -124,24 +92,6 @@ public final class EvalRunModels {
         public static final BudgetConfig EMPTY =
                 new BudgetConfig(null, null, null, null, null, null, null, null);
 
-        public BudgetConfig(
-                Long maxTokens,
-                BigDecimal maxCostUsd,
-                Integer trialTimeoutSeconds,
-                BigDecimal inputCostPerMillionTokens,
-                BigDecimal outputCostPerMillionTokens,
-                Integer maxTurns,
-                Integer maxToolCalls) {
-            this(
-                    maxTokens,
-                    maxCostUsd,
-                    trialTimeoutSeconds,
-                    inputCostPerMillionTokens,
-                    outputCostPerMillionTokens,
-                    maxTurns,
-                    maxToolCalls,
-                    null);
-        }
     }
 
     /**
@@ -191,18 +141,5 @@ public final class EvalRunModels {
         }
     }
 
-    private static String normalizeBlank(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 
-    private static List<String> copyNullableList(List<String> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

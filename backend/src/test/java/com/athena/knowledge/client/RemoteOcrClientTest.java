@@ -1,12 +1,14 @@
 package com.athena.knowledge.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.OcrProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.DocumentParserService;
@@ -61,11 +63,13 @@ class RemoteOcrClientTest {
                                 })
                         .build();
 
-        OcrProperties props = new OcrProperties();
-        props.setBaseUrl("http://athena-ocr:8095");
-        props.setApiKey("java-ocr-key");
-        props.setMaxPagesPerBatch(2);
-        props.setTimeoutSeconds(10.0);
+        OcrProperties props =
+                TestProperties.ocr()
+                        .baseUrl("http://athena-ocr:8095")
+                        .apiKey("java-ocr-key")
+                        .maxPagesPerBatch(2)
+                        .timeoutSeconds(10.0)
+                        .build();
 
         RemoteOcrClient client = new RemoteOcrClient(props, mockHttp);
         assertTrue(client.isEnabled());
@@ -82,7 +86,7 @@ class RemoteOcrClientTest {
 
     @Test
     void shouldThrowDomainExceptionOnUpstreamFailureAndHandleUnconfigured() {
-        RemoteOcrClient disabled = new RemoteOcrClient(new OcrProperties(), new OkHttpClient());
+        RemoteOcrClient disabled = new RemoteOcrClient(OcrProperties.defaults(), new OkHttpClient());
         assertFalse(disabled.isEnabled());
         assertTrue(disabled.recognize(new byte[] {1, 2, 3}, "image/png").isEmpty());
 
@@ -102,8 +106,10 @@ class RemoteOcrClientTest {
                                                                         "application/json")))
                                                 .build())
                         .build();
-        OcrProperties props = new OcrProperties();
-        props.setBaseUrl("http://athena-ocr:8095");
+        OcrProperties props =
+                TestProperties.ocr()
+                        .baseUrl("http://athena-ocr:8095")
+                        .build();
         RemoteOcrClient client = new RemoteOcrClient(props, failHttp);
         DomainException ex =
                 assertThrows(
@@ -138,8 +144,7 @@ class RemoteOcrClientTest {
                     }
                 };
 
-        AthenaProperties props = new AthenaProperties();
-        DocumentParserService parser = new DocumentParserService(stubEngine, props);
+        DocumentParserService parser = new DocumentParserService(stubEngine, OcrProperties.defaults());
         ParsedDocument parsed = parser.parse("scan.pdf", blankPdf);
         assertEquals(2, parsed.blocks().size());
         assertEquals(1, parsed.blocks().get(0).locator().page());

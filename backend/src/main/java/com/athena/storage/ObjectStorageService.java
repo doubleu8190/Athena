@@ -1,6 +1,8 @@
 package com.athena.storage;
 
-import com.athena.config.AthenaProperties;
+import com.athena.common.CommonUtils;
+
+import com.athena.config.properties.StorageProperties;
 import com.athena.web.DomainException;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -28,11 +30,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/**
- * 统一单私有桶对象存储服务（基于 MinIO SDK 封装，通过对象键前缀实现业务域隔离）。
- *
- * <p>未配置或底层不可用时统一抛出 DomainException(503, "file_storage_unavailable")。
- */
 @Service
 public class ObjectStorageService {
 
@@ -46,34 +43,19 @@ public class ObjectStorageService {
             "skills/",
             "skill-logs/");
 
-    private static final Pattern BUCKET_PATTERN =
-            Pattern.compile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$");
-    private static final Pattern OBJECT_KEY_PATTERN =
-            Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");
+    private static final Pattern BUCKET_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$");
+    private static final Pattern OBJECT_KEY_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");
 
-    private final AthenaProperties.StorageProperties storageProperties;
+    private final StorageProperties storageProperties;
     private volatile MinioClient minioClient;
     private volatile String verifiedBucket;
     private final Object initLock = new Object();
 
     @Autowired
-    public ObjectStorageService(AthenaProperties properties) {
-        this.storageProperties = properties.getStorage();
-    }
-
-    /**
-     * 供单元测试注入自定义 MinioClient。
-     */
-    ObjectStorageService(
-            AthenaProperties.StorageProperties storageProperties, MinioClient minioClient) {
+    public ObjectStorageService(StorageProperties storageProperties) {
         this.storageProperties = storageProperties;
-        this.minioClient = minioClient;
-        this.verifiedBucket = storageProperties.getBucket();
     }
 
-    /**
-     * 写入字节数组到指定前缀隔离键。
-     */
     public void putBytes(String key, byte[] content, String contentType) {
         validateKey(key);
         if (content == null) {
@@ -86,16 +68,12 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 流式写入对象（已知长度）。
-     */
     public void putStream(String key, InputStream stream, long size, String contentType) {
-        validateKey(key);
         if (size < 0) {
+            validateKey(key);
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_size_invalid");
         }
-        String bucket = ensureReady();
-        try {
+        executeWithKey(key, "putStream", bucket -> {
             minioClient.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucket)
@@ -103,116 +81,83 @@ public class ObjectStorageService {
                             .stream(stream, size, -1)
                             .contentType(contentType != null ? contentType : "application/octet-stream")
                             .build());
-        } catch (Exception e) {
-            throw storageUnavailable("putStream", e);
-        }
+            return null;
+        });
     }
 
-    /**
-     * 打开对象完整读取流（调用方负责关闭返回的 InputStream）。
-     */
     public InputStream getStream(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            GetObjectResponse response = minioClient.getObject(
-                    GetObjectArgs.builder().bucket(bucket).object(key).build());
-            return response;
-        } catch (Exception e) {
-            throw storageUnavailable("getStream", e);
-        }
+        return executeWithKey(
+                key,
+                "getStream",
+                bucket -> minioClient.getObject(
+                        GetObjectArgs.builder().bucket(bucket).object(key).build()));
     }
 
-    /**
-     * 按字节区间读取对象片段。
-     */
     public byte[] getRange(String key, long offset, long length) {
         validateKey(key);
         if (offset < 0 || length < 1) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_range_invalid");
         }
-        String bucket = ensureReady();
-        try (GetObjectResponse response = minioClient.getObject(
-                GetObjectArgs.builder()
-                        .bucket(bucket)
-                        .object(key)
-                        .offset(offset)
-                        .length(length)
-                        .build())) {
-            return response.readNBytes((int) Math.min(length, Integer.MAX_VALUE));
-        } catch (Exception e) {
-            throw storageUnavailable("getRange", e);
-        }
+        return executeWithKey(key, "getRange", bucket -> {
+            try (GetObjectResponse response = minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(key)
+                            .offset(offset)
+                            .length(length)
+                            .build())) {
+                return response.readNBytes((int) Math.min(length, Integer.MAX_VALUE));
+            }
+        });
     }
 
-    /**
-     * 读取完整对象字节并强制执行最大字节数上限，防止内存溢出。
-     */
     public byte[] getBytes(String key, int maximumBytes) {
         validateKey(key);
         if (maximumBytes < 1) {
             throw new IllegalArgumentException("file_storage_read_limit_invalid");
         }
-        String bucket = ensureReady();
-        try (GetObjectResponse response = minioClient.getObject(
-                GetObjectArgs.builder().bucket(bucket).object(key).build())) {
-            byte[] data = response.readNBytes(maximumBytes + 1);
-            if (data.length > maximumBytes) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_object_too_large");
+        return executeWithKey(key, "getBytes", bucket -> {
+            try (GetObjectResponse response = minioClient.getObject(
+                    GetObjectArgs.builder().bucket(bucket).object(key).build())) {
+                byte[] data = response.readNBytes(maximumBytes + 1);
+                if (data.length > maximumBytes) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_object_too_large");
+                }
+                return data;
             }
-            return data;
-        } catch (DomainException e) {
-            throw e;
-        } catch (Exception e) {
-            throw storageUnavailable("getBytes", e);
-        }
+        });
     }
 
-    /**
-     * 查询对象元信息；对象不存在返回 null，存储异常抛出 503。
-     */
     public ObjectStat stat(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            StatObjectResponse stat = minioClient.statObject(
-                    StatObjectArgs.builder().bucket(bucket).object(key).build());
-            return new ObjectStat(stat.size(), stat.contentType());
-        } catch (ErrorResponseException e) {
-            String code = e.errorResponse() != null ? e.errorResponse().code() : "";
-            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
-                return null;
+        return executeWithKey(key, "stat", bucket -> {
+            try {
+                StatObjectResponse stat = minioClient.statObject(
+                        StatObjectArgs.builder().bucket(bucket).object(key).build());
+                return new ObjectStat(stat.size(), stat.contentType());
+            } catch (ErrorResponseException e) {
+                if (isMissingObjectError(e)) {
+                    return null;
+                }
+                throw e;
             }
-            throw storageUnavailable("stat", e);
-        } catch (Exception e) {
-            throw storageUnavailable("stat", e);
-        }
+        });
     }
 
-    /**
-     * 幂等删除对象（对象不存在时静默成功）。
-     */
     public void delete(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            minioClient.removeObject(
-                    RemoveObjectArgs.builder().bucket(bucket).object(key).build());
-        } catch (ErrorResponseException e) {
-            String code = e.errorResponse() != null ? e.errorResponse().code() : "";
-            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
-                return;
+        executeWithKey(key, "delete", bucket -> {
+            try {
+                minioClient.removeObject(
+                        RemoveObjectArgs.builder().bucket(bucket).object(key).build());
+            } catch (ErrorResponseException e) {
+                if (!isMissingObjectError(e)) {
+                    throw e;
+                }
             }
-            throw storageUnavailable("delete", e);
-        } catch (Exception e) {
-            throw storageUnavailable("delete", e);
-        }
+            return null;
+        });
     }
 
-    /**
-     * 按前缀列举对象（最多返回 maxItems 条）。
-     */
     public List<ObjectItem> list(String prefix, String startAfter, int maxItems) {
         if (prefix == null || ALLOWED_PREFIXES.stream().noneMatch(prefix::startsWith)) {
             throw new IllegalArgumentException("file_storage_prefix_invalid");
@@ -220,8 +165,7 @@ public class ObjectStorageService {
         if (maxItems < 1 || maxItems > 1000) {
             throw new IllegalArgumentException("file_storage_list_limit_invalid");
         }
-        String bucket = ensureReady();
-        try {
+        return executeInBucket("list", bucket -> {
             ListObjectsArgs.Builder args = ListObjectsArgs.builder()
                     .bucket(bucket)
                     .prefix(prefix)
@@ -233,22 +177,37 @@ public class ObjectStorageService {
             List<ObjectItem> items = new ArrayList<>();
             for (Result<Item> result : minioClient.listObjects(args.build())) {
                 Item item = result.get();
-                Instant lastModified =
-                        item.lastModified() != null ? item.lastModified().toInstant() : null;
+                Instant lastModified = item.lastModified() != null ? item.lastModified().toInstant() : null;
                 items.add(new ObjectItem(item.objectName(), item.size(), lastModified));
                 if (items.size() >= maxItems) {
                     break;
                 }
             }
             return items;
+        });
+    }
+
+    @FunctionalInterface
+    private interface BucketAction<T> {
+        T execute(String bucket) throws Exception;
+    }
+
+    private <T> T executeWithKey(String key, String operation, BucketAction<T> action) {
+        validateKey(key);
+        return executeInBucket(operation, action);
+    }
+
+    private <T> T executeInBucket(String operation, BucketAction<T> action) {
+        String bucket = ensureReady();
+        try {
+            return action.execute(bucket);
+        } catch (DomainException e) {
+            throw e;
         } catch (Exception e) {
-            throw storageUnavailable("list", e);
+            throw storageUnavailable(operation, e);
         }
     }
 
-    /**
-     * 校验对象键格式、路径遍历安全及允许的业务域前缀。
-     */
     public static void validateKey(String key) {
         if (key == null
                 || !OBJECT_KEY_PATTERN.matcher(key).matches()
@@ -260,8 +219,7 @@ public class ObjectStorageService {
                 throw new IllegalArgumentException("file_storage_key_invalid");
             }
         }
-        boolean allowed = ALLOWED_PREFIXES.stream().anyMatch(key::startsWith);
-        if (!allowed) {
+        if (ALLOWED_PREFIXES.stream().noneMatch(key::startsWith)) {
             throw new IllegalArgumentException("file_storage_key_invalid");
         }
     }
@@ -274,31 +232,24 @@ public class ObjectStorageService {
             if (minioClient != null && verifiedBucket != null) {
                 return verifiedBucket;
             }
-            String endpoint = trimToNull(storageProperties.getEndpoint());
-            String accessKey = trimToNull(storageProperties.getAccessKey());
-            String secretKey = trimToNull(storageProperties.getSecretKey());
-            String bucket = trimToNull(storageProperties.getBucket());
+            String endpoint = CommonUtils.trimToNull(storageProperties.endpoint());
+            String accessKey = CommonUtils.trimToNull(storageProperties.accessKey());
+            String secretKey = CommonUtils.trimToNull(storageProperties.secretKey());
+            String bucket = CommonUtils.trimToNull(storageProperties.bucket());
             if (endpoint == null
                     || accessKey == null
                     || secretKey == null
                     || bucket == null
                     || !isValidBucket(bucket)) {
-                throw new DomainException(
-                        HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
+                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
             }
+            String fullEndpoint = resolveEndpoint(endpoint, storageProperties.secure());
             try {
-                String scheme = storageProperties.isSecure() ? "https://" : "http://";
-                String fullEndpoint =
-                        endpoint.startsWith("http://") || endpoint.startsWith("https://")
-                                ? endpoint
-                                : scheme + endpoint;
                 MinioClient client = MinioClient.builder()
                         .endpoint(fullEndpoint)
                         .credentials(accessKey, secretKey)
                         .build();
-                boolean exists = client.bucketExists(
-                        BucketExistsArgs.builder().bucket(bucket).build());
-                if (!exists) {
+                if (!client.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
                     log.warn("file_storage_bucket_missing bucket={}", bucket);
                     throw new DomainException(
                             HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
@@ -314,16 +265,20 @@ public class ObjectStorageService {
         }
     }
 
-    private static boolean isValidBucket(String bucket) {
-        return BUCKET_PATTERN.matcher(bucket).matches() && !bucket.contains("..");
+    private static boolean isMissingObjectError(ErrorResponseException e) {
+        String code = e.errorResponse() != null ? e.errorResponse().code() : "";
+        return "NoSuchKey".equals(code) || "NoSuchObject".equals(code);
     }
 
-    private static String trimToNull(String value) {
-        if (value == null) {
-            return null;
+    private static String resolveEndpoint(String endpoint, boolean secure) {
+        if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+            return endpoint;
         }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return (secure ? "https://" : "http://") + endpoint;
+    }
+
+    private static boolean isValidBucket(String bucket) {
+        return BUCKET_PATTERN.matcher(bucket).matches() && !bucket.contains("..");
     }
 
     private static DomainException storageUnavailable(String operation, Exception cause) {
@@ -334,7 +289,9 @@ public class ObjectStorageService {
         return new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
     }
 
-    public record ObjectStat(long sizeBytes, String contentType) {}
+    public record ObjectStat(long sizeBytes, String contentType) {
+    }
 
-    public record ObjectItem(String objectKey, long sizeBytes, Instant lastModified) {}
+    public record ObjectItem(String objectKey, long sizeBytes, Instant lastModified) {
+    }
 }

@@ -7,7 +7,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.FeishuProperties;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.RemoteDepartment;
 import com.athena.org.model.OrgModels.RemoteEmployee;
@@ -32,7 +33,7 @@ class FeishuClientTest {
     private static final String BASE_URL = "https://mock.feishu.local";
 
     private MockRestServiceServer server;
-    private AthenaProperties properties;
+    private FeishuProperties feishuProperties;
     private MutableClock clock;
     private FeishuClient client;
 
@@ -65,37 +66,41 @@ class FeishuClientTest {
 
     @BeforeEach
     void setUp() {
-        properties = new AthenaProperties();
-        properties.getFeishu().setEnabled(true);
-        properties.getFeishu().setAppId("cli_test_app");
-        properties.getFeishu().setAppSecret("sec_test_123");
-        properties.getFeishu().setRedirectUri("https://athena.example/callback");
+        feishuProperties = TestProperties.feishu()
+                .enabled(true)
+                .appId("cli_test_app")
+                .appSecret("sec_test_123")
+                .redirectUri("https://athena.example/callback")
+                .build();
 
         clock = new MutableClock(Instant.parse("2026-12-05T10:00:00Z"));
         RestClient.Builder builder = RestClient.builder()
                 .baseUrl(BASE_URL)
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new FeishuClient(properties, builder.build(), BASE_URL + "/", clock);
+        client = new FeishuClient(feishuProperties, builder.build(), BASE_URL + "/", clock);
     }
 
     @Test
     void disabledClient_throwsConflictOnAllOperations() {
-        properties.getFeishu().setEnabled(false);
-        assertThat(client.isEnabled()).isFalse();
-        assertThatThrownBy(() -> client.buildAuthorizeUrl("state1"))
+        FeishuProperties disabledProps =
+                TestProperties.feishu(feishuProperties).enabled(false).build();
+        FeishuClient disabledClient =
+                new FeishuClient(disabledProps, RestClient.builder().baseUrl(BASE_URL).build(), BASE_URL + "/", clock);
+        assertThat(disabledClient.isEnabled()).isFalse();
+        assertThatThrownBy(() -> disabledClient.buildAuthorizeUrl("state1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("feishu_not_enabled")
                 .extracting(e -> ((DomainException) e).getStatus())
                 .isEqualTo(HttpStatus.CONFLICT);
-        assertThatThrownBy(() -> client.getTenantAccessToken(false))
+        assertThatThrownBy(() -> disabledClient.getTenantAccessToken(false))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("feishu_not_enabled");
     }
 
     @Test
     void defaultConstructor_initializesWithoutError() {
-        FeishuClient defaultClient = new FeishuClient(properties, clock);
+        FeishuClient defaultClient = new FeishuClient(feishuProperties, clock);
         assertThat(defaultClient.isEnabled()).isTrue();
     }
 

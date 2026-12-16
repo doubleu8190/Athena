@@ -2,6 +2,8 @@ package com.athena.skill.entity;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.skill.enums.SkillFormat;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -25,6 +27,8 @@ public class SkillEntity {
     private Boolean scriptRequiresApproval;
     private SkillFormat format;
     private Boolean featured;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String starterPrompt;
     private Integer version;
     private String createdBy;

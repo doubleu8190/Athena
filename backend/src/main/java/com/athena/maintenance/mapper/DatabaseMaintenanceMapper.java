@@ -8,205 +8,175 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-/**
- * 数据库周期性清理与会话物理级联删除 Mapper。
- */
 @Mapper
 public interface DatabaseMaintenanceMapper {
 
-    @Delete(
-            "DELETE FROM auth_sessions "
-                    + "WHERE id IN ("
-                    + "    SELECT id FROM auth_sessions "
-                    + "    WHERE expires_at < #{cutoff} "
-                    + "       OR (revoked_at IS NOT NULL AND revoked_at < #{cutoff}) "
-                    + "    LIMIT #{limit}"
-                    + ")")
-    int deleteExpiredAuthSessions(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        @Delete("DELETE FROM auth_sessions "
+                        + "WHERE id IN ("
+                        + "    SELECT id FROM auth_sessions "
+                        + "    WHERE expires_at < #{cutoff} "
+                        + "       OR (revoked_at IS NOT NULL AND revoked_at < #{cutoff}) "
+                        + "    LIMIT #{limit}"
+                        + ")")
+        int deleteExpiredAuthSessions(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-    @Delete(
-            "DELETE FROM run_requests "
-                    + "WHERE id IN ("
-                    + "    SELECT id FROM run_requests "
-                    + "    WHERE created_at < #{cutoff} "
-                    + "    LIMIT #{limit}"
-                    + ")")
-    int deleteExpiredRunRequests(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        @Delete("DELETE FROM run_requests "
+                        + "WHERE id IN ("
+                        + "    SELECT id FROM run_requests "
+                        + "    WHERE created_at < #{cutoff} "
+                        + "    LIMIT #{limit}"
+                        + ")")
+        int deleteExpiredRunRequests(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-    @Delete(
-            "DELETE FROM knowledge_requests "
-                    + "WHERE ctid IN ("
-                    + "    SELECT ctid FROM knowledge_requests "
-                    + "    WHERE created_at < #{cutoff} "
-                    + "    LIMIT #{limit}"
-                    + ")")
-    int deleteExpiredKnowledgeRequests(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        @Delete("DELETE FROM knowledge_requests "
+                        + "WHERE ctid IN ("
+                        + "    SELECT ctid FROM knowledge_requests "
+                        + "    WHERE created_at < #{cutoff} "
+                        + "    LIMIT #{limit}"
+                        + ")")
+        int deleteExpiredKnowledgeRequests(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-    @Select(
-            "SELECT s.id FROM sessions s "
-                    + "WHERE s.deleted_at IS NOT NULL "
-                    + "  AND s.deleted_at < #{cutoff} "
-                    + "  AND NOT EXISTS ("
-                    + "      SELECT 1 FROM runs r "
-                    + "      WHERE r.session_id = s.id "
-                    + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
-                    + "  ) "
-                    + "ORDER BY s.deleted_at ASC "
-                    + "LIMIT #{limit}")
-    List<String> selectExpiredSoftDeletedSessionIds(
-            @Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        @Select("SELECT s.id FROM sessions s "
+                        + "WHERE s.deleted_at IS NOT NULL "
+                        + "  AND s.deleted_at < #{cutoff} "
+                        + "  AND NOT EXISTS ("
+                        + "      SELECT 1 FROM runs r "
+                        + "      WHERE r.session_id = s.id "
+                        + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
+                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
+                        + "  ) "
+                        + "ORDER BY s.deleted_at ASC "
+                        + "LIMIT #{limit}")
+        List<String> selectExpiredSoftDeletedSessionIds(
+                        @Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-    @Select(
-            "SELECT s.id FROM sessions s "
-                    + "WHERE s.origin = 'eval' "
-                    + "  AND s.created_at < #{cutoff} "
-                    + "  AND (s.eval_trial_id IS NULL OR NOT EXISTS ("
-                    + "      SELECT 1 FROM eval_trials t WHERE t.id = s.eval_trial_id"
-                    + "  )) "
-                    + "  AND NOT EXISTS ("
-                    + "      SELECT 1 FROM runs r "
-                    + "      WHERE r.session_id = s.id "
-                    + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
-                    + "  ) "
-                    + "ORDER BY s.created_at ASC "
-                    + "LIMIT #{limit}")
-    List<String> selectOrphanedEvalSessionIds(
-            @Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        @Select("SELECT s.id FROM sessions s "
+                        + "WHERE s.origin = 'eval' "
+                        + "  AND s.created_at < #{cutoff} "
+                        + "  AND (s.eval_trial_id IS NULL OR NOT EXISTS ("
+                        + "      SELECT 1 FROM eval_trials t WHERE t.id = s.eval_trial_id"
+                        + "  )) "
+                        + "  AND NOT EXISTS ("
+                        + "      SELECT 1 FROM runs r "
+                        + "      WHERE r.session_id = s.id "
+                        + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
+                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
+                        + "  ) "
+                        + "ORDER BY s.created_at ASC "
+                        + "LIMIT #{limit}")
+        List<String> selectOrphanedEvalSessionIds(
+                        @Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-    @Select(
-            "<script>"
-                    + "SELECT DISTINCT object_key FROM session_files "
-                    + "WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
-                    + "  AND object_key IS NOT NULL "
-                    + "UNION "
-                    + "SELECT DISTINCT extracted_text_object_key FROM session_files "
-                    + "WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
-                    + "  AND extracted_text_object_key IS NOT NULL "
-                    + "UNION "
-                    + "SELECT DISTINCT log_object_key FROM skill_executions "
-                    + "WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
-                    + "  AND log_object_key IS NOT NULL"
-                    + "</script>")
-    List<String> findMinioObjectKeysForSessions(@Param("sessionIds") List<String> sessionIds);
+        @Select("<script>"
+                        + "SELECT DISTINCT object_key FROM session_files "
+                        + "WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
+                        + "  AND object_key IS NOT NULL "
+                        + "UNION "
+                        + "SELECT DISTINCT extracted_text_object_key FROM session_files "
+                        + "WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
+                        + "  AND extracted_text_object_key IS NOT NULL "
+                        + "UNION "
+                        + "SELECT DISTINCT log_object_key FROM skill_executions "
+                        + "WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
+                        + "  AND log_object_key IS NOT NULL"
+                        + "</script>")
+        List<String> findMinioObjectKeysForSessions(@Param("sessionIds") List<String> sessionIds);
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM skill_executions WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteSkillExecutionsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        enum SessionDeleteTarget {
+                SKILL_EXECUTIONS("skill_executions", "session_id"),
+                SESSION_FILES("session_files", "session_id"),
+                RUN_INPUT_REQUESTS("run_input_requests", "session_id"),
+                RUN_TOOL_CALLS("run_tool_calls", "session_id"),
+                RUN_EVENTS("run_events", "session_id"),
+                SESSION_CONTEXT_LEDGERS("session_context_ledgers", "session_id"),
+                SESSION_CONTEXT_EPISODES("session_context_episodes", "session_id"),
+                EXECUTION_MESSAGES("execution_messages", "session_id"),
+                CONVERSATION_MESSAGES("conversation_messages", "session_id"),
+                RUNS("runs", "session_id"),
+                RUN_REQUESTS("run_requests", "session_id"),
+                SESSIONS("sessions", "id");
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM session_files WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteSessionFilesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                private final String tableName;
+                private final String keyColumn;
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_input_requests WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteRunInputRequestsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                SessionDeleteTarget(String tableName, String keyColumn) {
+                        this.tableName = tableName;
+                        this.keyColumn = keyColumn;
+                }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_tool_calls WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteRunToolCallsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                public String getTableName() {
+                        return tableName;
+                }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_events WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteRunEventsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                public String getKeyColumn() {
+                        return keyColumn;
+                }
+        }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_reasoning_rounds WHERE run_id IN ("
-                    + "SELECT id FROM runs WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + ")"
-                    + "</script>")
-    int deleteRunReasoningRoundsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        enum RunChildDeleteTarget {
+                RUN_REASONING_ROUNDS("run_reasoning_rounds"),
+                RUN_SNAPSHOTS("run_snapshots");
 
-    @Update(
-            "<script>"
-                    + "UPDATE session_context_summaries SET parent_summary_id = NULL WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int clearParentSummaryLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                private final String tableName;
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM session_context_summaries WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteContextSummariesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                RunChildDeleteTarget(String tableName) {
+                        this.tableName = tableName;
+                }
 
-    @Update(
-            "<script>"
-                    + "UPDATE runs SET retry_of_run_id = NULL, response_message_id = NULL WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int clearRunSelfAndReportLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                public String getTableName() {
+                        return tableName;
+                }
+        }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM execution_messages WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteExecutionMessagesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        enum SessionLinkClearTarget {
+                PARENT_LEDGER_LINKS("session_context_ledgers", "parent_ledger_id = NULL"),
+                FOLDED_EPISODE_LINKS("session_context_episodes", "folded_into_episode_id = NULL"),
+                RUN_SELF_AND_REPORT_LINKS("runs", "retry_of_run_id = NULL, response_message_id = NULL"),
+                CONVERSATION_REPLY_LINKS("conversation_messages", "reply_to_message_id = NULL");
 
-    @Update(
-            "<script>"
-                    + "UPDATE conversation_messages SET reply_to_message_id = NULL WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int clearConversationReplyLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                private final String tableName;
+                private final String setClause;
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM conversation_messages WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteConversationMessagesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                SessionLinkClearTarget(String tableName, String setClause) {
+                        this.tableName = tableName;
+                        this.setClause = setClause;
+                }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_snapshots WHERE run_id IN ("
-                    + "SELECT id FROM runs WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + ")"
-                    + "</script>")
-    int deleteRunSnapshotsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                public String getTableName() {
+                        return tableName;
+                }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM runs WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteRunsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+                public String getSetClause() {
+                        return setClause;
+                }
+        }
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM run_requests WHERE session_id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteRunRequestsBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        @Delete("<script>"
+                        + "DELETE FROM ${target.tableName} WHERE ${target.keyColumn} IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                        + "</script>")
+        int deleteBySessionIds(
+                        @Param("target") SessionDeleteTarget target,
+                        @Param("sessionIds") List<String> sessionIds);
 
-    @Delete(
-            "<script>"
-                    + "DELETE FROM sessions WHERE id IN "
-                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
-                    + "</script>")
-    int deleteSessionsByIds(@Param("sessionIds") List<String> sessionIds);
+        @Delete("<script>"
+                        + "DELETE FROM ${target.tableName} WHERE run_id IN ("
+                        + "SELECT id FROM runs WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                        + ")"
+                        + "</script>")
+        int deleteRunChildBySessionIds(
+                        @Param("target") RunChildDeleteTarget target,
+                        @Param("sessionIds") List<String> sessionIds);
+
+        @Update("<script>"
+                        + "UPDATE ${target.tableName} SET ${target.setClause} WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                        + "</script>")
+        int clearLinksBySessionIds(
+                        @Param("target") SessionLinkClearTarget target,
+                        @Param("sessionIds") List<String> sessionIds);
 }

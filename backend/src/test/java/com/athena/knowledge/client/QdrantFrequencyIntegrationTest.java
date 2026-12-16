@@ -1,7 +1,9 @@
 package com.athena.knowledge.client;
 
 import static org.assertj.core.api.Assertions.*;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,19 +21,20 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 class QdrantFrequencyIntegrationTest {
     @Test
     void payloadRefreshRestoresFrequencyRankingAndPreservesDenseVectorsAndMetadata() throws Exception {
-        var props = new AthenaProperties();
-        props.getQdrant().setUrl(System.getenv("QDRANT_TEST_URL"));
-        props.getQdrant().setCollection("frequency_validation_" + UUID.randomUUID().toString().replace("-", ""));
-        props.getEmbedding().setDimensions(2);
+        var qdrantProps = TestProperties.qdrant()
+                .url(System.getenv("QDRANT_TEST_URL"))
+                .collection("frequency_validation_" + UUID.randomUUID().toString().replace("-", ""))
+                .build();
+        var embeddingProps = TestProperties.embedding().dimensions(2).build();
         var http = new OkHttpClient();
-        var client = new QdrantClient(props, http);
+        var client = new QdrantClient(qdrantProps, embeddingProps, http);
         client.upsert(List.of(
                 new QdrantClient.IndexPoint("frequent", "kb", "doc1", "v1", "p1", "报销 差旅", new float[] {1, 0}),
                 new QdrantClient.IndexPoint("once", "kb", "doc2", "v2", "p1", "报销 财务 差旅 流程", new float[] {0, 1})));
-        JsonNode before = retrieve(props, http);
+        JsonNode before = retrieve(qdrantProps, http);
         String indexText = new ChineseTokenizer().buildSearchDocumentText("报销 报销 报销 差旅");
         client.updateIndexText("frequent", indexText);
-        JsonNode after = retrieve(props, http);
+        JsonNode after = retrieve(qdrantProps, http);
         assertThat(after.path("vector")).isEqualTo(before.path("vector"));
         var expectedPayload = before.path("payload").deepCopy();
         ((com.fasterxml.jackson.databind.node.ObjectNode) expectedPayload).put("index_text", indexText);
@@ -46,10 +49,10 @@ class QdrantFrequencyIntegrationTest {
         assertThat(client.count()).isEqualTo(2);
     }
 
-    private static JsonNode retrieve(AthenaProperties props, OkHttpClient http) throws Exception {
+    private static JsonNode retrieve(QdrantProperties qdrantProps, OkHttpClient http) throws Exception {
         var body = Map.of("ids", List.of(QdrantClient.pointId("frequent")), "with_payload", true, "with_vector", true);
         var request = new Request.Builder()
-                .url(props.getQdrant().getUrl() + "/collections/" + props.getQdrant().getCollection() + "/points")
+                .url(qdrantProps.url() + "/collections/" + qdrantProps.collection() + "/points")
                 .post(RequestBody.create(
                         JacksonConfig.sharedJsonMapper().writeValueAsBytes(body), MediaType.get("application/json")))
                 .build();

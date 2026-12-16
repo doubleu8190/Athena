@@ -1,156 +1,205 @@
 package com.athena.llm.service;
 
+import com.athena.auth.service.SuperAdminSessionVerifier;
 
-
-import com.athena.llm.enums.TokenizerEncoding;
-import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.config.AthenaProperties;
-import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.llm.entity.LlmCurrentCompressionPolicyEntity;
-import com.athena.llm.entity.LlmDefaultModelProfileEntity;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.JacksonConfig;
+import com.athena.llm.LlmPostgresTestSupport;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
-import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
-import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
-import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
-import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
+import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
-import com.athena.security.model.AuthContext;
-import com.athena.security.model.AuthUser;
 import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ModelProfileServiceUpdateTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private static ModelProfileUpdatePatch patchOf(Map<String, Object> map) {
-        return ModelProfileUpdatePatch.fromJsonNode(MAPPER.valueToTree(map));
+        return ModelProfileUpdatePatch.fromJsonNode(
+                JacksonConfig.sharedJsonMapper().valueToTree(map));
     }
 
     @Test
-    void update_andInitCipher_coverConflictsKeyRotationAndPreservation() {
-        LlmModelProfileVersionMapper profileMapper = mock(LlmModelProfileVersionMapper.class);
-        LlmDefaultModelProfileMapper defaultMapper = mock(LlmDefaultModelProfileMapper.class);
-        LlmCompressionPolicyVersionMapper policyVersionMapper = mock(LlmCompressionPolicyVersionMapper.class);
-        LlmCurrentCompressionPolicyMapper currentPolicyMapper = mock(LlmCurrentCompressionPolicyMapper.class);
-        AuthSessionMapper authSessionMapper = mock(AuthSessionMapper.class);
-        UserMapper userMapper = mock(UserMapper.class);
+    void update_andInitCipher_coverConflictsKeyRotationAndPreservationWithRealPg()
+            throws Exception {
+        LlmPostgresTestSupport.withIsolatedSchema(
+                "llm_prof_upd",
+                ctx -> {
+                    Instant now = LlmPostgresTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            LlmPostgresTestSupport.seedUserWithActiveSession(
+                                    ctx.jdbc(), "usr_1", "as_1", UserRole.SUPER_ADMIN, now);
 
-        // Cover autowired constructor with valid key and blank key
-        AthenaProperties blankProps = new AthenaProperties();
-        assertThat(new ModelProfileService(
-                profileMapper, defaultMapper, policyVersionMapper, currentPolicyMapper,
-                authSessionMapper, userMapper, blankProps, Clock.fixed(NOW, ZoneOffset.UTC))).isNotNull();
+                    // 校验空密钥配置构造器与自定义 LlmProperties 注入
+                    ModelProfileService unconfigured =
+                            new ModelProfileService(
+                                    ctx.profileMapper(),
+                                    ctx.defaultMapper(),
+                                    ctx.policyVersionMapper(),
+                                    ctx.currentPolicyMapper(),
+                                    new SuperAdminSessionVerifier(
+                                            ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
+                                    McpProperties.defaults(),
+                                    LlmProperties.defaults(),
+                                    ctx.clock());
+                    assertThat(unconfigured.getLlmProperties()).isNotNull();
+                    assertThatThrownBy(
+                                    () ->
+                                            unconfigured.create(
+                                                    admin,
+                                                    new ModelProfileCreateRequest(
+                                                            "NoKey",
+                                                            "https://api.openai.com/v1",
+                                                            "gpt-4o",
+                                                            "sk-123",
+                                                            128_000,
+                                                            TokenizerEncoding.O200K_BASE,
+                                                            true,
+                                                            true,
+                                                            false,
+                                                            4096,
+                                                            60,
+                                                            300,
+                                                            4,
+                                                            0.7,
+                                                            true,
+                                                            null,
+                                                            null,
+                                                            false)))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_secret_key_missing");
 
-        String b64Key = Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes());
-        AthenaProperties props = new AthenaProperties();
-        props.getMcp().setSecretKey(b64Key);
-        props.getMcp().setSecretKeyVersion(1);
-        ModelProfileService service = new ModelProfileService(
-                profileMapper, defaultMapper, policyVersionMapper, currentPolicyMapper,
-                authSessionMapper, userMapper, props, Clock.fixed(NOW, ZoneOffset.UTC));
+                    ModelProfileService service = ctx.modelProfileService();
+                    ModelProfileResponse p1 =
+                            service.create(
+                                    admin,
+                                    new ModelProfileCreateRequest(
+                                            "GPT-4o",
+                                            "https://api.openai.com/v1",
+                                            "gpt-4o",
+                                            "sk-initial-key",
+                                            128_000,
+                                            TokenizerEncoding.O200K_BASE,
+                                            true,
+                                            true,
+                                            true,
+                                            4096,
+                                            60,
+                                            300,
+                                            4,
+                                            0.7,
+                                            true,
+                                            "Report",
+                                            "Reports",
+                                            false));
+                    ModelProfileResponse p2 =
+                            service.create(
+                                    admin,
+                                    new ModelProfileCreateRequest(
+                                            "Backup",
+                                            "https://api.openai.com/v1",
+                                            "gpt-4o-mini",
+                                            "sk-backup-key",
+                                            64_000,
+                                            TokenizerEncoding.O200K_BASE,
+                                            true,
+                                            true,
+                                            false,
+                                            2048,
+                                            60,
+                                            300,
+                                            4,
+                                            0.3,
+                                            true,
+                                            null,
+                                            null,
+                                            false));
 
-        AuthContext admin = new AuthContext(
-                new AuthUser("usr_1", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, null, null, null, NOW, NOW),
-                "as_1");
-        AuthSessionEntity authSess = new AuthSessionEntity();
-        authSess.setId("as_1");
-        authSess.setUserId("usr_1");
-        authSess.setExpiresAt(NOW.plusSeconds(3600));
-        when(authSessionMapper.selectOne(any())).thenReturn(authSess);
-        UserEntity adminUser = new UserEntity();
-        adminUser.setId("usr_1");
-        adminUser.setRole(UserRole.SUPER_ADMIN);
-        adminUser.setStatus(UserStatus.ACTIVE);
-        when(userMapper.selectOne(any())).thenReturn(adminUser);
+                    // 空 patch、不存在 ID、乐观锁版本冲突
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), null))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_model_profile_invalid");
+                    ModelProfileUpdatePatch namePatch =
+                            patchOf(Map.of("name", "New", "expected_version", 99));
+                    assertThatThrownBy(() -> service.update(admin, "missing", namePatch))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_not_found");
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), namePatch))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_version_conflict");
 
-        LlmModelProfileVersionEntity row = new LlmModelProfileVersionEntity();
-        row.setId("llmprof_1");
-        row.setName("GPT-4o");
-        row.setBaseUrl("https://api.openai.com/v1");
-        row.setModel("gpt-4o");
-        row.setContextWindowTokens(128000);
-        row.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
-        row.setSupportsStream(true);
-        row.setSupportsTools(true);
-        row.setSupportsParallelToolCalls(true);
-        row.setMaxOutputTokens(4096);
-        row.setRequestTimeoutSeconds(60);
-        row.setExecutionTimeoutSeconds(300);
-        row.setMaxConcurrency(4);
-        row.setTemperature(0.7);
-        row.setEnabled(true);
-        row.setVisibleToUsers(true);
-        row.setSupportsVision(false);
-        row.setVersion(2);
+                    // 设为默认模型后禁止通过 PATCH 禁用
+                    service.setDefault(admin, p1.id());
+                    ModelProfileUpdatePatch disablePatch = patchOf(Map.of("enabled", false));
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), disablePatch))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_in_use_as_default");
 
-        // Null patch / not found / version conflict
-        assertThatThrownBy(() -> service.update(admin, "llmprof_1", null))
-                .isInstanceOf(DomainException.class).hasMessage("llm_model_profile_invalid");
-        ModelProfileUpdatePatch namePatch = patchOf(Map.of("name", "New", "expected_version", 99));
-        when(profileMapper.selectActiveByIdForUpdate("missing")).thenReturn(null);
-        assertThatThrownBy(() -> service.update(admin, "missing", namePatch))
-                .isInstanceOf(DomainException.class).hasMessage("model_profile_not_found");
+                    // 切换默认至 p2 并将 p1 设为压缩模型后，禁止通过 PATCH 禁用
+                    service.setDefault(admin, p2.id());
+                    service.setCompressionPolicy(
+                            admin,
+                            new CompressionPolicyRequest(
+                                    p1.id(), 48_000L, 0.25, 20_000L, 0.08, 4_000L));
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), disablePatch))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_in_use_by_compression_policy");
 
-        when(profileMapper.selectActiveByIdForUpdate("llmprof_1")).thenReturn(row);
-        assertThatThrownBy(() -> service.update(admin, "llmprof_1", namePatch))
-                .isInstanceOf(DomainException.class).hasMessage("model_profile_version_conflict");
+                    // 解除引用后成功更新并轮换 API Key
+                    service.setCompressionPolicy(
+                            admin,
+                            new CompressionPolicyRequest(
+                                    p2.id(), 48_000L, 0.25, 20_000L, 0.08, 4_000L));
+                    ModelProfileUpdatePatch fullPatch =
+                            patchOf(
+                                    Map.of(
+                                            "name",
+                                            "GPT-4o Updated",
+                                            "api_key",
+                                            "sk-new-secret-key-123456",
+                                            "supports_vision",
+                                            true,
+                                            "expected_version",
+                                            1));
+                    ModelProfileResponse updated = service.update(admin, p1.id(), fullPatch);
+                    assertThat(updated.name()).isEqualTo("GPT-4o Updated");
+                    assertThat(updated.version()).isEqualTo(2);
+                    assertThat(updated.supportsVision()).isTrue();
 
-        // Conflict when disabling default model
-        LlmDefaultModelProfileEntity defRow = new LlmDefaultModelProfileEntity();
-        defRow.setModelProfileId("llmprof_1");
-        when(defaultMapper.selectForUpdate()).thenReturn(defRow);
-        ModelProfileUpdatePatch disablePatch = patchOf(Map.of("enabled", false));
-        assertThatThrownBy(() -> service.update(admin, "llmprof_1", disablePatch))
-                .isInstanceOf(DomainException.class).hasMessage("model_profile_in_use_as_default");
+                    LlmModelProfileVersionEntity saved = ctx.profileMapper().selectById(p1.id());
+                    assertThat(saved.getApiKeyCiphertext()).isNotNull();
+                    assertThat(service.resolveRuntimeCredentials(p1.id()).apiKey())
+                            .isEqualTo("sk-new-secret-key-123456");
 
-        // Conflict when disabling compression model
-        when(defaultMapper.selectForUpdate()).thenReturn(null);
-        LlmCurrentCompressionPolicyEntity curPol = new LlmCurrentCompressionPolicyEntity();
-        curPol.setPolicyVersionId("cmpol_1");
-        when(currentPolicyMapper.selectForUpdate()).thenReturn(curPol);
-        LlmCompressionPolicyVersionEntity polVer = new LlmCompressionPolicyVersionEntity();
-        polVer.setId("cmpol_1");
-        polVer.setCompressionModelProfileId("llmprof_1");
-        when(policyVersionMapper.selectById("cmpol_1")).thenReturn(polVer);
-        assertThatThrownBy(() -> service.update(admin, "llmprof_1", disablePatch))
-                .isInstanceOf(DomainException.class).hasMessage("model_profile_in_use_by_compression_policy");
+                    // PATCH 显式清空 temperature、scenario_label 和 scenario_description 后必须真实落库 NULL
+                    Map<String, Object> clearMap = new LinkedHashMap<>();
+                    clearMap.put("temperature", null);
+                    clearMap.put("scenario_label", null);
+                    clearMap.put("scenario_description", null);
+                    clearMap.put("expected_version", 2);
+                    ModelProfileResponse cleared =
+                            service.update(admin, p1.id(), patchOf(clearMap));
+                    assertThat(cleared.version()).isEqualTo(3);
+                    assertThat(cleared.temperature()).isNull();
+                    assertThat(cleared.scenarioLabel()).isNull();
+                    assertThat(cleared.scenarioDescription()).isNull();
 
-        // Successful full update + API key rotation
-        when(currentPolicyMapper.selectForUpdate()).thenReturn(null);
-        ModelProfileUpdatePatch fullPatch = patchOf(Map.of(
-                "name", "GPT-4o Updated",
-                "api_key", "sk-new-secret-key-123456",
-                "supports_vision", true,
-                "expected_version", 2));
-        ModelProfileResponse updated = service.update(admin, "llmprof_1", fullPatch);
-        assertThat(updated.name()).isEqualTo("GPT-4o Updated");
-        assertThat(updated.version()).isEqualTo(3);
-        assertThat(row.getApiKeyCiphertext()).isNotNull();
-        verify(profileMapper).updateById(row);
-
-        // Verify resolveRuntimeCredentials unwraps rotated key
-        when(profileMapper.selectById("llmprof_1")).thenReturn(row);
-        assertThat(service.resolveRuntimeCredentials("llmprof_1").apiKey()).isEqualTo("sk-new-secret-key-123456");
+                    LlmModelProfileVersionEntity reloaded = ctx.profileMapper().selectById(p1.id());
+                    assertThat(reloaded.getTemperature()).isNull();
+                    assertThat(reloaded.getScenarioLabel()).isNull();
+                    assertThat(reloaded.getScenarioDescription()).isNull();
+                    assertThat(service.resolveRuntimeCredentials(p1.id()).temperature()).isNull();
+                });
     }
 }

@@ -1,12 +1,8 @@
 package com.athena.systemprompt.service;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
-import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptRestoreRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptSaveRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
@@ -19,12 +15,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.org.enums.UserStatus;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -42,21 +36,18 @@ public class SystemPromptService {
 
     private final SystemPromptVersionMapper versionMapper;
     private final SystemPromptSettingMapper settingMapper;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final Clock clock;
 
     @Autowired
     public SystemPromptService(
             SystemPromptVersionMapper versionMapper,
             SystemPromptSettingMapper settingMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
+            SuperAdminSessionVerifier sessionVerifier,
             Clock clock) {
         this.versionMapper = versionMapper;
         this.settingMapper = settingMapper;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.clock = clock;
     }
 
@@ -70,8 +61,7 @@ public class SystemPromptService {
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
-        SystemPromptVersionEntity version =
-                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
+        SystemPromptVersionEntity version = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
         if (version == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
@@ -81,6 +71,7 @@ public class SystemPromptService {
     /**
      * 分页读取指定类别历史版本元数据（不返回正文）。
      */
+    @SuppressWarnings("null")
     public SystemPromptVersionListResponse listVersions(
             AuthContext actor, String kind, int page, int pageSize) {
         requireSuperAdmin(actor);
@@ -125,26 +116,12 @@ public class SystemPromptService {
         requireSuperAdmin(actor);
         SystemPromptKind validKind = normalizeKind(kind);
         validateContent(request.content());
-        validateVersionId(request.expectedCurrentVersionId());
-
-        SystemPromptSettingEntity setting = settingMapper.selectByKindForUpdate(validKind);
-        if (setting == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
+        LockedPrompt locked = lockAndVerifyCas(validKind, request.expectedCurrentVersionId());
+        if (locked.current().getContent().equals(request.content())) {
+            return SystemPromptVersionResponse.fromEntity(locked.current());
         }
-        SystemPromptVersionEntity current =
-                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
-        if (current == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
-        }
-        if (!setting.getCurrentVersionId().equals(request.expectedCurrentVersionId())) {
-            throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
-        }
-        if (current.getContent().equals(request.content())) {
-            return SystemPromptVersionResponse.fromEntity(current);
-        }
-
         return insertAndSwitch(
-                setting, validKind, request.content(), actor.user().id(), null);
+                locked.setting(), validKind, request.content(), actor.user().id(), null);
     }
 
     /**
@@ -156,8 +133,27 @@ public class SystemPromptService {
         requireSuperAdmin(actor);
         SystemPromptKind validKind = normalizeKind(kind);
         validateVersionId(request.sourceVersionId());
-        validateVersionId(request.expectedCurrentVersionId());
+        LockedPrompt locked = lockAndVerifyCas(validKind, request.expectedCurrentVersionId());
 
+        SystemPromptVersionEntity source = versionMapper.selectByIdAndKind(request.sourceVersionId(), validKind);
+        if (source == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "system_prompt_not_found");
+        }
+        return insertAndSwitch(
+                locked.setting(),
+                validKind,
+                source.getContent(),
+                actor.user().id(),
+                source.getId());
+    }
+
+    private record LockedPrompt(
+            SystemPromptSettingEntity setting, SystemPromptVersionEntity current) {
+    }
+
+    private LockedPrompt lockAndVerifyCas(
+            SystemPromptKind validKind, String expectedCurrentVersionId) {
+        validateVersionId(expectedCurrentVersionId);
         SystemPromptSettingEntity setting = settingMapper.selectByKindForUpdate(validKind);
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
@@ -167,24 +163,13 @@ public class SystemPromptService {
         if (current == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
-        if (!setting.getCurrentVersionId().equals(request.expectedCurrentVersionId())) {
+        if (!setting.getCurrentVersionId().equals(expectedCurrentVersionId)) {
             throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
         }
-
-        SystemPromptVersionEntity source =
-                versionMapper.selectByIdAndKind(request.sourceVersionId(), validKind);
-        if (source == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "system_prompt_not_found");
-        }
-
-        return insertAndSwitch(
-                setting,
-                validKind,
-                source.getContent(),
-                actor.user().id(),
-                source.getId());
+        return new LockedPrompt(setting, current);
     }
 
+    @SuppressWarnings("null")
     private SystemPromptVersionResponse insertAndSwitch(
             SystemPromptSettingEntity setting,
             SystemPromptKind kind,
@@ -214,27 +199,7 @@ public class SystemPromptService {
      * 实时复核当前登录会话与数据库中的 super_admin 角色，防止降权/注销后残留访问。
      */
     private void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
+        sessionVerifier.requireSuperAdmin(actor, "admin_required");
     }
 
     private static SystemPromptKind normalizeKind(String kind) {

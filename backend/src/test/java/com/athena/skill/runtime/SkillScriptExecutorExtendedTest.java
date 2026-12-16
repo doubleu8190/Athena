@@ -2,23 +2,18 @@ package com.athena.skill.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.config.AthenaProperties;
-import com.athena.sandbox.SandboxExecutionClient;
-import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.sandbox.LocalProcessSandboxClient;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
-import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
-import com.athena.sandbox.SandboxWorkspaceService;
+import com.athena.security.enums.UserRole;
+import com.athena.skill.SkillIntegrationTestSupport;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
 import com.athena.skill.model.SkillModels.SkillScriptResponse;
@@ -26,135 +21,262 @@ import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.storage.ObjectStorageService;
 import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.web.DomainException;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 
 class SkillScriptExecutorExtendedTest {
 
-    private static byte[] buildZip(Map<String, byte[]> entries) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        try (ZipOutputStream zos = new ZipOutputStream(bos, StandardCharsets.UTF_8)) {
-            for (var e : entries.entrySet()) {
-                zos.putNextEntry(new ZipEntry(e.getKey()));
-                zos.write(e.getValue());
-                zos.closeEntry();
-            }
-        }
-        return bos.toByteArray();
-    }
+    @TempDir Path tempDir;
 
     @Test
-    void loadGuide_readResource_andExecuteScriptPaths() throws Exception {
-        AthenaProperties props = new AthenaProperties();
-        SkillPackageService pkgService = mock(SkillPackageService.class);
-        ObjectStorageService storage = mock(ObjectStorageService.class);
-        SkillExecutionMapper execMapper = mock(SkillExecutionMapper.class);
-        SandboxExecutionClient sandboxClient = mock(SandboxExecutionClient.class);
-        SandboxWorkspaceService workspaceService = mock(SandboxWorkspaceService.class);
+    void loadGuide_readResource_andExecuteScriptErrorBranchesWithRealPgAndMinio() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_exec_ext",
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(10),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    var admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u1", UserRole.SUPER_ADMIN, now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u1", "s1", "r1", "tc_ok", now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u1", "s1", "r1", "tc_fail", now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u1", "s1", "r1", "tc_dom_timeout", now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u1", "s1", "r1", "tc_crash", now);
 
-        SkillScriptExecutor autowired = new SkillScriptExecutor(
-                props, pkgService, storage, execMapper, new ToolArgumentsValidator(), sandboxClient, workspaceService);
-        assertThat(autowired).isNotNull();
+                    SkillScriptExecutor executor = ctx.scriptExecutor();
+                    assertThatThrownBy(() -> executor.loadSkillGuide(null, null))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_not_found");
 
-        SkillScriptExecutor executor = new SkillScriptExecutor(
-                props, pkgService, storage, execMapper, Duration.ofSeconds(10),
-                new ToolArgumentsValidator(), sandboxClient, workspaceService);
+                    String skillMd =
+                            """
+                            ---
+                            slug: ext-skill
+                            name: Skill
+                            description: Ext desc
+                            scripts:
+                              - path: scripts/run.sh
+                                label: Run
+                                purpose: p
+                                parameters:
+                                  type: object
+                                  required:
+                                    - x
+                              - path: scripts/fail.sh
+                                label: Fail
+                                purpose: fail
+                                parameters:
+                                  type: object
+                            ---
+                            # Guide
+                            """;
+                    byte[] zipBytes =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            skillMd,
+                                            "references/readme.txt",
+                                            "hello world",
+                                            "templates/data.bin",
+                                            "binary-bytes",
+                                            "scripts/run.sh",
+                                            "#!/usr/bin/env bash\necho done output\necho ok > outputs/out.txt\n",
+                                            "scripts/fail.sh",
+                                            "#!/usr/bin/env bash\necho boom\nexit 2\n"));
+                    var imported =
+                            ctx.skillService()
+                                    .importPackage(
+                                            admin, zipBytes, "idem-ext-1", "v1", "company", null, null);
+                    SkillEntity skill = ctx.skillMapper().selectById(imported.id());
+                    SkillVersionEntity ver =
+                            ctx.versionMapper().selectById(imported.currentVersionId());
 
-        // loadSkillGuide
-        assertThatThrownBy(() -> executor.loadSkillGuide(null, null))
-                .isInstanceOf(DomainException.class).hasMessage("skill_not_found");
-        SkillEntity skill = new SkillEntity();
-        skill.setId("sk_1");
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("sv_1");
-        ver.setGuide("# Guide");
-        ver.setObjectKey("skills/sk_1/pkg.zip");
-        ver.setManifest(new SkillManifest(
-                1,
-                "sk-1",
-                "Skill",
-                "",
-                List.of(),
-                "# Guide",
-                List.of(
-                        new SkillScriptResponse(
-                                "scripts/run.py", "Run", "p",
-                                Map.of("type", "object", "required", List.of("x")))),
-                List.of(
-                        new SkillPackageResourceResponse("docs/readme.txt", 5L, "a", true),
-                        new SkillPackageResourceResponse("bin/data.bin", 5L, "b", false))));
-        assertThat(executor.loadSkillGuide(skill, ver)).isEqualTo("# Guide");
+                    assertThat(executor.loadSkillGuide(skill, ver).trim()).isEqualTo("# Guide");
+                    assertThat(executor.readSkillResource(skill, ver, "SKILL.md").trim())
+                            .isEqualTo("# Guide");
+                    assertThat(executor.readSkillResource(skill, ver, "references/readme.txt"))
+                            .isEqualTo("hello world");
+                    assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "templates/data.bin"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_resource_not_text");
+                    assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "references/missing.txt"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_resource_not_found");
 
-        // readSkillResource: SKILL.md, text resource, non-text, not found, missing objectKey, storage error
-        assertThat(executor.readSkillResource(skill, ver, "SKILL.md")).isEqualTo("# Guide");
-        assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "bin/data.bin"))
-                .isInstanceOf(DomainException.class).hasMessage("skill_resource_not_text");
-        assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "docs/missing.txt"))
-                .isInstanceOf(DomainException.class).hasMessage("skill_resource_not_found");
+                    // 声明在 manifest 但不存在于 ZIP 包内的资源
+                    SkillVersionEntity missingEntryVer = new SkillVersionEntity();
+                    missingEntryVer.setId(ver.getId());
+                    missingEntryVer.setSkillId(skill.getId());
+                    missingEntryVer.setObjectKey(ver.getObjectKey());
+                    missingEntryVer.setManifest(
+                            new SkillManifest(
+                                    1,
+                                    "ext-skill",
+                                    "Skill",
+                                    "d",
+                                    List.of(),
+                                    "# Guide",
+                                    List.of(),
+                                    List.of(
+                                            new SkillPackageResourceResponse(
+                                                    "references/ghost.txt", 5L, "a", true))));
+                    assertThatThrownBy(
+                                    () ->
+                                            executor.readSkillResource(
+                                                    skill, missingEntryVer, "references/ghost.txt"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_resource_not_found");
 
-        byte[] zipBytes = buildZip(Map.of("docs/readme.txt", "hello world".getBytes(StandardCharsets.UTF_8)));
-        when(pkgService.openPackageStream("skills/sk_1/pkg.zip"))
-                .thenAnswer(inv -> new ByteArrayInputStream(zipBytes));
-        assertThat(executor.readSkillResource(skill, ver, "docs/readme.txt")).isEqualTo("hello world");
+                    // executeScript 参数与路径校验
+                    assertThatThrownBy(
+                                    () ->
+                                            executor.executeScript(
+                                                    "r1", "s1", " ", skill, ver, "scripts/run.sh", Map.of(), List.of()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("tool_context_invalid");
+                    assertThatThrownBy(
+                                    () ->
+                                            executor.executeScript(
+                                                    "r1", "s1", "tc_ok", skill, ver, "references/readme.txt", Map.of(), List.of()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_script_path_invalid");
+                    assertThatThrownBy(
+                                    () ->
+                                            executor.executeScript(
+                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/missing.sh", Map.of(), List.of()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_script_not_found");
+                    assertThatThrownBy(
+                                    () ->
+                                            executor.executeScript(
+                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/run.sh", Map.of(), List.of()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("tool_arguments_invalid");
 
-        byte[] emptyZip = buildZip(Map.of("other.txt", "x".getBytes(StandardCharsets.UTF_8)));
-        when(pkgService.openPackageStream("skills/sk_1/pkg.zip"))
-                .thenReturn(new ByteArrayInputStream(emptyZip));
-        assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "docs/readme.txt"))
-                .isInstanceOf(DomainException.class).hasMessage("skill_resource_not_found");
+                    // 正常执行 + 真实产物落库
+                    ScriptExecutionOutcome ok =
+                            executor.executeScript(
+                                    "r1", "s1", "tc_ok", skill, ver, "scripts/run.sh", Map.of("x", 1), List.of(), "u1");
+                    assertThat(ok.success()).isTrue();
+                    assertThat(ok.outputText()).contains("done output");
+                    assertThat(ok.artifacts()).hasSize(1);
+                    SkillExecutionEntity okRow = ctx.executionMapper().selectById(ok.executionId());
+                    assertThat(okRow.getStatus()).isEqualTo(SkillExecutionStatus.SUCCEEDED);
 
-        when(pkgService.openPackageStream("skills/sk_1/pkg.zip")).thenThrow(new RuntimeException("io"));
-        assertThatThrownBy(() -> executor.readSkillResource(skill, ver, "docs/readme.txt"))
-                .isInstanceOf(DomainException.class).hasMessage("file_storage_unavailable");
+                    // 非零退出码
+                    ScriptExecutionOutcome failed =
+                            executor.executeScript(
+                                    "r1", "s1", "tc_fail", skill, ver, "scripts/fail.sh", Map.of(), List.of(), "u1");
+                    assertThat(failed.success()).isFalse();
+                    assertThat(failed.errorCode()).isEqualTo("skill_execution_failed");
 
-        // executeScript validation errors
-        assertThatThrownBy(() -> executor.executeScript("r1", "s1", " ", skill, ver, "scripts/run.py", Map.of(), List.of()))
-                .isInstanceOf(DomainException.class).hasMessage("tool_context_invalid");
-        assertThatThrownBy(() -> executor.executeScript("r1", "s1", "tc1", skill, ver, "docs/readme.txt", Map.of(), List.of()))
-                .isInstanceOf(DomainException.class).hasMessage("skill_script_path_invalid");
-        assertThatThrownBy(() -> executor.executeScript("r1", "s1", "tc1", skill, ver, "scripts/missing.py", Map.of(), List.of()))
-                .isInstanceOf(DomainException.class).hasMessage("skill_script_not_found");
-        assertThatThrownBy(() -> executor.executeScript("r1", "s1", "tc1", skill, ver, "scripts/run.py", Map.of(), List.of()))
-                .isInstanceOf(DomainException.class).hasMessage("tool_arguments_invalid");
+                    // 使用真实 RemoteHttpSandboxClient + 本地 JDK HttpServer 验证超时结果映射
+                    ObjectStorageService unconfiguredStorage =
+                            new ObjectStorageService(StorageProperties.defaults());
+                    com.sun.net.httpserver.HttpServer gateway =
+                            com.sun.net.httpserver.HttpServer.create(
+                                    new java.net.InetSocketAddress("localhost", 0), 0);
+                    gateway.createContext(
+                            "/v1/execute",
+                            exchange -> {
+                                byte[] body =
+                                        ("{\"exit_code\":124,\"timed_out\":true,"
+                                                        + "\"output\":\"timed out\","
+                                                        + "\"truncated\":false,\"artifacts\":[],"
+                                                        + "\"artifacts_truncated\":false,"
+                                                        + "\"warnings\":[]}")
+                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                                exchange.getResponseHeaders()
+                                        .add("Content-Type", "application/json");
+                                exchange.sendResponseHeaders(200, body.length);
+                                try (java.io.OutputStream out = exchange.getResponseBody()) {
+                                    out.write(body);
+                                }
+                            });
+                    gateway.start();
+                    try {
+                        SandboxProperties remoteProps =
+                                TestProperties.sandbox()
+                                        .endpoint("http://localhost:" + gateway.getAddress().getPort())
+                                        .authToken("test-sandbox-token")
+                                        .build();
+                        com.athena.sandbox.RemoteHttpSandboxClient remoteClient =
+                                new com.athena.sandbox.RemoteHttpSandboxClient(
+                                        remoteProps, new okhttp3.OkHttpClient());
+                        SkillScriptExecutor timeoutExecutor =
+                                new SkillScriptExecutor(
+                                        ctx.packageService(),
+                                        unconfiguredStorage,
+                                        ctx.executionMapper(),
+                                        Duration.ofSeconds(5),
+                                        new ToolArgumentsValidator(),
+                                        remoteClient,
+                                        ctx.sandboxToolExecutor());
+                        ScriptExecutionOutcome domTimeout =
+                                timeoutExecutor.executeScript(
+                                        "r1",
+                                        "s1",
+                                        "tc_dom_timeout",
+                                        skill,
+                                        ver,
+                                        "scripts/run.sh",
+                                        Map.of("x", 1),
+                                        List.of());
+                        assertThat(domTimeout.success()).isFalse();
+                        assertThat(domTimeout.errorCode()).isEqualTo("skill_execution_timeout");
+                    } finally {
+                        gateway.stop(0);
+                    }
 
-        // executeScript success with artifacts + log upload
-        org.mockito.Mockito.doAnswer(inv -> new ByteArrayInputStream(zipBytes))
-                .when(pkgService).openPackageStream("skills/sk_1/pkg.zip");
-        when(workspaceService.loadInputFiles("s1", "u1", List.of("f1"))).thenReturn(List.of());
-        SandboxArtifactFile art = new SandboxArtifactFile("out.txt", "ok".getBytes(StandardCharsets.UTF_8), 2L);
-        when(sandboxClient.execute(any())).thenReturn(new SandboxExecutionResult(0, false, "done output", false, List.of(art)));
-        when(workspaceService.persistArtifacts(eq("s1"), eq("u1"), eq("tc1"), any()))
-                .thenReturn(List.of(new SavedArtifactInfo("af_1", "out.txt", "text/plain", 2L, 0)));
+                    // 使用真实 LocalProcessSandboxClient + 未配置对象存储验证日志上传失败容错（不阻断执行成功）
+                    SkillScriptExecutor logFailExecutor =
+                            new SkillScriptExecutor(
+                                    ctx.packageService(),
+                                    unconfiguredStorage,
+                                    ctx.executionMapper(),
+                                    Duration.ofSeconds(5),
+                                    new ToolArgumentsValidator(),
+                                    new LocalProcessSandboxClient(
+                                            ctx.sandboxProperties(), ctx.skillProperties()),
+                                    ctx.sandboxToolExecutor());
+                    ScriptExecutionOutcome logFail =
+                            logFailExecutor.executeScript(
+                                    "r1", "s1", "tc_crash", skill, ver, "scripts/run.sh", Map.of("x", 1), List.of());
+                    assertThat(logFail.success()).isTrue();
+                    SkillExecutionEntity logFailRow =
+                            ctx.executionMapper().selectById(logFail.executionId());
+                    assertThat(logFailRow.getLogErrorCode()).isEqualTo("skill_log_upload_failed");
 
-        ScriptExecutionOutcome ok = executor.executeScript("r1", "s1", "tc1", skill, ver, "scripts/run.py", Map.of("x", 1), List.of("f1"), "u1");
-        assertThat(ok.success()).isTrue();
-        assertThat(ok.artifacts()).hasSize(1);
-        verify(execMapper).insert(any(SkillExecutionEntity.class));
-        verify(execMapper).updateById(any(SkillExecutionEntity.class));
+                    SkillScriptExecutor brokenPkgExecutor =
+                            new SkillScriptExecutor(
+                                    new SkillPackageService(unconfiguredStorage),
+                                    unconfiguredStorage,
+                                    ctx.executionMapper(),
+                                    Duration.ofSeconds(5),
+                                    new ToolArgumentsValidator(),
+                                    new LocalProcessSandboxClient(
+                                            ctx.sandboxProperties(), ctx.skillProperties()),
+                                    ctx.sandboxToolExecutor());
+                    assertThatThrownBy(
+                                    () ->
+                                            brokenPkgExecutor.readSkillResource(
+                                                    skill, ver, "references/readme.txt"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("file_storage_unavailable");
 
-        // executeScript timeout + log upload failure
-        when(sandboxClient.execute(any())).thenReturn(new SandboxExecutionResult(-1, true, "partial", false, List.of()));
-        doThrow(new RuntimeException("s3 err")).when(storage).putBytes(any(), any(), any());
-        ScriptExecutionOutcome timedOut = executor.executeScript("r1", "s1", "tc2", skill, ver, "scripts/run.py", Map.of("x", 1), List.of(), "u1");
-        assertThat(timedOut.success()).isFalse();
-        assertThat(timedOut.errorCode()).isEqualTo("skill_execution_timeout");
-
-        // executeScript DomainException(sandbox_timeout) and RuntimeException
-        doThrow(new DomainException(HttpStatus.GATEWAY_TIMEOUT, "sandbox_timeout")).when(sandboxClient).execute(any());
-        ScriptExecutionOutcome domTimeout = executor.executeScript("r1", "s1", "tc3", skill, ver, "scripts/run.py", Map.of("x", 1), List.of());
-        assertThat(domTimeout.errorCode()).isEqualTo("skill_execution_timeout");
-
-        doThrow(new RuntimeException("crash")).when(sandboxClient).execute(any());
-        ScriptExecutionOutcome crashed = executor.executeScript("r1", "s1", "tc4", skill, ver, "scripts/run.py", Map.of("x", 1), List.of());
-        assertThat(crashed.errorCode()).isEqualTo("skill_execution_failed");
+                    assertThat(ver.getManifest().scripts())
+                            .extracting(SkillScriptResponse::path)
+                            .contains("scripts/run.sh", "scripts/fail.sh");
+                });
     }
 }

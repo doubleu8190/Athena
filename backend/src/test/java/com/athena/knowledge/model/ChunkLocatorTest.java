@@ -1,26 +1,22 @@
 package com.athena.knowledge.model;
 
-import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.athena.config.JacksonConfig;
+import com.athena.knowledge.KnowledgeIntegrationTestSupport;
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.typehandler.ChunkLocatorTypeHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.postgresql.util.PGobject;
 
 /**
- * ChunkLocator 序列化/反序列化兼容性与 ChunkLocatorTypeHandler 单元测试。
+ * ChunkLocator 序列化/反序列化兼容性与 ChunkLocatorTypeHandler 真实 PostgreSQL JSONB 往返测试。
  */
 class ChunkLocatorTest {
 
@@ -76,24 +72,29 @@ class ChunkLocatorTest {
     }
 
     @Test
-    void typeHandlerWritesJsonbPgObjectAndReadsBack() throws Exception {
-        ChunkLocatorTypeHandler handler = new ChunkLocatorTypeHandler();
-        PreparedStatement ps = mock(PreparedStatement.class);
-        ChunkLocator locator = ChunkLocator.ocr(3, "media_42");
-
-        handler.setNonNullParameter(ps, 1, locator, JdbcType.OTHER);
-        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
-        verify(ps).setObject(eq(1), captor.capture());
-
-        assertThat(captor.getValue()).isInstanceOf(PGobject.class);
-        PGobject pgObject = (PGobject) captor.getValue();
-        assertThat(pgObject.getType()).isEqualTo("jsonb");
-
-        ResultSet rs = mock(ResultSet.class);
-        when(rs.getString("locator")).thenReturn(pgObject.getValue());
-        assertThat(handler.getNullableResult(rs, "locator")).isEqualTo(locator);
-
-        when(rs.getString("locator")).thenReturn(null);
-        assertThat(handler.getNullableResult(rs, "locator")).isNull();
+    void typeHandlerWritesJsonbPgObjectAndReadsBackOnRealPostgres() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_locator",
+                ctx -> {
+                    try (Connection conn = ctx.dataSource().getConnection()) {
+                        ChunkLocatorTypeHandler handler = new ChunkLocatorTypeHandler();
+                        ChunkLocator locator = ChunkLocator.ocr(3, "media_42");
+                        try (PreparedStatement ps = conn.prepareStatement("SELECT ? AS locator")) {
+                            handler.setNonNullParameter(ps, 1, locator, JdbcType.OTHER);
+                            try (ResultSet rs = ps.executeQuery()) {
+                                assertThat(rs.next()).isTrue();
+                                assertThat(handler.getNullableResult(rs, "locator"))
+                                        .isEqualTo(locator);
+                                assertThat(handler.getNullableResult(rs, 1)).isEqualTo(locator);
+                            }
+                        }
+                        try (PreparedStatement ps =
+                                        conn.prepareStatement("SELECT NULL::jsonb AS locator");
+                                ResultSet rs = ps.executeQuery()) {
+                            assertThat(rs.next()).isTrue();
+                            assertThat(handler.getNullableResult(rs, "locator")).isNull();
+                        }
+                    }
+                });
     }
 }

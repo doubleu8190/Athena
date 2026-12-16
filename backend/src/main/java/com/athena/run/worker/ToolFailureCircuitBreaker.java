@@ -25,7 +25,8 @@ final class ToolFailureCircuitBreaker {
         TOOL_DISABLED
     }
 
-    record CircuitTrip(TripReason reason, int consecutiveFailures, String message) {}
+    record CircuitTrip(TripReason reason, int consecutiveFailures, String message) {
+    }
 
     private final int sameArgsLimit;
     private final int sameToolLimit;
@@ -79,6 +80,7 @@ final class ToolFailureCircuitBreaker {
         consecutiveFailuresByToolAndArgs.remove(buildArgsKey(safeName, argumentsJson));
     }
 
+    @SuppressWarnings("null")
     void recordFailure(String toolName, String argumentsJson) {
         String safeName = toolName != null ? toolName : "";
         consecutiveFailuresByTool.merge(safeName, 1, Integer::sum);

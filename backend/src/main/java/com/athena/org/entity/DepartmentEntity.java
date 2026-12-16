@@ -1,7 +1,9 @@
 package com.athena.org.entity;
 
 import com.athena.org.enums.DepartmentStatus;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -16,6 +18,8 @@ public class DepartmentEntity {
     private String id;
 
     private String externalId;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String parentId;
     private String name;
     private String path;

@@ -1,41 +1,22 @@
 package com.athena.run.service;
 
-
-
-import com.athena.skill.enums.SkillFormat;
-import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.common.TestTransactionTemplates;
-import com.athena.llm.model.LlmModels.ModelSnapshot;
-import com.athena.llm.service.ModelProfileService;
-import com.athena.mcp.entity.McpToolEntity;
-import com.athena.mcp.mapper.McpToolMapper;
-import com.athena.message.entity.ConversationMessageEntity;
-import com.athena.message.mapper.ConversationMessageMapper;
-import com.athena.message.entity.ExecutionMessageEntity;
-import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.config.JacksonConfig;
+import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
-import com.athena.message.service.ExecutionMessageWriter;
-import com.athena.project.entity.ProjectEntity;
-import com.athena.project.mapper.ProjectMapper;
-import com.athena.run.entity.RunInputRequestEntity;
+import com.athena.run.RunIntegrationTestSupport;
+import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunEventEntity;
+import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.enums.RunEventType;
-import com.athena.run.enums.RunInputRequestStatus;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels.RunAnswerRequest;
@@ -44,863 +25,693 @@ import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.model.RunModels.RunToolApprovalRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
-import com.athena.run.worker.SubagentRunCoordinator;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.model.SkillModels.SkillManifest;
-import com.athena.skill.service.SkillService;
-import com.athena.systemprompt.entity.SystemPromptSettingEntity;
-import com.athena.systemprompt.enums.SystemPromptKind;
-import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
-import com.athena.tool.service.ToolApprovalFormatter;
-import com.athena.web.DomainException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.http.HttpStatus;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.entity.RunRequestEntity;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.mapper.RunEventMapper;
-import com.athena.run.mapper.RunInputRequestMapper;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.mapper.RunRequestMapper;
-import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
+import com.athena.sandbox.SandboxModels;
+import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
+import com.athena.web.DomainException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 class RunServiceTest {
 
-    private SessionMapper sessionMapper;
-    private RunMapper runMapper;
-    private RunRequestMapper runRequestMapper;
-    private RunEventMapper runEventMapper;
-    private RunInputRequestMapper runInputRequestMapper;
-    private RunToolCallMapper runToolCallMapper;
-    private ConversationMessageMapper conversationMessageMapper;
-    private ExecutionMessageMapper executionMessageMapper;
-    private SystemPromptSettingMapper systemPromptSettingMapper;
-    private ModelProfileService modelProfileService;
-    private RunEventPublisher eventPublisher;
-    private McpToolMapper mcpToolMapper;
-    private SubagentRunCoordinator coordinator;
-    private ExecutionMessageWriter executionMessageWriter;
-    private ToolCallProjectionHelper projectionHelper;
-    private SubagentProjectionService projectionService;
-    private RunService service;
-    private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
+    @Test
+    void createRunIdempotencyReplayAndConflictAndActiveSessionReject() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_create",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
 
-    @BeforeEach
-    void setUp() {
-        sessionMapper = mock(SessionMapper.class);
-        runMapper = mock(RunMapper.class);
-        runRequestMapper = mock(RunRequestMapper.class);
-        runEventMapper = mock(RunEventMapper.class);
-        runInputRequestMapper = mock(RunInputRequestMapper.class);
-        runToolCallMapper = mock(RunToolCallMapper.class);
-        conversationMessageMapper = mock(ConversationMessageMapper.class);
-        executionMessageMapper = mock(ExecutionMessageMapper.class);
-        systemPromptSettingMapper = mock(SystemPromptSettingMapper.class);
-        modelProfileService = mock(ModelProfileService.class);
-        eventPublisher = mock(RunEventPublisher.class);
-        mcpToolMapper = mock(McpToolMapper.class);
-        coordinator = mock(SubagentRunCoordinator.class);
-        executionMessageWriter =
-                new ExecutionMessageWriter(
-                        executionMessageMapper, TestTransactionTemplates.passthrough());
-        ObjectMapper objectMapper = new ObjectMapper();
-        com.athena.tool.runtime.McpIdentityArgumentBinder identityBinder =
-                mock(com.athena.tool.runtime.McpIdentityArgumentBinder.class);
-        when(identityBinder.applyForDisplay(any(), any(), any()))
-                .thenAnswer(inv -> inv.getArgument(2));
-        projectionHelper =
-                new ToolCallProjectionHelper(
-                        executionMessageMapper,
-                        mcpToolMapper,
-                        new ToolApprovalFormatter(),
-                        objectMapper,
-                        identityBinder);
-        projectionService =
-                new SubagentProjectionService(
-                        runMapper,
-                        runToolCallMapper,
-                        runInputRequestMapper,
-                        conversationMessageMapper,
-                        projectionHelper,
-                        mock(RunSnapshotService.class));
+                    RunSubmitRequest req =
+                            new RunSubmitRequest("req_1", "你好 Athena", null, null, null, null);
+                    RunResponse created =
+                            ctx.runService().createRun("ses_1", "usr_1", admin.sessionId(), req);
+                    assertFalse(created.replayed());
+                    assertEquals(RunStatus.QUEUED, created.status());
 
-        service =
-                new RunService(
-                        sessionMapper,
-                        runMapper,
-                        runRequestMapper,
-                        runEventMapper,
-                        runInputRequestMapper,
-                        runToolCallMapper,
-                        conversationMessageMapper,
-                        executionMessageWriter,
-                        systemPromptSettingMapper,
-                        modelProfileService,
-                        eventPublisher,
-                        Clock.fixed(now, ZoneOffset.UTC),
-                        projectionHelper,
-                        projectionService,
-                        coordinator,
-                        mock(SkillService.class),
-                        mock(ProjectMapper.class),
-                        mock(RunSnapshotService.class));
-    }
+                    // 幂等重放
+                    RunResponse replayed =
+                            ctx.runService().createRun("ses_1", "usr_1", admin.sessionId(), req);
+                    assertTrue(replayed.replayed());
+                    assertEquals(created.id(), replayed.id());
 
-    private SessionEntity activeSession() {
-        SessionEntity s = new SessionEntity();
-        s.setId("ses_1");
-        s.setOwnerId("usr_1");
-        s.setLastMessageSequence(0L);
-        return s;
+                    // 同幂等键但内容不同 -> 409 Conflict
+                    RunSubmitRequest diffReq =
+                            new RunSubmitRequest("req_1", "篡改后的内容", null, null, null, null);
+                    DomainException conflict =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.runService()
+                                                    .createRun(
+                                                            "ses_1",
+                                                            "usr_1",
+                                                            admin.sessionId(),
+                                                            diffReq));
+                    assertEquals(HttpStatus.CONFLICT, conflict.getStatus());
+                    assertEquals("run_request_conflict", conflict.getCode());
+
+                    // 会话存在活跃 Run 时新提交 -> 409 session_has_active_run
+                    RunSubmitRequest req2 =
+                            new RunSubmitRequest("req_2", "hello", null, null, null, null);
+                    DomainException activeEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.runService()
+                                                    .createRun(
+                                                            "ses_1",
+                                                            "usr_1",
+                                                            admin.sessionId(),
+                                                            req2));
+                    assertEquals(HttpStatus.CONFLICT, activeEx.getStatus());
+                    assertEquals("session_has_active_run", activeEx.getCode());
+                });
     }
 
     @Test
-    void createRunIdempotencyReplayAndConflict() {
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(activeSession());
+    void cancelAndToolApprovalStateTransitions() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_trans",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
 
-        RunSubmitRequest req = new RunSubmitRequest("req_1", "你好 Athena", null, null, null, null);
-        String fp = RunModels.sha256Hex("submit|你好 Athena||[]");
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            now);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ? WHERE id = 'run_1'",
+                                    prof.id());
 
-        RunRequestEntity existingReq = new RunRequestEntity();
-        existingReq.setRequestFingerprint(fp);
-        existingReq.setResult(Map.of("run_id", "run_old"));
+                    RunResponse cancelling = ctx.runService().cancelRun("ses_1", "usr_1", "run_1");
+                    assertEquals(RunStatus.CANCELLING, cancelling.status());
+                    assertNotNull(cancelling.cancelRequestedAt());
 
-        RunEntity existingRun = new RunEntity();
-        existingRun.setId("run_old");
-        existingRun.setSessionId("ses_1");
-        existingRun.setOwnerId("usr_1");
-        existingRun.setStatus(RunModels.STATUS_QUEUED);
-        existingRun.setTriggerMessageId("msg_1");
-        existingRun.setModelProfileId("llmprof_1");
-        existingRun.setQueuedAt(now);
-        existingRun.setCreatedAt(now);
-        existingRun.setUpdatedAt(now);
+                    // 工具审批通过后重新入队
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_2", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_2",
+                            "ses_2",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_APPROVAL,
+                            now);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ? WHERE id = 'run_2'",
+                                    prof.id());
+                    RunIntegrationTestSupport.seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_1",
+                            "run_2",
+                            "ses_2",
+                            "call_1",
+                            1L,
+                            0L,
+                            "builtin_search",
+                            ToolKind.BUILTIN.value(),
+                            "search",
+                            RunToolCallStatus.PENDING_APPROVAL.value(),
+                            null,
+                            null,
+                            null,
+                            null,
+                            now);
 
-        when(runRequestMapper.selectByScopeKey("usr_1", "ses_1", "submit", "req_1"))
-                .thenReturn(existingReq);
-        when(runMapper.selectByIdSessionOwner("run_old", "ses_1", "usr_1"))
-                .thenReturn(existingRun);
+                    RunResponse resumed =
+                            ctx.runService()
+                                    .approveOrRejectToolCall(
+                                            "ses_2",
+                                            "usr_1",
+                                            "run_2",
+                                            "call_1",
+                                            new RunToolApprovalRequest(
+                                                    "req_app_1", ApprovalDecision.APPROVE, null));
+                    RunToolCallEntity updatedCall = ctx.runToolCallMapper().selectById("rtc_1");
+                    assertEquals(RunToolCallStatus.APPROVED, updatedCall.getStatus());
+                    assertEquals(ApprovalDecision.APPROVE, updatedCall.getApprovalDecision());
+                    assertEquals(RunStatus.QUEUED, resumed.status());
 
-        RunResponse replayed = service.createRun("ses_1", "usr_1", "auth_1", req);
-        assertTrue(replayed.replayed());
-        assertEquals("run_old", replayed.id());
-
-        // 同幂等键但内容不同 -> 409 Conflict
-        RunSubmitRequest diffReq =
-                new RunSubmitRequest("req_1", "篡改后的内容", null, null, null, null);
-        DomainException conflict =
-                assertThrows(
-                        DomainException.class,
-                        () -> service.createRun("ses_1", "usr_1", "auth_1", diffReq));
-        assertEquals(HttpStatus.CONFLICT, conflict.getStatus());
-        assertEquals("run_request_conflict", conflict.getCode());
+                    List<RunEventEntity> events =
+                            ctx.runEventMapper().listAfterSequence("run_2", "ses_2", 0L, 10);
+                    assertTrue(
+                            events.stream()
+                                    .anyMatch(
+                                            e ->
+                                                    e.getType()
+                                                            == RunEventType.TOOL_APPROVAL_DECIDED));
+                    assertTrue(
+                            events.stream().anyMatch(e -> e.getType() == RunEventType.RUN_QUEUED));
+                });
     }
 
     @Test
-    void createRunRejectsActiveSessionWith409AndPersistsSnapshot() {
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(activeSession());
-        when(sessionMapper.countActiveRuns("ses_1")).thenReturn(1L);
+    void approvalCardAndToolCallDetailAndRejectOutcome() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_card",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
 
-        RunSubmitRequest req = new RunSubmitRequest("req_2", "hello", null, null, null, null);
-        DomainException ex =
-                assertThrows(
-                        DomainException.class,
-                        () -> service.createRun("ses_1", "usr_1", "auth_1", req));
-        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
-        assertEquals("session_has_active_run", ex.getCode());
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_mcp",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_APPROVAL,
+                            now);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ? WHERE id = 'run_mcp'",
+                                    prof.id());
 
-        // 无活跃 Run 时正常入队并固化脱敏模型快照
-        when(sessionMapper.countActiveRuns("ses_1")).thenReturn(0L);
-        when(modelProfileService.buildModelSnapshot(null))
-                .thenReturn(
-                        new ModelSnapshot(
-                                "llmprof_1",
-                                "GPT-4o",
-                                "gpt-4o",
-                                "通用",
-                                true,
-                                1,
-                                128000,
-                                TokenizerEncoding.O200K_BASE,
-                                true,
-                                true,
-                                false,
-                                4096,
-                                120,
-                                300,
-                                4,
-                                0.2));
-        SystemPromptSettingEntity mainSetting = new SystemPromptSettingEntity();
-        mainSetting.setCurrentVersionId("sysp_main_1");
-        SystemPromptSettingEntity compSetting = new SystemPromptSettingEntity();
-        compSetting.setCurrentVersionId("sysp_comp_1");
-        when(systemPromptSettingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(mainSetting);
-        when(systemPromptSettingMapper.selectById(SystemPromptKind.COMPRESSION)).thenReturn(compSetting);
-        when(runMapper.selectByIdSessionOwner(any(), any(), any()))
-                .thenAnswer(
-                        inv -> {
-                            RunEntity r = new RunEntity();
-                            r.setId(inv.getArgument(0));
-                            r.setSessionId("ses_1");
-                            r.setOwnerId("usr_1");
-                            r.setStatus(RunModels.STATUS_QUEUED);
-                            r.setTriggerMessageId("msg_1");
-                            r.setModelProfileId("llmprof_1");
-                            r.setQueuedAt(now);
-                            r.setCreatedAt(now);
-                            r.setUpdatedAt(now);
-                            return r;
-                        });
+                    // 创建真实 MCP server 与 tool 元数据
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO mcp_servers (id, name, transport, config,"
+                                            + " enabled, created_at, updated_at)"
+                                            + " VALUES ('mcpsrv_1', 'ops', 'streamable_http',"
+                                            + " '{\"url\":\"https://ops.athena.test/mcp\"}'::jsonb,"
+                                            + " true, ?, ?)",
+                                    Timestamp.from(now),
+                                    Timestamp.from(now));
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO mcp_tools (id, server_id, remote_name,"
+                                            + " function_name, description, input_schema,"
+                                            + " requires_approval, side_effect_level, display_name,"
+                                            + " approval_summary_template, parameter_labels,"
+                                            + " result_labels, created_at)"
+                                            + " VALUES ('mcptool_1', 'mcpsrv_1', 'restart_service',"
+                                            + " 'restart_service', '重启服务', '{}'::jsonb, true,"
+                                            + " 'WRITE', '重启微服务',"
+                                            + " '即将重启服务 {service_name}，原因：{reason}',"
+                                            + " '{\"service_name\":\"服务名称\",\"reason\":\"重启原因\"}'::jsonb,"
+                                            + " '{\"restarted\":\"重启结果\",\"duration_s\":\"耗时(秒)\"}'::jsonb,"
+                                            + " ?)",
+                                    Timestamp.from(now));
 
-        RunResponse created = service.createRun("ses_1", "usr_1", "auth_1", req);
-        assertFalse(created.replayed());
-        assertEquals(RunModels.STATUS_QUEUED, created.status());
-        verify(runMapper).insert(any(RunEntity.class));
-        verify(eventPublisher).publish(any(), any(), any(), any());
+                    String callParts =
+                            RunIntegrationTestSupport.toPartsJson(
+                                    List.of(
+                                            MessagePart.toolCalls(
+                                                    List.of(
+                                                            OpenAiToolCall.function(
+                                                                    "call_mcp_1",
+                                                                    "restart_service",
+                                                                    "{\"service_name\":\"payment-api\",\"reason\":\"内存溢出\"}")))));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_1",
+                            "ses_1",
+                            "run_mcp",
+                            1L,
+                            "assistant",
+                            callParts,
+                            now);
+                    RunIntegrationTestSupport.seedToolCall(
+                            ctx.jdbc(),
+                            "rtcall_1",
+                            "run_mcp",
+                            "ses_1",
+                            "call_mcp_1",
+                            1L,
+                            0L,
+                            "mcptool_1",
+                            ToolKind.MCP.value(),
+                            "restart_service",
+                            RunToolCallStatus.PENDING_APPROVAL.value(),
+                            "emsg_1",
+                            null,
+                            null,
+                            "{\"status\":\"ok\",\"text\":\"{\\\"restarted\\\":true,\\\"duration_s\\\":3}\"}",
+                            now);
+
+                    RunResponse runResp = ctx.runService().getRun("ses_1", "usr_1", "run_mcp");
+                    assertEquals(1, runResp.pendingApprovals().size());
+                    RunPendingToolApprovalResponse card = runResp.pendingApprovals().get(0);
+                    assertEquals("重启微服务", card.displayName());
+                    assertEquals("即将重启服务 payment-api，原因：内存溢出", card.approvalSummary());
+                    assertEquals(2, card.formattedArguments().size());
+                    assertTrue(
+                            card.formattedArguments().stream()
+                                    .anyMatch(
+                                            a ->
+                                                    "服务名称".equals(a.get("label"))
+                                                            && "payment-api"
+                                                                    .equals(a.get("value"))));
+
+                    RunToolCallDetailResponse detail =
+                            ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
+                    assertEquals("重启微服务", detail.displayName());
+                    assertEquals("即将重启服务 payment-api，原因：内存溢出", detail.businessSummary());
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> formattedResults =
+                            (List<Map<String, Object>>) detail.outcome().get("formatted_results");
+                    assertNotNull(formattedResults);
+                    assertEquals(2, formattedResults.size());
+                    assertTrue(
+                            formattedResults.stream()
+                                    .anyMatch(
+                                            r ->
+                                                    "重启结果".equals(r.get("label"))
+                                                            && "是".equals(r.get("value"))));
+
+                    // 拒绝审批后 outcome.status 写入 cancelled
+                    ctx.runService()
+                            .approveOrRejectToolCall(
+                                    "ses_1",
+                                    "usr_1",
+                                    "run_mcp",
+                                    "call_mcp_1",
+                                    new RunToolApprovalRequest(
+                                            "req_rej", ApprovalDecision.REJECT, null));
+                    RunToolCallDetailResponse afterReject =
+                            ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
+                    assertEquals(RunToolCallStatus.CANCELLED, afterReject.status());
+                    assertEquals("cancelled", afterReject.outcome().get("status"));
+                });
     }
 
     @Test
-    void cancelAndToolApprovalStateTransitions() {
-        RunEntity running = new RunEntity();
-        running.setId("run_1");
-        running.setSessionId("ses_1");
-        running.setOwnerId("usr_1");
-        running.setStatus(RunModels.STATUS_RUNNING);
-        running.setTriggerMessageId("msg_1");
-        running.setModelProfileId("llmprof_1");
-        running.setQueuedAt(now);
-        running.setCreatedAt(now);
-        running.setUpdatedAt(now);
+    void projectsSubagentTasksApprovalsInputsAndHandlesCascadeCancelAndSubRunHitl()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_sub",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
 
-        when(runMapper.selectByIdSessionOwnerForUpdate("run_1", "ses_1", "usr_1"))
-                .thenReturn(running);
-        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenReturn(running);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_parent",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_APPROVAL,
+                            1,
+                            "run_parent",
+                            null,
+                            1L,
+                            null,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_2",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_INPUT,
+                            1,
+                            "run_parent",
+                            null,
+                            1L,
+                            null,
+                            now);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ? WHERE id IN"
+                                            + " ('run_parent','sub_1','sub_2')",
+                                    prof.id());
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET parent_protocol_tool_call_id = 'call_p1',"
+                                            + " subagent_slug = 'researcher',"
+                                            + " subagent_name = '调研助手' WHERE id = 'sub_1'");
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET parent_protocol_tool_call_id = 'call_p2',"
+                                            + " subagent_slug = 'reviewer',"
+                                            + " subagent_name = '代码助手' WHERE id = 'sub_2'");
 
-        RunResponse cancelling = service.cancelRun("ses_1", "usr_1", "run_1");
-        assertEquals(RunModels.STATUS_CANCELLING, cancelling.status());
-        assertNotNull(cancelling.cancelRequestedAt());
+                    com.athena.llm.model.LlmModels.ModelSnapshot ms =
+                            new com.athena.llm.model.LlmModels.ModelSnapshot(
+                                    prof.id(),
+                                    "GPT-4o",
+                                    "gpt-4o-mini",
+                                    "General",
+                                    true,
+                                    1,
+                                    128000,
+                                    com.athena.llm.enums.TokenizerEncoding.O200K_BASE,
+                                    true,
+                                    true,
+                                    false,
+                                    4096,
+                                    120,
+                                    300,
+                                    4,
+                                    null);
+                    RunEntity sub1 = ctx.runMapper().selectById("sub_1");
+                    sub1.setModelSnapshot(ms);
+                    sub1.setToolSnapshot(new RunToolSnapshot(null, 1, "分析 2024 年财报"));
+                    ctx.snapshotService().saveSnapshot(sub1);
+                    RunEntity sub2 = ctx.runMapper().selectById("sub_2");
+                    sub2.setModelSnapshot(ms);
+                    sub2.setToolSnapshot(new RunToolSnapshot(null, 2, "检查构建脚本"));
+                    ctx.snapshotService().saveSnapshot(sub2);
 
-        // 工具审批通过后重新入队
-        RunEntity waiting = new RunEntity();
-        waiting.setId("run_2");
-        waiting.setSessionId("ses_1");
-        waiting.setOwnerId("usr_1");
-        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        waiting.setTriggerMessageId("msg_2");
-        waiting.setModelProfileId("llmprof_1");
-        waiting.setQueuedAt(now);
-        waiting.setCreatedAt(now);
-        waiting.setUpdatedAt(now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(), "emsg_sub_1", "ses_1", "sub_1", 1L, "assistant", "[]", now);
+                    RunIntegrationTestSupport.seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_sub_1",
+                            "sub_1",
+                            "ses_1",
+                            "call_mcp_sub",
+                            1L,
+                            0L,
+                            "mcp_crm",
+                            ToolKind.MCP.value(),
+                            "crm__query",
+                            RunToolCallStatus.PENDING_APPROVAL.value(),
+                            "emsg_sub_1",
+                            null,
+                            null,
+                            null,
+                            now);
 
-        RunToolCallEntity call = new RunToolCallEntity();
-        call.setId("rtc_1");
-        call.setRunId("run_2");
-        call.setSessionId("ses_1");
-        call.setProtocolToolCallId("call_1");
-        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO conversation_messages (id, session_id, run_id,"
+                                            + " sequence, role, status, context_turn_id, parts,"
+                                            + " created_at, metadata)"
+                                            + " VALUES ('msg_q_2', 'ses_1', 'sub_2', 50,"
+                                            + " 'assistant', 'completed', 'turn_q_2',"
+                                            + " '[{\"type\":\"text\",\"text\":\"请问要检查哪个分支？\"}]'::jsonb,"
+                                            + " ?, '{}'::jsonb)",
+                                    Timestamp.from(now));
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO run_input_requests (id, run_id, session_id,"
+                                            + " status, question_message_id, created_at)"
+                                            + " VALUES ('ireq_sub_2', 'sub_2', 'ses_1', 'pending',"
+                                            + " 'msg_q_2', ?)",
+                                    Timestamp.from(now));
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE sessions SET last_message_sequence = 100 WHERE id ="
+                                            + " 'ses_1'");
 
-        when(runMapper.selectByIdSessionOwnerForUpdate("run_2", "ses_1", "usr_1"))
-                .thenReturn(waiting);
-        when(runMapper.selectByIdSessionOwner("run_2", "ses_1", "usr_1")).thenReturn(waiting);
-        when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_2", "ses_1", "call_1"))
-                .thenReturn(call);
-        when(runToolCallMapper.selectPendingApprovals("run_2")).thenReturn(List.of());
+                    RunResponse parentResp =
+                            ctx.runService().getRun("ses_1", "usr_1", "run_parent");
+                    assertEquals(2, parentResp.subagentTasks().size());
+                    assertEquals("sub_1", parentResp.subagentTasks().get(0).subRunId());
+                    assertEquals(1, parentResp.subagentTasks().get(0).taskIndex());
+                    assertEquals(1, parentResp.pendingSubagentApprovals().size());
+                    assertEquals(
+                            "call_mcp_sub", parentResp.pendingSubagentApprovals().get(0).callId());
+                    assertEquals(1, parentResp.pendingSubagentInputs().size());
+                    assertEquals(
+                            "请问要检查哪个分支？",
+                            parentResp.pendingSubagentInputs().get(0).questionText());
 
-        RunResponse resumed =
-                service.approveOrRejectToolCall(
-                        "ses_1",
-                        "usr_1",
-                        "run_2",
-                        "call_1",
-                        new RunToolApprovalRequest("req_app_1", ApprovalDecision.APPROVE));
-        assertEquals(RunToolCallStatus.APPROVED, call.getStatus());
-        assertEquals(ApprovalDecision.APPROVE, call.getApprovalDecision());
-        assertEquals(RunModels.STATUS_QUEUED, resumed.status());
-        // 严禁调用 updateById(waiting) 回写旧 event_sequence
-        verify(runMapper, never()).updateById(any(RunEntity.class));
-        verify(runMapper, org.mockito.Mockito.times(2)).update(isNull(), any());
-        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq(RunEventType.TOOL_APPROVAL_DECIDED), any());
-        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq(RunEventType.RUN_QUEUED), any());
+                    // 1. 子 Run 审批放行 -> 子 Run 入队并通知父 Run
+                    ctx.runService()
+                            .approveOrRejectToolCall(
+                                    "ses_1",
+                                    "usr_1",
+                                    "sub_1",
+                                    "call_mcp_sub",
+                                    new RunToolApprovalRequest(
+                                            "req_sub_app", ApprovalDecision.APPROVE, null));
+                    assertEquals(RunStatus.QUEUED, ctx.runMapper().selectById("sub_1").getStatus());
+
+                    // 2. 子 Run 回答提问 -> 写入 execution_messages 并重新入队
+                    ctx.runService()
+                            .answerInputRequest(
+                                    "ses_1",
+                                    "usr_1",
+                                    "sub_2",
+                                    "ireq_sub_2",
+                                    new RunAnswerRequest("req_sub_ans", "main 分支", null));
+                    assertEquals(RunStatus.QUEUED, ctx.runMapper().selectById("sub_2").getStatus());
+
+                    // 3. 取消 waiting_for_subagents 父 Run -> 级联取消所有子 Run
+                    ctx.runService().cancelRun("ses_1", "usr_1", "run_parent");
+                    assertEquals(
+                            RunStatus.CANCELLED,
+                            ctx.runMapper().selectById("run_parent").getStatus());
+                    assertEquals(
+                            RunStatus.CANCELLED, ctx.runMapper().selectById("sub_1").getStatus());
+                    assertEquals(
+                            RunStatus.CANCELLED, ctx.runMapper().selectById("sub_2").getStatus());
+                });
     }
 
     @Test
-    void approvalCardAndToolCallDetailExtractArgumentsFromToolCallsParts() {
-        RunService svc = service;
+    void projectsActiveRunUsageCompleteAsFalseAndPersistsSkillSnapshotAndSandboxHash()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_usage_sbx",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
 
-        RunEntity waiting = new RunEntity();
-        waiting.setId("run_mcp");
-        waiting.setSessionId("ses_1");
-        waiting.setOwnerId("usr_1");
-        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        waiting.setTriggerMessageId("msg_1");
-        waiting.setModelProfileId("llmprof_1");
-        waiting.setQueuedAt(now);
-        waiting.setCreatedAt(now);
-        waiting.setUpdatedAt(now);
+                    // 1. usage.complete 投影验证
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_wait_sub",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_done_ok",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_done_partial",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            now);
 
-        RunToolCallEntity call = new RunToolCallEntity();
-        call.setId("rtcall_1");
-        call.setRunId("run_mcp");
-        call.setSessionId("ses_1");
-        call.setProtocolToolCallId("call_mcp_1");
-        call.setToolId("mcptool_1");
-        call.setToolKind(ToolKind.MCP);
-        call.setFunctionName("restart_service");
-        call.setCallMessageId("emsg_1");
-        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-        call.setOutcome(
-                Map.of(
-                        "status",
-                        "ok",
-                        "text",
-                        "{\"restarted\":true,\"duration_s\":3}"));
+                    String usageFullJson =
+                            ctx.objectMapper().writeValueAsString(RunUsage.of(100L, 40L, true));
+                    String usageDoneOkJson =
+                            ctx.objectMapper().writeValueAsString(RunUsage.of(300L, 100L, true));
+                    String usagePartialJson =
+                            ctx.objectMapper().writeValueAsString(RunUsage.of(200L, 60L, false));
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET usage = ?::jsonb WHERE id = 'run_wait_sub'",
+                                    usageFullJson);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET usage = ?::jsonb WHERE id = 'run_done_ok'",
+                                    usageDoneOkJson);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET usage = ?::jsonb WHERE id = 'run_done_partial'",
+                                    usagePartialJson);
 
-        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
-        callMsg.setId("emsg_1");
-        callMsg.setParts(
-                List.of(
-                        MessagePart.toolCalls(
-                                List.of(
-                                        OpenAiToolCall.function(
-                                                "call_mcp_1",
-                                                "restart_service",
-                                                "{\"service_name\":\"payment-api\",\"reason\":\"内存溢出\"}")))));
+                    RunResponse waitResp =
+                            ctx.runService().getRun("ses_1", "usr_1", "run_wait_sub");
+                    assertEquals(140, waitResp.usage().totalTokens());
+                    assertFalse(waitResp.usage().complete());
 
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("mcptool_1");
-        mcpTool.setDisplayName("重启微服务");
-        mcpTool.setApprovalSummaryTemplate("即将重启服务 {service_name}，原因：{reason}");
-        mcpTool.setParameterLabels(
-                Map.of("service_name", "服务名称", "reason", "重启原因"));
-        mcpTool.setResultLabels(Map.of("restarted", "重启结果", "duration_s", "耗时(秒)"));
+                    RunResponse doneOkResp =
+                            ctx.runService().getRun("ses_1", "usr_1", "run_done_ok");
+                    assertEquals(400, doneOkResp.usage().totalTokens());
+                    assertTrue(doneOkResp.usage().complete());
 
-        when(runMapper.selectByIdSessionOwner("run_mcp", "ses_1", "usr_1")).thenReturn(waiting);
-        when(runToolCallMapper.selectPendingApprovals("run_mcp")).thenReturn(List.of(call));
-        when(runToolCallMapper.selectByRunAndCallId("run_mcp", "ses_1", "rtcall_1"))
-                .thenReturn(call);
-        when(executionMessageMapper.selectById("emsg_1")).thenReturn(callMsg);
-        when(mcpToolMapper.selectById("mcptool_1")).thenReturn(mcpTool);
+                    RunResponse donePartialResp =
+                            ctx.runService().getRun("ses_1", "usr_1", "run_done_partial");
+                    assertEquals(260, donePartialResp.usage().totalTokens());
+                    assertFalse(donePartialResp.usage().complete());
 
-        RunResponse runResp = svc.getRun("ses_1", "usr_1", "run_mcp");
-        assertEquals(1, runResp.pendingApprovals().size());
-        RunPendingToolApprovalResponse card = runResp.pendingApprovals().get(0);
-        assertEquals("重启微服务", card.displayName());
-        assertEquals("即将重启服务 payment-api，原因：内存溢出", card.approvalSummary());
-        assertEquals(2, card.formattedArguments().size());
-        assertTrue(
-                card.formattedArguments().stream()
-                        .anyMatch(
-                                a ->
-                                        "服务名称".equals(a.get("label"))
-                                                && "payment-api".equals(a.get("value"))));
+                    // 2. 沙盒审批校验 expectedScriptSha256
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_sbx", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_sbx",
+                            "ses_sbx",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_APPROVAL,
+                            now);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ? WHERE id = 'run_sbx'",
+                                    prof.id());
+                    RunEntity sbxRun = ctx.runMapper().selectById("run_sbx");
+                    sbxRun.setModelSnapshot(
+                            new com.athena.llm.model.LlmModels.ModelSnapshot(
+                                    prof.id(),
+                                    "GPT-4o",
+                                    "gpt-4o-mini",
+                                    "General",
+                                    true,
+                                    1,
+                                    128000,
+                                    com.athena.llm.enums.TokenizerEncoding.O200K_BASE,
+                                    true,
+                                    true,
+                                    false,
+                                    4096,
+                                    120,
+                                    300,
+                                    4,
+                                    null));
+                    sbxRun.setInputFileIds(List.of("file_1"));
+                    ctx.snapshotService().saveSnapshot(sbxRun);
 
-        RunToolCallDetailResponse detail = svc.getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
-        assertEquals("重启微服务", detail.displayName());
-        assertEquals("即将重启服务 payment-api，原因：内存溢出", detail.businessSummary());
-        assertEquals(2, detail.formattedArguments().size());
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> formattedResults =
-                (List<Map<String, Object>>) detail.outcome().get("formatted_results");
-        assertNotNull(formattedResults);
-        assertEquals(2, formattedResults.size());
-        assertTrue(
-                formattedResults.stream()
-                        .anyMatch(
-                                r ->
-                                        "重启结果".equals(r.get("label"))
-                                                && "是".equals(r.get("value"))));
-    }
+                    String fullScript = "def calc():\n    return 1 + 2\nprint(calc())\n";
+                    String sbxArgs =
+                            ctx.objectMapper()
+                                    .writeValueAsString(
+                                            Map.of(
+                                                    "runtime",
+                                                    "python",
+                                                    "purpose",
+                                                    "计算指标",
+                                                    "script",
+                                                    fullScript));
+                    String sbxParts =
+                            RunIntegrationTestSupport.toPartsJson(
+                                    List.of(
+                                            MessagePart.toolCalls(
+                                                    List.of(
+                                                            OpenAiToolCall.function(
+                                                                    "call_sbx_1",
+                                                                    "sandbox_execute",
+                                                                    sbxArgs)))));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_sbx",
+                            "ses_sbx",
+                            "run_sbx",
+                            1L,
+                            "assistant",
+                            sbxParts,
+                            now);
+                    RunIntegrationTestSupport.seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_sbx_1",
+                            "run_sbx",
+                            "ses_sbx",
+                            "call_sbx_1",
+                            1L,
+                            0L,
+                            "builtin_sandbox_execute",
+                            ToolKind.BUILTIN.value(),
+                            "sandbox_execute",
+                            RunToolCallStatus.PENDING_APPROVAL.value(),
+                            "emsg_sbx",
+                            null,
+                            null,
+                            null,
+                            now);
 
-    @Test
-    void rejectToolApprovalWritesCancelledOutcomeStatus() {
-        RunEntity waiting = new RunEntity();
-        waiting.setId("run_rej");
-        waiting.setSessionId("ses_1");
-        waiting.setOwnerId("usr_1");
-        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        waiting.setExecutionEpoch(1L);
-        waiting.setQueuedAt(now);
-        waiting.setCreatedAt(now);
-        waiting.setUpdatedAt(now);
+                    DomainException missingHashEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.runService()
+                                                    .approveOrRejectToolCall(
+                                                            "ses_sbx",
+                                                            "usr_1",
+                                                            "run_sbx",
+                                                            "call_sbx_1",
+                                                            new RunToolApprovalRequest(
+                                                                    "req_sbx_missing",
+                                                                    ApprovalDecision.APPROVE,
+                                                                    null)));
+                    assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
+                    assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
 
-        RunToolCallEntity call = new RunToolCallEntity();
-        call.setId("rtcall_rej");
-        call.setRunId("run_rej");
-        call.setSessionId("ses_1");
-        call.setProtocolToolCallId("call_rej");
-        call.setToolId("builtin_web_search");
-        call.setToolKind(ToolKind.BUILTIN);
-        call.setFunctionName("web_search");
-        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-        call.setOrdinal(1L);
+                    String expectedSha =
+                            SandboxModels.computeSandboxApprovalHash(
+                                    "python", fullScript, List.of("file_1"), null);
+                    RunResponse approvedSbx =
+                            ctx.runService()
+                                    .approveOrRejectToolCall(
+                                            "ses_sbx",
+                                            "usr_1",
+                                            "run_sbx",
+                                            "call_sbx_1",
+                                            new RunToolApprovalRequest(
+                                                    "req_sbx_ok",
+                                                    ApprovalDecision.APPROVE,
+                                                    expectedSha));
+                    assertEquals(RunStatus.QUEUED, approvedSbx.status());
 
-        when(runMapper.selectByIdSessionOwnerForUpdate("run_rej", "ses_1", "usr_1"))
-                .thenReturn(waiting);
-        when(runMapper.selectByIdSessionOwner("run_rej", "ses_1", "usr_1")).thenReturn(waiting);
-        when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_rej", "ses_1", "call_rej"))
-                .thenReturn(call);
-        when(runToolCallMapper.selectByRunAndCallId("run_rej", "ses_1", "rtcall_rej"))
-                .thenReturn(call);
-        when(runToolCallMapper.selectPendingApprovals("run_rej")).thenReturn(List.of());
-        when(runMapper.update(isNull(), any())).thenReturn(1);
-
-        service.approveOrRejectToolCall(
-                "ses_1",
-                "usr_1",
-                "run_rej",
-                "call_rej",
-                new RunToolApprovalRequest("req_rej", ApprovalDecision.REJECT));
-
-        assertEquals(RunToolCallStatus.CANCELLED, call.getStatus());
-        assertNotNull(call.getOutcome());
-        assertEquals("cancelled", call.getOutcome().get("status"));
-        assertEquals(
-                "cancelled",
-                service.getToolCall("ses_1", "usr_1", "run_rej", "rtcall_rej")
-                        .outcome()
-                        .get("status"));
-    }
-
-    @Test
-    void projectsSubagentTasksApprovalsInputsAndHandlesCascadeCancelAndSubRunHitl() {
-        RunService svc = service;
-
-        RunEntity parent = new RunEntity();
-        parent.setId("run_parent");
-        parent.setSessionId("ses_1");
-        parent.setOwnerId("usr_1");
-        parent.setStatus(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
-        parent.setDepth(0);
-        parent.setTriggerMessageId("msg_1");
-        parent.setModelProfileId("llmprof_1");
-        parent.setQueuedAt(now);
-        parent.setCreatedAt(now);
-        parent.setUpdatedAt(now);
-
-        RunEntity childApproval = new RunEntity();
-        childApproval.setId("sub_1");
-        childApproval.setSessionId("ses_1");
-        childApproval.setOwnerId("usr_1");
-        childApproval.setParentRunId("run_parent");
-        childApproval.setParentProtocolToolCallId("call_p1");
-        childApproval.setDepth(1);
-        childApproval.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        childApproval.setSubagentProfileId("sa_1");
-        childApproval.setSubagentSlug("researcher");
-        childApproval.setSubagentName("调研助手");
-        childApproval.setToolSnapshot(new RunToolSnapshot(null, 1, "分析 2024 年财报"));
-        childApproval.setTriggerMessageId("msg_1");
-        childApproval.setModelProfileId("llmprof_1");
-        childApproval.setQueuedAt(now);
-        childApproval.setCreatedAt(now);
-        childApproval.setUpdatedAt(now);
-
-        RunEntity childInput = new RunEntity();
-        childInput.setId("sub_2");
-        childInput.setSessionId("ses_1");
-        childInput.setOwnerId("usr_1");
-        childInput.setParentRunId("run_parent");
-        childInput.setParentProtocolToolCallId("call_p2");
-        childInput.setDepth(1);
-        childInput.setStatus(RunModels.STATUS_WAITING_FOR_INPUT);
-        childInput.setSubagentProfileId("sa_2");
-        childInput.setSubagentSlug("reviewer");
-        childInput.setSubagentName("代码助手");
-        childInput.setToolSnapshot(new RunToolSnapshot(null, 2, "检查构建脚本"));
-        childInput.setTriggerMessageId("msg_1");
-        childInput.setModelProfileId("llmprof_1");
-        childInput.setQueuedAt(now);
-        childInput.setCreatedAt(now);
-        childInput.setUpdatedAt(now);
-
-        RunToolCallEntity subApprovalCall = new RunToolCallEntity();
-        subApprovalCall.setId("rtc_sub_1");
-        subApprovalCall.setRunId("sub_1");
-        subApprovalCall.setSessionId("ses_1");
-        subApprovalCall.setProtocolToolCallId("call_mcp_sub");
-        subApprovalCall.setCallMessageId("emsg_sub_1");
-        subApprovalCall.setOrdinal(1L);
-        subApprovalCall.setToolKind(ToolKind.MCP);
-        subApprovalCall.setFunctionName("crm__query");
-        subApprovalCall.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-        subApprovalCall.setApprovalRequestedAt(now);
-
-        RunInputRequestEntity subInputReq = new RunInputRequestEntity();
-        subInputReq.setId("ireq_sub_2");
-        subInputReq.setRunId("sub_2");
-        subInputReq.setSessionId("ses_1");
-        subInputReq.setQuestionMessageId("msg_q_2");
-        subInputReq.setStatus(RunInputRequestStatus.PENDING);
-        subInputReq.setCreatedAt(now);
-
-        ConversationMessageEntity qMsg = new ConversationMessageEntity();
-        qMsg.setId("msg_q_2");
-        qMsg.setParts(MessagePart.textParts("请问要检查哪个分支？"));
-
-        when(runMapper.selectByIdSessionOwner("run_parent", "ses_1", "usr_1")).thenReturn(parent);
-        when(runMapper.listByParentRunId("run_parent"))
-                .thenReturn(List.of(childApproval, childInput));
-        when(runToolCallMapper.selectPendingApprovals("sub_1"))
-                .thenReturn(List.of(subApprovalCall));
-        when(runInputRequestMapper.selectPendingByRunId("sub_2")).thenReturn(subInputReq);
-        when(conversationMessageMapper.selectById("msg_q_2")).thenReturn(qMsg);
-
-        RunResponse parentResp = svc.getRun("ses_1", "usr_1", "run_parent");
-        assertEquals(2, parentResp.subagentTasks().size());
-        assertEquals("sub_1", parentResp.subagentTasks().get(0).subRunId());
-        assertEquals(1, parentResp.subagentTasks().get(0).taskIndex());
-        assertEquals(1, parentResp.pendingSubagentApprovals().size());
-        assertEquals("call_mcp_sub", parentResp.pendingSubagentApprovals().get(0).callId());
-        assertEquals(1, parentResp.pendingSubagentInputs().size());
-        assertEquals("请问要检查哪个分支？", parentResp.pendingSubagentInputs().get(0).questionText());
-
-        // 1. 取消 waiting_for_subagents 父 Run -> 级联取消子 Run
-        when(runMapper.selectByIdSessionOwnerForUpdate("run_parent", "ses_1", "usr_1"))
-                .thenReturn(parent);
-        svc.cancelRun("ses_1", "usr_1", "run_parent");
-        verify(coordinator).cascadeCancelChildren(eq(parent), eq(now));
-
-        // 2. 子 Run 审批放行 -> 通知父 Run subagent_status_changed
-        when(runMapper.selectByIdSessionOwnerForUpdate("sub_1", "ses_1", "usr_1"))
-                .thenReturn(childApproval);
-        when(runMapper.selectByIdSessionOwner("sub_1", "ses_1", "usr_1"))
-                .thenReturn(childApproval);
-        when(runToolCallMapper.selectByRunAndCallIdForUpdate("sub_1", "ses_1", "call_mcp_sub"))
-                .thenReturn(subApprovalCall);
-        when(runToolCallMapper.selectPendingApprovals("sub_1")).thenReturn(List.of());
-        svc.approveOrRejectToolCall(
-                "ses_1",
-                "usr_1",
-                "sub_1",
-                "call_mcp_sub",
-                new RunToolApprovalRequest("req_sub_app", ApprovalDecision.APPROVE));
-        verify(coordinator).notifyParentSubagentStatusChanged(childApproval, RunModels.STATUS_QUEUED);
-
-        // 3. 子 Run 回答提问 -> 写入子 Run execution_messages 并通知父 Run
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(activeSession());
-        when(runMapper.selectByIdSessionOwnerForUpdate("sub_2", "ses_1", "usr_1"))
-                .thenReturn(childInput);
-        when(runMapper.selectByIdSessionOwner("sub_2", "ses_1", "usr_1")).thenReturn(childInput);
-        when(runInputRequestMapper.selectByIdAndRunForUpdate("ireq_sub_2", "sub_2", "ses_1"))
-                .thenReturn(subInputReq);
-        svc.answerInputRequest(
-                "ses_1",
-                "usr_1",
-                "sub_2",
-                "ireq_sub_2",
-                new RunAnswerRequest("req_sub_ans", "main 分支", null));
-        verify(executionMessageMapper).insert(any(ExecutionMessageEntity.class));
-        verify(coordinator).notifyParentSubagentStatusChanged(childInput, RunModels.STATUS_QUEUED);
-    }
-
-    @Test
-    void projectsActiveRunUsageCompleteAsFalseWhilePreservingAccumulatedCounts() {
-        RunUsage checkpointUsage = RunUsage.of(100L, 40L, true);
-
-        RunEntity waitingSubagents = new RunEntity();
-        waitingSubagents.setId("run_wait_sub");
-        waitingSubagents.setSessionId("ses_1");
-        waitingSubagents.setOwnerId("usr_1");
-        waitingSubagents.setStatus(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
-        waitingSubagents.setDepth(0);
-        waitingSubagents.setUsage(checkpointUsage);
-
-        RunEntity waitingApproval = new RunEntity();
-        waitingApproval.setId("run_wait_app");
-        waitingApproval.setSessionId("ses_1");
-        waitingApproval.setOwnerId("usr_1");
-        waitingApproval.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        waitingApproval.setDepth(0);
-        waitingApproval.setUsage(checkpointUsage);
-
-        RunEntity completedComplete = new RunEntity();
-        completedComplete.setId("run_done_ok");
-        completedComplete.setSessionId("ses_1");
-        completedComplete.setOwnerId("usr_1");
-        completedComplete.setStatus(RunModels.STATUS_COMPLETED);
-        completedComplete.setDepth(0);
-        completedComplete.setUsage(RunUsage.of(300L, 100L, true));
-
-        RunEntity completedIncomplete = new RunEntity();
-        completedIncomplete.setId("run_done_partial");
-        completedIncomplete.setSessionId("ses_1");
-        completedIncomplete.setOwnerId("usr_1");
-        completedIncomplete.setStatus(RunModels.STATUS_COMPLETED);
-        completedIncomplete.setDepth(0);
-        completedIncomplete.setUsage(RunUsage.of(200L, 60L, false));
-
-        when(runMapper.selectByIdSessionOwner("run_wait_sub", "ses_1", "usr_1"))
-                .thenReturn(waitingSubagents);
-        when(runMapper.selectByIdSessionOwner("run_wait_app", "ses_1", "usr_1"))
-                .thenReturn(waitingApproval);
-        when(runMapper.selectByIdSessionOwner("run_done_ok", "ses_1", "usr_1"))
-                .thenReturn(completedComplete);
-        when(runMapper.selectByIdSessionOwner("run_done_partial", "ses_1", "usr_1"))
-                .thenReturn(completedIncomplete);
-        when(runToolCallMapper.selectPendingApprovals(any())).thenReturn(List.of());
-
-        RunResponse waitSubResp = service.getRun("ses_1", "usr_1", "run_wait_sub");
-        assertEquals(100, waitSubResp.usage().inputTokens());
-        assertEquals(40, waitSubResp.usage().outputTokens());
-        assertEquals(140, waitSubResp.usage().totalTokens());
-        assertFalse(waitSubResp.usage().complete());
-
-        RunResponse waitAppResp = service.getRun("ses_1", "usr_1", "run_wait_app");
-        assertEquals(100, waitAppResp.usage().inputTokens());
-        assertEquals(40, waitAppResp.usage().outputTokens());
-        assertEquals(140, waitAppResp.usage().totalTokens());
-        assertFalse(waitAppResp.usage().complete());
-
-        RunResponse doneOkResp = service.getRun("ses_1", "usr_1", "run_done_ok");
-        assertEquals(300, doneOkResp.usage().inputTokens());
-        assertEquals(100, doneOkResp.usage().outputTokens());
-        assertEquals(400, doneOkResp.usage().totalTokens());
-        assertTrue(doneOkResp.usage().complete());
-
-        RunResponse donePartialResp = service.getRun("ses_1", "usr_1", "run_done_partial");
-        assertEquals(200, donePartialResp.usage().inputTokens());
-        assertEquals(60, donePartialResp.usage().outputTokens());
-        assertEquals(260, donePartialResp.usage().totalTokens());
-        assertFalse(donePartialResp.usage().complete());
-    }
-
-    @Test
-    void createRunPersistsExplicitAndProjectInheritedSkillSnapshots() {
-        SkillService skillService = mock(SkillService.class);
-        ProjectMapper projectMapper = mock(ProjectMapper.class);
-        RunMapper localRunMapper = mock(RunMapper.class);
-        RunEventPublisher localPublisher = mock(RunEventPublisher.class);
-        RunService svc =
-                new RunService(
-                        sessionMapper,
-                        localRunMapper,
-                        runRequestMapper,
-                        runEventMapper,
-                        runInputRequestMapper,
-                        runToolCallMapper,
-                        conversationMessageMapper,
-                        executionMessageWriter,
-                        systemPromptSettingMapper,
-                        modelProfileService,
-                        localPublisher,
-                        Clock.fixed(now, ZoneOffset.UTC),
-                        projectionHelper,
-                        projectionService,
-                        coordinator,
-                        skillService,
-                        projectMapper,
-                        mock(RunSnapshotService.class));
-
-        SkillEntity visibleSkill = new SkillEntity();
-        visibleSkill.setId("skill_1");
-        visibleSkill.setSlug("hr-audit");
-        visibleSkill.setFormat(SkillFormat.PACKAGE);
-        visibleSkill.setEnabled(true);
-        visibleSkill.setScriptRequiresApproval(true);
-        visibleSkill.setCurrentVersionId("ver_1");
-
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("ver_1");
-        ver.setSkillId("skill_1");
-        ver.setOrdinal(1);
-        ver.setManifest(new SkillManifest(1, "hr-audit", "HR合规审计", "发薪前异常扫描", List.of(), "", List.of(), List.of()));
-
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(visibleSkill));
-        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
-
-        when(modelProfileService.buildModelSnapshot(null))
-                .thenReturn(
-                        new ModelSnapshot(
-                                "llmprof_1",
-                                "GPT-4o",
-                                "gpt-4o",
-                                "通用",
-                                true,
-                                1,
-                                128000,
-                                TokenizerEncoding.O200K_BASE,
-                                true,
-                                true,
-                                false,
-                                4096,
-                                120,
-                                300,
-                                4,
-                                0.2));
-        SystemPromptSettingEntity mainSetting = new SystemPromptSettingEntity();
-        mainSetting.setCurrentVersionId("sysp_main_1");
-        SystemPromptSettingEntity compSetting = new SystemPromptSettingEntity();
-        compSetting.setCurrentVersionId("sysp_comp_1");
-        when(systemPromptSettingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(mainSetting);
-        when(systemPromptSettingMapper.selectById(SystemPromptKind.COMPRESSION)).thenReturn(compSetting);
-        when(sessionMapper.countActiveRuns("ses_1")).thenReturn(0L);
-        when(localRunMapper.selectByIdSessionOwner(any(), any(), any()))
-                .thenAnswer(
-                        inv -> {
-                            RunEntity r = new RunEntity();
-                            r.setId(inv.getArgument(0));
-                            r.setSessionId("ses_1");
-                            r.setOwnerId("usr_1");
-                            r.setStatus(RunModels.STATUS_QUEUED);
-                            r.setTriggerMessageId("msg_1");
-                            r.setModelProfileId("llmprof_1");
-                            r.setQueuedAt(now);
-                            r.setCreatedAt(now);
-                            r.setUpdatedAt(now);
-                            return r;
-                        });
-
-        // 1. 显式传入 skillIds
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(activeSession());
-        RunSubmitRequest explicitReq =
-                new RunSubmitRequest("req_skill_1", "审计本月薪酬", List.of("skill_1"), null, null, null);
-        svc.createRun("ses_1", "usr_1", "auth_1", explicitReq);
-
-        // 2. 未传 skillIds 时自动继承项目 defaultSkillIds 中的可见子集
-        SessionEntity projectSession = activeSession();
-        projectSession.setProjectId("proj_1");
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(projectSession);
-        ProjectEntity project = new ProjectEntity();
-        project.setId("proj_1");
-        project.setDefaultSkillIds(List.of("skill_1", "skill_disabled"));
-        when(projectMapper.selectById("proj_1")).thenReturn(project);
-
-        RunSubmitRequest inheritedReq =
-                new RunSubmitRequest("req_skill_2", "帮我完成发薪检查", null, null, null, null);
-        svc.createRun("ses_1", "usr_1", "auth_1", inheritedReq);
-
-        ArgumentCaptor<RunEntity> runCaptor = ArgumentCaptor.forClass(RunEntity.class);
-        verify(localRunMapper, times(2)).insert(runCaptor.capture());
-
-        for (RunEntity inserted : runCaptor.getAllValues()) {
-            assertNotNull(inserted.getSkillSnapshot());
-            assertEquals(1, inserted.getSkillSnapshot().version());
-            assertEquals(List.of("skill_1"), inserted.getSkillSnapshot().selectedSkillIds());
-            List<SkillSnapshotItem> skills = inserted.getSkillSnapshot().skills();
-            assertEquals(1, skills.size());
-            assertEquals("hr-audit", skills.get(0).slug());
-        }
-
-        // 3. 非法 skillIds 返回 422 run_skill_ids_invalid
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
-                .thenReturn(activeSession());
-        RunSubmitRequest badReq =
-                new RunSubmitRequest(
-                        "req_skill_bad", "审计", List.of("skill_missing"), null, null, null);
-        DomainException badEx =
-                assertThrows(
-                        DomainException.class,
-                        () -> svc.createRun("ses_1", "usr_1", "auth_1", badReq));
-        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, badEx.getStatus());
-        assertEquals("run_skill_ids_invalid", badEx.getCode());
-    }
-
-    @Test
-    void sandboxApprovalEnforcesExpectedScriptSha256AndPersistsApprovalHash() {
-        RunEntity waiting = new RunEntity();
-        waiting.setId("run_sbx");
-        waiting.setSessionId("ses_1");
-        waiting.setOwnerId("usr_1");
-        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        waiting.setTriggerMessageId("msg_t1");
-        waiting.setModelProfileId("llmprof_1");
-        waiting.setInputFileIds(List.of("file_1"));
-        waiting.setQueuedAt(now);
-        waiting.setCreatedAt(now);
-        waiting.setUpdatedAt(now);
-
-        String fullScript = "def calc():\n    return 1 + 2\nprint(calc())\n";
-        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
-        callMsg.setId("emsg_sbx");
-        callMsg.setParts(
-                List.of(
-                        MessagePart.toolCalls(
-                                List.of(
-                                        OpenAiToolCall.function(
-                                                "call_sbx_1",
-                                                "sandbox_execute",
-                                                "{\"runtime\":\"python\",\"purpose\":\"计算指标\",\"script\":\"def calc():\\n    return 1 + 2\\nprint(calc())\\n\"}")))));
-        when(executionMessageMapper.selectById("emsg_sbx")).thenReturn(callMsg);
-
-        RunToolCallEntity call = new RunToolCallEntity();
-        call.setId("rtc_sbx_1");
-        call.setRunId("run_sbx");
-        call.setSessionId("ses_1");
-        call.setProtocolToolCallId("call_sbx_1");
-        call.setToolId("builtin_sandbox_execute");
-        call.setToolKind(ToolKind.BUILTIN);
-        call.setFunctionName("sandbox_execute");
-        call.setCallMessageId("emsg_sbx");
-        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-
-        when(runMapper.selectByIdSessionOwnerForUpdate("run_sbx", "ses_1", "usr_1"))
-                .thenReturn(waiting);
-        when(runMapper.selectByIdSessionOwner("run_sbx", "ses_1", "usr_1")).thenReturn(waiting);
-        when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_sbx", "ses_1", "call_sbx_1"))
-                .thenReturn(call);
-        when(runToolCallMapper.selectPendingApprovals("run_sbx")).thenReturn(List.of());
-
-        // Missing or wrong expectedScriptSha256 must fail with 409 sandbox_approval_hash_mismatch
-        DomainException missingHashEx =
-                assertThrows(
-                        DomainException.class,
-                        () ->
-                                service.approveOrRejectToolCall(
-                                        "ses_1",
-                                        "usr_1",
-                                        "run_sbx",
-                                        "call_sbx_1",
-                                        new RunToolApprovalRequest("req_sbx_missing", ApprovalDecision.APPROVE)));
-        assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
-        assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
-
-        DomainException wrongHashEx =
-                assertThrows(
-                        DomainException.class,
-                        () ->
-                                service.approveOrRejectToolCall(
-                                        "ses_1",
-                                        "usr_1",
-                                        "run_sbx",
-                                        "call_sbx_1",
-                                        new RunToolApprovalRequest(
-                                                "req_sbx_wrong", ApprovalDecision.APPROVE, "0".repeat(64))));
-        assertEquals(HttpStatus.CONFLICT, wrongHashEx.getStatus());
-        assertEquals("sandbox_approval_hash_mismatch", wrongHashEx.getCode());
-
-        // Exact matching SHA-256 approves the call
-        String expectedSha =
-                com.athena.sandbox.SandboxModels.computeSandboxApprovalHash(
-                        "python", fullScript, List.of("file_1"), null);
-        RunResponse resumed =
-                service.approveOrRejectToolCall(
-                        "ses_1",
-                        "usr_1",
-                        "run_sbx",
-                        "call_sbx_1",
-                        new RunToolApprovalRequest("req_sbx_ok", ApprovalDecision.APPROVE, expectedSha));
-        assertEquals(RunToolCallStatus.APPROVED, call.getStatus());
-        assertEquals(RunModels.STATUS_QUEUED, resumed.status());
+                    // 3. 非法 skillIds 返回 422 run_skill_ids_invalid
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_2", "usr_1", null, now);
+                    DomainException badSkillEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.runService()
+                                                    .createRun(
+                                                            "ses_2",
+                                                            "usr_1",
+                                                            admin.sessionId(),
+                                                            new RunSubmitRequest(
+                                                                    "req_bad_sk",
+                                                                    "审计",
+                                                                    List.of("skill_missing"),
+                                                                    null,
+                                                                    null,
+                                                                    null)));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, badSkillEx.getStatus());
+                    assertEquals("run_skill_ids_invalid", badSkillEx.getCode());
+                });
     }
 }

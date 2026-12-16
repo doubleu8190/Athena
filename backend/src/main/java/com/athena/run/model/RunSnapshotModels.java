@@ -1,13 +1,12 @@
 package com.athena.run.model;
 
+import com.athena.common.CommonUtils;
 import com.athena.access.enums.VisibilityScope;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -28,8 +27,8 @@ public final class RunSnapshotModels {
             Integer version, List<String> selectedSkillIds, List<SkillSnapshotItem> skills) {
 
         public RunSkillSnapshot {
-            selectedSkillIds = copyNullableList(selectedSkillIds);
-            skills = copyNullableList(skills);
+            selectedSkillIds = CommonUtils.copyNullableList(selectedSkillIds);
+            skills = CommonUtils.copyNullableList(skills);
         }
     }
 
@@ -59,7 +58,7 @@ public final class RunSnapshotModels {
             List<String> allowedToolIds, Integer taskIndex, String taskSummary) {
 
         public RunToolSnapshot {
-            allowedToolIds = copyNullableList(allowedToolIds);
+            allowedToolIds = CommonUtils.copyNullableList(allowedToolIds);
         }
     }
 
@@ -82,7 +81,7 @@ public final class RunSnapshotModels {
                 new RunUsage(null, null, null, null, null, null, null);
 
         public RunUsage {
-            attempts = copyNullableList(attempts);
+            attempts = CommonUtils.copyNullableList(attempts);
         }
 
         public static RunUsage of(long inputTokens, long outputTokens, boolean complete) {
@@ -108,10 +107,4 @@ public final class RunSnapshotModels {
         }
     }
 
-    private static <T> List<T> copyNullableList(List<T> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

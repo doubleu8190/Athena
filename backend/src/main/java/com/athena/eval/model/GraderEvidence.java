@@ -1,11 +1,10 @@
 package com.athena.eval.model;
 
+import com.athena.common.CommonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -32,97 +31,49 @@ public record GraderEvidence(
         Boolean graderError,
         String error) {
 
-    public static final GraderEvidence EMPTY =
-            new GraderEvidence(
-                    null, null, null, null, null, null, null, null, null, null, null, null, null,
-                    null, null, null);
+    public static final GraderEvidence EMPTY = new GraderEvidence(
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
     public GraderEvidence {
-        matched = copyNullableList(matched);
-        missing = copyNullableList(missing);
-        hit = copyNullableList(hit);
-        judgeEvidence = copyNullableList(judgeEvidence);
+        matched = CommonUtils.copyNullableList(matched);
+        missing = CommonUtils.copyNullableList(missing);
+        hit = CommonUtils.copyNullableList(hit);
+        judgeEvidence = CommonUtils.copyNullableList(judgeEvidence);
     }
 
     public static GraderEvidence keywords(List<String> matched, List<String> missing) {
-        return new GraderEvidence(
-                matched, missing, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(matched, missing, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence notContains(List<String> hit) {
-        return new GraderEvidence(
-                null, null, hit, null, null, null, null, null, null, null, null, null, null, null,
-                null, null);
+        return new GraderEvidence(null, null, hit, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence regex(String pattern) {
-        return new GraderEvidence(
-                null, null, null, pattern, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(null, null, null, pattern, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence toolCalls(String toolName, long actualCalls) {
-        return new GraderEvidence(
-                null, null, null, null, toolName, actualCalls, null, null, null, null, null, null,
-                null, null, null, null);
+        return new GraderEvidence(null, null, null, null, toolName, actualCalls, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence latency(long latencyMs, long maxMs) {
-        return new GraderEvidence(
-                null, null, null, null, null, null, latencyMs, maxMs, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(null, null, null, null, null, null, latencyMs, maxMs, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence tokens(int totalTokens, int maxTokens) {
-        return new GraderEvidence(
-                null, null, null, null, null, null, null, null, totalTokens, maxTokens, null, null,
-                null, null, null, null);
+        return new GraderEvidence(null, null, null, null, null, null, null, null, totalTokens, maxTokens, null, null, null, null, null, null);
     }
 
     public static GraderEvidence llmJudge(
-            Integer inputTokens,
-            Integer outputTokens,
-            Double passThreshold,
-            List<Object> judgeEvidence) {
-        return new GraderEvidence(
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                inputTokens,
-                outputTokens,
-                passThreshold,
-                judgeEvidence,
-                null,
-                null);
+            Integer inputTokens, Integer outputTokens, Double passThreshold, List<Object> judgeEvidence) {
+        return new GraderEvidence(null, null, null, null, null, null, null, null, null, null,
+                inputTokens, outputTokens, passThreshold, judgeEvidence, null, null);
     }
 
-    public static GraderEvidence llmJudgeError(
-            Integer inputTokens, Integer outputTokens, String error) {
-        return new GraderEvidence(
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                inputTokens,
-                outputTokens,
-                null,
-                null,
-                true,
-                error);
+    public static GraderEvidence llmJudgeError(Integer inputTokens, Integer outputTokens, String error) {
+        return new GraderEvidence(null, null, null, null, null, null, null, null, null, null,
+                inputTokens, outputTokens, null, null, true, error);
     }
 
     public boolean hasGraderError() {
@@ -137,10 +88,4 @@ public record GraderEvidence(
         return outputTokens != null ? outputTokens : 0;
     }
 
-    private static <T> List<T> copyNullableList(List<T> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

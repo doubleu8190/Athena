@@ -3,12 +3,12 @@ package com.athena.knowledge.pipeline;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import static org.mockito.Mockito.mock;
-
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.OcrProperties;
+import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.web.DomainException;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -25,9 +25,21 @@ import org.junit.jupiter.api.Test;
 
 class DocumentParserServiceMoreTest {
 
+    private static final DocumentParserService.OcrEngine DISABLED_OCR =
+            new DocumentParserService.OcrEngine() {
+                @Override
+                public List<TextBlock> recognize(byte[] imageBytes, String mediaType) {
+                    return List.of();
+                }
+
+                @Override
+                public boolean isEnabled() {
+                    return false;
+                }
+            };
+
     private final DocumentParserService parser =
-            new DocumentParserService(
-                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
+            new DocumentParserService(DISABLED_OCR, OcrProperties.defaults());
 
     @Test
     void validateAndParse_pdfDocxXlsxPptxAndErrorCases() throws Exception {

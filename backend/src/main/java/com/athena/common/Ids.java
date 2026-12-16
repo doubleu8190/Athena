@@ -7,7 +7,8 @@ import java.util.UUID;
  */
 public final class Ids {
 
-    private Ids() {}
+    private Ids() {
+    }
 
     /**
      * 生成带前缀的唯一标识符：{prefix}_{32位小写hex}；若前缀为空则返回 32 位小写 hex。

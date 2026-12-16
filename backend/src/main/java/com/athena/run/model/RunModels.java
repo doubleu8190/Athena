@@ -5,11 +5,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import org.springframework.http.HttpStatus;
-
-import com.athena.common.Hashes;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
@@ -33,29 +30,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  */
 public final class RunModels {
 
-    public static final RunStatus STATUS_QUEUED = RunStatus.QUEUED;
-    public static final RunStatus STATUS_RUNNING = RunStatus.RUNNING;
-    public static final RunStatus STATUS_WAITING_FOR_INPUT = RunStatus.WAITING_FOR_INPUT;
-    public static final RunStatus STATUS_WAITING_FOR_APPROVAL = RunStatus.WAITING_FOR_APPROVAL;
-    public static final RunStatus STATUS_WAITING_FOR_SUBAGENTS = RunStatus.WAITING_FOR_SUBAGENTS;
-    public static final RunStatus STATUS_CANCELLING = RunStatus.CANCELLING;
-    public static final RunStatus STATUS_COMPLETED = RunStatus.COMPLETED;
-    public static final RunStatus STATUS_FAILED = RunStatus.FAILED;
-    public static final RunStatus STATUS_CANCELLED = RunStatus.CANCELLED;
-
-    public static final Set<RunStatus> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
-
-    public static final Set<RunStatus> ACTIVE_STATUSES = Set.of(
-            STATUS_QUEUED,
-            STATUS_RUNNING,
-            STATUS_WAITING_FOR_INPUT,
-            STATUS_WAITING_FOR_APPROVAL,
-            STATUS_WAITING_FOR_SUBAGENTS,
-            STATUS_CANCELLING);
-
     public static final int MAX_TEXT_LENGTH = 32_000;
     public static final int MAX_LIST_LIMIT = 100;
-    public static final int MAX_TOOL_CALL_ID_LENGTH = 256;
     public static final int MAX_LLM_REQUESTS_PER_RUN = 50;
     public static final String ERROR_MAX_LLM_REQUESTS_EXCEEDED = "run_max_llm_requests_exceeded";
 
@@ -83,10 +59,6 @@ public final class RunModels {
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunToolApprovalRequest(
             String requestId, ApprovalDecision decision, String expectedScriptSha256) {
-
-        public RunToolApprovalRequest(String requestId, ApprovalDecision decision) {
-            this(requestId, decision, null);
-        }
     }
 
     public record RunModelSnapshotResponse(
@@ -119,10 +91,6 @@ public final class RunModels {
             List<Map<String, Object>> attempts,
             Integer answerTokens,
             Integer compressionTokens) {
-
-        public static RunUsageResponse fromUsage(RunUsage usage) {
-            return fromUsage(usage, true);
-        }
 
         public static RunUsageResponse fromUsage(RunUsage usage, boolean finalized) {
             if (usage == null || usage.isEmpty()) {
@@ -312,7 +280,7 @@ public final class RunModels {
                     row.getModelProfileId(),
                     RunModelSnapshotResponse.fromSnapshot(row.getModelSnapshot()),
                     row.getEventSequence() != null ? row.getEventSequence() : 0L,
-                    row.getExecutionEpoch() != null ? row.getExecutionEpoch() : 0L,
+                    row.effectiveEpoch(0L),
                     row.getQueuedAt(),
                     row.getFirstStartedAt(),
                     row.getFinishedAt(),
@@ -324,7 +292,7 @@ public final class RunModels {
                     row.getResponseMessageId(),
                     RunUsageResponse.fromUsage(
                             row.getUsage(),
-                            row.getStatus() != null && !ACTIVE_STATUSES.contains(row.getStatus())),
+                            row.getStatus() != null && row.getStatus().isTerminal()),
                     row.getSkillSnapshot(),
                     row.getInputFileIds() != null ? row.getInputFileIds() : List.of(),
                     row.getKnowledgeBaseIds(),
@@ -467,10 +435,6 @@ public final class RunModels {
 
     public record RunToolCallListResponse(
             List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {
-    }
-
-    public static String sha256Hex(String input) {
-        return Hashes.sha256Hex(input);
     }
 
     public static String encodeCursor(Instant createdAt, String id) {

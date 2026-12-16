@@ -1,13 +1,12 @@
 package com.athena.run.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunStreamProperties;
+import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.enums.RunEventType;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -15,14 +14,12 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Run 事件持久化发布器：序列单调递增写入 run_events 表，并通过 Redis Streams 实时追加增量与业务通知。
@@ -50,6 +47,13 @@ public class RunEventPublisher {
     public static boolean isRealtimeSuppressed() {
         Integer depth = REALTIME_SUPPRESSION_DEPTH.get();
         return depth != null && depth > 0;
+    }
+
+    /**
+     * 若当前处于活跃事务中则注册事务提交后回调，否则立即执行。
+     */
+    public static void afterCommit(Runnable action) {
+        CommonUtils.runAfterCommit(action);
     }
 
     /**
@@ -143,54 +147,36 @@ public class RunEventPublisher {
     private final RunMapper runMapper;
     private final RunEventMapper runEventMapper;
     private final StringRedisTemplate redisTemplate;
-    private final ObjectMapper objectMapper;
     private final Clock clock;
     private final long maxPayloadBytes;
     private final long terminalRetentionSeconds;
+
+    RunEventPublisher(
+            RunMapper runMapper,
+            RunEventMapper runEventMapper,
+            @Nullable StringRedisTemplate redisTemplate,
+            Clock clock) {
+        this(runMapper, runEventMapper, redisTemplate, clock, RunStreamProperties.defaults());
+    }
 
     @Autowired
     public RunEventPublisher(
             RunMapper runMapper,
             RunEventMapper runEventMapper,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            ObjectMapper objectMapper,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
-            AthenaProperties properties) {
-        this(
-                runMapper,
-                runEventMapper,
-                redisTemplateProvider.getIfAvailable(),
-                objectMapper,
-                clock,
-                properties);
-    }
-
-    RunEventPublisher(
-            RunMapper runMapper,
-            RunEventMapper runEventMapper,
-            StringRedisTemplate redisTemplate,
-            ObjectMapper objectMapper,
-            Clock clock) {
-        this(runMapper, runEventMapper, redisTemplate, objectMapper, clock, new AthenaProperties());
-    }
-
-    RunEventPublisher(
-            RunMapper runMapper,
-            RunEventMapper runEventMapper,
-            StringRedisTemplate redisTemplate,
-            ObjectMapper objectMapper,
-            Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this.runMapper = runMapper;
         this.runEventMapper = runEventMapper;
         this.redisTemplate = redisTemplate;
-        this.objectMapper = objectMapper;
         this.clock = clock;
-        RunStreamProperties streamProps = properties != null && properties.getRunStream() != null
-                ? properties.getRunStream()
-                : new RunStreamProperties();
-        this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
-        this.terminalRetentionSeconds = Math.max(60L, (long) streamProps.getTerminalRetentionHours() * 3600L);
+        RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
+        this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
+        this.terminalRetentionSeconds = Math.max(60L, (long) effective.terminalRetentionHours() * 3600L);
+    }
+
+    public long getMaxPayloadBytes() {
+        return maxPayloadBytes;
     }
 
     /**
@@ -229,17 +215,7 @@ public class RunEventPublisher {
         boolean shouldBroadcast = realtimeBroadcast && !isRealtimeSuppressed();
         if (shouldBroadcast) {
             // 若处于活跃事务中，延迟至事务提交后再追加 Redis Stream，防止订阅端在事务提交前查库读不到事件
-            if (TransactionSynchronizationManager.isActualTransactionActive()) {
-                TransactionSynchronizationManager.registerSynchronization(
-                        new TransactionSynchronization() {
-                            @Override
-                            public void afterCommit() {
-                                publishRealtimeNotification(event);
-                            }
-                        });
-            } else {
-                publishRealtimeNotification(event);
-            }
+            afterCommit(() -> publishRealtimeNotification(event));
         }
         return event;
     }

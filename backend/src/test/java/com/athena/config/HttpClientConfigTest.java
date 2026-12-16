@@ -1,7 +1,21 @@
 package com.athena.config;
 
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.SecurityProperties;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.FeishuProperties;
+import com.athena.config.properties.GuardrailsProperties;
+import com.athena.config.properties.HttpClientProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.RedisProperties;
+import com.athena.config.properties.RerankProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.config.properties.WorkersProperties;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import okhttp3.OkHttpClient;
@@ -21,7 +35,7 @@ class HttpClientConfigTest {
     @Test
     void athenaOkHttpClient_buildsConfiguredClientAndDestroysCleanly() {
         HttpClientConfig config = new HttpClientConfig();
-        OkHttpClient client = config.athenaOkHttpClient(new AthenaProperties());
+        OkHttpClient client = config.athenaOkHttpClient(HttpClientProperties.defaults());
         assertThat(client.followRedirects()).isFalse();
         assertThat(client.followSslRedirects()).isFalse();
         assertThat(client.dispatcher().getMaxRequests()).isEqualTo(128);
@@ -35,20 +49,20 @@ class HttpClientConfigTest {
 
     @Test
     void athenaOkHttpClient_appliesCustomHttpClientPropertiesWhileKeepingRedirectBaseline() {
-        AthenaProperties props = new AthenaProperties();
-        AthenaProperties.HttpClientProperties httpProps = new AthenaProperties.HttpClientProperties();
-        httpProps.setMaxRequests(256);
-        httpProps.setMaxRequestsPerHost(96);
-        httpProps.setMaxIdleConnections(32);
-        httpProps.setKeepAliveDurationMinutes(3);
-        httpProps.setConnectTimeoutSeconds(8);
-        httpProps.setWriteTimeoutSeconds(12);
-        httpProps.setReadTimeoutSeconds(24);
-        httpProps.setRetryOnConnectionFailure(false);
-        props.setHttpClient(httpProps);
+        HttpClientProperties httpProps =
+                TestProperties.httpClient()
+                        .maxRequests(256)
+                        .maxRequestsPerHost(96)
+                        .maxIdleConnections(32)
+                        .keepAliveDurationMinutes(3)
+                        .connectTimeoutSeconds(8)
+                        .writeTimeoutSeconds(12)
+                        .readTimeoutSeconds(24)
+                        .retryOnConnectionFailure(false)
+                        .build();
 
         HttpClientConfig config = new HttpClientConfig();
-        OkHttpClient client = config.athenaOkHttpClient(props);
+        OkHttpClient client = config.athenaOkHttpClient(httpProps);
         assertThat(client.dispatcher().getMaxRequests()).isEqualTo(256);
         assertThat(client.dispatcher().getMaxRequestsPerHost()).isEqualTo(96);
         assertThat(client.connectTimeoutMillis()).isEqualTo(8_000);
@@ -65,33 +79,25 @@ class HttpClientConfigTest {
         AthenaProperties props = new AthenaProperties();
         props.setCookieSecure(true);
         props.setPublicOrigin("https://athena.example");
-        props.setRedis(new AthenaProperties.RedisProperties());
-        props.getRedis().setUrl("redis://localhost:6379");
-        props.setFeishu(new AthenaProperties.FeishuProperties());
-        props.setMcp(new AthenaProperties.McpProperties());
-        props.getMcp().setStdioBaseEnvNames("PATH");
-        props.setSkill(new AthenaProperties.SkillProperties());
-        props.getSkill().setPythonExecutable("/usr/bin/python3");
-        props.getSkill().setTempRoot("/tmp");
-        props.setSandbox(new AthenaProperties.SandboxProperties());
-        props.setStorage(new AthenaProperties.StorageProperties());
-        props.setEmbedding(new AthenaProperties.EmbeddingProperties());
-        props.setRerank(new AthenaProperties.RerankProperties());
-        props.setWorkers(new AthenaProperties.WorkersProperties());
-        props.setGuardrails(new AthenaProperties.GuardrailsProperties());
-        props.setSecurity(null);
+        RedisProperties redis = TestProperties.redis().url("redis://localhost:6379").build();
+        McpProperties mcp = TestProperties.mcp().stdioBaseEnvNames("PATH").build();
+        SkillProperties skill = TestProperties.skill()
+                .pythonExecutable("/usr/bin/python3")
+                .tempRoot("/tmp")
+                .build();
+        SecurityProperties security = new SecurityProperties(null, null);
 
         assertThat(props.isCookieSecure()).isTrue();
         assertThat(props.getPublicOrigin()).isEqualTo("https://athena.example");
-        assertThat(props.getRedis().getUrl()).isEqualTo("redis://localhost:6379");
-        assertThat(props.getMcp().getStdioBaseEnvNames()).isEqualTo("PATH");
-        assertThat(props.getSkill().getPythonExecutable()).isEqualTo("/usr/bin/python3");
-        assertThat(props.getSkill().getTempRoot()).isEqualTo("/tmp");
-        assertThat(props.getSecurity().getIdentityBoundParams()).containsKey("operator_no");
+        assertThat(redis.url()).isEqualTo("redis://localhost:6379");
+        assertThat(mcp.stdioBaseEnvNames()).isEqualTo("PATH");
+        assertThat(skill.pythonExecutable()).isEqualTo("/usr/bin/python3");
+        assertThat(skill.tempRoot()).isEqualTo("/tmp");
+        assertThat(security.identityBoundParams()).containsKey("operator_no");
 
-        props.getWorkers().getRun().setCancelPollSeconds(0.01);
-        assertThat(props.getWorkers().getRun().resolveCancelPollInterval().toMillis()).isEqualTo(50L);
-        props.getWorkers().getRun().setCancelPollSeconds(-1.0);
-        assertThat(props.getWorkers().getRun().resolveCancelPollInterval().toMillis()).isEqualTo(1000L);
+        RunWorkerProperties fastPoll = TestProperties.runWorker().cancelPollSeconds(0.01).build();
+        assertThat(fastPoll.resolveCancelPollInterval().toMillis()).isEqualTo(50L);
+        RunWorkerProperties invalidPoll = TestProperties.runWorker().cancelPollSeconds(-1.0).build();
+        assertThat(invalidPoll.resolveCancelPollInterval().toMillis()).isEqualTo(1000L);
     }
 }

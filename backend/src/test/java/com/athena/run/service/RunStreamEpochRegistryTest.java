@@ -1,90 +1,96 @@
 package com.athena.run.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.run.entity.RunEntity;
+import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.enums.RunStatus;
-import com.athena.run.mapper.RunMapper;
-import java.time.Clock;
+import com.athena.security.enums.UserRole;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
 
 class RunStreamEpochRegistryTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    @Test
+    void registersOnlyTheCurrentRunningOwnerWithAnUnexpiredLease() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_epoch_ok",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_ep_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_1",
+                            9L,
+                            now.plusSeconds(30),
+                            now);
 
-    private RunMapper runMapper;
-    private StringRedisTemplate redisTemplate;
-    private RunStreamEpochRegistry registry;
-
-    @BeforeEach
-    void setUp() {
-        runMapper = mock(RunMapper.class);
-        redisTemplate = mock(StringRedisTemplate.class);
-        registry = new RunStreamEpochRegistry(
-                runMapper, redisTemplate, Clock.fixed(NOW, ZoneOffset.UTC));
+                    assertTrue(ctx.epochRegistry().register(runId, "worker_1", 9L));
+                    assertEquals("9", ctx.redis().opsForValue().get(RunStreamProtocol.epochKey(runId)));
+                    assertEquals(
+                            "complete",
+                            ctx.redis()
+                                    .opsForHash()
+                                    .get(RunStreamProtocol.metaKey(runId), "completeness"));
+                });
     }
 
     @Test
-    void registersOnlyTheCurrentRunningOwnerWithAnUnexpiredLease() {
-        RunEntity current = new RunEntity();
-        current.setId("run_1");
-        current.setWorkerId("worker_1");
-        current.setExecutionEpoch(9L);
-        current.setStatus(RunStatus.RUNNING);
-        current.setLeaseExpiresAt(NOW.plusSeconds(5));
-        when(runMapper.selectByIdForUpdate("run_1")).thenReturn(current);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
-                .thenReturn(1L);
+    void refusesStaleOwnerExpiredLeaseAndMissingRedisWithoutRegistering() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_epoch_refuse",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_ep_ref_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_2",
+                            10L,
+                            now.plusSeconds(30),
+                            now);
 
-        assertTrue(registry.register("run_1", "worker_1", 9L));
-        verify(redisTemplate)
-                .execute(
-                        any(RedisScript.class),
-                        eq(
-                                List.of(
-                                        RunStreamProtocol.epochKey("run_1"),
-                                        RunStreamProtocol.metaKey("run_1"),
-                                        RunStreamProtocol.streamKey("run_1"))),
-                        eq("9"),
-                        eq(Long.toString(RunStreamEpochRegistry.KEY_RETENTION.toMillis())),
-                        any(String.class),
-                        eq("run_1"),
-                        eq(Long.toString(RunStreamEpochRegistry.DEFAULT_MAX_PAYLOAD_BYTES)));
-    }
+                    // 陈旧 owner / 旧代次被拒绝
+                    assertFalse(ctx.epochRegistry().register(runId, "worker_1", 9L));
+                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.epochKey(runId))));
 
-    @Test
-    void refusesStaleOwnerExpiredLeaseAndMissingRedisWithoutRegistering() {
-        RunEntity current = new RunEntity();
-        current.setId("run_1");
-        current.setWorkerId("worker_2");
-        current.setExecutionEpoch(10L);
-        current.setStatus(RunStatus.RUNNING);
-        current.setLeaseExpiresAt(NOW.plusSeconds(5));
-        when(runMapper.selectByIdForUpdate("run_1")).thenReturn(current);
+                    // 租约恰好到期（<= now）被拒绝
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET worker_id = 'worker_1', lease_expires_at = ?"
+                                            + " WHERE id = ?",
+                                    java.sql.Timestamp.from(now),
+                                    runId);
+                    assertFalse(ctx.epochRegistry().register(runId, "worker_1", 10L));
+                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.epochKey(runId))));
 
-        assertFalse(registry.register("run_1", "worker_1", 9L));
-        current.setWorkerId("worker_1");
-        current.setLeaseExpiresAt(NOW);
-        assertFalse(registry.register("run_1", "worker_1", 10L));
-        verify(redisTemplate, org.mockito.Mockito.never())
-                .execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any());
-
-        RunStreamEpochRegistry noRedis =
-                new RunStreamEpochRegistry(
-                        runMapper, (StringRedisTemplate) null, Clock.fixed(NOW, ZoneOffset.UTC));
-        assertFalse(noRedis.register("run_1", "worker_1", 10L));
+                    // 无 Redis 实例时安全返回 false
+                    RunStreamEpochRegistry noRedis =
+                            new RunStreamEpochRegistry(
+                                    ctx.runMapper(), (StringRedisTemplate) null, ctx.clock());
+                    assertFalse(noRedis.register(runId, "worker_1", 10L));
+                });
     }
 }

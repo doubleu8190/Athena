@@ -1,17 +1,26 @@
 package com.athena.skill.service;
 
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.service.AccessPolicyEvaluator;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.enums.ResourceType;
-import com.athena.access.enums.VisibilityScope;
+import com.athena.access.service.ScopedResourceSupport;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.security.model.AuthContext;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillExecutionEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillFormat;
+import com.athena.skill.enums.SkillRequestOperation;
+import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.mapper.SkillMapper;
+import com.athena.skill.mapper.SkillVersionMapper;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownVersionRequest;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
@@ -26,7 +35,8 @@ import com.athena.skill.model.SkillModels.SkillSummaryResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
-import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
+import com.athena.skill.runtime.MarkdownSkillParser;
+import com.athena.skill.runtime.SkillPackageService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -35,27 +45,15 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillExecutionEntity;
-import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.enums.SkillFormat;
-import com.athena.skill.enums.SkillRequestOperation;
-import com.athena.skill.mapper.SkillExecutionMapper;
-import com.athena.skill.mapper.SkillMapper;
-import com.athena.skill.mapper.SkillVersionMapper;
-import com.athena.skill.model.SkillModels;
-import com.athena.skill.runtime.MarkdownSkillParser;
-import com.athena.skill.runtime.SkillPackageService;
 
 /**
  * Skill 全生命周期应用服务：用户可见目录、个人 Markdown 技能、企业技能包与执行排查。
@@ -91,27 +89,18 @@ public class SkillService {
         this.objectStorageService = objectStorageService;
     }
 
-    // =========================================================================
-    // 1. 登录用户可见技能目录（/api/v1/skills）
-    // =========================================================================
-
     /**
      * 返回当前登录用户可见且已启用的技能目录（经 AccessPolicyService 实时过滤）。
      */
     public SkillListResponse userDirectory(AuthContext actor) {
-        List<SkillEntity> candidates = skillMapper.selectList(
-                new LambdaQueryWrapper<SkillEntity>()
-                        .eq(SkillEntity::getEnabled, true)
-                        .isNull(SkillEntity::getDeletedAt)
-                        .orderByAsc(SkillEntity::getSlug)
-                        .orderByAsc(SkillEntity::getId));
-        List<SkillEntity> visible = filterReadableSkills(actor.user().id(), candidates);
+        List<SkillEntity> visible = listEnabledSkillsForUser(actor.user().id());
         return new SkillListResponse(buildSummaries(visible));
     }
 
     /**
      * 供 Run 工具桥实时查询当前用户可见且启用的技能实体。
      */
+    @SuppressWarnings("null")
     public List<SkillEntity> listEnabledSkillsForUser(String userId) {
         List<SkillEntity> candidates = skillMapper.selectList(
                 new LambdaQueryWrapper<SkillEntity>()
@@ -129,10 +118,7 @@ public class SkillService {
         return versionMapper.selectById(versionId);
     }
 
-    // =========================================================================
-    // 2. 管理端 Skills（/api/v1/admin/skills）（个人技能已拆分至 PersonalSkillService）
-    // =========================================================================
-
+    @SuppressWarnings("null")
     public SkillListResponse listAdmin(AuthContext actor) {
         requireAdminOrDeptAdmin(actor);
         List<SkillEntity> allAdminSkills = skillMapper.selectList(
@@ -149,7 +135,7 @@ public class SkillService {
         UserAccessSnapshot snapshot = accessPolicyService.getUserSnapshot(actor.user().id());
         List<SkillEntity> visible = new ArrayList<>();
         for (SkillEntity s : allAdminSkills) {
-            if (AccessPolicyEvaluator.evaluateCanManage(
+            if (AccessPolicyService.evaluateCanManage(
                     snapshot,
                     ResourceType.SKILL,
                     s.getVisibilityScope(),
@@ -188,44 +174,25 @@ public class SkillService {
         ValidatedSkillPackage pkg = packageService.validateZipBytes(zipBytes);
         VisibilityScope targetScope = VisibilityScope.fromValue(
                 scope != null && !scope.isBlank() ? scope : VisibilityScope.COMPANY.value());
-        List<VisibilityGrantInput> grantInputs = toDomainGrants(grantsDto);
-
         ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
                 userId,
                 ResourceType.SKILL,
                 targetScope,
                 ownerDepartmentId,
-                grantInputs,
+                ScopedResourceSupport.toDomainGrants(grantsDto),
                 true,
                 null,
                 false);
 
-        String fingerprint = computeFingerprint(
-                Map.of(
-                        "op",
-                        "import",
-                        "package_sha256",
-                        pkg.packageSha256(),
-                        "slug",
-                        pkg.slug(),
-                        "scope",
-                        resolvedVis.visibilityScope().value(),
-                        "owner_department_id",
-                        resolvedVis.ownerDepartmentId() != null
-                                ? resolvedVis.ownerDepartmentId()
-                                : ""));
-
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey, fingerprint);
+        String fingerprint = importFingerprint(pkg, resolvedVis);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
+                fingerprint);
         if (existingOp != null) {
-            return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
+            return buildAdminDetails(
+                    requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
-
-        // 事务内再次核对管理权限，防止权限在校验后被撤销
-        verifyCanCreateInScope(userId, resolvedVis);
         ensureActiveSlugAvailable(
-                resolvedVis.visibilityScope(),
-                resolvedVis.ownerDepartmentId(),
-                pkg.slug());
+                resolvedVis.visibilityScope(), resolvedVis.ownerDepartmentId(), pkg.slug());
 
         Instant now = Instant.now();
         String skillId = Ids.newId("skill");
@@ -236,47 +203,15 @@ public class SkillService {
         // 上传 ZIP 至对象存储，若后续数据库写入失败则在 catch 中补偿删除
         packageService.uploadPackage(objectKey, zipBytes);
         try {
-            SkillEntity skill = new SkillEntity();
-            skill.setId(skillId);
-            skill.setSlug(pkg.slug());
-            skill.setVisibilityScope(resolvedVis.visibilityScope());
-            skill.setOwnerId(null);
-            skill.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
-            skill.setDeletedAt(null);
-            skill.setCurrentVersionId(null);
-            skill.setEnabled(false);
-            skill.setScriptRequiresApproval(false);
-            skill.setFormat(SkillFormat.PACKAGE);
-            skill.setFeatured(false);
-            skill.setStarterPrompt(null);
-            skill.setVersion(1);
-            skill.setCreatedBy(userId);
-            skill.setCreatedAt(now);
-            skill.setUpdatedAt(now);
+            SkillEntity skill = newAdminSkillEntity(
+                    skillId, pkg.slug(), resolvedVis, false, SkillFormat.PACKAGE, false, null, userId, now);
             skillMapper.insert(skill);
-
             SkillVersionEntity version = insertPackageVersion(
-                    versionId,
-                    skillId,
-                    1,
-                    versionLabel,
-                    pkg,
-                    objectKey,
-                    userId,
-                    SkillRequestOperation.IMPORT,
-                    normKey,
-                    fingerprint,
-                    null,
-                    now);
-
+                    versionId, skillId, 1, versionLabel, pkg, objectKey, userId,
+                    SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
             skill.setCurrentVersionId(version.getId());
             skillMapper.updateById(skill);
-
-            if (resolvedVis.visibilityScope() == VisibilityScope.DEPARTMENT
-                    && resolvedVis.grants() != null) {
-                accessPolicyService.replaceResourceGrants(
-                        ResourceType.SKILL, skillId, resolvedVis.grants());
-            }
+            ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
             return buildAdminDetails(skill);
         } catch (RuntimeException e) {
             packageService.deletePackageQuietly(objectKey);
@@ -297,109 +232,61 @@ public class SkillService {
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
         String optionalSlug = markdownParser.validateOptionalAdminSlug(req.slug());
         String starterPrompt = markdownParser.validateStarterPrompt(req.starterPrompt());
-
-        VisibilityScope targetScope = req.visibilityScope() != null
-                ? req.visibilityScope()
-                : VisibilityScope.COMPANY;
-        List<VisibilityGrantInput> grantInputs = toDomainGrants(req.visibilityGrants());
+        VisibilityScope targetScope = req.visibilityScope() != null ? req.visibilityScope() : VisibilityScope.COMPANY;
 
         ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
                 userId,
                 ResourceType.SKILL,
                 targetScope,
                 req.ownerDepartmentId(),
-                grantInputs,
+                ScopedResourceSupport.toDomainGrants(req.visibilityGrants()),
                 true,
                 null,
                 false);
 
-        String fingerprint = computeFingerprint(
-                Map.of(
-                        "op",
-                        "admin_markdown_create",
-                        "name",
-                        draft.name(),
-                        "description",
-                        draft.description(),
-                        "guide",
-                        draft.guide(),
-                        "scope",
-                        resolvedVis.visibilityScope().value(),
-                        "owner_department_id",
-                        resolvedVis.ownerDepartmentId() != null
-                                ? resolvedVis.ownerDepartmentId()
-                                : "",
-                        "slug",
-                        optionalSlug != null ? optionalSlug : ""));
-
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey, fingerprint);
+        String fingerprint = adminMarkdownCreateFingerprint(
+                draft, resolvedVis, optionalSlug);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
+                fingerprint);
         if (existingOp != null) {
-            return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
+            return buildAdminDetails(
+                    requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
-
-        verifyCanCreateInScope(userId, resolvedVis);
-
         Instant now = Instant.now();
         String skillId = Ids.newId("skill");
         String slug = optionalSlug != null ? optionalSlug : buildGeneratedSlug(draft.name(), skillId);
         ensureActiveSlugAvailable(
-                resolvedVis.visibilityScope(),
-                resolvedVis.ownerDepartmentId(),
-                slug);
+                resolvedVis.visibilityScope(), resolvedVis.ownerDepartmentId(), slug);
 
         String versionId = Ids.newId("skillver");
         String guideSha256 = MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
         SkillManifest manifest = markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
 
-        SkillEntity skill = new SkillEntity();
-        skill.setId(skillId);
-        skill.setSlug(slug);
-        skill.setVisibilityScope(resolvedVis.visibilityScope());
-        skill.setOwnerId(null);
-        skill.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
-        skill.setDeletedAt(null);
-        skill.setCurrentVersionId(null);
-        skill.setEnabled(req.enabled() == null || req.enabled());
-        skill.setScriptRequiresApproval(false);
-        skill.setFormat(SkillFormat.MARKDOWN);
-        skill.setFeatured(Boolean.TRUE.equals(req.featured()));
-        skill.setStarterPrompt(starterPrompt);
-        skill.setVersion(1);
-        skill.setCreatedBy(userId);
-        skill.setCreatedAt(now);
-        skill.setUpdatedAt(now);
+        SkillEntity skill = newAdminSkillEntity(
+                skillId,
+                slug,
+                resolvedVis,
+                req.enabled() == null || req.enabled(),
+                SkillFormat.MARKDOWN,
+                Boolean.TRUE.equals(req.featured()),
+                starterPrompt,
+                userId,
+                now);
         skillMapper.insert(skill);
 
         SkillVersionEntity version = insertMarkdownVersion(
-                versionId,
-                skillId,
-                1,
-                "v1",
-                draft,
-                manifest,
-                guideSha256,
-                userId,
-                SkillRequestOperation.IMPORT,
-                normKey,
-                fingerprint,
-                null,
-                now);
-
+                versionId, skillId, 1, "v1", draft, manifest, guideSha256, userId,
+                SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
-
-        if (resolvedVis.visibilityScope() == VisibilityScope.DEPARTMENT
-                && resolvedVis.grants() != null) {
-            accessPolicyService.replaceResourceGrants(
-                    ResourceType.SKILL, skillId, resolvedVis.grants());
-        }
+        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
         return buildAdminDetails(skill);
     }
 
     public SkillAdminDetailsResponse getAdminDetails(AuthContext actor, String skillId) {
         requireAdminOrDeptAdmin(actor);
-        SkillEntity skill = requireManageableAdminSkill(actor.user().id(), skillId);
-        return buildAdminDetails(skill);
+        return buildAdminDetails(
+                requireManageableAdminSkill(actor.user().id(), skillId));
     }
 
     @Transactional
@@ -415,20 +302,12 @@ public class SkillService {
         String normKey = requireIdempotencyKey(idempotencyKey);
 
         ValidatedSkillPackage pkg = packageService.validateZipBytes(zipBytes);
-        String fingerprint = computeFingerprint(
-                Map.of(
-                        "op",
-                        "add_version",
-                        "skill_id",
-                        skillId,
-                        "package_sha256",
-                        pkg.packageSha256(),
-                        "activate",
-                        String.valueOf(activate)));
-
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
+        String fingerprint = addPackageVersionFingerprint(skillId, pkg, activate);
+        SkillVersionEntity existingOp = findIdempotentVersion(
+                userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
-            return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
+            return buildAdminDetails(
+                    requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
 
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
@@ -448,18 +327,8 @@ public class SkillService {
         packageService.uploadPackage(objectKey, zipBytes);
         try {
             insertPackageVersion(
-                    versionId,
-                    skillId,
-                    nextOrdinal,
-                    versionLabel,
-                    pkg,
-                    objectKey,
-                    userId,
-                    SkillRequestOperation.ADD_VERSION,
-                    normKey,
-                    fingerprint,
-                    skillId,
-                    now);
+                    versionId, skillId, nextOrdinal, versionLabel, pkg, objectKey, userId,
+                    SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skillId, now);
             if (activate) {
                 skill.setCurrentVersionId(versionId);
                 skill.setVersion(skill.getVersion() + 1);
@@ -485,24 +354,12 @@ public class SkillService {
 
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
         boolean activate = req.activate() == null || req.activate();
-        String fingerprint = computeFingerprint(
-                Map.of(
-                        "op",
-                        "add_markdown_version",
-                        "skill_id",
-                        skillId,
-                        "name",
-                        draft.name(),
-                        "description",
-                        draft.description(),
-                        "guide",
-                        draft.guide(),
-                        "activate",
-                        String.valueOf(activate)));
-
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
+        String fingerprint = addMarkdownVersionFingerprint(skillId, draft, activate);
+        SkillVersionEntity existingOp = findIdempotentVersion(
+                userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
-            return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
+            return buildAdminDetails(
+                    requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
 
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
@@ -521,20 +378,8 @@ public class SkillService {
         Instant now = Instant.now();
 
         insertMarkdownVersion(
-                versionId,
-                skillId,
-                nextOrdinal,
-                versionLabel,
-                draft,
-                manifest,
-                guideSha256,
-                userId,
-                SkillRequestOperation.ADD_VERSION,
-                normKey,
-                fingerprint,
-                skillId,
-                now);
-
+                versionId, skillId, nextOrdinal, versionLabel, draft, manifest, guideSha256, userId,
+                SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skillId, now);
         if (activate) {
             skill.setCurrentVersionId(versionId);
         }
@@ -548,29 +393,14 @@ public class SkillService {
             AuthContext actor, String skillId, int page, int pageSize) {
         requireAdminOrDeptAdmin(actor);
         requireManageableAdminSkill(actor.user().id(), skillId);
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(MAX_VERSION_PAGE_SIZE, Math.max(1, pageSize));
-
-        List<SkillVersionEntity> all = versionMapper.selectList(
-                new LambdaQueryWrapper<SkillVersionEntity>()
-                        .eq(SkillVersionEntity::getSkillId, skillId)
-                        .orderByDesc(SkillVersionEntity::getOrdinal));
-        int from = Math.min((safePage - 1) * safeSize, all.size());
-        int to = Math.min(from + safeSize, all.size());
-        List<SkillVersionResponse> items = all.subList(from, to).stream().map(SkillVersionResponse::fromEntity)
-                .toList();
-        return new SkillVersionListResponse(items, all.size(), safePage, safeSize);
+        return listSkillVersions(skillId, page, pageSize);
     }
 
     public SkillVersionResponse getVersion(
             AuthContext actor, String skillId, String versionId) {
         requireAdminOrDeptAdmin(actor);
         requireManageableAdminSkill(actor.user().id(), skillId);
-        SkillVersionEntity version = versionMapper.selectById(versionId);
-        if (version == null || !skillId.equals(version.getSkillId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_version_not_found");
-        }
-        return SkillVersionResponse.fromEntity(version);
+        return getSkillVersion(skillId, versionId);
     }
 
     @Transactional
@@ -584,25 +414,24 @@ public class SkillService {
         if (!Objects.equals(skill.getVersion(), req.expectedVersion())) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
         }
-
         SkillVersionEntity targetVersion = versionMapper.selectById(req.currentVersionId());
         if (targetVersion == null || !skillId.equals(targetVersion.getSkillId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_version_not_found");
         }
 
         VisibilityScope currentScope = skill.getVisibilityScope();
-        List<VisibilityGrantInput> grantInputs = toDomainGrants(req.visibilityGrants());
-        ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
+        List<VisibilityGrantInput> grantInputs = ScopedResourceSupport.toDomainGrants(req.visibilityGrants());
+        ResolvedVisibilityConfig resolvedVis = ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
                 userId,
                 ResourceType.SKILL,
+                toAccessTarget(skill),
                 currentScope,
                 skill.getOwnerDepartmentId(),
-                grantInputs,
-                false,
-                toAccessTarget(skill),
-                true);
+                grantInputs != null,
+                grantInputs);
 
-        String starterPrompt = req.starterPrompt() != null
+        String starterPrompt = req.starterPromptPresent()
                 ? markdownParser.validateStarterPrompt(req.starterPrompt())
                 : skill.getStarterPrompt();
         boolean featured = req.featured() != null ? req.featured() : Boolean.TRUE.equals(skill.getFeatured());
@@ -616,11 +445,7 @@ public class SkillService {
         skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(now);
         skillMapper.updateById(skill);
-
-        if (currentScope == VisibilityScope.DEPARTMENT && resolvedVis.grants() != null) {
-            accessPolicyService.replaceResourceGrants(
-                    ResourceType.SKILL, skillId, resolvedVis.grants());
-        }
+        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
         return buildAdminDetails(skill);
     }
 
@@ -647,10 +472,6 @@ public class SkillService {
         skillMapper.updateById(skill);
     }
 
-    // =========================================================================
-    // 4. 脚本执行记录排查（/api/v1/admin/skill-executions）
-    // =========================================================================
-
     public SkillExecutionResponse getExecution(AuthContext actor, String callId) {
         requireAdminOrDeptAdmin(actor);
         SkillExecutionEntity entity = findExecutionByCallId(actor.user().id(), callId);
@@ -666,10 +487,11 @@ public class SkillService {
         return objectStorageService.getStream(entity.getLogObjectKey());
     }
 
-    // =========================================================================
-    // 内部辅助与权限核验
-    // =========================================================================
+    private void requireAdminOrDeptAdmin(AuthContext actor) {
+        ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
+    }
 
+    @SuppressWarnings("null")
     private SkillExecutionEntity findExecutionByCallId(String userId, String callId) {
         SkillExecutionEntity execution = executionMapper.selectOne(
                 new LambdaQueryWrapper<SkillExecutionEntity>()
@@ -680,10 +502,6 @@ public class SkillService {
         // 复用关联 Skill 的管理员可见性边界，防止部门管理员跨部门查看执行日志
         requireManageableAdminSkill(userId, execution.getSkillId());
         return execution;
-    }
-
-    private void requireAdminOrDeptAdmin(AuthContext actor) {
-        com.athena.access.service.ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
     }
 
     SkillEntity requirePersonalSkill(String userId, String skillId) {
@@ -698,18 +516,15 @@ public class SkillService {
     }
 
     private SkillEntity requireManageableAdminSkill(String userId, String skillId) {
-        SkillEntity skill = skillMapper.selectById(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || skill.getVisibilityScope() == VisibilityScope.PERSONAL) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        accessPolicyService.requireManageable(userId, toAccessTarget(skill), "skill_not_found");
-        return skill;
+        return loadManageableAdminSkill(userId, skillId, false);
     }
 
     private SkillEntity lockAndRequireManageableAdminSkill(String userId, String skillId) {
-        SkillEntity skill = lockSkillForUpdate(skillId);
+        return loadManageableAdminSkill(userId, skillId, true);
+    }
+
+    private SkillEntity loadManageableAdminSkill(String userId, String skillId, boolean lock) {
+        SkillEntity skill = lock ? lockSkillForUpdate(skillId) : skillMapper.selectById(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
                 || skill.getVisibilityScope() == VisibilityScope.PERSONAL) {
@@ -724,16 +539,7 @@ public class SkillService {
         return locked != null ? locked : skillMapper.selectById(skillId);
     }
 
-    private void verifyCanCreateInScope(String userId, ResolvedVisibilityConfig resolvedVis) {
-        if (!accessPolicyService.canCreateResource(
-                userId,
-                ResourceType.SKILL,
-                resolvedVis.visibilityScope(),
-                resolvedVis.ownerDepartmentId())) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
-        }
-    }
-
+    @SuppressWarnings("null")
     private void ensureActiveSlugAvailable(VisibilityScope scope, String ownerDeptId, String slug) {
         LambdaQueryWrapper<SkillEntity> qw = new LambdaQueryWrapper<SkillEntity>()
                 .eq(SkillEntity::getVisibilityScope, scope)
@@ -747,8 +553,9 @@ public class SkillService {
         }
     }
 
+    @SuppressWarnings("null")
     private List<SkillEntity> filterReadableSkills(String userId, List<SkillEntity> candidates) {
-        return com.athena.access.service.ScopedResourceSupport.filterReadable(
+        return ScopedResourceSupport.filterReadable(
                 accessPolicyService,
                 userId,
                 ResourceType.SKILL,
@@ -758,7 +565,7 @@ public class SkillService {
     }
 
     private ResourceAccessTarget toAccessTarget(SkillEntity skill) {
-        return com.athena.access.service.ScopedResourceSupport.accessTarget(
+        return new ResourceAccessTarget(
                 ResourceType.SKILL,
                 skill.getId(),
                 skill.getVisibilityScope(),
@@ -766,6 +573,30 @@ public class SkillService {
                 skill.getOwnerDepartmentId());
     }
 
+    @SuppressWarnings("null")
+    private SkillVersionListResponse listSkillVersions(String skillId, int page, int pageSize) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(MAX_VERSION_PAGE_SIZE, Math.max(1, pageSize));
+        List<SkillVersionEntity> all = versionMapper.selectList(
+                new LambdaQueryWrapper<SkillVersionEntity>()
+                        .eq(SkillVersionEntity::getSkillId, skillId)
+                        .orderByDesc(SkillVersionEntity::getOrdinal));
+        int from = Math.min((safePage - 1) * safeSize, all.size());
+        int to = Math.min(from + safeSize, all.size());
+        List<SkillVersionResponse> items = all.subList(from, to).stream().map(SkillVersionResponse::fromEntity)
+                .toList();
+        return new SkillVersionListResponse(items, all.size(), safePage, safeSize);
+    }
+
+    private SkillVersionResponse getSkillVersion(String skillId, String versionId) {
+        SkillVersionEntity version = versionMapper.selectById(versionId);
+        if (version == null || !skillId.equals(version.getSkillId())) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "skill_version_not_found");
+        }
+        return SkillVersionResponse.fromEntity(version);
+    }
+
+    @SuppressWarnings("null")
     List<SkillSummaryResponse> buildSummaries(List<SkillEntity> skills) {
         if (skills.isEmpty()) {
             return List.of();
@@ -784,6 +615,7 @@ public class SkillService {
         return result;
     }
 
+    @SuppressWarnings("null")
     SkillAdminDetailsResponse buildAdminDetails(SkillEntity skill) {
         List<SkillVersionEntity> versions = versionMapper.selectList(
                 new LambdaQueryWrapper<SkillVersionEntity>()
@@ -798,63 +630,42 @@ public class SkillService {
     }
 
     SkillVersionEntity insertMarkdownVersion(
-            String versionId,
-            String skillId,
-            int ordinal,
-            String label,
-            SkillDraft draft,
-            SkillManifest manifest,
-            String sha256,
-            String createdBy,
-            SkillRequestOperation requestOperation,
-            String idempotencyKey,
-            String fingerprint,
-            String targetSkillId,
-            Instant now) {
-        SkillVersionEntity version = new SkillVersionEntity();
-        version.setId(versionId);
-        version.setSkillId(skillId);
-        version.setOrdinal(ordinal);
-        version.setLabel(label);
-        version.setGuide(draft.guide());
-        version.setManifest(manifest);
-        version.setObjectKey(null);
-        version.setPackageSha256(sha256);
-        version.setDependencyRequirements(List.of());
-        version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
-        version.setCreatedBy(createdBy);
-        version.setRequestOperation(requestOperation);
-        version.setIdempotencyKey(idempotencyKey);
-        version.setRequestFingerprint(fingerprint);
-        version.setRequestTargetSkillId(targetSkillId);
-        version.setCreatedAt(now);
-        versionMapper.insert(version);
-        return version;
+            String versionId, String skillId, int ordinal, String label,
+            SkillDraft draft, SkillManifest manifest, String sha256,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+        return insertVersion(
+                versionId, skillId, ordinal, label, draft.guide(), manifest, null, sha256,
+                List.of(), createdBy, requestOperation, idempotencyKey, fingerprint, targetSkillId, now);
     }
 
     private SkillVersionEntity insertPackageVersion(
-            String versionId,
-            String skillId,
-            int ordinal,
-            String label,
-            ValidatedSkillPackage pkg,
-            String objectKey,
-            String createdBy,
-            SkillRequestOperation requestOperation,
-            String idempotencyKey,
-            String fingerprint,
-            String targetSkillId,
-            Instant now) {
+            String versionId, String skillId, int ordinal, String label,
+            ValidatedSkillPackage pkg, String objectKey,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+        return insertVersion(
+                versionId, skillId, ordinal, label, pkg.guide(), pkg.manifest(), objectKey,
+                pkg.packageSha256(), pkg.dependencies(), createdBy, requestOperation,
+                idempotencyKey, fingerprint, targetSkillId, now);
+    }
+
+    private SkillVersionEntity insertVersion(
+            String versionId, String skillId, int ordinal, String label,
+            String guide, SkillManifest manifest, String objectKey, String sha256,
+            List<String> dependencies,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
         SkillVersionEntity version = new SkillVersionEntity();
         version.setId(versionId);
         version.setSkillId(skillId);
         version.setOrdinal(ordinal);
         version.setLabel(label);
-        version.setGuide(pkg.guide());
-        version.setManifest(pkg.manifest());
+        version.setGuide(guide);
+        version.setManifest(manifest);
         version.setObjectKey(objectKey);
-        version.setPackageSha256(pkg.packageSha256());
-        version.setDependencyRequirements(pkg.dependencies());
+        version.setPackageSha256(sha256);
+        version.setDependencyRequirements(dependencies);
         version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
         version.setCreatedBy(createdBy);
         version.setRequestOperation(requestOperation);
@@ -866,6 +677,7 @@ public class SkillService {
         return version;
     }
 
+    @SuppressWarnings("null")
     SkillVersionEntity findIdempotentVersion(
             String userId, SkillRequestOperation operation, String key, String fingerprint) {
         SkillVersionEntity existing = versionMapper.selectOne(
@@ -880,6 +692,36 @@ public class SkillService {
             throw new DomainException(HttpStatus.CONFLICT, "idempotency_key_conflict");
         }
         return existing;
+    }
+
+    private static SkillEntity newAdminSkillEntity(
+            String skillId,
+            String slug,
+            ResolvedVisibilityConfig resolvedVis,
+            boolean enabled,
+            SkillFormat format,
+            boolean featured,
+            String starterPrompt,
+            String createdBy,
+            Instant now) {
+        SkillEntity skill = new SkillEntity();
+        skill.setId(skillId);
+        skill.setSlug(slug);
+        skill.setVisibilityScope(resolvedVis.visibilityScope());
+        skill.setOwnerId(null);
+        skill.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
+        skill.setDeletedAt(null);
+        skill.setCurrentVersionId(null);
+        skill.setEnabled(enabled);
+        skill.setScriptRequiresApproval(false);
+        skill.setFormat(format);
+        skill.setFeatured(featured);
+        skill.setStarterPrompt(starterPrompt);
+        skill.setVersion(1);
+        skill.setCreatedBy(createdBy);
+        skill.setCreatedAt(now);
+        skill.setUpdatedAt(now);
+        return skill;
     }
 
     static String requireIdempotencyKey(String key) {
@@ -901,23 +743,54 @@ public class SkillService {
         return base + "-" + suffix;
     }
 
-    private static List<VisibilityGrantInput> toDomainGrants(List<VisibilityGrantRequestDto> dtos) {
-        if (dtos == null) {
-            return null;
-        }
-        return dtos.stream().map(VisibilityGrantRequestDto::toDomain).toList();
+    private static String importFingerprint(ValidatedSkillPackage pkg, ResolvedVisibilityConfig vis) {
+        return computeFingerprint(
+                "op", "import",
+                "package_sha256", pkg.packageSha256(),
+                "slug", pkg.slug(),
+                "scope", vis.visibilityScope().value(),
+                "owner_department_id", vis.ownerDepartmentId());
     }
 
-    static String computeFingerprint(Map<String, String> payload) {
+    private static String adminMarkdownCreateFingerprint(
+            SkillDraft draft, ResolvedVisibilityConfig vis, String optionalSlug) {
+        return computeFingerprint(
+                "op", "admin_markdown_create",
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide(),
+                "scope", vis.visibilityScope().value(),
+                "owner_department_id", vis.ownerDepartmentId(),
+                "slug", optionalSlug);
+    }
+
+    private static String addPackageVersionFingerprint(
+            String skillId, ValidatedSkillPackage pkg, boolean activate) {
+        return computeFingerprint(
+                "op", "add_version",
+                "skill_id", skillId,
+                "package_sha256", pkg.packageSha256(),
+                "activate", String.valueOf(activate));
+    }
+
+    private static String addMarkdownVersionFingerprint(
+            String skillId, SkillDraft draft, boolean activate) {
+        return computeFingerprint(
+                "op", "add_markdown_version",
+                "skill_id", skillId,
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide(),
+                "activate", String.valueOf(activate));
+    }
+
+    static String computeFingerprint(String... kvPairs) {
+        Map<String, String> sorted = new TreeMap<>();
+        for (int i = 0; i + 1 < kvPairs.length; i += 2) {
+            sorted.put(kvPairs[i], kvPairs[i + 1] != null ? kvPairs[i + 1] : "");
+        }
         try {
-            List<String> keys = new ArrayList<>(payload.keySet());
-            keys.sort(Comparator.naturalOrder());
-            Map<String, String> sorted = new LinkedHashMap<>();
-            for (String k : keys) {
-                sorted.put(k, payload.get(k));
-            }
-            byte[] jsonBytes = JSON_MAPPER.writeValueAsBytes(sorted);
-            return MarkdownSkillParser.sha256Hex(jsonBytes);
+            return MarkdownSkillParser.sha256Hex(JSON_MAPPER.writeValueAsBytes(sorted));
         } catch (Exception e) {
             throw new IllegalStateException("fingerprint_error", e);
         }

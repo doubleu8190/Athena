@@ -15,13 +15,7 @@ public final class RunStreamProtocol {
     public static final String FIELD_EPOCH_START_ID = "epoch_start_id";
     public static final String FIELD_COMPLETENESS = "completeness";
     public static final String FIELD_INCOMPLETE_REASON = "incomplete_reason";
-    public static final String FIELD_PAYLOAD_BYTES = "payload_bytes";
-    public static final String FIELD_LAST_DELTA_SEQ = "last_delta_seq";
-    public static final String FIELD_LAST_DELTA_STREAM_ID = "last_delta_stream_id";
-
     public static final String COMPLETENESS_COMPLETE = "complete";
-    public static final String COMPLETENESS_INCOMPLETE = "incomplete";
-
     public static final String KIND_EPOCH_STARTED = "epoch_started";
     public static final String KIND_TEXT_DELTA = "text_delta";
     public static final String KIND_REASONING_DELTA = "reasoning_delta";

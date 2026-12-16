@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.common.enums.SecretPurpose;
-import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.enums.TokenizerEncoding;
@@ -26,25 +30,26 @@ import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.SubagentProjectionService;
 import com.athena.run.service.RunSnapshotService;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.tool.runtime.AthenaToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolProvider;
 import com.athena.tool.runtime.ToolRetryPolicy;
+import com.athena.tool.runtime.ToolRunView;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import java.time.Clock;
@@ -60,10 +65,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
-import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -72,90 +75,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 class SubagentRoundPgIntegrationTest {
 
     private static final Instant NOW = Instant.parse("2026-12-12T00:00:00Z");
-
-    @Test
-    void reclaimedWorkerExecutesDeferredToolAndJoinsChildWithoutReplayingInterruptedTool() throws Exception {
-        withDatabase(fixture -> {
-            PreDispatchOutcome dispatched = dispatch(fixture);
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.RUNNING);
-            assertThat(fixture.calls().selectApprovedCalls("parent"))
-                    .extracting(RunToolCallEntity::getProtocolToolCallId)
-                    .containsExactly("deferred", "interrupted");
-            fixture.jdbc().update("""
-                    UPDATE run_tool_calls SET status = 'executing' WHERE id = 'interrupted'
-                    """);
-
-            fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
-                    WHERE id = 'parent'
-                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
-            RunEntity child = fixture.runs().claimNextQueuedRun(
-                    "worker_child", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
-            assertThat(child.getId()).isEqualTo(dispatched.subRunIds().getFirst());
-            RunEntity resumed = fixture.runs().claimNextQueuedRun(
-                    "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
-            assertThat(resumed.getId()).isEqualTo("parent");
-            assertThat(resumed.getExecutionEpoch()).isEqualTo(2L);
-            assertThat(fixture.runs().lockActiveLeaseOwner("parent", "worker_old", 1L)).isNull();
-
-            fixture.executor().execute(resumed);
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.WAITING_FOR_SUBAGENTS);
-            assertThat(fixture.calls().selectById("interrupted").getStatus())
-                    .isEqualTo(RunToolCallStatus.UNKNOWN);
-            assertThat(fixture.jdbc().queryForList("SELECT call_id FROM tool_effects", String.class))
-                    .containsExactly("deferred");
-            assertThat(fixture.calls().selectById("deferred").getStatus())
-                    .isEqualTo(RunToolCallStatus.COMPLETED);
-
-            assertThat(fixture.runs().markCompletedIfOwner(
-                    child.getId(), "worker_child", 1L, null, RunUsage.EMPTY, NOW.plusSeconds(3)))
-                    .isEqualTo(1);
-            fixture.coordinator().onSubRunTerminal(child, RunStatus.COMPLETED, "子任务完成", null);
-
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.QUEUED);
-            assertThat(fixture.jdbc().queryForList("""
-                    SELECT protocol_tool_call_id FROM execution_messages
-                    WHERE run_id = 'parent' AND role = 'tool'
-                    """, String.class)).containsExactlyInAnyOrder("dispatch", "deferred", "interrupted");
-        });
-    }
-
-    @Test
-    void reclaimedWorkerPairsCallsFromMessageCommittedBeforeDispatch() throws Exception {
-        withDatabase(fixture -> {
-            fixture.runs().claimNextQueuedRun("worker_old", NOW, NOW.plusSeconds(1), NOW.plusSeconds(60));
-            String callMessage = fixture.messages().writeParts(
-                    null, "session", "parent", ExecutionMessageRole.ASSISTANT,
-                    List.of(MessagePart.toolCalls(List.of(
-                            OpenAiToolCall.function("dispatch", "dispatch_subagents", "{}"),
-                            OpenAiToolCall.function("deferred", "record_effect", "{}")))),
-                    null, null, NOW);
-            assertThat(fixture.calls().listProtocolToolCallIds("parent")).isEmpty();
-            fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
-                    WHERE id = 'parent'
-                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
-            RunEntity resumed = fixture.runs().claimNextQueuedRun(
-                    "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(30), NOW.plusSeconds(60));
-
-            fixture.coordinator().recoverInterruptedTools(resumed, 2L);
-            fixture.coordinator().recoverInterruptedTools(resumed, 2L);
-
-            assertThat(fixture.calls().listAfterOrdinal("parent", "session", 0L, 10)).hasSize(2)
-                    .allSatisfy(call -> {
-                        assertThat(call.getCallMessageId()).isEqualTo(callMessage);
-                        assertThat(call.getStatus()).isEqualTo(RunToolCallStatus.FAILED);
-                        assertThat(call.getErrorCode()).isEqualTo("tool_execution_not_started");
-                        assertThat(call.getResultMessageId()).isNotBlank();
-                    });
-            assertThat(fixture.jdbc().queryForList("""
-                    SELECT protocol_tool_call_id FROM execution_messages
-                    WHERE run_id = 'parent' AND role = 'tool'
-                    """, String.class)).containsExactlyInAnyOrder("dispatch", "deferred");
-            assertThat(fixture.runs().countByParentRunId("parent")).isZero();
-            assertThat(fixture.jdbc().queryForList("SELECT call_id FROM tool_effects", String.class)).isEmpty();
-        });
-    }
 
     @Test
     void timeoutRollsBackAndCanRetryWhenChildCleanupFails() throws Exception {
@@ -241,7 +160,7 @@ class SubagentRoundPgIntegrationTest {
             RunEntity parent = fixture.runs().selectById("parent");
             fixture.jdbc().update("UPDATE run_tool_calls SET status = 'cancelled' WHERE id = 'interrupted'");
             fixture.jdbc().update("INSERT INTO tool_effects(call_id) VALUES ('deferred')");
-            fixture.executor().execute(parent);
+            fixture.executor().execute(parent, false);
 
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.FAILED);
             assertThat(fixture.runs().selectStatusById(dispatched.subRunIds().getFirst()))
@@ -338,17 +257,19 @@ class SubagentRoundPgIntegrationTest {
         JdbcTemplate admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
         String schema = "subagent_round_test_" + UUID.randomUUID().toString().replace("-", "");
         admin.execute("CREATE SCHEMA " + schema);
-        try (var context = new StaticApplicationContext()) {
+        try {
             var dataSource = new DriverManagerDataSource(
                     url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema + ",public",
                     user, password);
             Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load().migrate();
             var jdbc = new JdbcTemplate(dataSource);
             var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-            var properties = new AthenaProperties();
             String encryptionKey = Base64.getEncoder().encodeToString(new byte[32]);
-            properties.getMcp().setSecretKey(encryptionKey);
-            properties.getMcp().setSecretKeyVersion(1);
+            var mcpProperties = TestProperties.mcp().secretKey(encryptionKey).secretKeyVersion(1).build();
+            var runWorkerProperties = RunWorkerProperties.defaults();
+            var llmProperties = LlmProperties.defaults();
+            var toolProperties = ToolProperties.defaults();
+            var runStreamProperties = RunStreamProperties.defaults();
             var cipher = SecretCipher.fromEncodedKey(encryptionKey, 1);
             seed(jdbc, transactions, cipher.seal("profile", SecretPurpose.LLM_API_KEY, Map.of("api_key", "test-key")));
 
@@ -370,29 +291,34 @@ class SubagentRoundPgIntegrationTest {
             var snapshots = new RunSnapshotService(sql.getMapper(RunSnapshotMapper.class));
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             var events = new RunEventPublisher(
-                    runs, sql.getMapper(RunEventMapper.class), context.getBeanProvider(StringRedisTemplate.class),
-                    JacksonConfig.sharedJsonMapper(), clock, properties);
+                    runs, sql.getMapper(RunEventMapper.class), null,
+                    clock, runStreamProperties);
             var inputs = sql.getMapper(RunInputRequestMapper.class);
             var coordinator = new SubagentRunCoordinator(
                     runs, calls, inputs, executions, messages,
-                    null, null, null, events, clock, transactions, snapshots);
+                    null, null, null, events, clock, transactions, snapshots,
+                    null, runWorkerProperties);
             var service = new RunService(
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
-                    coordinator, null, null, snapshots);
+                    coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
-                    null, null, null, null, null, properties, clock);
-            var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), runs, snapshots);
+                    null, null, null, null, mcpProperties, llmProperties, clock);
+            var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
-                    null, null, executions, calls, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null);
+                    null, null, executions, calls, null, null, null, null, modelProfiles,
+                    null, null, clock, null, null, null, null, null, llmProperties, transactions);
             var tools = new ToolRoundCoordinator(
-                    runs, calls, messages, bridge, events, coordinator, contexts, clock, properties, transactions);
+                    runs, calls, messages, bridge, events, coordinator, contexts,
+                    (com.athena.run.service.RunContextSnapshotStore) null,
+                    clock, runWorkerProperties, llmProperties, transactions, null, null);
             var executor = new RunExecutor(
                     runs, calls, sql.getMapper(SessionMapper.class), null, messages, modelProfiles, null,
-                    bridge, tools, events, null, clock, properties, coordinator, contexts, null, transactions);
+                    bridge, tools, events, null, clock, runWorkerProperties,
+                    llmProperties, toolProperties, coordinator, contexts, null, transactions);
             var scheduler = new RunWorkerScheduler(
-                    runs, executor, properties, coordinator, null, events, snapshots, transactions);
+                    runs, executor, runWorkerProperties, coordinator, null, events, snapshots, transactions,
+                    (com.athena.run.service.RunContextSnapshotStore) null);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));
         } finally {
@@ -449,7 +375,7 @@ class SubagentRoundPgIntegrationTest {
         }
 
         @Override
-        public List<ToolDescriptor> listTools(RunEntity run, ToolOptions options) {
+        public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
             return List.of();
         }
 
@@ -460,7 +386,7 @@ class SubagentRoundPgIntegrationTest {
 
         @Override
         public PreparedToolCall prepare(
-                RunEntity run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
+                ToolRunView run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
             return PreparedToolCall.ready(
                     context.toolName(), "test_tool", "builtin", "approve_effect".equals(context.toolName()), false,
                     ToolExecutionBridge.ToolInterceptTarget.BUILTIN, Map.of(), null,

@@ -1,10 +1,11 @@
 package com.athena.run.worker;
 
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.llm.model.LlmModels;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,7 +20,8 @@ public final class ContextBudgetCalculator {
     private static final double HARD_INPUT_LIMIT_RATIO = 0.95;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private ContextBudgetCalculator() {}
+    private ContextBudgetCalculator() {
+    }
 
     /**
      * 针对当前模型与压缩策略计算出的完整 Token 预算规格。
@@ -27,9 +29,17 @@ public final class ContextBudgetCalculator {
     public record BudgetSpec(
             int usableInputWindow,
             int effectiveTriggerTokens,
+            int effectiveTargetTokens,
             int hardInputLimitTokens,
             int recentBudgetTokens,
-            int summaryBudgetTokens) {}
+            int summaryBudgetTokens) {
+    }
+
+    public static String resolveEncoding(RuntimeModelProfile profile) {
+        return profile != null && profile.tokenizerEncoding() != null
+                ? profile.tokenizerEncoding().value()
+                : TokenizerEncoding.O200K_BASE.value();
+    }
 
     /**
      * 计算当前模型的可用输入窗口。
@@ -53,64 +63,78 @@ public final class ContextBudgetCalculator {
     }
 
     /**
-     * 计算有效触发阈值、硬上限与近期原文/摘要预算。
+     * 计算有效触发阈值、目标回落水位、硬上限与近期原文/摘要预算。
      */
     public static BudgetSpec computeBudget(
             RuntimeModelProfile runtime, LlmCompressionPolicyVersionEntity policy) {
+        return computeBudget(runtime, policy, LlmProperties.defaults());
+    }
+
+    public static BudgetSpec computeBudget(
+            RuntimeModelProfile runtime,
+            LlmCompressionPolicyVersionEntity policy,
+            LlmProperties defaults) {
         int usableInputWindow = computeUsableInputWindow(runtime);
-        int hardInputLimitTokens =
-                Math.max(1, (int) Math.floor(usableInputWindow * HARD_INPUT_LIMIT_RATIO));
+        int hardInputLimitTokens = Math.max(1, (int) Math.floor(usableInputWindow * HARD_INPUT_LIMIT_RATIO));
         if (policy == null) {
             return new BudgetSpec(
-                    usableInputWindow, hardInputLimitTokens, hardInputLimitTokens, 0, 0);
+                    usableInputWindow,
+                    hardInputLimitTokens,
+                    hardInputLimitTokens,
+                    hardInputLimitTokens,
+                    0,
+                    0);
         }
+        LlmProperties effectiveDefaults = defaults != null ? defaults : LlmProperties.defaults();
 
-        double triggerRatio =
-                policy.getTriggerRatio() != null
-                        ? policy.getTriggerRatio()
-                        : LlmModels.DEFAULT_TRIGGER_RATIO;
-        long policyTrigger =
-                policy.getTriggerTokens() != null
-                        ? policy.getTriggerTokens()
-                        : LlmModels.DEFAULT_TRIGGER_TOKENS;
+        double triggerRatio = policy.getTriggerRatio() != null
+                ? policy.getTriggerRatio()
+                : effectiveDefaults.defaultTriggerRatio();
+        long policyTrigger = policy.getTriggerTokens() != null
+                ? policy.getTriggerTokens()
+                : effectiveDefaults.defaultTriggerTokens();
         int ratioTrigger = Math.max(1, (int) Math.floor(usableInputWindow * triggerRatio));
         int effectiveTriggerTokens = (int) Math.min(policyTrigger, ratioTrigger);
 
-        double recentRatio =
-                policy.getRecentRatio() != null
-                        ? policy.getRecentRatio()
-                        : LlmModels.DEFAULT_RECENT_RATIO;
-        long recentCap =
-                policy.getRecentTokenCap() != null
-                        ? policy.getRecentTokenCap()
-                        : LlmModels.DEFAULT_RECENT_TOKEN_CAP;
-        int recentBudgetTokens =
-                Math.max(
-                        1,
-                        (int)
-                                Math.min(
-                                        Math.floor(effectiveTriggerTokens * recentRatio),
-                                        recentCap));
+        double targetRatio = policy.getTargetRatio() != null
+                ? policy.getTargetRatio()
+                : Math.min(effectiveDefaults.defaultTargetRatio(), triggerRatio * 0.75);
+        int scaledTriggerTarget = (int) Math.floor(effectiveTriggerTokens * (targetRatio / triggerRatio));
+        int ratioWindowTarget = (int) Math.floor(usableInputWindow * targetRatio);
+        int effectiveTargetTokens = Math.max(
+                1,
+                Math.min(
+                        Math.min(scaledTriggerTarget, ratioWindowTarget),
+                        Math.max(1, effectiveTriggerTokens - 1)));
 
-        double summaryRatio =
-                policy.getSummaryRatio() != null
-                        ? policy.getSummaryRatio()
-                        : LlmModels.DEFAULT_SUMMARY_RATIO;
-        long summaryCap =
-                policy.getSummaryTokenCap() != null
-                        ? policy.getSummaryTokenCap()
-                        : LlmModels.DEFAULT_SUMMARY_TOKEN_CAP;
-        int summaryBudgetTokens =
-                Math.max(
-                        1,
-                        (int)
-                                Math.min(
-                                        Math.floor(effectiveTriggerTokens * summaryRatio),
-                                        summaryCap));
+        double recentRatio = policy.getRecentRatio() != null
+                ? policy.getRecentRatio()
+                : effectiveDefaults.defaultRecentRatio();
+        long recentCap = policy.getRecentTokenCap() != null
+                ? policy.getRecentTokenCap()
+                : effectiveDefaults.defaultRecentTokenCap();
+        int recentBudgetTokens = Math.max(
+                1,
+                (int) Math.min(
+                        Math.floor(effectiveTriggerTokens * recentRatio),
+                        recentCap));
+
+        double summaryRatio = policy.getSummaryRatio() != null
+                ? policy.getSummaryRatio()
+                : effectiveDefaults.defaultSummaryRatio();
+        long summaryCap = policy.getSummaryTokenCap() != null
+                ? policy.getSummaryTokenCap()
+                : effectiveDefaults.defaultSummaryTokenCap();
+        int summaryBudgetTokens = Math.max(
+                1,
+                (int) Math.min(
+                        Math.floor(effectiveTriggerTokens * summaryRatio),
+                        summaryCap));
 
         return new BudgetSpec(
                 usableInputWindow,
                 effectiveTriggerTokens,
+                effectiveTargetTokens,
                 hardInputLimitTokens,
                 recentBudgetTokens,
                 summaryBudgetTokens);
@@ -124,12 +148,7 @@ public final class ContextBudgetCalculator {
         if (tools == null || tools.isEmpty() || tokenCounter == null) {
             return 0;
         }
-        try {
-            String json = JSON_MAPPER.writeValueAsString(tools);
-            return tokenCounter.countTokens(json, encoding);
-        } catch (JsonProcessingException e) {
-            return tokenCounter.countTokens(tools.toString(), encoding);
-        }
+        return tokenCounter.countTokens(toJsonString(tools), encoding);
     }
 
     /**
@@ -139,14 +158,7 @@ public final class ContextBudgetCalculator {
         if (content == null) {
             return "";
         }
-        if (content instanceof String s) {
-            return s;
-        }
-        try {
-            return JSON_MAPPER.writeValueAsString(content);
-        } catch (JsonProcessingException e) {
-            return String.valueOf(content);
-        }
+        return content instanceof String s ? s : toJsonString(content);
     }
 
     /**
@@ -160,15 +172,17 @@ public final class ContextBudgetCalculator {
         String contentText = extractContentText(message.content());
         int tokens = tokenCounter.countMessageTokens(message.role(), contentText, encoding);
         if (message.toolCalls() != null && !message.toolCalls().isEmpty()) {
-            try {
-                tokens +=
-                        tokenCounter.countTokens(
-                                JSON_MAPPER.writeValueAsString(message.toolCalls()), encoding);
-            } catch (JsonProcessingException e) {
-                tokens += tokenCounter.countTokens(message.toolCalls().toString(), encoding);
-            }
+            tokens += tokenCounter.countTokens(toJsonString(message.toolCalls()), encoding);
         }
         return tokens;
+    }
+
+    private static String toJsonString(Object value) {
+        try {
+            return JSON_MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            return String.valueOf(value);
+        }
     }
 
     /**

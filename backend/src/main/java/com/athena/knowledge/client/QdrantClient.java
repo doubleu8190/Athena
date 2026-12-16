@@ -1,49 +1,64 @@
 package com.athena.knowledge.client;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
+import com.athena.config.QdrantRestSupport;
+import com.athena.config.QdrantRestSupport.ScoredPoint;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-import okhttp3.MediaType;
+import java.util.Objects;
+import java.util.Set;
 import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.RequestBody;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/** Qdrant 1.20 REST adapter. Only identifiers, index text and vectors leave the database. */
+/**
+ * Qdrant 1.20 REST adapter. Only identifiers, index text and vectors leave the
+ * database.
+ */
 @Component
 public class QdrantClient {
-    private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
-    private static final MediaType APPLICATION_JSON = MediaType.get("application/json");
-    private final AthenaProperties.QdrantProperties config;
-    private final OkHttpClient http;
-    private final int dimensions;
+    private final String collection;
+    private final QdrantRestSupport rest;
     private volatile boolean initialized;
 
-    public QdrantClient(AthenaProperties properties, OkHttpClient http) {
-        config = properties.getQdrant();
-        dimensions = properties.getEmbedding().getDimensions();
-        if (config.getUrl() == null
-                || config.getUrl().isBlank()
-                || !config.getCollection().matches("[A-Za-z0-9_-]+")
-                || config.getTimeoutSeconds() < 1) {
-            throw new IllegalArgumentException("qdrant_configuration_invalid");
-        }
-        this.http = http.newBuilder().followRedirects(false).followSslRedirects(false)
-                .callTimeout(config.getTimeoutSeconds(), TimeUnit.SECONDS).build();
+    @Autowired
+    public QdrantClient(
+            QdrantProperties config, EmbeddingProperties embeddingConfig, OkHttpClient http) {
+        Objects.requireNonNull(config, "config");
+        int dimensions = Objects.requireNonNull(embeddingConfig, "embeddingConfig").dimensions();
+        this.collection = config.collection();
+        this.rest = new QdrantRestSupport(
+                config.url(),
+                config.collection(),
+                config.apiKey(),
+                dimensions,
+                config.timeoutSeconds(),
+                http,
+                "qdrant",
+                (code, cause) -> cause == null ? new QdrantException(code) : new QdrantException(code, cause));
+    }
+
+    public boolean isInitialized() {
+        return initialized;
+    }
+
+    public String getCollection() {
+        return collection;
     }
 
     public record IndexPoint(String chunkId, String baseId, String documentId, String versionId,
-                             String profileId, String text, float[] vector) {}
-    public record RankedPoint(String chunkId, double score) {}
-    public static class QdrantException extends RuntimeException {
+            String profileId, String text, float[] vector) {
+    }
+
+    public record RankedPoint(String chunkId, double score) {
+    }
+
+    public static class QdrantException extends QdrantRestSupport.QdrantRestException {
         public QdrantException(String code) {
             super(code);
         }
@@ -52,52 +67,24 @@ public class QdrantClient {
             super(code, cause);
         }
     }
+
     public static String pointId(String chunkId) {
-        return UUID.nameUUIDFromBytes(("athena:knowledge:" + chunkId).getBytes(StandardCharsets.UTF_8)).toString();
+        return QdrantRestSupport.pointId("athena:knowledge:", chunkId);
     }
 
-    /** Explicitly creates indexes and validates an existing collection before accepting writes. */
+    /**
+     * Explicitly creates indexes and validates an existing collection before
+     * accepting writes.
+     */
     public synchronized void initialize() {
         if (initialized) {
             return;
         }
-        JsonNode exists = request("GET", "", null, true);
-        if (exists == null) {
-            request(
-                    "PUT",
-                    "",
-                    Map.of("vectors", Map.of("dense", Map.of("size", dimensions, "distance", "Cosine"))),
-                    false);
-        } else {
-            JsonNode dense = exists.path("result").path("config").path("params").path("vectors").path("dense");
-            if (dense.path("size").asInt() != dimensions || !"Cosine".equals(dense.path("distance").asText())) {
-                throw new QdrantException("qdrant_vector_configuration_mismatch");
-            }
-        }
+        rest.ensureCollectionExists(0);
         for (String field : List.of("chunk_id", "base_id", "document_id", "version_id", "profile_id")) {
-            request("PUT", "/index?wait=true", Map.of("field_name", field, "field_schema", "keyword"), false);
+            rest.createPayloadIndex(field, "keyword", 0);
         }
-        request(
-                "PUT",
-                "/index?wait=true",
-                Map.of(
-                        "field_name",
-                        "index_text",
-                        "field_schema",
-                        Map.of(
-                                "type",
-                                "text",
-                                "tokenizer",
-                                "whitespace",
-                                "min_token_len",
-                                1,
-                                "max_token_len",
-                                4096,
-                                "lowercase",
-                                true,
-                                "scoring",
-                                Map.of("type", "bm25"))),
-                false);
+        rest.createBm25TextIndex(4096, 0);
         initialized = true;
     }
 
@@ -107,62 +94,42 @@ public class QdrantClient {
         }
         initialize();
         for (int start = 0; start < points.size(); start += 64) {
-            List<Map<String, Object>> batch = new ArrayList<>();
-            for (IndexPoint p : points.subList(start, Math.min(start + 64, points.size()))) {
-                Map<String, Object> vector = new LinkedHashMap<>();
-                if (p.vector() != null) {
-                    if (p.vector().length != dimensions) {
-                        throw new QdrantException("qdrant_vector_dimensions_invalid");
-                    }
-                    for (float value : p.vector()) {
-                        if (!Float.isFinite(value)) {
-                            throw new QdrantException("qdrant_vector_invalid");
-                        }
-                    }
-                    vector.put("dense", p.vector());
-                }
-                batch.add(Map.of(
-                        "id",
-                        pointId(p.chunkId()),
-                        "vector",
-                        vector,
-                        "payload",
-                        Map.of(
-                                "chunk_id",
-                                p.chunkId(),
-                                "base_id",
-                                p.baseId(),
-                                "document_id",
-                                p.documentId(),
-                                "version_id",
-                                p.versionId(),
-                                "profile_id",
-                                p.profileId(),
-                                "index_text",
-                                p.text())));
+            List<IndexPoint> slice = points.subList(start, Math.min(start + 64, points.size()));
+            List<Map<String, Object>> batch = new ArrayList<>(slice.size());
+            for (IndexPoint point : slice) {
+                batch.add(toPointPayload(point));
             }
-            completed(request("PUT", "/points?wait=true", Map.of("points", batch), false));
+            rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", batch), false, 0));
         }
     }
 
+    private Map<String, Object> toPointPayload(IndexPoint point) {
+        Map<String, Object> vector = new LinkedHashMap<>();
+        if (point.vector() != null) {
+            rest.validateVector(point.vector());
+            vector.put("dense", point.vector());
+        }
+        return Map.of(
+                "id", pointId(point.chunkId()),
+                "vector", vector,
+                "payload", Map.of(
+                        "chunk_id", point.chunkId(),
+                        "base_id", point.baseId(),
+                        "document_id", point.documentId(),
+                        "version_id", point.versionId(),
+                        "profile_id", point.profileId(),
+                        "index_text", point.text()));
+    }
+
     public List<RankedPoint> query(
-            List<String> versionIds,
-            String keywords,
-            float[] vector,
-            String profileId,
-            double minScore,
-            int branchLimit) {
+            List<String> versionIds, String keywords, float[] vector,
+            String profileId, double minScore, int branchLimit) {
         return query("version_id", versionIds, keywords, vector, profileId, minScore, branchLimit);
     }
 
     public List<RankedPoint> query(
-            String scopeField,
-            List<String> scopeValues,
-            String keywords,
-            float[] vector,
-            String profileId,
-            double minScore,
-            int branchLimit) {
+            String scopeField, List<String> scopeValues, String keywords, float[] vector,
+            String profileId, double minScore, int branchLimit) {
         if (!List.of("version_id", "base_id").contains(scopeField)) {
             throw new IllegalArgumentException("qdrant_scope_field_invalid");
         }
@@ -182,62 +149,44 @@ public class QdrantClient {
             semantic.put("filter", Map.of("must", List.of(scope,
                     Map.of("key", "profile_id", "match", Map.of("value", profileId)))));
             semantic.put("limit", branchLimit);
-            if (minScore > 0) semantic.put("score_threshold", minScore);
+            if (minScore > 0) {
+                semantic.put("score_threshold", minScore);
+            }
             branches.add(semantic);
         }
-        if (branches.isEmpty()) {
-            return List.of();
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        if (branches.size() == 2) {
-            body.put("prefetch", branches);
-            body.put("query", Map.of("fusion", "rrf"));
-        } else {
-            body.putAll(branches.get(0));
-        }
-        body.put("limit", branchLimit * branches.size());
-        body.put("with_payload", List.of("chunk_id"));
-        body.put("with_vector", false);
-        JsonNode rows = request("POST", "/points/query", body, false).path("result").path("points");
-        if (!rows.isArray()) {
-            throw new QdrantException("qdrant_response_invalid");
-        }
-        List<RankedPoint> results = new ArrayList<>();
-        for (JsonNode row : rows) {
-            String id = row.path("payload").path("chunk_id").asText();
-            double score = row.path("score").asDouble(Double.NaN);
-            if (id.isBlank() || !Double.isFinite(score)) {
-                throw new QdrantException("qdrant_response_invalid");
-            }
-            results.add(new RankedPoint(id, score));
-        }
-        return results;
+        List<ScoredPoint> rows = rest.queryPoints(
+                branches, branchLimit * Math.max(1, branches.size()), "chunk_id", 0);
+        return rows.stream().map(r -> new RankedPoint(r.id(), r.score())).toList();
     }
 
     public void delete(String field, String value) {
         if (!List.of("version_id", "document_id", "base_id").contains(field)) {
             throw new IllegalArgumentException("qdrant_delete_field_invalid");
         }
-        JsonNode result = request(
-                "POST",
-                "/points/delete?wait=true",
+        JsonNode result = rest.request(
+                "POST", "/points/delete?wait=true",
                 Map.of("filter", Map.of("must", List.of(Map.of("key", field, "match", Map.of("value", value))))),
-                true);
+                true, 0);
         if (result != null) {
-            completed(result);
+            rest.completed(result);
         }
     }
 
-    /** Updates only lexical text, retaining the dense vector and all other payload fields. */
+    /**
+     * Updates only lexical text, retaining the dense vector and all other payload
+     * fields.
+     */
     public void updateIndexText(String chunkId, String text) {
-        completed(request(
-                "POST",
-                "/points/payload?wait=true",
+        rest.completed(rest.request(
+                "POST", "/points/payload?wait=true",
                 Map.of("points", List.of(pointId(chunkId)), "payload", Map.of("index_text", text)),
-                false));
+                false, 0));
     }
 
-    /** Batch-updates lexical text for existing points via Qdrant batch set_payload operations. */
+    /**
+     * Batch-updates lexical text for existing points via Qdrant batch set_payload
+     * operations.
+     */
     public void updateIndexTexts(Map<String, String> chunkTexts) {
         if (chunkTexts == null || chunkTexts.isEmpty()) {
             return;
@@ -247,18 +196,12 @@ public class QdrantClient {
             List<Map.Entry<String, String>> slice = entries.subList(start, Math.min(start + 64, entries.size()));
             List<Map<String, Object>> operations = new ArrayList<>(slice.size());
             for (var entry : slice) {
-                operations.add(Map.of(
-                        "set_payload",
-                        Map.of(
-                                "points", List.of(pointId(entry.getKey())),
-                                "payload", Map.of("index_text", entry.getValue()))));
+                operations.add(Map.of("set_payload", Map.of(
+                        "points", List.of(pointId(entry.getKey())),
+                        "payload", Map.of("index_text", entry.getValue()))));
             }
-            JsonNode results = request(
-                    "POST",
-                    "/points/batch?wait=true",
-                    Map.of("operations", operations),
-                    false)
-                    .path("result");
+            JsonNode results = rest.request("POST", "/points/batch?wait=true",
+                    Map.of("operations", operations), false, 0).path("result");
             if (!results.isArray() || results.size() != slice.size()) {
                 throw new QdrantException("qdrant_write_incomplete");
             }
@@ -273,72 +216,23 @@ public class QdrantClient {
     public void verifyChunkIds(List<String> chunkIds) {
         for (int start = 0; start < chunkIds.size(); start += 128) {
             List<String> batch = chunkIds.subList(start, Math.min(start + 128, chunkIds.size()));
-            JsonNode rows = request(
-                    "POST",
-                    "/points",
-                    Map.of(
-                            "ids",
-                            batch.stream().map(QdrantClient::pointId).toList(),
-                            "with_payload",
-                            List.of("chunk_id"),
-                            "with_vector",
-                            false),
-                    false)
-                    .path("result");
+            JsonNode rows = rest.request("POST", "/points", Map.of(
+                    "ids", batch.stream().map(QdrantClient::pointId).toList(),
+                    "with_payload", List.of("chunk_id"),
+                    "with_vector", false), false, 0).path("result");
             if (!rows.isArray()) {
                 throw new QdrantException("qdrant_response_invalid");
             }
-            java.util.Set<String> found = new java.util.HashSet<>();
+            Set<String> found = new HashSet<>();
             rows.forEach(row -> found.add(row.path("payload").path("chunk_id").asText()));
-            if (!found.equals(java.util.Set.copyOf(batch))) {
+            if (!found.equals(Set.copyOf(batch))) {
                 throw new QdrantException("qdrant_backfill_incomplete");
             }
         }
     }
 
     public long count() {
-        return request("POST", "/points/count", Map.of("exact", true), false)
-                .path("result")
-                .path("count")
-                .asLong();
-    }
-
-    private static void completed(JsonNode response) {
-        if (!"completed".equals(response.path("result").path("status").asText())) {
-            throw new QdrantException("qdrant_write_incomplete");
-        }
-    }
-
-    private JsonNode request(String method, String suffix, Object body, boolean allowMissing) {
-        try {
-            Request.Builder request = new Request.Builder()
-                    .url(config.getUrl().replaceAll("/+$", "") + "/collections/" + config.getCollection() + suffix);
-            if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
-                request.header("api-key", config.getApiKey());
-            }
-            request.method(
-                    method,
-                    body == null ? null : RequestBody.create(JSON.writeValueAsBytes(body), APPLICATION_JSON));
-            try (var response = http.newCall(request.build()).execute()) {
-                if (allowMissing && response.code() == 404) {
-                    return null;
-                }
-                if (!response.isSuccessful()) {
-                    throw new QdrantException("qdrant_http_" + response.code());
-                }
-                if (response.body() == null) {
-                    throw new QdrantException("qdrant_response_invalid");
-                }
-                JsonNode result = JSON.readTree(response.body().byteStream());
-                if (result == null || !"ok".equals(result.path("status").asText())) {
-                    throw new QdrantException("qdrant_response_invalid");
-                }
-                return result;
-            }
-        } catch (QdrantException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new QdrantException("qdrant_request_failed", e);
-        }
+        return rest.request("POST", "/points/count", Map.of("exact", true), false, 0)
+                .path("result").path("count").asLong();
     }
 }

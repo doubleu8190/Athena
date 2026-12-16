@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -66,7 +67,7 @@ public class LoginRateLimiter {
         this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
     }
 
-    LoginRateLimiter(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
+    public LoginRateLimiter(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
         this.redisTemplate = redisTemplate;
         this.production = production;
         this.clock = clock;
@@ -77,17 +78,12 @@ public class LoginRateLimiter {
      */
     public boolean consume(String key, int limit, Duration window) {
         if (redisTemplate != null) {
-            try {
-                Long allowed = redisTemplate.execute(
-                        CONSUME_SCRIPT,
-                        List.of(KEY_PREFIX + key),
-                        String.valueOf(Math.max(1L, window.toMillis())),
-                        String.valueOf(limit));
-                return allowed != null && allowed == 1L;
-            } catch (DataAccessException | IllegalStateException e) {
-                log.warn("auth_rate_limit_unavailable operation=consume type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "rate_limit_unavailable");
-            }
+            Long allowed = executeRedis("consume", () -> redisTemplate.execute(
+                    CONSUME_SCRIPT,
+                    List.of(KEY_PREFIX + key),
+                    String.valueOf(Math.max(1L, window.toMillis())),
+                    String.valueOf(limit)));
+            return allowed != null && allowed == 1L;
         }
         if (production) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "rate_limit_unavailable");
@@ -100,15 +96,33 @@ public class LoginRateLimiter {
      */
     public void reset(String key) {
         if (redisTemplate != null) {
-            try {
-                redisTemplate.delete(KEY_PREFIX + key);
-                return;
-            } catch (DataAccessException | IllegalStateException e) {
-                log.warn("auth_rate_limit_unavailable operation=reset type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "rate_limit_unavailable");
-            }
+            executeRedis("reset", () -> redisTemplate.delete(KEY_PREFIX + key));
+            return;
         }
         memoryWindows.remove(key);
+    }
+
+    private <T> T executeRedis(String operation, Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (DataAccessException | IllegalStateException e) {
+            log.warn("auth_rate_limit_unavailable operation={} type={}", operation, e.getClass().getSimpleName());
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "rate_limit_unavailable");
+        }
+    }
+
+    /**
+     * 返回当前是否启用 Redis 限流后端。
+     */
+    public boolean isRedisBacked() {
+        return redisTemplate != null;
+    }
+
+    /**
+     * 返回当前内存降级限流窗口表中的键数量。
+     */
+    public int inMemoryWindowCount() {
+        return memoryWindows.size();
     }
 
     private synchronized boolean consumeInMemory(String key, int limit, long windowMillis) {

@@ -80,9 +80,9 @@ class EvalInterruptHandler {
             RunToolCallEntity call = pending.get(index);
             ApprovalDecision decision = resolvedDecisions.get(index);
             String sha = decision.action() == EvalApprovalAction.APPROVE
-                            && ToolCallProjectionHelper.isSandboxExecuteCall(call)
-                    ? projections.computeExpectedSandboxApprovalHash(run, call)
-                    : null;
+                    && ToolCallProjectionHelper.isSandboxExecuteCall(call)
+                            ? projections.computeExpectedSandboxApprovalHash(run, call)
+                            : null;
             runs.approveOrRejectToolCall(
                     run.getSessionId(),
                     run.getOwnerId(),
@@ -111,5 +111,6 @@ class EvalInterruptHandler {
         return new ApprovalDecision(policy.effectiveDefaultAction(), "");
     }
 
-    private record ApprovalDecision(EvalApprovalAction action, String comment) {}
+    private record ApprovalDecision(EvalApprovalAction action, String comment) {
+    }
 }

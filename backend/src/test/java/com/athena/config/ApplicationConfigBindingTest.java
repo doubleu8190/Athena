@@ -1,11 +1,24 @@
 package com.athena.config;
 
-import com.athena.sandbox.enums.SandboxMode;
-import com.athena.security.enums.IdentitySpoofingPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.athena.common.enums.IdentitySpoofingPolicy;
+import com.athena.common.enums.SandboxMode;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.GuardrailsProperties;
+import com.athena.config.properties.HttpClientProperties;
+import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.OcrProperties;
+import com.athena.config.properties.RedisProperties;
+import com.athena.config.properties.RerankProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SecurityProperties;
+import com.athena.config.properties.SkillProperties;
+import com.athena.config.properties.StorageProperties;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +32,10 @@ import org.springframework.core.io.ClassPathResource;
 
 class ApplicationConfigBindingTest {
 
+    private static <T> T bindOrDefault(Binder binder, String prefix, Class<T> type, T fallback) {
+        return binder.bind(prefix, type).orElse(fallback);
+    }
+
     @Test
     void applicationYmlBindsDefaultPropertiesWithoutEnvironmentVariables() throws IOException {
         StandardEnvironment env = loadEnvironmentWithApplicationYml(Map.of());
@@ -26,57 +43,62 @@ class ApplicationConfigBindingTest {
         assertEquals(
                 "jdbc:postgresql://127.0.0.1:5432/athena",
                 env.getProperty("spring.datasource.url"));
-        assertEquals("athena_dev", env.getProperty("spring.datasource.username"));
+        assertEquals("athena", env.getProperty("spring.datasource.username"));
         String dbPassword = env.getProperty("spring.datasource.password");
         assertTrue(dbPassword != null && !dbPassword.isBlank());
         assertEquals("5", env.getProperty("spring.datasource.hikari.maximum-pool-size"));
         assertEquals("redis://127.0.0.1:6379/0", env.getProperty("spring.data.redis.url"));
 
-        AthenaProperties props = Binder.get(env).bind("athena", AthenaProperties.class).get();
+        Binder binder = Binder.get(env);
+        AthenaProperties props = binder.bind("athena", AthenaProperties.class).get();
+        RedisProperties redis = bindOrDefault(binder, "athena.redis", RedisProperties.class, RedisProperties.defaults());
+        McpProperties mcp = bindOrDefault(binder, "athena.mcp", McpProperties.class, McpProperties.defaults());
+        SandboxProperties sandbox = bindOrDefault(binder, "athena.sandbox", SandboxProperties.class, SandboxProperties.defaults());
+        StorageProperties storage = bindOrDefault(binder, "athena.storage", StorageProperties.class, StorageProperties.defaults());
+        EmbeddingProperties embedding = bindOrDefault(binder, "athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults());
+        RerankProperties rerank = bindOrDefault(binder, "athena.rerank", RerankProperties.class, RerankProperties.defaults());
+        OcrProperties ocr = bindOrDefault(binder, "athena.ocr", OcrProperties.class, OcrProperties.defaults());
+        RunWorkerProperties runWorker = bindOrDefault(binder, "athena.workers.run", RunWorkerProperties.class, RunWorkerProperties.defaults());
+        KnowledgeWorkerProperties knowledgeWorker = bindOrDefault(binder, "athena.workers.knowledge", KnowledgeWorkerProperties.class, KnowledgeWorkerProperties.defaults());
+        GuardrailsProperties guardrails = bindOrDefault(binder, "athena.guardrails", GuardrailsProperties.class, GuardrailsProperties.defaults());
+        HttpClientProperties httpClient = bindOrDefault(binder, "athena.http-client", HttpClientProperties.class, HttpClientProperties.defaults());
+        SecurityProperties security = bindOrDefault(binder, "athena.security", SecurityProperties.class, SecurityProperties.defaults());
 
         assertEquals("development", props.getEnv());
         assertFalse(props.isCookieSecure());
         assertFalse(props.isAuthMockEnabled());
-        assertEquals("redis://127.0.0.1:6379/0", props.getRedis().getUrl());
-        assertTrue(
-                props.getMcp().getSecretKey() != null && !props.getMcp().getSecretKey().isBlank());
-        assertEquals(SandboxMode.LOCAL, props.getSandbox().getMode());
-        assertEquals("http://127.0.0.1:8090", props.getSandbox().getEndpoint());
-        assertTrue(
-                props.getSandbox().getAuthToken() != null
-                        && !props.getSandbox().getAuthToken().isBlank());
-        assertEquals(60, props.getSandbox().getTimeoutSeconds());
-        assertEquals("127.0.0.1:9000", props.getStorage().getEndpoint());
-        assertEquals("athena_minio", props.getStorage().getAccessKey());
-        assertTrue(
-                props.getStorage().getSecretKey() != null
-                        && !props.getStorage().getSecretKey().isBlank());
-        assertEquals("athena-storage-dev", props.getStorage().getBucket());
-        assertFalse(props.getStorage().isSecure());
-        assertEquals("http://127.0.0.1:11435/v1", props.getEmbedding().getBaseUrl());
-        assertEquals("bge-m3", props.getEmbedding().getModel());
-        assertEquals(1024, props.getEmbedding().getDimensions());
-        assertEquals("http://127.0.0.1:11436/v1", props.getRerank().getBaseUrl());
-        assertEquals("qllama/bge-reranker-v2-m3", props.getRerank().getModel());
-        assertEquals("http://127.0.0.1:8095", props.getOcr().getBaseUrl());
-        assertTrue(
-                props.getOcr().getApiKey() != null && !props.getOcr().getApiKey().isBlank());
-        assertEquals(120.0, props.getOcr().getTimeoutSeconds());
-        assertEquals(4, props.getWorkers().getRun().getWorkerConcurrency());
-        assertEquals(0.35, props.getWorkers().getKnowledge().getSemanticMinScore());
-        assertTrue(props.getGuardrails().isEnabled());
-        assertEquals(128, props.getHttpClient().getMaxRequests());
-        assertEquals(64, props.getHttpClient().getMaxRequestsPerHost());
-        assertEquals(64, props.getHttpClient().getMaxIdleConnections());
-        assertEquals(5L, props.getHttpClient().getKeepAliveDurationMinutes());
-        assertEquals(15L, props.getHttpClient().getConnectTimeoutSeconds());
-        assertEquals(30L, props.getHttpClient().getWriteTimeoutSeconds());
-        assertEquals(60L, props.getHttpClient().getReadTimeoutSeconds());
-        assertTrue(props.getHttpClient().isRetryOnConnectionFailure());
-        assertEquals(IdentitySpoofingPolicy.OVERRIDE, props.getSecurity().getIdentitySpoofingPolicy());
-        assertEquals(
-                "employee_no",
-                props.getSecurity().getIdentityBoundParams().get("operator_no"));
+        assertEquals("redis://127.0.0.1:6379/0", redis.url());
+        assertTrue(mcp.secretKey() != null && !mcp.secretKey().isBlank());
+        assertEquals(SandboxMode.LOCAL, sandbox.mode());
+        assertEquals("http://127.0.0.1:8090", sandbox.endpoint());
+        assertTrue(sandbox.authToken() != null && !sandbox.authToken().isBlank());
+        assertEquals(60, sandbox.timeoutSeconds());
+        assertEquals("127.0.0.1:9000", storage.endpoint());
+        assertEquals("athena_minio", storage.accessKey());
+        assertTrue(storage.secretKey() != null && !storage.secretKey().isBlank());
+        assertEquals("athena-storage-dev", storage.bucket());
+        assertFalse(storage.secure());
+        assertEquals("http://127.0.0.1:11435/v1", embedding.baseUrl());
+        assertEquals("bge-m3", embedding.model());
+        assertEquals(1024, embedding.dimensions());
+        assertEquals("http://127.0.0.1:11436/v1", rerank.baseUrl());
+        assertEquals("qllama/bge-reranker-v2-m3", rerank.model());
+        assertEquals("http://127.0.0.1:8095", ocr.baseUrl());
+        assertTrue(ocr.apiKey() != null && !ocr.apiKey().isBlank());
+        assertEquals(120.0, ocr.timeoutSeconds());
+        assertEquals(4, runWorker.workerConcurrency());
+        assertEquals(0.35, knowledgeWorker.semanticMinScore());
+        assertTrue(guardrails.enabled());
+        assertEquals(128, httpClient.maxRequests());
+        assertEquals(64, httpClient.maxRequestsPerHost());
+        assertEquals(64, httpClient.maxIdleConnections());
+        assertEquals(5L, httpClient.keepAliveDurationMinutes());
+        assertEquals(15L, httpClient.connectTimeoutSeconds());
+        assertEquals(30L, httpClient.writeTimeoutSeconds());
+        assertEquals(60L, httpClient.readTimeoutSeconds());
+        assertTrue(httpClient.retryOnConnectionFailure());
+        assertEquals(IdentitySpoofingPolicy.OVERRIDE, security.identitySpoofingPolicy());
+        assertEquals("employee_no", security.identityBoundParams().get("operator_no"));
         assertEquals("INFO", env.getProperty("logging.level.com.athena"));
     }
 
@@ -142,41 +164,49 @@ class ApplicationConfigBindingTest {
         assertEquals("16", env.getProperty("spring.datasource.hikari.maximum-pool-size"));
         assertEquals("redis://redis.internal:6379/1", env.getProperty("spring.data.redis.url"));
 
-        AthenaProperties props = Binder.get(env).bind("athena", AthenaProperties.class).get();
+        Binder binder = Binder.get(env);
+        RedisProperties redis = binder.bind("athena.redis", RedisProperties.class).get();
+        StorageProperties storage = binder.bind("athena.storage", StorageProperties.class).get();
+        RunWorkerProperties runWorker = binder.bind("athena.workers.run", RunWorkerProperties.class).get();
+        McpProperties mcp = binder.bind("athena.mcp", McpProperties.class).get();
+        SkillProperties skill = binder.bind("athena.skill", SkillProperties.class).get();
+        SandboxProperties sandbox = binder.bind("athena.sandbox", SandboxProperties.class).get();
+        RerankProperties rerank = binder.bind("athena.rerank", RerankProperties.class).get();
+        HttpClientProperties httpClient = binder.bind("athena.http-client", HttpClientProperties.class).get();
 
-        assertEquals("redis://redis.internal:6379/1", props.getRedis().getUrl());
-        assertEquals("minio.internal:9000", props.getStorage().getEndpoint());
-        assertEquals("athena-private", props.getStorage().getBucket());
-        assertFalse(props.getStorage().isSecure());
-        assertEquals(8, props.getWorkers().getRun().getWorkerConcurrency());
-        assertEquals(45, props.getWorkers().getRun().getLeaseSeconds());
-        assertEquals(60.0, props.getWorkers().getRun().getToolTimeoutSeconds());
-        assertEquals(6, props.getWorkers().getRun().getToolConcurrency());
-        assertEquals(45.0, props.getWorkers().getRun().getShutdownDrainSeconds());
-        assertEquals("PATH,HOME", props.getMcp().getStdioBaseEnvNames());
-        assertEquals("/usr/bin/python3", props.getSkill().getPythonExecutable());
-        assertEquals("/tmp/athena-skills", props.getSkill().getTempRoot());
-        assertEquals(SandboxMode.REMOTE, props.getSandbox().getMode());
-        assertEquals("http://sandbox-gateway:8090", props.getSandbox().getEndpoint());
-        assertEquals("sbx-token", props.getSandbox().getAuthToken());
-        assertTrue(props.getSandbox().isToolEnabled());
-        assertFalse(props.getSandbox().isToolRequiresApproval());
-        assertEquals(90, props.getSandbox().getTimeoutSeconds());
-        assertEquals(240, props.getSandbox().getMaxTimeoutSeconds());
-        assertEquals(67108864L, props.getSandbox().getMaxArtifactsTotalBytes());
-        assertEquals(20971520L, props.getSandbox().getMaxArtifactBytes());
-        assertEquals(12, props.getSandbox().getMaxArtifacts());
-        assertEquals("https://rerank.internal/v1", props.getRerank().getBaseUrl());
-        assertEquals("sk-rerank", props.getRerank().getApiKey());
-        assertEquals("BAAI/bge-reranker-v2-m3", props.getRerank().getModel());
-        assertEquals(40, props.getRerank().getCandidateLimit());
-        assertEquals(0.25, props.getRerank().getMinScore());
-        assertEquals(12.5, props.getRerank().getTimeoutSeconds());
-        assertEquals(2, props.getRerank().getMaxRetries());
-        assertEquals(256, props.getHttpClient().getMaxRequests());
-        assertEquals(96, props.getHttpClient().getMaxRequestsPerHost());
-        assertEquals(20L, props.getHttpClient().getConnectTimeoutSeconds());
-        assertFalse(props.getHttpClient().isRetryOnConnectionFailure());
+        assertEquals("redis://redis.internal:6379/1", redis.url());
+        assertEquals("minio.internal:9000", storage.endpoint());
+        assertEquals("athena-private", storage.bucket());
+        assertFalse(storage.secure());
+        assertEquals(8, runWorker.workerConcurrency());
+        assertEquals(45, runWorker.leaseSeconds());
+        assertEquals(60.0, runWorker.toolTimeoutSeconds());
+        assertEquals(6, runWorker.toolConcurrency());
+        assertEquals(45.0, runWorker.shutdownDrainSeconds());
+        assertEquals("PATH,HOME", mcp.stdioBaseEnvNames());
+        assertEquals("/usr/bin/python3", skill.pythonExecutable());
+        assertEquals("/tmp/athena-skills", skill.tempRoot());
+        assertEquals(SandboxMode.REMOTE, sandbox.mode());
+        assertEquals("http://sandbox-gateway:8090", sandbox.endpoint());
+        assertEquals("sbx-token", sandbox.authToken());
+        assertTrue(sandbox.toolEnabled());
+        assertFalse(sandbox.toolRequiresApproval());
+        assertEquals(90, sandbox.timeoutSeconds());
+        assertEquals(240, sandbox.maxTimeoutSeconds());
+        assertEquals(67108864L, sandbox.maxArtifactsTotalBytes());
+        assertEquals(20971520L, sandbox.maxArtifactBytes());
+        assertEquals(12, sandbox.maxArtifacts());
+        assertEquals("https://rerank.internal/v1", rerank.baseUrl());
+        assertEquals("sk-rerank", rerank.apiKey());
+        assertEquals("BAAI/bge-reranker-v2-m3", rerank.model());
+        assertEquals(40, rerank.candidateLimit());
+        assertEquals(0.25, rerank.minScore());
+        assertEquals(12.5, rerank.timeoutSeconds());
+        assertEquals(2, rerank.maxRetries());
+        assertEquals(256, httpClient.maxRequests());
+        assertEquals(96, httpClient.maxRequestsPerHost());
+        assertEquals(20L, httpClient.connectTimeoutSeconds());
+        assertFalse(httpClient.retryOnConnectionFailure());
         assertEquals("DEBUG", env.getProperty("logging.level.com.athena"));
     }
 
@@ -191,14 +221,25 @@ class ApplicationConfigBindingTest {
         assertEquals(
                 "redis://host.docker.internal:6379/0", env.getProperty("spring.data.redis.url"));
 
-        AthenaProperties props = Binder.get(env).bind("athena", AthenaProperties.class).get();
-
-        assertEquals("redis://host.docker.internal:6379/0", props.getRedis().getUrl());
-        assertEquals("http://host.docker.internal:8090", props.getSandbox().getEndpoint());
-        assertEquals("host.docker.internal:9000", props.getStorage().getEndpoint());
-        assertEquals("http://host.docker.internal:11435/v1", props.getEmbedding().getBaseUrl());
-        assertEquals("http://host.docker.internal:11436/v1", props.getRerank().getBaseUrl());
-        assertEquals("http://host.docker.internal:8095", props.getOcr().getBaseUrl());
+        Binder binder = Binder.get(env);
+        assertEquals(
+                "redis://host.docker.internal:6379/0",
+                binder.bind("athena.redis", RedisProperties.class).get().url());
+        assertEquals(
+                "http://host.docker.internal:8090",
+                binder.bind("athena.sandbox", SandboxProperties.class).get().endpoint());
+        assertEquals(
+                "host.docker.internal:9000",
+                binder.bind("athena.storage", StorageProperties.class).get().endpoint());
+        assertEquals(
+                "http://host.docker.internal:11435/v1",
+                binder.bind("athena.embedding", EmbeddingProperties.class).get().baseUrl());
+        assertEquals(
+                "http://host.docker.internal:11436/v1",
+                binder.bind("athena.rerank", RerankProperties.class).get().baseUrl());
+        assertEquals(
+                "http://host.docker.internal:8095",
+                binder.bind("athena.ocr", OcrProperties.class).get().baseUrl());
     }
 
     private static StandardEnvironment loadEnvironmentWithApplicationYml(

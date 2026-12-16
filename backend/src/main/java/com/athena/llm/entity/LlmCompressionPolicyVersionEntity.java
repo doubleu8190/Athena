@@ -16,6 +16,7 @@ public class LlmCompressionPolicyVersionEntity {
     private String compressionModelProfileId;
     private Long triggerTokens;
     private Double triggerRatio;
+    private Double targetRatio;
     private Double recentRatio;
     private Long recentTokenCap;
     private Double summaryRatio;
@@ -52,6 +53,14 @@ public class LlmCompressionPolicyVersionEntity {
 
     public void setTriggerRatio(Double triggerRatio) {
         this.triggerRatio = triggerRatio;
+    }
+
+    public Double getTargetRatio() {
+        return targetRatio;
+    }
+
+    public void setTargetRatio(Double targetRatio) {
+        this.targetRatio = targetRatio;
     }
 
     public Double getRecentRatio() {

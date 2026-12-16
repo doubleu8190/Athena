@@ -1,199 +1,209 @@
 package com.athena.eval.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.org.enums.UserStatus;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
-
-import com.athena.eval.entity.EvalDatasetEntity;
+import com.athena.eval.EvalIntegrationTestSupport;
 import com.athena.eval.enums.EvalApprovalAction;
 import com.athena.eval.enums.EvalCaseSeverity;
+import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.enums.EvalMockStatus;
-import com.athena.eval.mapper.EvalRunMapper;
-import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
-import com.athena.eval.model.EvalModels.CaseListResponse;
+import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseResponse;
-import com.athena.eval.model.EvalModels.CaseUpdateRequest;
+import com.athena.eval.model.EvalModels.DatasetCreateRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.AuthUser;
-import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.springframework.http.HttpStatus;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 
 class EvalDatasetExchangeServiceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"json", "yaml"})
-    void exportedDraftCanBeImportedWithExecutionSettings(String format) {
-        EvalDatasetService datasets = mock(EvalDatasetService.class);
-        EvalDatasetEntity entity = new EvalDatasetEntity();
-        entity.setId("dataset-1");
-        entity.setSlug("sample");
-        when(datasets.requireDatasetBySlug("sample")).thenReturn(entity);
-        AuthContext actor =
-                new AuthContext(
-                        new AuthUser(
-                                "admin",
-                                null,
-                                null,
-                                UserStatus.ACTIVE,
-                                UserRole.SUPER_ADMIN,
-                                null,
-                                null,
-                                null,
-                                null,
-                                null),
-                        "session-1");
-        when(datasets.getDataset(actor, "dataset-1"))
-                .thenReturn(
-                        new DatasetResponse(
-                                "dataset-1",
-                                "sample",
-                                "评测集",
-                                null,
-                                0,
-                                true,
-                                List.of("smoke"),
-                                "admin",
-                                null,
-                                null));
-        List<EvalTurn> turns = List.of(EvalTurn.user("查询工单"));
-        List<ToolMockRule> mocks =
-                List.of(
-                        new ToolMockRule(
-                                "ticket_get",
-                                null,
-                                new ToolMockResponse(EvalMockStatus.SUCCESS, "T-1", null)));
-        ApprovalPolicy policy = new ApprovalPolicy(EvalApprovalAction.FAIL, null, List.of(), List.of());
-        when(datasets.listCases(actor, "dataset-1"))
-                .thenReturn(
-                        new CaseListResponse(
-                                List.of(
-                                        new CaseResponse(
-                                                "case-1",
-                                                "dataset-1",
-                                                "ticket",
-                                                "工单",
-                                                null,
-                                                EvalCaseSeverity.CRITICAL,
-                                                false,
-                                                ContextSetup.EMPTY,
-                                                turns,
-                                                mocks,
-                                                policy,
-                                                List.of(),
-                                                null,
-                                                4,
-                                                null,
-                                                null)),
-                                1));
+    void exportedDraftCanBeImportedWithExecutionSettings(String format) throws Exception {
+        EvalIntegrationTestSupport.withIsolatedPg(
+                "eval_exchange_roundtrip",
+                ctx -> {
+                    AuthContext admin =
+                            EvalIntegrationTestSupport.seedAdmin(
+                                    ctx.jdbc(), "usr_ex_1", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    DatasetResponse createdDs =
+                            ctx.datasetService()
+                                    .createDataset(
+                                            admin,
+                                            new DatasetCreateRequest(
+                                                    "support_qa",
+                                                    "Support QA",
+                                                    "Regression suite",
+                                                    List.of("smoke")));
+                    ToolMockRule toolMock =
+                            new ToolMockRule(
+                                    "crm_lookup",
+                                    new ToolMockMatch(Map.of("order_id", "ORD-1"), null),
+                                    new ToolMockResponse(
+                                            EvalMockStatus.SUCCESS,
+                                            "{\"status\":\"shipped\"}",
+                                            null));
+                    ApprovalPolicy approvalPolicy =
+                            new ApprovalPolicy(
+                                    EvalApprovalAction.APPROVE,
+                                    "ok",
+                                    List.of("confirm"),
+                                    List.of(
+                                            new ApprovalRule(
+                                                    "crm_lookup",
+                                                    EvalApprovalAction.APPROVE,
+                                                    "allow")));
+                    GraderSpec grader =
+                            GraderSpec.rule(
+                                    "must_contain_shipped",
+                                    EvalGraderRule.CONTAINS_KEYWORDS,
+                                    Map.of("keywords", List.of("shipped")));
+                    ctx.datasetService()
+                            .createCase(
+                                    admin,
+                                    createdDs.id(),
+                                    new CaseCreateRequest(
+                                            "order_status",
+                                            "Check order status",
+                                            "orders",
+                                            EvalCaseSeverity.CRITICAL,
+                                            false,
+                                            ContextSetup.EMPTY,
+                                            List.of(EvalTurn.user("Where is ORD-1?")),
+                                            List.of(toolMock),
+                                            approvalPolicy,
+                                            List.of(grader),
+                                            4));
 
-        EvalDatasetExchangeService service =
-                new EvalDatasetExchangeService(
-                        datasets, mock(EvalVersionCaseMapper.class), mock(EvalRunMapper.class));
-        String exported = service.exportDataset(actor, "dataset-1", null, format);
-        assertThat(exported).contains("schema_version", "case_key", "tool_mocks");
-        service.importDataset(actor, exported, format.equals("json"));
+                    String exported =
+                            ctx.datasetExchangeService()
+                                    .exportDataset(admin, createdDs.id(), null, format);
+                    assertTrue(exported.contains("schema_version"));
+                    assertTrue(exported.contains("order_status"));
+                    assertTrue(exported.contains("tool_mocks"));
 
-        var captured = ArgumentCaptor.forClass(CaseUpdateRequest.class);
-        verify(datasets).updateDataset(eq(actor), eq("dataset-1"), any());
-        verify(datasets).updateCase(eq(actor), eq("case-1"), captured.capture());
-        assertThat(captured.getValue().turns()).isEqualTo(turns);
-        assertThat(captured.getValue().toolMocks()).isEqualTo(mocks);
-        assertThat(captured.getValue().approvalPolicy()).isEqualTo(policy);
-        assertThat(captured.getValue().enabled()).isFalse();
-        assertThat(captured.getValue().sortOrder()).isEqualTo(4);
+                    DatasetResponse imported =
+                            ctx.datasetExchangeService()
+                                    .importDataset(admin, exported, "json".equals(format));
+                    assertEquals(createdDs.id(), imported.id());
+
+                    List<CaseResponse> cases =
+                            ctx.datasetService().listCases(admin, createdDs.id()).items();
+                    assertEquals(1, cases.size());
+                    CaseResponse saved = cases.getFirst();
+                    assertEquals("order_status", saved.caseKey());
+                    assertEquals("Check order status", saved.title());
+                    assertEquals(EvalCaseSeverity.CRITICAL, saved.severity());
+                    assertFalse(saved.enabled());
+                    assertEquals(4, saved.sortOrder());
+                    assertEquals(List.of(toolMock), saved.toolMocks());
+                    assertEquals(approvalPolicy, saved.approvalPolicy());
+                    assertEquals(List.of(grader), saved.graders());
+                });
     }
 
     @Test
-    void importRejectsOversizedCaseFieldsBeforeAnyDatabaseWrite() {
-        EvalDatasetService datasets = mock(EvalDatasetService.class);
-        EvalRunMapper locks = mock(EvalRunMapper.class);
-        EvalDatasetExchangeService service =
-                new EvalDatasetExchangeService(datasets, mock(EvalVersionCaseMapper.class), locks);
-        AuthContext actor =
-                new AuthContext(
-                        new AuthUser(
-                                "admin", null, null, UserStatus.ACTIVE, UserRole.SUPER_ADMIN,
-                                null, null, null, null, null),
-                        "session-1");
+    void importRejectsOversizedCaseFieldsBeforeAnyDatabaseWrite() throws Exception {
+        EvalIntegrationTestSupport.withIsolatedPg(
+                "eval_exchange_oversized",
+                ctx -> {
+                    AuthContext admin =
+                            EvalIntegrationTestSupport.seedAdmin(
+                                    ctx.jdbc(), "usr_ex_2", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    String tooLongKey = "k".repeat(129);
+                    String tooLongTitle = "t".repeat(256);
+                    String tooLongCategory = "c".repeat(65);
 
-        String longKeyJson =
-                """
-                {
-                  "schema_version": "1.0",
-                  "dataset": { "slug": "sample", "name": "评测集" },
-                  "cases": [
-                    { "case_key": "ok_1", "title": "正常用例" },
-                    { "case_key": "%s", "title": "超长 key" }
-                  ]
-                }
-                """.formatted("k".repeat(129));
-        assertThatThrownBy(() -> service.importDataset(actor, longKeyJson, true))
-                .isInstanceOf(DomainException.class)
-                .satisfies(ex -> {
-                    DomainException de = (DomainException) ex;
-                    assertThat(de.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
-                    assertThat(de.getCode()).isEqualTo("eval_case_key_too_long");
-                    assertThat(de.getField()).isEqualTo("case_key");
-                    assertThat(de.getMemberPath()).isEqualTo("cases[1]");
+                    String oversizedKeyDoc =
+                            """
+                            {
+                              "schema_version": "1.0",
+                              "dataset": { "slug": "oversized_ds", "name": "Oversized" },
+                              "cases": [
+                                { "case_key": "ok_case", "title": "Valid", "turns": [{"role":"user","content":"hi"}] },
+                                { "case_key": "%s", "title": "Bad Key", "turns": [{"role":"user","content":"hi"}] }
+                              ]
+                            }
+                            """
+                                    .formatted(tooLongKey);
+                    DomainException keyEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.datasetExchangeService()
+                                                    .importDataset(admin, oversizedKeyDoc, true));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, keyEx.getStatus());
+                    assertEquals("eval_case_key_too_long", keyEx.getCode());
+                    assertEquals("cases[1]", keyEx.getMemberPath());
+
+                    String oversizedTitleDoc =
+                            """
+                            {
+                              "schema_version": "1.0",
+                              "dataset": { "slug": "oversized_ds", "name": "Oversized" },
+                              "cases": [
+                                { "case_key": "ok_case", "title": "%s", "turns": [{"role":"user","content":"hi"}] }
+                              ]
+                            }
+                            """
+                                    .formatted(tooLongTitle);
+                    DomainException titleEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.datasetExchangeService()
+                                                    .importDataset(admin, oversizedTitleDoc, true));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, titleEx.getStatus());
+                    assertEquals("eval_case_title_too_long", titleEx.getCode());
+                    assertEquals("cases[0]", titleEx.getMemberPath());
+
+                    String oversizedCatDoc =
+                            """
+                            {
+                              "schema_version": "1.0",
+                              "dataset": { "slug": "oversized_ds", "name": "Oversized" },
+                              "cases": [
+                                { "case_key": "ok_case", "title": "Valid", "category": "%s", "turns": [{"role":"user","content":"hi"}] }
+                              ]
+                            }
+                            """
+                                    .formatted(tooLongCategory);
+                    DomainException catEx =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.datasetExchangeService()
+                                                    .importDataset(admin, oversizedCatDoc, true));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, catEx.getStatus());
+                    assertEquals("eval_case_category_too_long", catEx.getCode());
+                    assertEquals("cases[0]", catEx.getMemberPath());
+
+                    Integer dsCount =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM eval_datasets", Integer.class);
+                    Integer caseCount =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM eval_case_drafts", Integer.class);
+                    assertEquals(0, dsCount);
+                    assertEquals(0, caseCount);
                 });
-
-        String longTitleJson =
-                """
-                {
-                  "schema_version": "1.0",
-                  "dataset": { "slug": "sample", "name": "评测集" },
-                  "cases": [
-                    { "case_key": "ok_1", "title": "%s" }
-                  ]
-                }
-                """.formatted("t".repeat(256));
-        assertThatThrownBy(() -> service.importDataset(actor, longTitleJson, true))
-                .isInstanceOf(DomainException.class)
-                .satisfies(ex -> {
-                    DomainException de = (DomainException) ex;
-                    assertThat(de.getCode()).isEqualTo("eval_case_title_too_long");
-                    assertThat(de.getField()).isEqualTo("title");
-                    assertThat(de.getMemberPath()).isEqualTo("cases[0]");
-                });
-
-        String longCategoryJson =
-                """
-                {
-                  "schema_version": "1.0",
-                  "dataset": { "slug": "sample", "name": "评测集" },
-                  "cases": [
-                    { "case_key": "ok_1", "title": "正常", "category": "%s" }
-                  ]
-                }
-                """.formatted("c".repeat(65));
-        assertThatThrownBy(() -> service.importDataset(actor, longCategoryJson, true))
-                .isInstanceOf(DomainException.class)
-                .satisfies(ex -> {
-                    DomainException de = (DomainException) ex;
-                    assertThat(de.getCode()).isEqualTo("eval_case_category_too_long");
-                    assertThat(de.getField()).isEqualTo("category");
-                    assertThat(de.getMemberPath()).isEqualTo("cases[0]");
-                });
-
-        verifyNoInteractions(datasets, locks);
     }
 }

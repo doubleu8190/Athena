@@ -1,7 +1,6 @@
 package com.athena.tool.runtime;
-
-import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RetryProperties;
+import com.athena.config.properties.RetryProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.tool.model.ToolModels;
 import com.athena.web.DomainException;
@@ -20,98 +19,61 @@ import java.util.function.DoubleSupplier;
 /**
  * 工具调用失败重试策略、瞬态错误判定、观测性元数据丰富与结构化 LLM 错误格式化。
  */
-public final class ToolRetryPolicy {
+public record ToolRetryPolicy(
+        int maxRetries,
+        long initialBackoffMs,
+        long maxBackoffMs,
+        long totalTimeoutMs,
+        int sameArgsCircuitLimit,
+        int sameToolCircuitLimit) {
 
-    private static final Set<String> RETRYABLE_READ_ONLY_BUILTINS =
-            Set.of("knowledge_search", "memory_search");
+    private static final Set<String> RETRYABLE_READ_ONLY_BUILTINS = Set.of("knowledge_search", "memory_search");
 
-    private static final Set<String> TRANSIENT_ERROR_CODES =
-            Set.of(
-                    "mcp_tool_timeout",
-                    "mcp_tool_transient_failed",
-                    "knowledge_search_unavailable",
-                    "memory_service_unavailable",
-                    "tool_transient_error");
+    private static final Set<String> TRANSIENT_ERROR_CODES = Set.of(
+            "mcp_tool_timeout",
+            "mcp_tool_transient_failed",
+            "knowledge_search_unavailable",
+            "memory_service_unavailable",
+            "tool_transient_error");
 
-    private static final Set<String> VALIDATION_ERROR_CODES =
-            Set.of(
-                    "tool_arguments_invalid",
-                    "tool_arguments_schema_invalid",
-                    "tool_arguments_malformed");
+    private static final Set<String> VALIDATION_ERROR_CODES = Set.of(
+            "tool_arguments_invalid",
+            "tool_arguments_schema_invalid",
+            "tool_arguments_malformed");
 
-    private static final Set<String> NON_RETRYABLE_ACCESS_OR_POLICY_CODES =
-            Set.of(
-                    "mcp_access_denied",
-                    "mcp_redirect_rejected",
-                    "tool_unavailable",
-                    "tool_permission_denied",
-                    "eval_tool_execution_blocked",
-                    "sandbox_approval_hash_mismatch");
+    private static final Set<String> NON_RETRYABLE_ACCESS_OR_POLICY_CODES = Set.of(
+            "mcp_access_denied",
+            "mcp_redirect_rejected",
+            "tool_unavailable",
+            "tool_permission_denied",
+            "eval_tool_execution_blocked",
+            "sandbox_approval_hash_mismatch");
 
-    private final int maxRetries;
-    private final long initialBackoffMs;
-    private final long maxBackoffMs;
-    private final long totalTimeoutMs;
-    private final int sameArgsCircuitLimit;
-    private final int sameToolCircuitLimit;
-
-    public ToolRetryPolicy(
-            int maxRetries,
-            long initialBackoffMs,
-            long maxBackoffMs,
-            long totalTimeoutMs,
-            int sameArgsCircuitLimit,
-            int sameToolCircuitLimit) {
-        this.maxRetries = Math.max(0, maxRetries);
-        this.initialBackoffMs = Math.max(0L, initialBackoffMs);
-        this.maxBackoffMs = Math.max(this.initialBackoffMs, maxBackoffMs);
-        this.totalTimeoutMs = Math.max(1000L, totalTimeoutMs);
-        this.sameArgsCircuitLimit = Math.max(1, sameArgsCircuitLimit);
-        this.sameToolCircuitLimit = Math.max(1, sameToolCircuitLimit);
+    public ToolRetryPolicy {
+        maxRetries = Math.max(0, maxRetries);
+        initialBackoffMs = Math.max(0L, initialBackoffMs);
+        maxBackoffMs = Math.max(initialBackoffMs, maxBackoffMs);
+        totalTimeoutMs = Math.max(1000L, totalTimeoutMs);
+        sameArgsCircuitLimit = Math.max(1, sameArgsCircuitLimit);
+        sameToolCircuitLimit = Math.max(1, sameToolCircuitLimit);
     }
 
     public static ToolRetryPolicy defaults() {
         return new ToolRetryPolicy(2, 300L, 2000L, 30000L, 2, 3);
     }
 
-    public static ToolRetryPolicy from(AthenaProperties properties) {
-        if (properties == null
-                || properties.getTool() == null
-                || properties.getTool().getRetry() == null) {
+    public static ToolRetryPolicy from(ToolProperties toolProperties) {
+        if (toolProperties == null || toolProperties.retry() == null) {
             return defaults();
         }
-        RetryProperties cfg = properties.getTool().getRetry();
+        RetryProperties cfg = toolProperties.retry();
         return new ToolRetryPolicy(
-                cfg.getMaxRetries(),
-                cfg.getInitialBackoffMs(),
-                cfg.getMaxBackoffMs(),
-                cfg.getTotalTimeoutMs(),
-                cfg.getSameArgsCircuitLimit(),
-                cfg.getSameToolCircuitLimit());
-    }
-
-    public int maxRetries() {
-        return maxRetries;
-    }
-
-    public long initialBackoffMs() {
-        return initialBackoffMs;
-    }
-
-    public long maxBackoffMs() {
-        return maxBackoffMs;
-    }
-
-    public long totalTimeoutMs() {
-        return totalTimeoutMs;
-    }
-
-    public int sameArgsCircuitLimit() {
-        return sameArgsCircuitLimit;
-    }
-
-    public int sameToolCircuitLimit() {
-        return sameToolCircuitLimit;
+                cfg.maxRetries(),
+                cfg.initialBackoffMs(),
+                cfg.maxBackoffMs(),
+                cfg.totalTimeoutMs(),
+                cfg.sameArgsCircuitLimit(),
+                cfg.sameToolCircuitLimit());
     }
 
     /**
@@ -126,8 +88,7 @@ public final class ToolRetryPolicy {
      */
     public boolean isRetryableMcpTool(McpToolEntity tool) {
         return tool != null
-                && ToolModels.SIDE_EFFECT_READ_ONLY
-                        == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
+                && ToolModels.SIDE_EFFECT_READ_ONLY == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
     }
 
     public boolean isTransientErrorCode(String errorCode) {
@@ -176,8 +137,7 @@ public final class ToolRetryPolicy {
      */
     public static Map<String, Object> enrichOutcomeWithRetryMetadata(
             Map<String, Object> outcome, int attempts, boolean retryable, boolean circuitBroken) {
-        Map<String, Object> enriched =
-                outcome != null ? new LinkedHashMap<>(outcome) : new LinkedHashMap<>();
+        Map<String, Object> enriched = outcome != null ? new LinkedHashMap<>(outcome) : new LinkedHashMap<>();
         int normalizedAttempts = Math.max(1, attempts);
         enriched.put("attempts", normalizedAttempts);
         enriched.put("retried", normalizedAttempts > 1);
@@ -196,8 +156,7 @@ public final class ToolRetryPolicy {
             boolean retryable,
             boolean circuitBroken) {
         String code = (errorCode != null && !errorCode.isBlank()) ? errorCode : "tool_error";
-        String rawMsg =
-                (baseMessage != null && !baseMessage.isBlank()) ? baseMessage.trim() : "工具调用失败。";
+        String rawMsg = (baseMessage != null && !baseMessage.isBlank()) ? baseMessage.trim() : "工具调用失败。";
         int normalizedAttempts = Math.max(1, attempts);
 
         StringBuilder meta = new StringBuilder();
@@ -220,12 +179,11 @@ public final class ToolRetryPolicy {
         } else if (NON_RETRYABLE_ACCESS_OR_POLICY_CODES.contains(code)) {
             guidance = "建议：当前权限、安全策略或配置限制导致不可调用，请勿重复尝试，直接向用户说明原因。";
         } else if (retryable) {
-            guidance =
-                    normalizedAttempts > 1
-                            ? "建议：后端已自动重试 "
-                                    + normalizedAttempts
-                                    + " 次仍未恢复（瞬态故障或超时），请勿继续重复相同调用，可改用其他工具或向用户说明情况。"
-                            : "建议：发生瞬态故障或超时，如工具非只读未自动重试，请谨慎确认后决定是否重试或向用户说明。";
+            guidance = normalizedAttempts > 1
+                    ? "建议：后端已自动重试 "
+                            + normalizedAttempts
+                            + " 次仍未恢复（瞬态故障或超时），请勿继续重复相同调用，可改用其他工具或向用户说明情况。"
+                    : "建议：发生瞬态故障或超时，如工具非只读未自动重试，请谨慎确认后决定是否重试或向用户说明。";
         } else {
             guidance = "建议：工具返回业务或执行错误，请检查入参语义是否准确，避免使用完全相同的参数重复调用。";
         }

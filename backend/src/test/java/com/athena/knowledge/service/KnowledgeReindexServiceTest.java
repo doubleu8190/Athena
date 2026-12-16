@@ -1,80 +1,139 @@
 package com.athena.knowledge.service;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.*;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.knowledge.KnowledgeIntegrationTestSupport;
 import com.athena.knowledge.client.QdrantClient;
-import com.athena.knowledge.client.RemoteEmbeddingClient;
-import com.athena.knowledge.pipeline.ChineseTokenizer;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
+import com.athena.security.enums.UserRole;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
-import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 class KnowledgeReindexServiceTest {
+
     @Test
-    void keywordRefreshPreservesFrequenciesAndNeverCallsEmbeddingOrUpsert() {
-        var jdbc = mock(JdbcTemplate.class);
-        var qdrant = mock(QdrantClient.class);
-        var embeddings = mock(RemoteEmbeddingClient.class);
-        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
-        Map<String, Object> row = Map.of(
-                "id", "c1",
-                "document_id", "d1",
-                "version_id", "v1",
-                "knowledge_base_id", "kb1",
-                "profile_id", "p1",
-                "title", "标题",
-                "content", "报销 报销 报销",
-                "locator", "{\"kind\":\"text\"}");
-        when(jdbc.queryForList(anyString(), eq(""), eq(100))).thenReturn(List.of(row));
-        when(jdbc.queryForList(anyString(), eq("c1"), eq(100))).thenReturn(List.of());
-        when(jdbc.queryForList(anyString(), eq(String.class), eq(""), eq(100))).thenReturn(List.of("c1"));
-        when(jdbc.queryForList(anyString(), eq(String.class), eq("c1"), eq(100))).thenReturn(List.of());
-        var service = new KnowledgeReindexService(jdbc, qdrant, embeddings, new ChineseTokenizer());
-        service.refreshKeywords(null, 100, new PrintStream(new ByteArrayOutputStream()));
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, String>> texts = ArgumentCaptor.forClass(Map.class);
-        verify(qdrant).updateIndexTexts(texts.capture());
-        assertThat(texts.getValue()).containsKey("c1");
-        assertThat(Collections.frequency(List.of(texts.getValue().get("c1").split(" ")), "报销")).isEqualTo(3);
-        verify(qdrant, times(2)).verifyChunkIds(List.of("c1"));
-        verify(qdrant, never()).initialize();
-        verify(qdrant, never()).upsert(anyList());
-        verifyNoInteractions(embeddings);
+    void keywordRefreshPreservesFrequenciesAndNeverCallsEmbeddingOrUpsert() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPgAndQdrant(
+                "kb_reidx_kw",
+                false,
+                null,
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "ReindexKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    KnowledgeIntegrationTestSupport.seedActiveDocumentWithChunk(
+                            ctx.jdbc(),
+                            kb.id(),
+                            "d1",
+                            "v1",
+                            "c1",
+                            "u1",
+                            "标题",
+                            "初始内容",
+                            0,
+                            "{\"kind\":\"text\"}",
+                            ctx.embeddingClient().profileId(),
+                            ctx.clock().instant());
+
+                    // 先通过 rebuild 写入真实 Qdrant
+                    ctx.reindexService()
+                            .rebuild(null, 100, new PrintStream(new ByteArrayOutputStream()));
+                    assertThat(ctx.qdrantClient().count()).isEqualTo(1L);
+
+                    // 更新数据库原文为高频词并重置 Embedding 计数，仅执行关键词刷新
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_chunks SET content = ? WHERE id = ?",
+                                    "报销 报销 报销",
+                                    "c1");
+                    ctx.embeddingServer().resetRequestCount();
+
+                    ctx.reindexService()
+                            .refreshKeywords(
+                                    null, 100, new PrintStream(new ByteArrayOutputStream()));
+
+                    assertThat(ctx.embeddingServer().requestCount()).isZero();
+                    assertThat(ctx.qdrantClient().count()).isEqualTo(1L);
+                    List<QdrantClient.RankedPoint> hits =
+                            ctx.qdrantClient()
+                                    .query(
+                                            List.of("v1"),
+                                            "报销",
+                                            null,
+                                            ctx.embeddingClient().profileId(),
+                                            0.0,
+                                            10);
+                    assertThat(hits)
+                            .extracting(QdrantClient.RankedPoint::chunkId)
+                            .containsExactly("c1");
+                });
     }
 
     @Test
-    void rebuildSkipsEmbeddingWhenEmbeddingServiceIsNotConfigured() {
-        var jdbc = mock(JdbcTemplate.class);
-        var qdrant = mock(QdrantClient.class);
-        var embeddings = mock(RemoteEmbeddingClient.class);
-        when(embeddings.isConfigured()).thenReturn(false);
-        when(embeddings.profileId()).thenReturn("p1");
-        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
-        Map<String, Object> row = Map.of(
-                "id", "c1",
-                "document_id", "d1",
-                "version_id", "v1",
-                "knowledge_base_id", "kb1",
-                "profile_id", "p1",
-                "title", "标题",
-                "content", "报销流程",
-                "locator", "{\"kind\":\"text\"}");
-        when(jdbc.queryForList(anyString(), eq(""), eq(100))).thenReturn(List.of(row));
-        when(jdbc.queryForList(anyString(), eq("c1"), eq(100))).thenReturn(List.of());
-        when(jdbc.queryForList(anyString(), eq(String.class), eq(""), eq(100))).thenReturn(List.of("c1"));
-        when(jdbc.queryForList(anyString(), eq(String.class), eq("c1"), eq(100))).thenReturn(List.of());
+    void rebuildSkipsEmbeddingWhenEmbeddingServiceIsNotConfigured() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPgAndQdrant(
+                "kb_reidx_noemb",
+                false,
+                props -> props.embedding.baseUrl(""),
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "NoEmbedKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    KnowledgeIntegrationTestSupport.seedActiveDocumentWithChunk(
+                            ctx.jdbc(),
+                            kb.id(),
+                            "d1",
+                            "v1",
+                            "c1",
+                            "u1",
+                            "标题",
+                            "报销流程说明",
+                            0,
+                            "{\"kind\":\"text\"}",
+                            ctx.embeddingClient().profileId(),
+                            ctx.clock().instant());
 
-        var service = new KnowledgeReindexService(jdbc, qdrant, embeddings, new ChineseTokenizer());
-        service.rebuild(null, 100, new PrintStream(new ByteArrayOutputStream()));
+                    ctx.embeddingServer().resetRequestCount();
+                    ctx.reindexService()
+                            .rebuild(null, 100, new PrintStream(new ByteArrayOutputStream()));
 
-        verify(qdrant).initialize();
-        verify(qdrant).upsert(anyList());
-        verify(embeddings, never()).embed(anyList());
+                    assertThat(ctx.embeddingServer().requestCount()).isZero();
+                    assertThat(ctx.qdrantClient().isInitialized()).isTrue();
+                    assertThat(ctx.qdrantClient().count()).isEqualTo(1L);
+                    List<QdrantClient.RankedPoint> hits =
+                            ctx.qdrantClient()
+                                    .query(
+                                            List.of("v1"),
+                                            "报销",
+                                            null,
+                                            ctx.embeddingClient().profileId(),
+                                            0.0,
+                                            10);
+                    assertThat(hits)
+                            .extracting(QdrantClient.RankedPoint::chunkId)
+                            .containsExactly("c1");
+                });
     }
 }

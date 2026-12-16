@@ -1,14 +1,18 @@
 package com.athena.config;
 
+import java.time.Clock;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.format.FormatterRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/**
- * Spring MVC 全局扩展配置：注册 {@link CodedEnumConverterFactory} 支持查询参数与路径变量枚举绑定。
- */
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
+
+    @Bean
+    public Clock systemUtcClock() {
+        return Clock.systemUTC();
+    }
 
     @Override
     public void addFormatters(FormatterRegistry registry) {

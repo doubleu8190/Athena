@@ -1,5 +1,12 @@
 package com.athena.llm.model;
 
+import com.athena.common.CommonUtils;
+import com.athena.common.StrictJsonNodes;
+import com.athena.config.properties.LlmProperties;
+import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -9,14 +16,10 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
-import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.llm.entity.LlmModelProfileVersionEntity;
-import com.athena.llm.enums.LlmProtocol;
-import com.athena.llm.enums.TokenizerEncoding;
 
 /**
  * LLM 模型目录、压缩策略与运行时快照 DTO 及领域校验规则。
@@ -27,42 +30,10 @@ public final class LlmModels {
     public static final int MAX_OUTPUT_TOKENS = 1_000_000;
     public static final int MAX_SCENARIO_LABEL_LENGTH = 64;
     public static final int MAX_SCENARIO_DESCRIPTION_LENGTH = 255;
-
-    public static final long DEFAULT_TRIGGER_TOKENS = 48_000L;
-    public static final double DEFAULT_TRIGGER_RATIO = 0.75;
-    public static final double DEFAULT_RECENT_RATIO = 0.25;
-    public static final long DEFAULT_RECENT_TOKEN_CAP = 20_000L;
-    public static final double DEFAULT_SUMMARY_RATIO = 0.08;
-    public static final long DEFAULT_SUMMARY_TOKEN_CAP = 4_000L;
     public static final long MAX_COMPRESSION_TOKEN_BUDGET = 2_000_000L;
 
-    private static final Set<String> PATCH_ALLOWED_FIELDS =
-            Set.of(
-                    "expected_version",
-                    "name",
-                    "base_url",
-                    "model",
-                    "api_key",
-                    "context_window_tokens",
-                    "tokenizer_encoding",
-                    "supports_stream",
-                    "supports_tools",
-                    "supports_parallel_tool_calls",
-                    "max_output_tokens",
-                    "request_timeout_seconds",
-                    "execution_timeout_seconds",
-                    "max_concurrency",
-                    "temperature",
-                    "enabled",
-                    "visible_to_users",
-                    "scenario_label",
-                    "scenario_description",
-                    "supports_vision");
-
-    private static final Set<String> PATCH_NULLABLE_FIELDS =
-            Set.of("expected_version", "api_key", "temperature", "scenario_label", "scenario_description");
-
-    private LlmModels() {}
+    private LlmModels() {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record ModelProfileCreateRequest(
@@ -106,217 +77,84 @@ public final class LlmModels {
                     scenarioDescription,
                     supportsVision != null ? supportsVision : Boolean.FALSE);
         }
+
+        public ProfileFieldValues toFieldValues() {
+            return new ProfileFieldValues(
+                    name, baseUrl, model, contextWindowTokens, tokenizerEncoding,
+                    supportsStream, supportsTools, supportsParallelToolCalls,
+                    maxOutputTokens, requestTimeoutSeconds, executionTimeoutSeconds,
+                    maxConcurrency, temperature, Boolean.TRUE, visibleToUsers,
+                    scenarioLabel, scenarioDescription, supportsVision);
+        }
     }
 
     /**
-     * 局部更新补丁：通过显式字段存在位区分「未传」与「显式传 null」。
+     * 模型配置原始字段聚合载体（用于创建与局部编辑合并后的统一校验）。
+     */
+    public record ProfileFieldValues(
+            String name,
+            String baseUrl,
+            String model,
+            Integer contextWindowTokens,
+            TokenizerEncoding tokenizerEncoding,
+            Boolean supportsStream,
+            Boolean supportsTools,
+            Boolean supportsParallelToolCalls,
+            Integer maxOutputTokens,
+            Integer requestTimeoutSeconds,
+            Integer executionTimeoutSeconds,
+            Integer maxConcurrency,
+            Double temperature,
+            Boolean enabled,
+            Boolean visibleToUsers,
+            String scenarioLabel,
+            String scenarioDescription,
+            Boolean supportsVision) {
+    }
+
+    /**
+     * 局部更新补丁：通过 presentFields 集合精确区分「未传」与「显式传 null」。
      */
     public record ModelProfileUpdatePatch(
             Integer expectedVersion,
-            boolean hasName,
+            Set<String> presentFields,
             String name,
-            boolean hasBaseUrl,
             String baseUrl,
-            boolean hasModel,
             String model,
-            boolean hasApiKey,
             String apiKey,
-            boolean hasContextWindowTokens,
             Integer contextWindowTokens,
-            boolean hasTokenizerEncoding,
             TokenizerEncoding tokenizerEncoding,
-            boolean hasSupportsStream,
             Boolean supportsStream,
-            boolean hasSupportsTools,
             Boolean supportsTools,
-            boolean hasSupportsParallelToolCalls,
             Boolean supportsParallelToolCalls,
-            boolean hasMaxOutputTokens,
             Integer maxOutputTokens,
-            boolean hasRequestTimeoutSeconds,
             Integer requestTimeoutSeconds,
-            boolean hasExecutionTimeoutSeconds,
             Integer executionTimeoutSeconds,
-            boolean hasMaxConcurrency,
             Integer maxConcurrency,
-            boolean hasTemperature,
             Double temperature,
-            boolean hasEnabled,
             Boolean enabled,
-            boolean hasVisibleToUsers,
             Boolean visibleToUsers,
-            boolean hasScenarioLabel,
             String scenarioLabel,
-            boolean hasScenarioDescription,
             String scenarioDescription,
-            boolean hasSupportsVision,
             Boolean supportsVision) {
 
+        public ModelProfileUpdatePatch {
+            presentFields = presentFields != null ? Set.copyOf(presentFields) : Set.of();
+        }
+
+        public boolean has(String field) {
+            return presentFields.contains(field);
+        }
+
         public boolean hasUpdates() {
-            return hasName
-                    || hasBaseUrl
-                    || hasModel
-                    || hasApiKey
-                    || hasContextWindowTokens
-                    || hasTokenizerEncoding
-                    || hasSupportsStream
-                    || hasSupportsTools
-                    || hasSupportsParallelToolCalls
-                    || hasMaxOutputTokens
-                    || hasRequestTimeoutSeconds
-                    || hasExecutionTimeoutSeconds
-                    || hasMaxConcurrency
-                    || hasTemperature
-                    || hasEnabled
-                    || hasVisibleToUsers
-                    || hasScenarioLabel
-                    || hasScenarioDescription
-                    || hasSupportsVision;
+            return !presentFields.isEmpty();
         }
 
         /**
          * 从 JSON 对象解析局部更新补丁，严格复刻 Pydantic extra="forbid" 与非空字段约束。
          */
         public static ModelProfileUpdatePatch fromJsonNode(JsonNode node) {
-            if (node == null || !node.isObject()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            Iterator<String> fieldNames = node.fieldNames();
-            while (fieldNames.hasNext()) {
-                String fieldName = fieldNames.next();
-                if (!PATCH_ALLOWED_FIELDS.contains(fieldName)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-                }
-                JsonNode val = node.get(fieldName);
-                if (val.isNull() && !PATCH_NULLABLE_FIELDS.contains(fieldName)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-                }
-            }
-
-            Integer expectedVersion = null;
-            if (node.has("expected_version") && !node.get("expected_version").isNull()) {
-                expectedVersion = requireInt(node.get("expected_version"));
-                if (expectedVersion < 1) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-                }
-            }
-
-            ModelProfileUpdatePatch patch =
-                    new ModelProfileUpdatePatch(
-                            expectedVersion,
-                            node.has("name"),
-                            optionalText(node.get("name")),
-                            node.has("base_url"),
-                            optionalText(node.get("base_url")),
-                            node.has("model"),
-                            optionalText(node.get("model")),
-                            node.has("api_key"),
-                            optionalText(node.get("api_key")),
-                            node.has("context_window_tokens"),
-                            optionalInt(node.get("context_window_tokens")),
-                            node.has("tokenizer_encoding"),
-                            optionalTokenizerEncoding(node.get("tokenizer_encoding")),
-                            node.has("supports_stream"),
-                            optionalBool(node.get("supports_stream")),
-                            node.has("supports_tools"),
-                            optionalBool(node.get("supports_tools")),
-                            node.has("supports_parallel_tool_calls"),
-                            optionalBool(node.get("supports_parallel_tool_calls")),
-                            node.has("max_output_tokens"),
-                            optionalInt(node.get("max_output_tokens")),
-                            node.has("request_timeout_seconds"),
-                            optionalInt(node.get("request_timeout_seconds")),
-                            node.has("execution_timeout_seconds"),
-                            optionalInt(node.get("execution_timeout_seconds")),
-                            node.has("max_concurrency"),
-                            optionalInt(node.get("max_concurrency")),
-                            node.has("temperature"),
-                            optionalDouble(node.get("temperature")),
-                            node.has("enabled"),
-                            optionalBool(node.get("enabled")),
-                            node.has("visible_to_users"),
-                            optionalBool(node.get("visible_to_users")),
-                            node.has("scenario_label"),
-                            optionalText(node.get("scenario_label")),
-                            node.has("scenario_description"),
-                            optionalText(node.get("scenario_description")),
-                            node.has("supports_vision"),
-                            optionalBool(node.get("supports_vision")));
-            if (!patch.hasUpdates()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            return patch;
-        }
-
-        private static TokenizerEncoding optionalTokenizerEncoding(JsonNode val) {
-            String text = optionalText(val);
-            if (text == null) {
-                return null;
-            }
-            try {
-                return TokenizerEncoding.fromValue(text);
-            } catch (IllegalArgumentException e) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-        }
-
-        private static String optionalText(JsonNode val) {
-            if (val == null || val.isNull()) {
-                return null;
-            }
-            if (!val.isTextual()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            return val.asText();
-        }
-
-        private static Integer optionalInt(JsonNode val) {
-            if (val == null || val.isNull()) {
-                return null;
-            }
-            return requireInt(val);
-        }
-
-        private static int requireInt(JsonNode val) {
-            if (!val.isIntegralNumber()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            long longVal = val.asLong();
-            if (longVal < Integer.MIN_VALUE || longVal > Integer.MAX_VALUE) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            return (int) longVal;
-        }
-
-        private static Boolean optionalBool(JsonNode val) {
-            if (val == null || val.isNull()) {
-                return null;
-            }
-            if (!val.isBoolean()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            return val.asBoolean();
-        }
-
-        private static Double optionalDouble(JsonNode val) {
-            if (val == null || val.isNull()) {
-                return null;
-            }
-            if (!val.isNumber()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-            }
-            return val.asDouble();
+            return parseUpdatePatch(node);
         }
     }
 
@@ -374,13 +212,16 @@ public final class LlmModels {
     }
 
     public record ModelProfileListResponse(
-            List<ModelProfileResponse> items, String defaultProfileId) {}
+            List<ModelProfileResponse> items, String defaultProfileId) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record ModelProfileEnabledRequest(Boolean enabled) {}
+    public record ModelProfileEnabledRequest(Boolean enabled) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record ModelProfileDefaultRequest(String profileId) {}
+    public record ModelProfileDefaultRequest(String profileId) {
+    }
 
     public record UserModelCatalogItemResponse(
             String id,
@@ -388,16 +229,19 @@ public final class LlmModels {
             String scenarioLabel,
             String scenarioDescription,
             boolean isDefault,
-            boolean supportsVision) {}
+            boolean supportsVision) {
+    }
 
     public record UserModelCatalogResponse(
-            List<UserModelCatalogItemResponse> items, String defaultModelId) {}
+            List<UserModelCatalogItemResponse> items, String defaultModelId) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record CompressionPolicyRequest(
             String compressionModelProfileId,
             Long triggerTokens,
             Double triggerRatio,
+            Double targetRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
@@ -414,21 +258,32 @@ public final class LlmModels {
                     compressionModelProfileId,
                     triggerTokens,
                     null,
+                    null,
                     recentRatio,
                     recentTokenCap,
                     summaryRatio,
                     summaryTokenCap);
         }
 
-        public CompressionPolicyRequest withDefaults() {
+        public CompressionPolicyRequest withDefaults(LlmProperties defaults) {
+            LlmProperties effective = defaults != null ? defaults : LlmProperties.defaults();
+            double resolvedTriggerRatio =
+                    triggerRatio != null ? triggerRatio : effective.defaultTriggerRatio();
+            double resolvedTargetRatio =
+                    targetRatio != null
+                            ? targetRatio
+                            : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyRequest(
                     compressionModelProfileId,
-                    triggerTokens != null ? triggerTokens : DEFAULT_TRIGGER_TOKENS,
-                    triggerRatio != null ? triggerRatio : DEFAULT_TRIGGER_RATIO,
-                    recentRatio != null ? recentRatio : DEFAULT_RECENT_RATIO,
-                    recentTokenCap != null ? recentTokenCap : DEFAULT_RECENT_TOKEN_CAP,
-                    summaryRatio != null ? summaryRatio : DEFAULT_SUMMARY_RATIO,
-                    summaryTokenCap != null ? summaryTokenCap : DEFAULT_SUMMARY_TOKEN_CAP);
+                    triggerTokens != null ? triggerTokens : effective.defaultTriggerTokens(),
+                    resolvedTriggerRatio,
+                    resolvedTargetRatio,
+                    recentRatio != null ? recentRatio : effective.defaultRecentRatio(),
+                    recentTokenCap != null ? recentTokenCap : effective.defaultRecentTokenCap(),
+                    summaryRatio != null ? summaryRatio : effective.defaultSummaryRatio(),
+                    summaryTokenCap != null
+                            ? summaryTokenCap
+                            : effective.defaultSummaryTokenCap());
         }
     }
 
@@ -437,47 +292,36 @@ public final class LlmModels {
             String compressionModelProfileId,
             Long triggerTokens,
             Double triggerRatio,
+            Double targetRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
             Long summaryTokenCap,
             Instant createdAt) {
 
-        public CompressionPolicyResponse(
-                String id,
-                String compressionModelProfileId,
-                Long triggerTokens,
-                Double recentRatio,
-                Long recentTokenCap,
-                Double summaryRatio,
-                Long summaryTokenCap,
-                Instant createdAt) {
-            this(
-                    id,
-                    compressionModelProfileId,
-                    triggerTokens,
-                    DEFAULT_TRIGGER_RATIO,
-                    recentRatio,
-                    recentTokenCap,
-                    summaryRatio,
-                    summaryTokenCap,
-                    createdAt);
-        }
-
         public static CompressionPolicyResponse empty() {
             return new CompressionPolicyResponse(
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
 
-        public static CompressionPolicyResponse fromEntity(LlmCompressionPolicyVersionEntity row) {
+        public static CompressionPolicyResponse fromEntity(
+                LlmCompressionPolicyVersionEntity row, LlmProperties defaults) {
             if (row == null) {
                 return empty();
             }
+            LlmProperties effective = defaults != null ? defaults : LlmProperties.defaults();
+            double resolvedTriggerRatio = row.getTriggerRatio() != null
+                    ? row.getTriggerRatio()
+                    : effective.defaultTriggerRatio();
+            double resolvedTargetRatio = row.getTargetRatio() != null
+                    ? row.getTargetRatio()
+                    : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyResponse(
                     row.getId(),
                     row.getCompressionModelProfileId(),
                     row.getTriggerTokens(),
-                    row.getTriggerRatio() != null ? row.getTriggerRatio() : DEFAULT_TRIGGER_RATIO,
+                    resolvedTriggerRatio,
+                    resolvedTargetRatio,
                     row.getRecentRatio(),
                     row.getRecentTokenCap(),
                     row.getSummaryRatio(),
@@ -576,111 +420,125 @@ public final class LlmModels {
             boolean visibleToUsers,
             String scenarioLabel,
             String scenarioDescription,
-            boolean supportsVision) {}
+            boolean supportsVision) {
+    }
+
+    private static final Set<String> PATCH_ALLOWED_FIELDS = Set.of(
+            "expected_version",
+            "name",
+            "base_url",
+            "model",
+            "api_key",
+            "context_window_tokens",
+            "tokenizer_encoding",
+            "supports_stream",
+            "supports_tools",
+            "supports_parallel_tool_calls",
+            "max_output_tokens",
+            "request_timeout_seconds",
+            "execution_timeout_seconds",
+            "max_concurrency",
+            "temperature",
+            "enabled",
+            "visible_to_users",
+            "scenario_label",
+            "scenario_description",
+            "supports_vision");
+
+    private static final Set<String> PATCH_NULLABLE_FIELDS = Set.of(
+            "expected_version",
+            "api_key",
+            "temperature",
+            "scenario_label",
+            "scenario_description");
+
+    static ModelProfileUpdatePatch parseUpdatePatch(JsonNode node) {
+        String err = "llm_model_profile_invalid";
+        StrictJsonNodes.validateAllowedFields(node, PATCH_ALLOWED_FIELDS, PATCH_NULLABLE_FIELDS, err);
+        Integer expectedVersion = StrictJsonNodes.optionalInt(node.get("expected_version"), err);
+        if (expectedVersion != null && expectedVersion < 1) {
+            throw invalidProfile();
+        }
+        Set<String> present = new LinkedHashSet<>();
+        node.fieldNames().forEachRemaining(k -> {
+            if (!"expected_version".equals(k)) {
+                present.add(k);
+            }
+        });
+        ModelProfileUpdatePatch patch = new ModelProfileUpdatePatch(
+                expectedVersion,
+                present,
+                StrictJsonNodes.optionalText(node.get("name"), err),
+                StrictJsonNodes.optionalText(node.get("base_url"), err),
+                StrictJsonNodes.optionalText(node.get("model"), err),
+                StrictJsonNodes.optionalText(node.get("api_key"), err),
+                StrictJsonNodes.optionalInt(node.get("context_window_tokens"), err),
+                optionalTokenizerEncoding(node.get("tokenizer_encoding")),
+                StrictJsonNodes.optionalBoolean(node.get("supports_stream"), err),
+                StrictJsonNodes.optionalBoolean(node.get("supports_tools"), err),
+                StrictJsonNodes.optionalBoolean(node.get("supports_parallel_tool_calls"), err),
+                StrictJsonNodes.optionalInt(node.get("max_output_tokens"), err),
+                StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
+                StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
+                StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
+                StrictJsonNodes.optionalDouble(node.get("temperature"), err),
+                StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
+                StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
+                StrictJsonNodes.optionalText(node.get("scenario_label"), err),
+                StrictJsonNodes.optionalText(node.get("scenario_description"), err),
+                StrictJsonNodes.optionalBoolean(node.get("supports_vision"), err));
+        if (!patch.hasUpdates()) {
+            throw invalidProfile();
+        }
+        return patch;
+    }
 
     /**
      * 校验全部模型配置领域不变量（用于创建与局部编辑合并后统一复核）。
      */
     public static ValidatedProfileFields validateProfileFields(
-            String name,
-            String baseUrl,
-            String model,
-            Integer contextWindowTokens,
-            TokenizerEncoding tokenizerEncoding,
-            Boolean supportsStream,
-            Boolean supportsTools,
-            Boolean supportsParallelToolCalls,
-            Integer maxOutputTokens,
-            Integer requestTimeoutSeconds,
-            Integer executionTimeoutSeconds,
-            Integer maxConcurrency,
-            Double temperature,
-            Boolean enabled,
-            Boolean visibleToUsers,
-            String scenarioLabel,
-            String scenarioDescription,
-            Boolean supportsVision,
-            boolean requireOutputStrictlyLessThanContext) {
+            ProfileFieldValues f, boolean requireOutputStrictlyLessThanContext) {
+        validateBasicProfileMeta(f.name(), f.baseUrl(), f.model(), f.tokenizerEncoding());
+        validateBooleanFlags(
+                f.supportsStream(),
+                f.supportsTools(),
+                f.supportsParallelToolCalls(),
+                f.enabled(),
+                f.visibleToUsers(),
+                f.supportsVision());
+        validateNumericLimits(
+                f.contextWindowTokens(),
+                f.maxOutputTokens(),
+                f.requestTimeoutSeconds(),
+                f.executionTimeoutSeconds(),
+                f.maxConcurrency(),
+                f.temperature(),
+                requireOutputStrictlyLessThanContext);
 
-        if (name == null || name.isBlank() || name.length() > 120 || containsControlChar(name)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (model == null
-                || model.isBlank()
-                || model.length() > 200
-                || containsControlChar(model)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (!isValidHttpsBaseUrl(baseUrl)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (contextWindowTokens == null
-                || contextWindowTokens < 1
-                || contextWindowTokens > MAX_CONTEXT_WINDOW_TOKENS) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (tokenizerEncoding == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (supportsStream == null
-                || supportsTools == null
-                || supportsParallelToolCalls == null
-                || enabled == null
-                || visibleToUsers == null
-                || supportsVision == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (supportsParallelToolCalls && !supportsTools) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        int outputUpper =
-                requireOutputStrictlyLessThanContext
-                        ? Math.min(contextWindowTokens - 1, MAX_OUTPUT_TOKENS)
-                        : Math.min(contextWindowTokens, MAX_OUTPUT_TOKENS);
-        if (maxOutputTokens == null || maxOutputTokens < 1 || maxOutputTokens > outputUpper) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (requestTimeoutSeconds == null
-                || requestTimeoutSeconds < 1
-                || requestTimeoutSeconds > 3600) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (executionTimeoutSeconds == null
-                || executionTimeoutSeconds < 1
-                || executionTimeoutSeconds > 3600) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (maxConcurrency == null || maxConcurrency < 1 || maxConcurrency > 128) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-        if (temperature != null
-                && (!Double.isFinite(temperature) || temperature < 0.0 || temperature > 2.0)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
-        }
-
-        String normalizedLabel = normalizeOptionalScenarioText(scenarioLabel, MAX_SCENARIO_LABEL_LENGTH);
-        String normalizedDesc =
-                normalizeOptionalScenarioText(scenarioDescription, MAX_SCENARIO_DESCRIPTION_LENGTH);
+        String normalizedLabel =
+                normalizeOptionalScenarioText(f.scenarioLabel(), MAX_SCENARIO_LABEL_LENGTH);
+        String normalizedDesc = normalizeOptionalScenarioText(
+                f.scenarioDescription(), MAX_SCENARIO_DESCRIPTION_LENGTH);
 
         return new ValidatedProfileFields(
-                name,
-                baseUrl,
-                model,
-                contextWindowTokens,
-                tokenizerEncoding,
-                supportsStream,
-                supportsTools,
-                supportsParallelToolCalls,
-                maxOutputTokens,
-                requestTimeoutSeconds,
-                executionTimeoutSeconds,
-                maxConcurrency,
-                temperature,
-                enabled,
-                visibleToUsers,
+                f.name(),
+                f.baseUrl(),
+                f.model(),
+                f.contextWindowTokens(),
+                f.tokenizerEncoding(),
+                f.supportsStream(),
+                f.supportsTools(),
+                f.supportsParallelToolCalls(),
+                f.maxOutputTokens(),
+                f.requestTimeoutSeconds(),
+                f.executionTimeoutSeconds(),
+                f.maxConcurrency(),
+                f.temperature(),
+                f.enabled(),
+                f.visibleToUsers(),
                 normalizedLabel,
                 normalizedDesc,
-                supportsVision);
+                f.supportsVision());
     }
 
     /**
@@ -691,7 +549,6 @@ public final class LlmModels {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
         }
-        // 近似紧凑 JSON {"api_key":"..."} 字节上限复核
         int approxBytes = "{\"api_key\":\"\"}".length() + apiKey.getBytes(StandardCharsets.UTF_8).length;
         if (approxBytes > SecretCipher.MAX_SECRET_BYTES) {
             throw new DomainException(
@@ -700,34 +557,25 @@ public final class LlmModels {
     }
 
     public static void validateCompressionPolicy(CompressionPolicyRequest req) {
-        if (req == null
-                || req.compressionModelProfileId() == null
-                || req.compressionModelProfileId().isBlank()
-                || req.compressionModelProfileId().length() > 64
-                || req.triggerTokens() == null
-                || req.triggerTokens() < 1
-                || req.triggerTokens() > MAX_COMPRESSION_TOKEN_BUDGET
-                || req.triggerRatio() == null
-                || !Double.isFinite(req.triggerRatio())
-                || req.triggerRatio() <= 0.0
-                || req.triggerRatio() >= 1.0
-                || req.recentRatio() == null
-                || !Double.isFinite(req.recentRatio())
-                || req.recentRatio() <= 0.0
-                || req.recentRatio() >= 1.0
-                || req.recentTokenCap() == null
-                || req.recentTokenCap() < 1
-                || req.recentTokenCap() > MAX_COMPRESSION_TOKEN_BUDGET
-                || req.summaryRatio() == null
-                || !Double.isFinite(req.summaryRatio())
-                || req.summaryRatio() <= 0.0
-                || req.summaryRatio() >= 1.0
-                || req.summaryTokenCap() == null
-                || req.summaryTokenCap() < 1
-                || req.summaryTokenCap() > MAX_COMPRESSION_TOKEN_BUDGET
+        if (req == null) {
+            throw invalidCompressionPolicy();
+        }
+        String modelId = req.compressionModelProfileId();
+        if (modelId == null || modelId.isBlank() || modelId.length() > 64) {
+            throw invalidCompressionPolicy();
+        }
+        if (!isValidTokenBudget(req.triggerTokens())
+                || !isValidTokenBudget(req.recentTokenCap())
+                || !isValidTokenBudget(req.summaryTokenCap())) {
+            throw invalidCompressionPolicy();
+        }
+        if (!isValidRatio(req.triggerRatio())
+                || !isValidRatio(req.targetRatio())
+                || req.targetRatio() >= req.triggerRatio()
+                || !isValidRatio(req.recentRatio())
+                || !isValidRatio(req.summaryRatio())
                 || req.recentRatio() + req.summaryRatio() >= 1.0) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "llm_compression_policy_invalid");
+            throw invalidCompressionPolicy();
         }
     }
 
@@ -735,17 +583,105 @@ public final class LlmModels {
         if (value == null) {
             return null;
         }
-        if (containsControlChar(value)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
+        if (CommonUtils.containsControlChar(value)) {
+            throw invalidProfile();
         }
         String trimmed = value.strip();
         if (trimmed.isEmpty()) {
             return null;
         }
         if (trimmed.length() > maxLen) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
+            throw invalidProfile();
         }
         return trimmed;
+    }
+
+    private static void validateBasicProfileMeta(
+            String name, String baseUrl, String model, TokenizerEncoding tokenizerEncoding) {
+        if (name == null || name.isBlank() || name.length() > 120 || CommonUtils.containsControlChar(name)) {
+            throw invalidProfile();
+        }
+        if (model == null
+                || model.isBlank()
+                || model.length() > 200
+                || CommonUtils.containsControlChar(model)) {
+            throw invalidProfile();
+        }
+        if (!isValidHttpsBaseUrl(baseUrl) || tokenizerEncoding == null) {
+            throw invalidProfile();
+        }
+    }
+
+    private static void validateBooleanFlags(
+            Boolean supportsStream,
+            Boolean supportsTools,
+            Boolean supportsParallelToolCalls,
+            Boolean enabled,
+            Boolean visibleToUsers,
+            Boolean supportsVision) {
+        if (supportsStream == null
+                || supportsTools == null
+                || supportsParallelToolCalls == null
+                || enabled == null
+                || visibleToUsers == null
+                || supportsVision == null) {
+            throw invalidProfile();
+        }
+        if (supportsParallelToolCalls && !supportsTools) {
+            throw invalidProfile();
+        }
+    }
+
+    private static void validateNumericLimits(
+            Integer contextWindowTokens,
+            Integer maxOutputTokens,
+            Integer requestTimeoutSeconds,
+            Integer executionTimeoutSeconds,
+            Integer maxConcurrency,
+            Double temperature,
+            boolean requireOutputStrictlyLessThanContext) {
+        if (!isInRange(contextWindowTokens, 1, MAX_CONTEXT_WINDOW_TOKENS)) {
+            throw invalidProfile();
+        }
+        int outputUpper = requireOutputStrictlyLessThanContext
+                ? Math.min(contextWindowTokens - 1, MAX_OUTPUT_TOKENS)
+                : Math.min(contextWindowTokens, MAX_OUTPUT_TOKENS);
+        if (!isInRange(maxOutputTokens, 1, outputUpper)) {
+            throw invalidProfile();
+        }
+        if (!isInRange(requestTimeoutSeconds, 1, 3600)
+                || !isInRange(executionTimeoutSeconds, 1, 3600)
+                || !isInRange(maxConcurrency, 1, 128)) {
+            throw invalidProfile();
+        }
+        if (temperature != null
+                && (!Double.isFinite(temperature) || temperature < 0.0 || temperature > 2.0)) {
+            throw invalidProfile();
+        }
+    }
+
+    private static boolean isInRange(Integer val, int min, int max) {
+        return val != null && val >= min && val <= max;
+    }
+
+    private static boolean isValidTokenBudget(Long val) {
+        return val != null && val >= 1L && val <= MAX_COMPRESSION_TOKEN_BUDGET;
+    }
+
+    private static boolean isValidRatio(Double val) {
+        return val != null && Double.isFinite(val) && val > 0.0 && val < 1.0;
+    }
+
+    private static TokenizerEncoding optionalTokenizerEncoding(JsonNode val) {
+        String text = StrictJsonNodes.optionalText(val, "llm_model_profile_invalid");
+        if (text == null) {
+            return null;
+        }
+        try {
+            return TokenizerEncoding.fromValue(text);
+        } catch (IllegalArgumentException e) {
+            throw invalidProfile();
+        }
     }
 
     private static boolean isValidHttpsBaseUrl(String raw) {
@@ -760,10 +696,9 @@ public final class LlmModels {
             if (uri.getHost() == null || uri.getHost().isBlank()) {
                 return false;
             }
-            if (uri.getRawUserInfo() != null) {
-                return false;
-            }
-            if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            if (uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
                 return false;
             }
             int port = uri.getPort();
@@ -773,15 +708,12 @@ public final class LlmModels {
         }
     }
 
-    private static boolean containsControlChar(String s) {
-        for (int i = 0; i < s.length(); ) {
-            int cp = s.codePointAt(i);
-            if (Character.getType(cp) == Character.CONTROL) {
-                return true;
-            }
-            i += Character.charCount(cp);
-        }
-        return false;
+    private static DomainException invalidProfile() {
+        return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
     }
 
+    private static DomainException invalidCompressionPolicy() {
+        return new DomainException(
+                HttpStatus.UNPROCESSABLE_ENTITY, "llm_compression_policy_invalid");
+    }
 }

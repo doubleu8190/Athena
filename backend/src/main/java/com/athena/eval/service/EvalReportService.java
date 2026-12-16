@@ -8,7 +8,6 @@ import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.enums.EvalRunStatus;
 import com.athena.eval.enums.EvalTrialStatus;
-import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
 import com.athena.eval.mapper.EvalGraderResultMapper;
@@ -18,6 +17,7 @@ import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.model.EvalModels.EvalCostDailyPoint;
 import com.athena.eval.model.EvalModels.EvalCostDatasetBreakdown;
 import com.athena.eval.model.EvalModels.EvalCostReportResponse;
+import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -48,15 +48,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class EvalReportService {
 
-    private static final DateTimeFormatter UTC_DATE =
-            DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter UTC_DATE = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
 
     private final EvalRunService evalRunService;
     private final EvalDatasetMapper datasetMapper;
     private final EvalDatasetVersionMapper versionMapper;
     private final EvalRunMapper evalRunMapper;
     private final EvalTrialMapper evalTrialMapper;
-    private final EvalVersionCaseMapper versionCaseMapper;
     private final EvalGraderResultMapper graderResultMapper;
     private final Clock clock;
 
@@ -75,7 +73,6 @@ public class EvalReportService {
         this.versionMapper = versionMapper;
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
-        this.versionCaseMapper = versionCaseMapper;
         this.graderResultMapper = graderResultMapper;
         this.clock = clock;
     }
@@ -85,140 +82,32 @@ public class EvalReportService {
         if (days < 1 || days > 365) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_report_days_invalid");
         }
-        String normalizedDatasetId =
-                datasetId != null && !datasetId.isBlank() ? datasetId.trim() : null;
-        Instant since = clock.instant().minus(days, ChronoUnit.DAYS);
+        String normalizedDatasetId = datasetId != null && !datasetId.isBlank() ? datasetId.trim() : null;
+        List<EvalRunEntity> runs = queryRunsInWindow(normalizedDatasetId, days);
+        Map<String, String> datasetNames = loadDatasetNames(runs);
 
-        LambdaQueryWrapper<EvalRunEntity> wrapper =
-                new LambdaQueryWrapper<EvalRunEntity>().ge(EvalRunEntity::getCreatedAt, since);
-        if (normalizedDatasetId != null) {
-            wrapper.eq(EvalRunEntity::getDatasetId, normalizedDatasetId);
-        }
-        wrapper.orderByAsc(EvalRunEntity::getCreatedAt);
-        List<EvalRunEntity> runs = evalRunMapper.selectList(wrapper);
-
-        Set<String> datasetIds =
-                runs.stream()
-                        .map(EvalRunEntity::getDatasetId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-        Map<String, String> datasetNames = new LinkedHashMap<>();
-        if (!datasetIds.isEmpty()) {
-            List<EvalDatasetEntity> datasets = datasetMapper.selectBatchIds(datasetIds);
-            if (datasets != null) {
-                for (EvalDatasetEntity ds : datasets) {
-                    datasetNames.put(ds.getId(), ds.getName());
-                }
-            }
-        }
-
-        int totalTrials = 0;
-        long totalInputTokens = 0L;
-        long totalOutputTokens = 0L;
-        BigDecimal totalCost = BigDecimal.ZERO;
-
-        Map<String, DailyAccumulator> dailyMap = new TreeMap<>();
-        Map<String, DatasetAccumulator> datasetMap = new LinkedHashMap<>();
-
-        for (EvalRunEntity run : runs) {
-            RunSummaryMetrics m =
-                    run.getSummaryMetrics() != null ? run.getSummaryMetrics() : RunSummaryMetrics.EMPTY;
-            int runTrials = m.totalTrials() != null ? m.totalTrials() : 0;
-            int completedTrials = m.completedTrials() != null ? m.completedTrials() : 0;
-            int passedTrials = m.passedTrials() != null ? m.passedTrials() : 0;
-            long inTok = m.totalInputTokens() != null ? m.totalInputTokens() : 0L;
-            long outTok = m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L;
-            BigDecimal runCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
-
-            totalTrials += runTrials;
-            totalInputTokens += inTok;
-            totalOutputTokens += outTok;
-            totalCost = totalCost.add(runCost);
-
-            String dateKey =
-                    run.getCreatedAt() != null
-                            ? UTC_DATE.format(run.getCreatedAt())
-                            : UTC_DATE.format(clock.instant());
-            DailyAccumulator dAcc = dailyMap.computeIfAbsent(dateKey, k -> new DailyAccumulator());
-            dAcc.runCount++;
-            dAcc.trialCount += runTrials;
-            dAcc.completedTrials += completedTrials;
-            dAcc.passedTrials += passedTrials;
-            dAcc.inputTokens += inTok;
-            dAcc.outputTokens += outTok;
-            dAcc.totalCost = dAcc.totalCost.add(runCost);
-
-            String dsId = run.getDatasetId() != null ? run.getDatasetId() : "unknown";
-            DatasetAccumulator dsAcc =
-                    datasetMap.computeIfAbsent(
-                            dsId,
-                            k ->
-                                    new DatasetAccumulator(
-                                            dsId, datasetNames.getOrDefault(dsId, dsId)));
-            dsAcc.runCount++;
-            dsAcc.trialCount += runTrials;
-            dsAcc.inputTokens += inTok;
-            dsAcc.outputTokens += outTok;
-            dsAcc.totalCost = dsAcc.totalCost.add(runCost);
-        }
-
-        List<EvalCostDailyPoint> daily = new ArrayList<>(dailyMap.size());
-        for (Map.Entry<String, DailyAccumulator> entry : dailyMap.entrySet()) {
-            DailyAccumulator acc = entry.getValue();
-            double passRate =
-                    acc.completedTrials > 0
-                            ? round4((double) acc.passedTrials / acc.completedTrials)
-                            : 0.0;
-            daily.add(
-                    new EvalCostDailyPoint(
-                            entry.getKey(),
-                            acc.runCount,
-                            acc.trialCount,
-                            acc.inputTokens,
-                            acc.outputTokens,
-                            acc.totalCost.setScale(6, RoundingMode.HALF_UP),
-                            passRate));
-        }
-
-        List<EvalCostDatasetBreakdown> byDataset =
-                datasetMap.values().stream()
-                        .sorted(
-                                Comparator.comparing((DatasetAccumulator a) -> a.totalCost)
-                                        .reversed()
-                                        .thenComparing(
-                                                (DatasetAccumulator a) ->
-                                                        a.inputTokens + a.outputTokens,
-                                                Comparator.reverseOrder()))
-                        .map(
-                                a ->
-                                        new EvalCostDatasetBreakdown(
-                                                a.datasetId,
-                                                a.datasetName,
-                                                a.runCount,
-                                                a.trialCount,
-                                                a.inputTokens,
-                                                a.outputTokens,
-                                                a.totalCost.setScale(6, RoundingMode.HALF_UP)))
-                        .toList();
+        CostAggregation agg = aggregateCost(runs, datasetNames);
+        List<EvalCostDailyPoint> daily = buildDailyPoints(agg.dailyMap);
+        List<EvalCostDatasetBreakdown> byDataset = buildDatasetBreakdown(agg.datasetMap);
 
         int runCount = runs.size();
-        long totalTokens = totalInputTokens + totalOutputTokens;
-        BigDecimal scaledTotalCost = totalCost.setScale(6, RoundingMode.HALF_UP);
-        BigDecimal avgCostPerRun =
-                runCount > 0
-                        ? scaledTotalCost.divide(
-                                BigDecimal.valueOf(runCount), 6, RoundingMode.HALF_UP)
-                        : BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
-        double avgTokensPerTrial =
-                totalTrials > 0 ? round2((double) totalTokens / totalTrials) : 0.0;
+        long totalTokens = agg.total.inputTokens + agg.total.outputTokens;
+        BigDecimal scaledTotalCost = agg.total.totalCost.setScale(6, RoundingMode.HALF_UP);
+        BigDecimal avgCostPerRun = runCount > 0
+                ? scaledTotalCost.divide(
+                        BigDecimal.valueOf(runCount), 6, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
+        double avgTokensPerTrial = agg.total.trialCount > 0
+                ? round2((double) totalTokens / agg.total.trialCount)
+                : 0.0;
 
         return new EvalCostReportResponse(
                 days,
                 normalizedDatasetId,
                 runCount,
-                totalTrials,
-                totalInputTokens,
-                totalOutputTokens,
+                agg.total.trialCount,
+                agg.total.inputTokens,
+                agg.total.outputTokens,
                 totalTokens,
                 scaledTotalCost,
                 avgCostPerRun,
@@ -231,9 +120,213 @@ public class EvalReportService {
         EvalAuthHelper.requireSuperAdmin(actor);
         EvalRunEntity run = evalRunService.requireRun(runId);
         List<EvalTrialEntity> trials = loadTrials(run.getId());
-        Map<String, EvalVersionCaseEntity> versionCaseMap = loadVersionCaseMap(trials);
-        Map<String, List<EvalGraderResultEntity>> gradersByTrial = loadGradersByTrial(trials);
+        return renderJUnitXml(
+                run,
+                trials,
+                evalRunService.loadVersionCaseMap(trials),
+                loadGradersByTrial(trials),
+                clock.instant());
+    }
 
+    public String generateMarkdownSummary(
+            AuthContext actor, String runId, Double gatePassRate) {
+        EvalAuthHelper.requireSuperAdmin(actor);
+        EvalRunEntity run = evalRunService.requireRun(runId);
+        EvalDatasetEntity dataset = run.getDatasetId() != null ? datasetMapper.selectById(run.getDatasetId())
+                : null;
+        EvalDatasetVersionEntity version = run.getDatasetVersionId() != null
+                ? versionMapper.selectById(run.getDatasetVersionId())
+                : null;
+        List<EvalTrialEntity> trials = loadTrials(run.getId());
+        return renderMarkdownSummary(
+                run,
+                dataset,
+                version,
+                trials,
+                evalRunService.loadVersionCaseMap(trials),
+                loadGradersByTrial(trials),
+                gatePassRate);
+    }
+
+    @SuppressWarnings("null")
+    private List<EvalRunEntity> queryRunsInWindow(String normalizedDatasetId, int days) {
+        Instant since = clock.instant().minus(days, ChronoUnit.DAYS);
+        LambdaQueryWrapper<EvalRunEntity> wrapper = new LambdaQueryWrapper<EvalRunEntity>()
+                .ge(EvalRunEntity::getCreatedAt, since);
+        if (normalizedDatasetId != null) {
+            wrapper.eq(EvalRunEntity::getDatasetId, normalizedDatasetId);
+        }
+        wrapper.orderByAsc(EvalRunEntity::getCreatedAt);
+        return evalRunMapper.selectList(wrapper);
+    }
+
+    @SuppressWarnings("null")
+    private Map<String, String> loadDatasetNames(List<EvalRunEntity> runs) {
+        Set<String> datasetIds = runs.stream()
+                .map(EvalRunEntity::getDatasetId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, String> datasetNames = new LinkedHashMap<>();
+        if (datasetIds.isEmpty()) {
+            return datasetNames;
+        }
+        List<EvalDatasetEntity> datasets = datasetMapper.selectByIds(datasetIds);
+        if (datasets != null) {
+            for (EvalDatasetEntity ds : datasets) {
+                datasetNames.put(ds.getId(), ds.getName());
+            }
+        }
+        return datasetNames;
+    }
+
+    private CostAggregation aggregateCost(
+            List<EvalRunEntity> runs, Map<String, String> datasetNames) {
+        CostAggregation agg = new CostAggregation();
+        for (EvalRunEntity run : runs) {
+            accumulateRun(agg, run, datasetNames);
+        }
+        return agg;
+    }
+
+    private void accumulateRun(
+            CostAggregation agg, EvalRunEntity run, Map<String, String> datasetNames) {
+        RunSummaryMetrics m = run.getSummaryMetrics() != null ? run.getSummaryMetrics()
+                : RunSummaryMetrics.EMPTY;
+        int runTrials = m.totalTrials() != null ? m.totalTrials() : 0;
+        int completedTrials = m.completedTrials() != null ? m.completedTrials() : 0;
+        int passedTrials = m.passedTrials() != null ? m.passedTrials() : 0;
+        long inTok = m.totalInputTokens() != null ? m.totalInputTokens() : 0L;
+        long outTok = m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L;
+        BigDecimal runCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
+
+        agg.total.record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
+
+        String dateKey = UTC_DATE.format(run.getCreatedAt() != null ? run.getCreatedAt() : clock.instant());
+        agg.dailyMap.computeIfAbsent(dateKey, k -> new CostBucket(dateKey, dateKey))
+                .record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
+
+        String dsId = run.getDatasetId() != null ? run.getDatasetId() : "unknown";
+        agg.datasetMap.computeIfAbsent(
+                dsId, k -> new CostBucket(dsId, datasetNames.getOrDefault(dsId, dsId)))
+                .record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
+    }
+
+    private static List<EvalCostDailyPoint> buildDailyPoints(Map<String, CostBucket> dailyMap) {
+        List<EvalCostDailyPoint> daily = new ArrayList<>(dailyMap.size());
+        for (Map.Entry<String, CostBucket> entry : dailyMap.entrySet()) {
+            CostBucket acc = entry.getValue();
+            double passRate = acc.completedTrials > 0
+                    ? EvalRunService.round4((double) acc.passedTrials / acc.completedTrials)
+                    : 0.0;
+            daily.add(
+                    new EvalCostDailyPoint(
+                            entry.getKey(),
+                            acc.runCount,
+                            acc.trialCount,
+                            acc.inputTokens,
+                            acc.outputTokens,
+                            acc.totalCost.setScale(6, RoundingMode.HALF_UP),
+                            passRate));
+        }
+        return daily;
+    }
+
+    private static List<EvalCostDatasetBreakdown> buildDatasetBreakdown(Map<String, CostBucket> datasetMap) {
+        return datasetMap.values().stream()
+                .sorted(
+                        Comparator.comparing((CostBucket a) -> a.totalCost)
+                                .reversed()
+                                .thenComparing(
+                                        (CostBucket a) -> a.inputTokens
+                                                + a.outputTokens,
+                                        Comparator.reverseOrder()))
+                .map(
+                        a -> new EvalCostDatasetBreakdown(
+                                a.key,
+                                a.label,
+                                a.runCount,
+                                a.trialCount,
+                                a.inputTokens,
+                                a.outputTokens,
+                                a.totalCost.setScale(6, RoundingMode.HALF_UP)))
+                .toList();
+    }
+
+    @SuppressWarnings("null")
+    private List<EvalTrialEntity> loadTrials(String runId) {
+        return evalTrialMapper.selectList(
+                new LambdaQueryWrapper<EvalTrialEntity>()
+                        .eq(EvalTrialEntity::getEvalRunId, runId)
+                        .orderByAsc(EvalTrialEntity::getCreatedAt)
+                        .orderByAsc(EvalTrialEntity::getId));
+    }
+
+    @SuppressWarnings("null")
+    private Map<String, List<EvalGraderResultEntity>> loadGradersByTrial(
+            List<EvalTrialEntity> trials) {
+        Set<String> trialIds = trials.stream()
+                .map(EvalTrialEntity::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (trialIds.isEmpty()) {
+            return Map.of();
+        }
+        List<EvalGraderResultEntity> rows = graderResultMapper.selectList(
+                new LambdaQueryWrapper<EvalGraderResultEntity>()
+                        .in(EvalGraderResultEntity::getTrialId, trialIds)
+                        .orderByAsc(EvalGraderResultEntity::getCreatedAt));
+        return rows.stream().collect(Collectors.groupingBy(EvalGraderResultEntity::getTrialId));
+    }
+
+    private static double round2(double value) {
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    private static final class CostAggregation {
+        final CostBucket total = new CostBucket("total", "total");
+        final Map<String, CostBucket> dailyMap = new TreeMap<>();
+        final Map<String, CostBucket> datasetMap = new LinkedHashMap<>();
+    }
+
+    private static final class CostBucket {
+        final String key;
+        final String label;
+        int runCount;
+        int trialCount;
+        int completedTrials;
+        int passedTrials;
+        long inputTokens;
+        long outputTokens;
+        BigDecimal totalCost = BigDecimal.ZERO;
+
+        CostBucket(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+
+        void record(
+                int trials,
+                int completed,
+                int passed,
+                long inTok,
+                long outTok,
+                BigDecimal cost) {
+            this.runCount++;
+            this.trialCount += trials;
+            this.completedTrials += completed;
+            this.passedTrials += passed;
+            this.inputTokens += inTok;
+            this.outputTokens += outTok;
+            this.totalCost = this.totalCost.add(cost);
+        }
+    }
+
+    private static String renderJUnitXml(
+            EvalRunEntity run,
+            List<EvalTrialEntity> trials,
+            Map<String, EvalVersionCaseEntity> versionCaseMap,
+            Map<String, List<EvalGraderResultEntity>> gradersByTrial,
+            Instant fallbackTimestamp) {
         int tests = trials.size();
         int failures = 0;
         int errors = 0;
@@ -242,113 +335,121 @@ public class EvalReportService {
 
         StringBuilder casesXml = new StringBuilder();
         for (EvalTrialEntity t : trials) {
-            EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
-            String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
-            String testName = caseKey + " #" + t.getTrialIndex();
-            long latencyMs = t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
-            totalLatencyMs += latencyMs;
-            String timeSec = formatSeconds(latencyMs);
-
-            casesXml.append("    <testcase classname=\"")
-                    .append(escapeXml(caseKey))
-                    .append("\" name=\"")
-                    .append(escapeXml(testName))
-                    .append("\" time=\"")
-                    .append(timeSec)
-                    .append("\">");
-
-            if (t.getStatus() == EvalTrialStatus.CANCELLED) {
+            totalLatencyMs += t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
+            int outcomeKind = appendJUnitTestCase(
+                    casesXml, t, versionCaseMap.get(t.getVersionCaseId()), gradersByTrial.get(t.getId()));
+            if (outcomeKind == 1) {
                 skipped++;
-                casesXml.append("<skipped message=\"Trial cancelled\"/>");
-            } else if (t.getStatus() == EvalTrialStatus.FAILED || t.getStatus() == EvalTrialStatus.TIMEOUT) {
+            } else if (outcomeKind == 2) {
                 errors++;
-                String statusStr = t.getStatus().value();
-                String errMsg =
-                        t.getErrorMessage() != null && !t.getErrorMessage().isBlank()
-                                ? t.getErrorMessage()
-                                : statusStr;
-                casesXml.append("<error type=\"")
-                        .append(escapeXml(statusStr))
-                        .append("\" message=\"")
-                        .append(escapeXml(errMsg))
-                        .append("\">")
-                        .append(escapeXml(buildGraderDetails(gradersByTrial.get(t.getId()))))
-                        .append("</error>");
-            } else if (!Boolean.TRUE.equals(t.getFinalPassed())) {
+            } else if (outcomeKind == 3) {
                 failures++;
-                List<EvalGraderResultEntity> results = gradersByTrial.get(t.getId());
-                String summaryMsg =
-                        "auto_score="
-                                + (t.getAutoScore() != null ? t.getAutoScore() : "N/A")
-                                + ", final_passed=false";
-                casesXml.append("<failure type=\"assertion_failed\" message=\"")
-                        .append(escapeXml(summaryMsg))
-                        .append("\">")
-                        .append(escapeXml(buildGraderDetails(results)))
-                        .append("</failure>");
             }
-            casesXml.append("</testcase>\n");
         }
 
         String totalTimeSec = formatSeconds(totalLatencyMs);
-        String timestamp =
-                run.getCreatedAt() != null
-                        ? run.getCreatedAt().toString()
-                        : clock.instant().toString();
-
-        StringBuilder xml = new StringBuilder();
-        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        xml.append("<testsuites name=\"")
-                .append(escapeXml(run.getName()))
-                .append("\" tests=\"")
-                .append(tests)
-                .append("\" failures=\"")
-                .append(failures)
-                .append("\" errors=\"")
-                .append(errors)
-                .append("\" skipped=\"")
-                .append(skipped)
-                .append("\" time=\"")
-                .append(totalTimeSec)
-                .append("\">\n");
-        xml.append("  <testsuite name=\"")
-                .append(escapeXml(run.getName()))
-                .append("\" tests=\"")
-                .append(tests)
-                .append("\" failures=\"")
-                .append(failures)
-                .append("\" errors=\"")
-                .append(errors)
-                .append("\" skipped=\"")
-                .append(skipped)
-                .append("\" time=\"")
-                .append(totalTimeSec)
-                .append("\" timestamp=\"")
-                .append(escapeXml(timestamp))
-                .append("\">\n");
-        xml.append(casesXml);
-        xml.append("  </testsuite>\n");
-        xml.append("</testsuites>\n");
-        return xml.toString();
+        String escapedName = escapeXml(run.getName());
+        String timestamp = escapeXml(run.getCreatedAt() != null
+                ? run.getCreatedAt().toString()
+                : fallbackTimestamp.toString());
+        String suiteAttrs = """
+                name="%s" tests="%d" failures="%d" errors="%d" skipped="%d" time="%s\"""".formatted(
+                escapedName, tests, failures, errors, skipped, totalTimeSec);
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <testsuites %s>
+                  <testsuite %s timestamp="%s">
+                %s  </testsuite>
+                </testsuites>
+                """.formatted(suiteAttrs, suiteAttrs, timestamp, casesXml);
     }
 
-    public String generateMarkdownSummary(
-            AuthContext actor, String runId, Double gatePassRate) {
-        EvalAuthHelper.requireSuperAdmin(actor);
-        EvalRunEntity run = evalRunService.requireRun(runId);
-        EvalDatasetEntity dataset =
-                run.getDatasetId() != null ? datasetMapper.selectById(run.getDatasetId()) : null;
-        EvalDatasetVersionEntity version =
-                run.getDatasetVersionId() != null
-                        ? versionMapper.selectById(run.getDatasetVersionId())
-                        : null;
+    private static int appendJUnitTestCase(
+            StringBuilder casesXml,
+            EvalTrialEntity t,
+            EvalVersionCaseEntity vc,
+            List<EvalGraderResultEntity> results) {
+        String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
+        String testName = caseKey + " #" + t.getTrialIndex();
+        long latencyMs = t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
 
-        List<EvalTrialEntity> trials = loadTrials(run.getId());
-        Map<String, EvalVersionCaseEntity> versionCaseMap = loadVersionCaseMap(trials);
-        Map<String, List<EvalGraderResultEntity>> gradersByTrial = loadGradersByTrial(trials);
+        int kind = 0;
+        String body = "";
+        if (t.getStatus() == EvalTrialStatus.CANCELLED) {
+            kind = 1;
+            body = "<skipped message=\"Trial cancelled\"/>";
+        } else if (t.getStatus() == EvalTrialStatus.FAILED
+                || t.getStatus() == EvalTrialStatus.TIMEOUT) {
+            kind = 2;
+            String statusStr = t.getStatus().value();
+            String errMsg = t.getErrorMessage() != null && !t.getErrorMessage().isBlank()
+                    ? t.getErrorMessage()
+                    : statusStr;
+            body = """
+                    <error type="%s" message="%s">%s</error>""".formatted(
+                    escapeXml(statusStr), escapeXml(errMsg), escapeXml(buildGraderDetails(results)));
+        } else if (!Boolean.TRUE.equals(t.getFinalPassed())) {
+            kind = 3;
+            String summaryMsg = "auto_score="
+                    + (t.getAutoScore() != null ? t.getAutoScore() : "N/A")
+                    + ", final_passed=false";
+            body = """
+                    <failure type="assertion_failed" message="%s">%s</failure>""".formatted(
+                    escapeXml(summaryMsg), escapeXml(buildGraderDetails(results)));
+        }
+        casesXml.append("""
+                    <testcase classname="%s" name="%s" time="%s">%s</testcase>
+                """.formatted(escapeXml(caseKey), escapeXml(testName), formatSeconds(latencyMs), body));
+        return kind;
+    }
 
-        RunSummaryMetrics m =
-                run.getSummaryMetrics() != null ? run.getSummaryMetrics() : RunSummaryMetrics.EMPTY;
+    private static String renderMarkdownSummary(
+            EvalRunEntity run,
+            EvalDatasetEntity dataset,
+            EvalDatasetVersionEntity version,
+            List<EvalTrialEntity> trials,
+            Map<String, EvalVersionCaseEntity> versionCaseMap,
+            Map<String, List<EvalGraderResultEntity>> gradersByTrial,
+            Double gatePassRate) {
+        RunSummaryMetrics m = run.getSummaryMetrics() != null ? run.getSummaryMetrics() : RunSummaryMetrics.EMPTY;
+        StringBuilder md = new StringBuilder();
+        appendMarkdownHeader(md, run, dataset, version, m, gatePassRate);
+        appendMarkdownMetricsTable(md, m);
+        appendMarkdownFailedTrials(md, trials, versionCaseMap, gradersByTrial);
+        return md.toString();
+    }
+
+    private static void appendMarkdownHeader(
+            StringBuilder md,
+            EvalRunEntity run,
+            EvalDatasetEntity dataset,
+            EvalDatasetVersionEntity version,
+            RunSummaryMetrics m,
+            Double gatePassRate) {
+        double passRate = m.passRate() != null ? m.passRate() : 0.0;
+        String datasetLabel = (dataset != null ? dataset.getName() : run.getDatasetId())
+                + (version != null ? " (v" + version.getVersionNo() + ")" : "");
+        String statusStr = run.getStatus() != null ? run.getStatus().value() : null;
+        md.append("""
+                ## Athena Eval Summary: %s
+
+                - **Run ID**: `%s`
+                - **Dataset**: %s
+                - **Status**: `%s`
+                """.formatted(run.getName(), run.getId(), datasetLabel, statusStr));
+        if (run.getGitCommit() != null && !run.getGitCommit().isBlank()) {
+            md.append("- **Git Commit**: `").append(run.getGitCommit()).append("`\n");
+        }
+        if (gatePassRate != null) {
+            boolean gatePassed = run.getStatus() == EvalRunStatus.COMPLETED
+                    && (m.errorTrials() != null ? m.errorTrials() : 0) == 0
+                    && passRate >= gatePassRate;
+            md.append("- **CI Gate (threshold %s)**: %s\n"
+                    .formatted(formatPct(gatePassRate), gatePassed ? "PASSED" : "FAILED"));
+        }
+    }
+
+    private static void appendMarkdownMetricsTable(StringBuilder md, RunSummaryMetrics m) {
         double passRate = m.passRate() != null ? m.passRate() : 0.0;
         double passAtK = m.casePassAtK() != null ? m.casePassAtK() : 0.0;
         double passPowK = m.casePassPowK() != null ? m.casePassPowK() : 0.0;
@@ -358,141 +459,74 @@ public class EvalReportService {
         long totalTokens = (m.totalInputTokens() != null ? m.totalInputTokens() : 0L)
                 + (m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L);
         BigDecimal totalCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
-        int reviewedCount = 0;
-        String agreementText = "—";
 
-        StringBuilder md = new StringBuilder();
-        md.append("## Athena Eval Summary: ").append(run.getName()).append("\n\n");
-        md.append("- **Run ID**: `").append(run.getId()).append("`\n");
-        md.append("- **Dataset**: ")
-                .append(dataset != null ? dataset.getName() : run.getDatasetId())
-                .append(version != null ? " (v" + version.getVersionNo() + ")" : "")
-                .append("\n");
-        md.append("- **Status**: `").append(run.getStatus() != null ? run.getStatus().value() : null).append("`\n");
-        if (run.getGitCommit() != null && !run.getGitCommit().isBlank()) {
-            md.append("- **Git Commit**: `").append(run.getGitCommit()).append("`\n");
-        }
-        if (gatePassRate != null) {
-            boolean gatePassed =
-                    run.getStatus() == EvalRunStatus.COMPLETED
-                            && (m.errorTrials() != null ? m.errorTrials() : 0) == 0
-                            && passRate >= gatePassRate;
-            md.append("- **CI Gate (threshold ")
-                    .append(formatPct(gatePassRate))
-                    .append(")**: ")
-                    .append(gatePassed ? "PASSED" : "FAILED")
-                    .append("\n");
-        }
-        md.append("\n### Metrics\n\n");
-        md.append("| Metric | Value |\n");
-        md.append("| --- | --- |\n");
-        md.append("| Pass Rate | ")
-                .append(formatPct(passRate))
-                .append(" (")
-                .append(m.passedTrials() != null ? m.passedTrials() : 0)
-                .append("/")
-                .append(m.totalTrials() != null ? m.totalTrials() : 0)
-                .append(") |\n");
-        md.append("| pass@k / pass^k | ")
-                .append(formatPct(passAtK))
-                .append(" / ")
-                .append(formatPct(passPowK))
-                .append(" |\n");
-        md.append("| Mean Score | ").append(String.format(Locale.US, "%.4f", meanScore)).append(" |\n");
-        md.append("| Latency (P50 / P95) | ").append(p50).append(" ms / ").append(p95).append(" ms |\n");
-        md.append("| Total Tokens | ").append(totalTokens).append(" |\n");
-        md.append("| Estimated Cost (USD) | $")
-                .append(totalCost.setScale(4, RoundingMode.HALF_UP))
-                .append(" |\n");
-        md.append("| Human Reviewed / Judge Agreement | ")
-                .append(reviewedCount)
-                .append(" / ")
-                .append(agreementText)
-                .append(" |\n\n");
+        md.append("""
 
-        List<EvalTrialEntity> failedTrials =
-                trials.stream()
-                        .filter(
-                                t ->
-                                        !Boolean.TRUE.equals(t.getFinalPassed())
-                                                || t.getStatus() == EvalTrialStatus.FAILED
-                                                || t.getStatus() == EvalTrialStatus.TIMEOUT)
-                        .toList();
+                ### Metrics
 
+                | Metric | Value |
+                | --- | --- |
+                | Pass Rate | %s (%d/%d) |
+                | pass@k / pass^k | %s / %s |
+                | Mean Score | %s |
+                | Latency (P50 / P95) | %d ms / %d ms |
+                | Total Tokens | %d |
+                | Estimated Cost (USD) | $%s |
+                | Human Reviewed / Judge Agreement | 0 / — |
+
+                """.formatted(
+                formatPct(passRate),
+                m.passedTrials() != null ? m.passedTrials() : 0,
+                m.totalTrials() != null ? m.totalTrials() : 0,
+                formatPct(passAtK),
+                formatPct(passPowK),
+                String.format(Locale.US, "%.4f", meanScore),
+                p50,
+                p95,
+                totalTokens,
+                totalCost.setScale(4, RoundingMode.HALF_UP)));
+    }
+
+    private static void appendMarkdownFailedTrials(
+            StringBuilder md,
+            List<EvalTrialEntity> trials,
+            Map<String, EvalVersionCaseEntity> versionCaseMap,
+            Map<String, List<EvalGraderResultEntity>> gradersByTrial) {
+        List<EvalTrialEntity> failedTrials = trials.stream()
+                .filter(
+                        t -> !Boolean.TRUE.equals(t.getFinalPassed())
+                                || t.getStatus() == EvalTrialStatus.FAILED
+                                || t.getStatus() == EvalTrialStatus.TIMEOUT)
+                .toList();
         md.append("### Failed / Error Trials (").append(failedTrials.size()).append(")\n\n");
         if (failedTrials.isEmpty()) {
             md.append("All trials passed.\n");
-        } else {
-            md.append("| Case Key | Trial # | Status | Auto Score | Human Override | Reason |\n");
-            md.append("| --- | --- | --- | --- | --- | --- |\n");
-            for (EvalTrialEntity t : failedTrials) {
-                EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
-                String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
-                String reason = resolveFailureReason(t, gradersByTrial.get(t.getId()));
-                String humanCol =
-                        t.getHumanOverridePassed() != null
-                                ? t.getHumanOverridePassed()
-                                        + " ("
-                                        + (t.getHumanOverrideScore() != null
-                                                ? t.getHumanOverrideScore()
-                                                : "—")
-                                        + ")"
-                                : "—";
-                md.append("| `")
-                        .append(escapeMdCell(caseKey))
-                        .append("` | #")
-                        .append(t.getTrialIndex())
-                        .append(" | ")
-                        .append(t.getStatus() != null ? t.getStatus().value() : null)
-                        .append(" | ")
-                        .append(t.getAutoScore() != null ? t.getAutoScore() : "—")
-                        .append(" | ")
-                        .append(humanCol)
-                        .append(" | ")
-                        .append(escapeMdCell(reason))
-                        .append(" |\n");
-            }
+            return;
         }
-        return md.toString();
+        md.append("""
+                | Case Key | Trial # | Status | Auto Score | Human Override | Reason |
+                | --- | --- | --- | --- | --- | --- |
+                """);
+        for (EvalTrialEntity t : failedTrials) {
+            EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
+            String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
+            String reason = resolveFailureReason(t, gradersByTrial.get(t.getId()));
+            md.append("| `%s` | #%s | %s | %s | %s | %s |\n".formatted(
+                    escapeMdCell(caseKey),
+                    t.getTrialIndex(),
+                    t.getStatus() != null ? t.getStatus().value() : null,
+                    t.getAutoScore() != null ? t.getAutoScore() : "—",
+                    formatHumanOverride(t),
+                    escapeMdCell(reason)));
+        }
     }
 
-    private List<EvalTrialEntity> loadTrials(String runId) {
-        return evalTrialMapper.selectList(
-                new LambdaQueryWrapper<EvalTrialEntity>()
-                        .eq(EvalTrialEntity::getEvalRunId, runId)
-                        .orderByAsc(EvalTrialEntity::getCreatedAt)
-                        .orderByAsc(EvalTrialEntity::getId));
-    }
-
-    private Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
-        Set<String> ids =
-                trials.stream()
-                        .map(EvalTrialEntity::getVersionCaseId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
+    private static String formatHumanOverride(EvalTrialEntity t) {
+        if (t.getHumanOverridePassed() == null) {
+            return "—";
         }
-        return versionCaseMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(EvalVersionCaseEntity::getId, v -> v));
-    }
-
-    private Map<String, List<EvalGraderResultEntity>> loadGradersByTrial(
-            List<EvalTrialEntity> trials) {
-        Set<String> trialIds =
-                trials.stream()
-                        .map(EvalTrialEntity::getId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-        if (trialIds.isEmpty()) {
-            return Map.of();
-        }
-        List<EvalGraderResultEntity> rows =
-                graderResultMapper.selectList(
-                        new LambdaQueryWrapper<EvalGraderResultEntity>()
-                                .in(EvalGraderResultEntity::getTrialId, trialIds)
-                                .orderByAsc(EvalGraderResultEntity::getCreatedAt));
-        return rows.stream().collect(Collectors.groupingBy(EvalGraderResultEntity::getTrialId));
+        Object score = t.getHumanOverrideScore() != null ? t.getHumanOverrideScore() : "—";
+        return t.getHumanOverridePassed() + " (" + score + ")";
     }
 
     private static String buildGraderDetails(List<EvalGraderResultEntity> results) {
@@ -501,22 +535,23 @@ public class EvalReportService {
         }
         StringBuilder sb = new StringBuilder();
         for (EvalGraderResultEntity r : results) {
-            if (!Boolean.TRUE.equals(r.getPassed())) {
-                if (!sb.isEmpty()) {
-                    sb.append('\n');
-                }
-                sb.append('[')
-                        .append(r.getGraderType() != null ? r.getGraderType().value() : null)
-                        .append("] ")
-                        .append(r.getGraderName())
-                        .append(" (")
-                        .append(r.getScore())
-                        .append('/')
-                        .append(r.getMaxScore())
-                        .append(')');
-                if (r.getReasoning() != null && !r.getReasoning().isBlank()) {
-                    sb.append(": ").append(r.getReasoning());
-                }
+            if (Boolean.TRUE.equals(r.getPassed())) {
+                continue;
+            }
+            if (!sb.isEmpty()) {
+                sb.append('\n');
+            }
+            sb.append('[')
+                    .append(r.getGraderType() != null ? r.getGraderType().value() : null)
+                    .append("] ")
+                    .append(r.getGraderName())
+                    .append(" (")
+                    .append(r.getScore())
+                    .append('/')
+                    .append(r.getMaxScore())
+                    .append(')');
+            if (r.getReasoning() != null && !r.getReasoning().isBlank()) {
+                sb.append(": ").append(r.getReasoning());
             }
         }
         return sb.toString();
@@ -575,67 +610,5 @@ public class EvalReportService {
 
     private static String formatPct(double value) {
         return String.format(Locale.US, "%.1f%%", value * 100.0);
-    }
-
-    private static int intVal(Object v) {
-        return v instanceof Number n ? n.intValue() : 0;
-    }
-
-    private static long longVal(Object v) {
-        return v instanceof Number n ? n.longValue() : 0L;
-    }
-
-    private static double doubleVal(Object v) {
-        return v instanceof Number n ? n.doubleValue() : 0.0;
-    }
-
-    private static BigDecimal decimalVal(Object v) {
-        if (v instanceof BigDecimal bd) {
-            return bd;
-        }
-        if (v instanceof Number n) {
-            return BigDecimal.valueOf(n.doubleValue());
-        }
-        if (v instanceof String s && !s.isBlank()) {
-            try {
-                return new BigDecimal(s.trim());
-            } catch (NumberFormatException ignored) {
-                return BigDecimal.ZERO;
-            }
-        }
-        return BigDecimal.ZERO;
-    }
-
-    private static double round4(double value) {
-        return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
-    }
-
-    private static double round2(double value) {
-        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
-    }
-
-    private static final class DailyAccumulator {
-        int runCount;
-        int trialCount;
-        int completedTrials;
-        int passedTrials;
-        long inputTokens;
-        long outputTokens;
-        BigDecimal totalCost = BigDecimal.ZERO;
-    }
-
-    private static final class DatasetAccumulator {
-        final String datasetId;
-        final String datasetName;
-        int runCount;
-        int trialCount;
-        long inputTokens;
-        long outputTokens;
-        BigDecimal totalCost = BigDecimal.ZERO;
-
-        DatasetAccumulator(String datasetId, String datasetName) {
-            this.datasetId = datasetId;
-            this.datasetName = datasetName;
-        }
     }
 }

@@ -10,7 +10,7 @@ import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.enums.EvalMockStatus;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryScope;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalCaseModels.AttachmentRef;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;

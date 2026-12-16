@@ -1,31 +1,12 @@
 package com.athena.llm.service;
 
-
-
-
-
-import com.athena.llm.enums.TokenizerEncoding;
-import com.athena.llm.enums.LlmProtocol;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.common.enums.SecretPurpose;
-import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.llm.entity.LlmCurrentCompressionPolicyEntity;
-import com.athena.llm.entity.LlmDefaultModelProfileEntity;
+import com.athena.config.JacksonConfig;
+import com.athena.llm.LlmPostgresTestSupport;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
-import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
-import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
-import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
-import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.CompressionPolicyResponse;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
@@ -35,227 +16,179 @@ import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.model.LlmModels.UserModelCatalogResponse;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
-import com.athena.security.crypto.SecretCipher;
-import com.athena.security.model.AuthContext;
-import com.athena.security.model.AuthUser;
 import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.Base64;
-import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 class ModelProfileServiceExtendedTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
-
-    private LlmModelProfileVersionMapper profileMapper;
-    private LlmDefaultModelProfileMapper defaultMapper;
-    private LlmCompressionPolicyVersionMapper policyVersionMapper;
-    private LlmCurrentCompressionPolicyMapper currentPolicyMapper;
-    private AuthSessionMapper authSessionMapper;
-    private UserMapper userMapper;
-    private SecretCipher secretCipher;
-    private ModelProfileService service;
-    private AuthContext adminActor;
-
-    @BeforeEach
-    void setUp() {
-        profileMapper = mock(LlmModelProfileVersionMapper.class);
-        defaultMapper = mock(LlmDefaultModelProfileMapper.class);
-        policyVersionMapper = mock(LlmCompressionPolicyVersionMapper.class);
-        currentPolicyMapper = mock(LlmCurrentCompressionPolicyMapper.class);
-        authSessionMapper = mock(AuthSessionMapper.class);
-        userMapper = mock(UserMapper.class);
-        String keyB64 = Base64.getEncoder().encodeToString(new byte[32]);
-        secretCipher = SecretCipher.fromEncodedKey(keyB64, 1);
-
-        service = new ModelProfileService(
-                profileMapper,
-                defaultMapper,
-                policyVersionMapper,
-                currentPolicyMapper,
-                authSessionMapper,
-                userMapper,
-                secretCipher,
-                Clock.fixed(NOW, ZoneOffset.UTC));
-        adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
-                "ses_1");
-    }
-
-    private void stubAdmin() {
-        AuthSessionEntity ses = new AuthSessionEntity();
-        ses.setId("ses_1");
-        when(authSessionMapper.selectOne(any())).thenReturn(ses);
-        UserEntity user = new UserEntity();
-        user.setId("u_admin");
-        user.setRole(UserRole.SUPER_ADMIN);
-        user.setStatus(UserStatus.ACTIVE);
-        when(userMapper.selectOne(any())).thenReturn(user);
-    }
-
-    private LlmModelProfileVersionEntity sealedProfile(String id) {
-        SecretCipher.SealedSecrets sealed = secretCipher.seal(id, SecretPurpose.LLM_API_KEY, Map.of("api_key", "sk-secret-123"));
-        LlmModelProfileVersionEntity e = new LlmModelProfileVersionEntity();
-        e.setId(id);
-        e.setName("GPT-4o");
-        e.setProtocol(LlmProtocol.CHAT_COMPLETIONS);
-        e.setBaseUrl("https://api.openai.com/v1");
-        e.setModel("gpt-4o");
-        e.setApiKeyCiphertext(sealed.ciphertext());
-        e.setApiKeyNonce(sealed.nonce());
-        e.setApiKeyEncryptionKeyVersion(sealed.keyVersion());
-        e.setContextWindowTokens(128000);
-        e.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
-        e.setSupportsStream(true);
-        e.setSupportsTools(true);
-        e.setSupportsParallelToolCalls(true);
-        e.setMaxOutputTokens(4096);
-        e.setRequestTimeoutSeconds(60);
-        e.setExecutionTimeoutSeconds(300);
-        e.setMaxConcurrency(4);
-        e.setTemperature(0.7);
-        e.setEnabled(true);
-        e.setVisibleToUsers(true);
-        e.setScenarioLabel("General");
-        e.setScenarioDescription("Daily tasks");
-        e.setSupportsVision(true);
-        e.setVersion(1);
-        e.setCreatedAt(NOW);
-        e.setUpdatedAt(NOW);
-        return e;
-    }
-
     @Test
-    void listWithDefault_andListUserCatalog() {
-        stubAdmin();
-        LlmModelProfileVersionEntity p1 = sealedProfile("llmprof_1");
-        when(profileMapper.selectList(any())).thenReturn(List.of(p1));
-        when(defaultMapper.selectActiveDefaultProfileId()).thenReturn("llmprof_1");
+    void lifecycleGuardsCompressionPolicyAndCredentialsWithRealPg() throws Exception {
+        LlmPostgresTestSupport.withIsolatedSchema(
+                "llm_prof_ext",
+                ctx -> {
+                    Instant now = LlmPostgresTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            LlmPostgresTestSupport.seedUserWithActiveSession(
+                                    ctx.jdbc(), "u_admin", "ses_1", UserRole.SUPER_ADMIN, now);
+                    AuthContext member =
+                            LlmPostgresTestSupport.seedUserWithActiveSession(
+                                    ctx.jdbc(), "u_member", "ses_2", UserRole.MEMBER, now);
+                    ModelProfileService service = ctx.modelProfileService();
 
-        ModelProfileListResponse adminList = service.listWithDefault(adminActor);
-        assertThat(adminList.defaultProfileId()).isEqualTo("llmprof_1");
-        assertThat(adminList.items()).hasSize(1);
+                    // 非超管禁止访问管理接口
+                    assertThatThrownBy(() -> service.listWithDefault(member))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_model_profile_forbidden");
 
-        UserModelCatalogResponse catalog = service.listUserCatalog();
-        assertThat(catalog.defaultModelId()).isEqualTo("llmprof_1");
-        assertThat(catalog.items().get(0).isDefault()).isTrue();
-    }
+                    ModelProfileResponse p1 =
+                            service.create(
+                                    admin,
+                                    new ModelProfileCreateRequest(
+                                            "GPT-4o",
+                                            "https://api.openai.com/v1",
+                                            "gpt-4o",
+                                            "sk-secret-123",
+                                            128_000,
+                                            TokenizerEncoding.O200K_BASE,
+                                            true,
+                                            true,
+                                            true,
+                                            4096,
+                                            60,
+                                            300,
+                                            4,
+                                            0.7,
+                                            true,
+                                            "General",
+                                            "Daily tasks",
+                                            true));
+                    ModelProfileResponse p2 =
+                            service.create(
+                                    admin,
+                                    new ModelProfileCreateRequest(
+                                            "Claude",
+                                            "https://api.example.com/v1",
+                                            "claude-3",
+                                            "sk-initial-key",
+                                            200_000,
+                                            TokenizerEncoding.CL100K_BASE,
+                                            true,
+                                            true,
+                                            true,
+                                            4096,
+                                            60,
+                                            300,
+                                            4,
+                                            0.5,
+                                            true,
+                                            "Coding",
+                                            "Code tasks",
+                                            false));
 
-    @Test
-    void setEnabled_delete_setDefault_andReferenceGuards() {
-        stubAdmin();
-        LlmModelProfileVersionEntity p1 = sealedProfile("llmprof_1");
-        when(profileMapper.selectActiveByIdForUpdate("llmprof_1")).thenReturn(p1);
+                    // 未配置压缩策略时返回空响应
+                    assertThat(service.getCompressionPolicy(admin).compressionModelProfileId())
+                            .isNull();
+                    assertThat(service.getCurrentCompressionPolicyEntity()).isNull();
+                    assertThat(service.getCompressionPolicyEntity(null)).isNull();
 
-        // Guarded by default profile
-        LlmDefaultModelProfileEntity defRow = new LlmDefaultModelProfileEntity();
-        defRow.setModelProfileId("llmprof_1");
-        when(defaultMapper.selectForUpdate()).thenReturn(defRow);
-        assertThatThrownBy(() -> service.setEnabled(adminActor, "llmprof_1", false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("model_profile_in_use_as_default")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.CONFLICT);
+                    // 设置默认模型与列表验证
+                    service.setDefault(admin, p1.id());
+                    ModelProfileListResponse adminList = service.listWithDefault(admin);
+                    assertThat(adminList.defaultProfileId()).isEqualTo(p1.id());
+                    assertThat(adminList.items()).hasSize(2);
 
-        // Guarded by compression policy
-        when(defaultMapper.selectForUpdate()).thenReturn(null);
-        LlmCurrentCompressionPolicyEntity cp = new LlmCurrentCompressionPolicyEntity();
-        cp.setPolicyVersionId("cmpol_1");
-        LlmCompressionPolicyVersionEntity cpv = new LlmCompressionPolicyVersionEntity();
-        cpv.setId("cmpol_1");
-        cpv.setCompressionModelProfileId("llmprof_1");
-        when(currentPolicyMapper.selectForUpdate()).thenReturn(cp);
-        when(policyVersionMapper.selectById("cmpol_1")).thenReturn(cpv);
-        assertThatThrownBy(() -> service.setEnabled(adminActor, "llmprof_1", false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("model_profile_in_use_by_compression_policy");
+                    UserModelCatalogResponse catalog = service.listUserCatalog();
+                    assertThat(catalog.defaultModelId()).isEqualTo(p1.id());
+                    assertThat(catalog.items())
+                            .anySatisfy(
+                                    item -> {
+                                        assertThat(item.id()).isEqualTo(p1.id());
+                                        assertThat(item.isDefault()).isTrue();
+                                    });
 
-        // Guarded by subagent on delete
-        when(currentPolicyMapper.selectForUpdate()).thenReturn(null);
-        when(profileMapper.countActiveSubagentsByModelProfileId("llmprof_1")).thenReturn(1L);
-        assertThatThrownBy(() -> service.delete(adminActor, "llmprof_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("model_profile_in_use_by_subagent");
+                    // 默认模型禁止停用
+                    assertThatThrownBy(() -> service.setEnabled(admin, p1.id(), false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_in_use_as_default")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.CONFLICT);
 
-        // setEnabled(false) succeeds when unreferenced
-        ModelProfileResponse disabled = service.setEnabled(adminActor, "llmprof_1", false);
-        assertThat(disabled.enabled()).isFalse();
+                    // 设置压缩策略后禁止停用压缩模型
+                    CompressionPolicyResponse pol =
+                            service.setCompressionPolicy(
+                                    admin,
+                                    new CompressionPolicyRequest(
+                                            p2.id(), 10_000L, 0.3, 4_000L, 0.2, 2_000L));
+                    assertThat(pol.compressionModelProfileId()).isEqualTo(p2.id());
+                    assertThat(service.getCompressionPolicy(admin).id()).isEqualTo(pol.id());
+                    assertThat(service.getCompressionPolicyEntity(pol.id())).isNotNull();
 
-        // setDefault fails when disabled, succeeds when enabled
-        assertThatThrownBy(() -> service.setDefault(adminActor, "llmprof_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("llm_model_profile_not_found");
-        p1.setEnabled(true);
-        service.setDefault(adminActor, "llmprof_1");
-        verify(defaultMapper).upsertDefault("llmprof_1");
+                    assertThatThrownBy(() -> service.setEnabled(admin, p2.id(), false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_in_use_by_compression_policy");
 
-        // delete succeeds when unreferenced
-        when(profileMapper.countActiveSubagentsByModelProfileId("llmprof_1")).thenReturn(0L);
-        service.delete(adminActor, "llmprof_1");
-        assertThat(p1.getDeletedAt()).isEqualTo(NOW);
-    }
+                    // 切换压缩策略至 p1 后，为 p2 绑定子智能体引用并验证删除保护
+                    service.setCompressionPolicy(
+                            admin,
+                            new CompressionPolicyRequest(
+                                    p1.id(), 12_000L, 0.3, 4_000L, 0.2, 2_000L));
+                    LlmPostgresTestSupport.seedSubagentReferencingModel(
+                            ctx.jdbc(), "sub_1", p2.id(), now);
+                    assertThatThrownBy(() -> service.delete(admin, p2.id()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_in_use_by_subagent");
 
-    @Test
-    void compressionPolicy_buildSnapshot_andResolveRuntimeCredentials() {
-        stubAdmin();
-        LlmModelProfileVersionEntity p1 = sealedProfile("llmprof_1");
-        when(profileMapper.selectEnabledByIdForShare("llmprof_1")).thenReturn(p1);
+                    // 移除子智能体引用后，停用、拒绝设为默认、再启用、版本冲突、密钥轮换与软删除
+                    ctx.jdbc().update("DELETE FROM subagents WHERE id = 'sub_1'");
+                    ModelProfileResponse disabled = service.setEnabled(admin, p2.id(), false);
+                    assertThat(disabled.enabled()).isFalse();
+                    assertThatThrownBy(() -> service.setDefault(admin, p2.id()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_model_profile_not_found");
 
-        CompressionPolicyResponse setResp = service.setCompressionPolicy(
-                adminActor, new CompressionPolicyRequest("llmprof_1", 10000L, 0.3, 4000L, 0.2, 2000L));
-        assertThat(setResp.compressionModelProfileId()).isEqualTo("llmprof_1");
-        verify(policyVersionMapper).insert(any(LlmCompressionPolicyVersionEntity.class));
-        verify(currentPolicyMapper).upsertCurrent(any());
+                    service.setEnabled(admin, p2.id(), true);
+                    var mapper = JacksonConfig.sharedJsonMapper();
+                    ModelProfileUpdatePatch conflictPatch =
+                            ModelProfileUpdatePatch.fromJsonNode(
+                                    mapper.valueToTree(
+                                            Map.of("expected_version", 99, "name", "Other")));
+                    assertThatThrownBy(() -> service.update(admin, p2.id(), conflictPatch))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("model_profile_version_conflict");
 
-        when(currentPolicyMapper.selectCurrentPolicyVersion()).thenReturn(null);
-        assertThat(service.getCompressionPolicy(adminActor).compressionModelProfileId()).isNull();
-        assertThat(service.getCurrentCompressionPolicyEntity()).isNull();
-        assertThat(service.getCompressionPolicyEntity(null)).isNull();
+                    ModelProfileUpdatePatch okPatch =
+                            ModelProfileUpdatePatch.fromJsonNode(
+                                    mapper.valueToTree(
+                                            Map.of(
+                                                    "expected_version",
+                                                    3,
+                                                    "name",
+                                                    "Claude Updated",
+                                                    "api_key",
+                                                    "sk-rotated-key")));
+                    ModelProfileResponse updated = service.update(admin, p2.id(), okPatch);
+                    assertThat(updated.name()).isEqualTo("Claude Updated");
+                    assertThat(updated.version()).isEqualTo(4);
+                    assertThat(service.resolveRuntimeCredentials(p2.id()).apiKey())
+                            .isEqualTo("sk-rotated-key");
 
-        // buildModelSnapshot & resolveRuntimeCredentials
-        when(defaultMapper.selectActiveDefaultProfileId()).thenReturn("llmprof_1");
-        when(profileMapper.selectById("llmprof_1")).thenReturn(p1);
-        ModelSnapshot snap = service.buildModelSnapshot(null);
-        assertThat(snap.id()).isEqualTo("llmprof_1");
+                    // buildModelSnapshot(null) 自动取默认模型
+                    ModelSnapshot snap = service.buildModelSnapshot(null);
+                    assertThat(snap.id()).isEqualTo(p1.id());
+                    RuntimeModelProfile runtime = service.resolveRuntimeCredentials(p1.id());
+                    assertThat(runtime.apiKey()).isEqualTo("sk-secret-123");
 
-        RuntimeModelProfile runtime = service.resolveRuntimeCredentials("llmprof_1");
-        assertThat(runtime.apiKey()).isEqualTo("sk-secret-123");
-    }
-
-    @Test
-    void createAndUpdate_validatesAndRotatesApiKey() {
-        stubAdmin();
-        ModelProfileCreateRequest createReq = new ModelProfileCreateRequest(
-                "Claude", "https://api.example.com/v1", "claude-3", "sk-initial-key",
-                200000, TokenizerEncoding.CL100K_BASE, true, true, true, 4096, 60, 300, 4, 0.5, true, "Coding", "Code tasks", false);
-        ModelProfileResponse created = service.create(adminActor, createReq);
-        assertThat(created.name()).isEqualTo("Claude");
-        verify(profileMapper).insert(any(LlmModelProfileVersionEntity.class));
-
-        // Update with version conflict & with new apiKey
-        LlmModelProfileVersionEntity p1 = sealedProfile("llmprof_1");
-        when(profileMapper.selectActiveByIdForUpdate("llmprof_1")).thenReturn(p1);
-        var mapper = com.athena.config.JacksonConfig.sharedJsonMapper();
-
-        ModelProfileUpdatePatch conflictPatch = ModelProfileUpdatePatch.fromJsonNode(
-                mapper.valueToTree(Map.of("expected_version", 99, "name", "Other")));
-        assertThatThrownBy(() -> service.update(adminActor, "llmprof_1", conflictPatch))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("model_profile_version_conflict");
-
-        ModelProfileUpdatePatch okPatch = ModelProfileUpdatePatch.fromJsonNode(
-                mapper.valueToTree(Map.of("expected_version", 1, "name", "GPT-4o Updated", "api_key", "sk-rotated-key")));
-        ModelProfileResponse updated = service.update(adminActor, "llmprof_1", okPatch);
-        assertThat(updated.name()).isEqualTo("GPT-4o Updated");
-        assertThat(updated.version()).isEqualTo(2);
+                    // 软删除未被引用的 p2
+                    service.delete(admin, p2.id());
+                    LlmModelProfileVersionEntity deletedRow =
+                            ctx.profileMapper().selectById(p2.id());
+                    assertThat(deletedRow.getDeletedAt()).isEqualTo(now);
+                    assertThat(deletedRow.getEnabled()).isFalse();
+                });
     }
 }

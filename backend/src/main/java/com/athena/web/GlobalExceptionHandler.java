@@ -2,7 +2,6 @@ package com.athena.web;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +11,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -52,18 +50,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex) {
-        List<Map<String, Object>> safeErrors = new ArrayList<>();
-        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("loc", List.of("body", fieldError.getField()));
-            item.put(
-                    "msg",
-                    fieldError.getDefaultMessage() != null
-                            ? fieldError.getDefaultMessage()
-                            : "validation_error");
-            item.put("type", "value_error");
-            safeErrors.add(item);
-        }
+        List<Map<String, Object>> safeErrors = ex.getBindingResult().getFieldErrors().stream()
+                .map(fieldError -> Map.<String, Object>of(
+                        "loc", List.of("body", fieldError.getField()),
+                        "msg", fieldError.getDefaultMessage() != null
+                                ? fieldError.getDefaultMessage()
+                                : "validation_error",
+                        "type", "value_error"))
+                .toList();
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                 .body(Map.of("detail", safeErrors));
     }

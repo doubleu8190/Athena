@@ -1,178 +1,227 @@
 package com.athena.run.service;
 
-import com.athena.run.enums.RunEventType;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.config.JacksonConfig;
+import com.athena.config.TestProperties;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.entity.RunEventEntity;
-import com.athena.run.mapper.RunEventMapper;
-import com.athena.run.mapper.RunMapper;
-import java.time.Clock;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunStatus;
+import com.athena.security.enums.UserRole;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class RunEventPublisherTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
+    @Test
+    void publish_insertsEventAndAppendsToStreamOrDefersUntilAfterCommit() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_evt_pub",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_pub_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "sess_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            now);
 
-    private RunMapper runMapper;
-    private RunEventMapper runEventMapper;
-    private StringRedisTemplate redisTemplate;
-    private RunEventPublisher publisher;
+                    RunEventEntity evt =
+                            ctx.eventPublisher()
+                                    .publish(
+                                            runId,
+                                            "sess_1",
+                                            RunEventType.RUN_COMPLETED,
+                                            Map.of("ok", true));
+                    assertThat(evt.getSequence()).isEqualTo(1L);
+                    assertThat(evt.getType()).isEqualTo(RunEventType.RUN_COMPLETED);
+                    assertThat(ctx.runEventMapper().listAfterSequence(runId, "sess_1", 0L, 10))
+                            .hasSize(1);
+                    List<MapRecord<String, Object, Object>> entries1 =
+                            ctx.redis()
+                                    .opsForStream()
+                                    .range(RunStreamProtocol.streamKey(runId), Range.unbounded());
+                    assertThat(entries1).hasSize(1);
+                    assertThat(entries1.get(0).getValue().get("sequence")).isEqualTo("1");
 
-    @BeforeEach
-    void setUp() {
-        runMapper = mock(RunMapper.class);
-        runEventMapper = mock(RunEventMapper.class);
-        redisTemplate = mock(StringRedisTemplate.class);
-        publisher = new RunEventPublisher(
-                runMapper,
-                runEventMapper,
-                redisTemplate,
-                JacksonConfig.sharedJsonMapper(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
-    }
+                    // 活跃事务内发布：提交前 Redis Stream 不增加，提交后追加
+                    ctx.transactionTemplate()
+                            .executeWithoutResult(
+                                    status -> {
+                                        RunEventEntity txEvt =
+                                                ctx.eventPublisher()
+                                                        .publish(
+                                                                runId,
+                                                                "sess_1",
+                                                                RunEventType.RUN_STARTED,
+                                                                null);
+                                        assertThat(txEvt.getSequence()).isEqualTo(2L);
+                                        assertThat(txEvt.getPayload()).isEmpty();
+                                        List<MapRecord<String, Object, Object>> midEntries =
+                                                ctx.redis()
+                                                        .opsForStream()
+                                                        .range(
+                                                                RunStreamProtocol.streamKey(runId),
+                                                                Range.unbounded());
+                                        assertThat(midEntries).hasSize(1);
+                                    });
 
-    @AfterEach
-    void tearDown() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
-        TransactionSynchronizationManager.setActualTransactionActive(false);
+                    List<MapRecord<String, Object, Object>> entries2 =
+                            ctx.redis()
+                                    .opsForStream()
+                                    .range(RunStreamProtocol.streamKey(runId), Range.unbounded());
+                    assertThat(entries2).hasSize(2);
+                    assertThat(entries2.get(1).getValue().get("sequence")).isEqualTo("2");
+                });
     }
 
     @Test
-    void publish_insertsEventAndAppendsToStreamOrDefersUntilAfterCommit() {
-        when(runMapper.incrementAndGetEventSequence("run_1", NOW)).thenReturn(5L);
+    void publishAndEphemeral_handleNullRedisAndStatusTransitions() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_evt_eph",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runNoRedis = "run_noredis_" + UUID.randomUUID();
+                    String runCap = "run_cap_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runCap);
 
-        RunEventEntity evt = publisher.publish("run_1", "sess_1", RunEventType.RUN_COMPLETED, Map.of("ok", true));
-        assertThat(evt.getSequence()).isEqualTo(5L);
-        assertThat(evt.getType()).isEqualTo(RunEventType.RUN_COMPLETED);
-        verify(runEventMapper).insert(evt);
-        verify(redisTemplate, times(1))
-                .execute(
-                        any(RedisScript.class),
-                        eq(List.of(RunStreamProtocol.streamKey("run_1"))),
-                        eq("run_1"),
-                        eq("5"));
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_2", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runNoRedis,
+                            "sess_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runCap,
+                            "sess_2",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_1",
+                            3L,
+                            now.plusSeconds(60),
+                            now);
 
-        // Inside active transaction -> defers publish until afterCommit
-        TransactionSynchronizationManager.initSynchronization();
-        TransactionSynchronizationManager.setActualTransactionActive(true);
-        RunEventEntity txEvt = publisher.publish("run_1", "sess_1", RunEventType.RUN_STARTED, null);
-        assertThat(txEvt.getPayload()).isEmpty();
-        verify(redisTemplate, times(1))
-                .execute(any(RedisScript.class), anyList(), any(), any());
+                    RunEventPublisher noRedis =
+                            new RunEventPublisher(
+                                    ctx.runMapper(),
+                                    ctx.runEventMapper(),
+                                    (StringRedisTemplate) null,
+                                    ctx.clock());
+                    RunEventEntity evt =
+                            noRedis.publish(
+                                    runNoRedis, "sess_1", RunEventType.RUN_STARTED, Map.of());
+                    assertThat(evt.getSequence()).isEqualTo(1L);
+                    assertThat(noRedis.publishEphemeral(runNoRedis, 1L, 1, 1L, "text_delta", "hi"))
+                            .isFalse();
 
-        for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
-            sync.afterCommit();
-        }
-        verify(redisTemplate, times(2))
-                .execute(any(RedisScript.class), anyList(), any(), any());
+                    RunStreamProperties smallCap =
+                            TestProperties.runStream()
+                                    .maxPayloadBytesPerRun(1024L)
+                                    .build();
+                    RunEventPublisher capped =
+                            new RunEventPublisher(
+                                    ctx.runMapper(),
+                                    ctx.runEventMapper(),
+                                    ctx.redis(),
+                                    ctx.clock(),
+                                    smallCap);
+
+                    // 未注册 epoch 前被拒绝
+                    assertThat(capped.publishEphemeral(runCap, 3L, 2, 1L, "text_delta", "hi"))
+                            .isFalse();
+
+                    assertThat(ctx.epochRegistry().register(runCap, "worker_1", 3L)).isTrue();
+                    // OK
+                    assertThat(capped.publishEphemeral(runCap, 3L, 2, 1L, "text_delta", "hi"))
+                            .isTrue();
+                    // DUP（同序号幂等重试）
+                    assertThat(capped.publishEphemeral(runCap, 3L, 2, 1L, "text_delta", "hi"))
+                            .isTrue();
+                    // 旧代次被拒绝
+                    assertThat(capped.publishEphemeral(runCap, 2L, 2, 2L, "text_delta", "old"))
+                            .isFalse();
+                    // 超出容量上限返回 false 并标记 incomplete
+                    assertThat(
+                                    capped.publishEphemeral(
+                                            runCap, 3L, 2, 2L, "text_delta", "x".repeat(1024)))
+                            .isFalse();
+                    assertThat(
+                                    ctx.redis()
+                                            .opsForHash()
+                                            .get(RunStreamProtocol.metaKey(runCap), "completeness"))
+                            .isEqualTo("incomplete");
+                });
     }
 
     @Test
-    void publishAndEphemeral_handleNullRedisAndRetriesGracefully() {
-        RunEventPublisher noRedis = new RunEventPublisher(
-                runMapper,
-                runEventMapper,
-                (StringRedisTemplate) null,
-                JacksonConfig.sharedJsonMapper(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
-        when(runMapper.incrementAndGetEventSequence("run_2", NOW)).thenReturn(null);
-        RunEventEntity evt = noRedis.publish("run_2", "sess_1", RunEventType.RUN_STARTED, Map.of());
-        assertThat(evt.getSequence()).isEqualTo(1L);
-        assertThat(noRedis.publishEphemeral("run_2", 1L, 1, 1L, "text_delta", "hi")).isFalse();
+    void suppressRealtimeForCurrentThread_persistsToDbWithoutBroadcastingToRedis()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_evt_suppress",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_eval_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "sess_eval", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "sess_eval",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            now);
 
-        // First attempt throws, second idempotent retry succeeds
-        when(redisTemplate.execute(
-                        any(RedisScript.class),
-                        eq(List.of(
-                                RunStreamProtocol.epochKey("run_1"),
-                                RunStreamProtocol.metaKey("run_1"),
-                                RunStreamProtocol.streamKey("run_1"))),
-                        any(), any(), any(), any(), any(), any(), any(), any()))
-                .thenThrow(new RuntimeException("timeout"))
-                .thenReturn("DUP|100-1");
-        assertThat(publisher.publishEphemeral("run_1", 1L, 1, 1L, "text_delta", "hi")).isTrue();
-
-        // Both attempts throw -> marks incomplete and returns false
-        doThrow(new RuntimeException("redis down"))
-                .when(redisTemplate)
-                .execute(
-                        any(RedisScript.class),
-                        eq(List.of(
-                                RunStreamProtocol.epochKey("run_1"),
-                                RunStreamProtocol.metaKey("run_1"),
-                                RunStreamProtocol.streamKey("run_1"))),
-                        any(), any(), any(), any(), any(), any(), any(), any());
-        assertThat(publisher.publishEphemeral("run_1", 1L, 1, 2L, "text_delta", "hi")).isFalse();
-        verify(redisTemplate)
-                .execute(
-                        any(RedisScript.class),
-                        eq(List.of(RunStreamProtocol.epochKey("run_1"), RunStreamProtocol.metaKey("run_1"))),
-                        eq("1"),
-                        eq("write_failed"));
-    }
-
-    @Test
-    void publishEphemeral_handlesOkDupAndRejectionStatuses() {
-        when(redisTemplate.execute(
-                        any(RedisScript.class),
-                        eq(List.of(
-                                RunStreamProtocol.epochKey("run_1"),
-                                RunStreamProtocol.metaKey("run_1"),
-                                RunStreamProtocol.streamKey("run_1"))),
-                        eq("3"),
-                        eq("1"),
-                        eq("2"),
-                        eq("text_delta"),
-                        eq("hi"),
-                        any(String.class),
-                        any(String.class),
-                        eq("run_1")))
-                .thenReturn("OK|100-0", "DUP|100-0", "REJECTED", "CAPACITY", null);
-
-        assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isTrue();
-        assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isTrue();
-        assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
-        assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
-        assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
-    }
-
-    @Test
-    void suppressRealtimeForCurrentThread_persistsToDbWithoutBroadcastingToRedis() throws Exception {
-        when(runMapper.incrementAndGetEventSequence("run_eval", NOW)).thenReturn(1L);
-
-        try (AutoCloseable ignored = RunEventPublisher.suppressRealtimeForCurrentThread()) {
-            assertThat(RunEventPublisher.isRealtimeSuppressed()).isTrue();
-            RunEventEntity evt =
-                    publisher.publish("run_eval", "sess_eval", RunEventType.RUN_COMPLETED, Map.of("ok", true));
-            assertThat(evt.getSequence()).isEqualTo(1L);
-            verify(runEventMapper).insert(evt);
-            assertThat(publisher.publishEphemeral("run_eval", 1L, 1, 1L, "text_delta", "hi"))
-                    .isFalse();
-            publisher.applyTerminalRetention("run_eval");
-            verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any());
-        }
-        assertThat(RunEventPublisher.isRealtimeSuppressed()).isFalse();
+                    try (AutoCloseable ignored =
+                            RunEventPublisher.suppressRealtimeForCurrentThread()) {
+                        assertThat(RunEventPublisher.isRealtimeSuppressed()).isTrue();
+                        RunEventEntity evt =
+                                ctx.eventPublisher()
+                                        .publish(
+                                                runId,
+                                                "sess_eval",
+                                                RunEventType.RUN_COMPLETED,
+                                                Map.of("ok", true));
+                        assertThat(evt.getSequence()).isEqualTo(1L);
+                        assertThat(
+                                        ctx.runEventMapper()
+                                                .listAfterSequence(runId, "sess_eval", 0L, 10))
+                                .hasSize(1);
+                        assertThat(
+                                        ctx.eventPublisher()
+                                                .publishEphemeral(
+                                                        runId, 1L, 1, 1L, "text_delta", "hi"))
+                                .isFalse();
+                        ctx.eventPublisher().applyTerminalRetention(runId);
+                        assertThat(ctx.redis().hasKey(RunStreamProtocol.streamKey(runId)))
+                                .isFalse();
+                    }
+                    assertThat(RunEventPublisher.isRealtimeSuppressed()).isFalse();
+                });
     }
 }

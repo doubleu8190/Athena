@@ -13,7 +13,7 @@ import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.enums.EvalMockStatus;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryScope;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
@@ -311,7 +311,8 @@ public final class EvalCaseModels {
         }
 
         public String effectiveName(int index) {
-            return name != null ? name : (type != null ? type.value() : EvalGraderType.RULE.value()) + "_" + (index + 1);
+            return name != null ? name
+                    : (type != null ? type.value() : EvalGraderType.RULE.value()) + "_" + (index + 1);
         }
 
         public double effectiveWeight() {
@@ -328,10 +329,6 @@ public final class EvalCaseModels {
 
         public static GraderSpec rule(String name, EvalGraderRule rule, Map<String, Object> params) {
             return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null);
-        }
-
-        public static GraderSpec llmJudge(String name, String rubric) {
-            return new GraderSpec(EvalGraderType.LLM_JUDGE, name, null, null, null, null, rubric, null, null);
         }
     }
 

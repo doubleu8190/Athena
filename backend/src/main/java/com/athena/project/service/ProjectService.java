@@ -1,7 +1,10 @@
 package com.athena.project.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.memory.service.MemoryService;
+import com.athena.project.entity.ProjectEntity;
+import com.athena.project.event.ProjectDeletedEvent;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.project.model.ProjectModels.ProjectCreateRequest;
 import com.athena.project.model.ProjectModels.ProjectListResponse;
 import com.athena.project.model.ProjectModels.ProjectResponse;
@@ -17,11 +20,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.project.entity.ProjectEntity;
-import com.athena.project.mapper.ProjectMapper;
 
 /**
  * 项目目录应用服务。
@@ -39,17 +41,17 @@ public class ProjectService {
     private final ProjectMapper projectMapper;
     private final SessionMapper sessionMapper;
     private final Clock clock;
-    private final MemoryService memoryService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ProjectService(
             ProjectMapper projectMapper,
             SessionMapper sessionMapper,
             Clock clock,
-            MemoryService memoryService) {
+            ApplicationEventPublisher eventPublisher) {
         this.projectMapper = projectMapper;
         this.sessionMapper = sessionMapper;
         this.clock = clock;
-        this.memoryService = memoryService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -81,6 +83,7 @@ public class ProjectService {
     /**
      * 读取当前用户的未删除项目。
      */
+    @SuppressWarnings("null")
     public ProjectResponse get(String ownerId, String projectId) {
         String owner = requireOwnerId(ownerId);
         ProjectEntity entity = projectMapper.selectOne(
@@ -97,6 +100,7 @@ public class ProjectService {
     /**
      * 分页读取当前用户的未删除项目（按 updated_at DESC, id DESC 排序）。
      */
+    @SuppressWarnings("null")
     public ProjectListResponse list(String ownerId, int page, int pageSize) {
         String owner = requireOwnerId(ownerId);
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -126,18 +130,18 @@ public class ProjectService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_update_invalid");
         }
         String owner = requireOwnerId(ownerId);
-        boolean updateName = request.hasField("name");
-        boolean updateDescription = request.hasField("description");
-        boolean updateInstructions = request.hasField("instructions");
-        boolean updateDefaultSkills = request.hasField("default_skill_ids");
+        boolean updateName = request.name() != null;
+        boolean updateDescription = request.description() != null;
+        boolean updateInstructions = request.instructions() != null;
+        boolean updateDefaultSkills = request.defaultSkillIds() != null;
 
-        String normalizedName = updateName ? normalizeName(request.getName()) : null;
+        String normalizedName = updateName ? normalizeName(request.name().orElse(null)) : null;
         String normalizedDescription =
-                updateDescription ? normalizeDescription(request.getDescription()) : null;
+                updateDescription ? normalizeDescription(request.description().orElse(null)) : null;
         String normalizedInstructions =
-                updateInstructions ? normalizeInstructions(request.getInstructions()) : null;
+                updateInstructions ? normalizeInstructions(request.instructions().orElse(null)) : null;
         List<String> normalizedSkills =
-                updateDefaultSkills ? normalizeDefaultSkillIds(request.getDefaultSkillIds()) : null;
+                updateDefaultSkills ? normalizeDefaultSkillIds(request.defaultSkillIds().orElse(null)) : null;
 
         ProjectEntity existing = projectMapper.selectByIdAndOwnerForUpdate(projectId, owner);
         if (existing == null || existing.getDeletedAt() != null) {
@@ -167,6 +171,7 @@ public class ProjectService {
     /**
      * 软删除项目；detachSessions=true 时在事务内检查无活跃 Run 后解绑关联会话，否则存在会话返回 409。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public void delete(String ownerId, String projectId, boolean detachSessions) {
         String owner = requireOwnerId(ownerId);
@@ -181,8 +186,7 @@ public class ProjectService {
 
         if (detachSessions) {
             // 锁定该项目下全部未删除会话，确保检查活跃 Run 与解绑在同一事务内原子完成
-            List<String> boundSessionIds =
-                    sessionMapper.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
+            List<String> boundSessionIds = sessionMapper.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
             if (!boundSessionIds.isEmpty()) {
                 long activeRuns = sessionMapper.countActiveRunsBySessionIds(boundSessionIds);
                 if (activeRuns > 0) {
@@ -197,9 +201,9 @@ public class ProjectService {
             }
         }
 
-        // 清理项目与知识库绑定及项目级记忆后执行软删除
+        // 清理项目与知识库绑定并发布项目删除事件以同步清理项目级记忆，随后执行软删除
         projectMapper.deleteProjectKnowledgeBindings(projectId, owner);
-        memoryService.deleteProjectMemories(owner, projectId);
+        eventPublisher.publishEvent(new ProjectDeletedEvent(owner, projectId));
         Instant now = clock.instant();
         projectMapper.update(
                 null,
@@ -219,50 +223,39 @@ public class ProjectService {
     }
 
     private static String normalizeName(String name) {
-        if (name == null || containsControlChar(name, false)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_name_invalid");
-        }
-        String normalized = name.trim();
-        if (normalized.isEmpty() || normalized.length() > MAX_PROJECT_NAME_LENGTH) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_name_invalid");
-        }
-        return normalized;
+        return normalizeText(name, true, false, MAX_PROJECT_NAME_LENGTH, "project_name_invalid");
     }
 
     private static String normalizeDescription(String description) {
-        if (description == null) {
-            return null;
-        }
-        if (containsControlChar(description, false)) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_description_invalid");
-        }
-        String normalized = description.trim();
-        if (normalized.isEmpty()) {
-            return null;
-        }
-        if (normalized.length() > MAX_PROJECT_DESCRIPTION_LENGTH) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_description_invalid");
-        }
-        return normalized;
+        return normalizeText(
+                description, false, false, MAX_PROJECT_DESCRIPTION_LENGTH, "project_description_invalid");
     }
 
     private static String normalizeInstructions(String instructions) {
-        if (instructions == null) {
+        return normalizeText(
+                instructions, false, true, MAX_PROJECT_INSTRUCTIONS_LENGTH, "project_instructions_invalid");
+    }
+
+    private static String normalizeText(
+            String value, boolean required, boolean allowMultiline, int maxLen, String errorCode) {
+        if (value == null) {
+            if (required) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
+            }
             return null;
         }
-        if (containsControlChar(instructions, true)) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_instructions_invalid");
+        if (CommonUtils.containsControlChar(value, allowMultiline)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
         }
-        String normalized = instructions.trim();
+        String normalized = value.trim();
         if (normalized.isEmpty()) {
+            if (required) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
+            }
             return null;
         }
-        if (normalized.length() > MAX_PROJECT_INSTRUCTIONS_LENGTH) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_instructions_invalid");
+        if (normalized.length() > maxLen) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
         }
         return normalized;
     }
@@ -277,7 +270,7 @@ public class ProjectService {
         }
         Set<String> seen = new LinkedHashSet<>();
         for (String item : values) {
-            if (item == null || containsControlChar(item, false)) {
+            if (item == null || CommonUtils.containsControlChar(item, false)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "project_default_skill_ids_invalid");
             }
@@ -291,19 +284,4 @@ public class ProjectService {
         return new ArrayList<>(seen);
     }
 
-    private static boolean containsControlChar(String value, boolean allowWhitespaceControls) {
-        for (int i = 0; i < value.length(); i++) {
-            int cp = value.codePointAt(i);
-            if (Character.isSupplementaryCodePoint(cp)) {
-                i++;
-            }
-            if (Character.getType(cp) == Character.CONTROL) {
-                if (allowWhitespaceControls && (cp == '\n' || cp == '\r' || cp == '\t')) {
-                    continue;
-                }
-                return true;
-            }
-        }
-        return false;
-    }
 }

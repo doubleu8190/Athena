@@ -1,14 +1,16 @@
 package com.athena.run.mapper;
 
+import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import com.athena.run.entity.RunToolCallEntity;
 
 @Mapper
 public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
@@ -59,20 +61,8 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectApprovedCalls(@Param("runId") String runId);
 
-        @Select("SELECT protocol_tool_call_id FROM run_tool_calls WHERE run_id = #{runId}")
-    List<String> listProtocolToolCallIds(@Param("runId") String runId);
-
-    @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
+        @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
         long selectMaxOrdinal(@Param("runId") String runId);
-
-        @Select("SELECT * FROM run_tool_calls "
-                        + "WHERE run_id = #{runId} AND status = 'executing' AND execution_epoch < #{epoch} "
-                        + "AND function_name <> 'dispatch_subagents' "
-                        + "AND tool_id IS DISTINCT FROM 'builtin_dispatch_subagents' "
-                        + "ORDER BY ordinal ASC FOR UPDATE")
-        @ResultMap("mybatis-plus_RunToolCallEntity")
-        List<RunToolCallEntity> selectInterruptedToolsForUpdate(
-                        @Param("runId") String runId, @Param("epoch") long epoch);
 
         @Update("UPDATE run_tool_calls SET status = 'unknown', finished_at = #{now}, "
                         + "error_code = 'tool_execution_interrupted', "
@@ -101,4 +91,22 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
                         + "ORDER BY ordinal ASC")
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectCancelledCallsWithoutResult(@Param("runId") String runId);
+
+        default void cancelToolCalls(
+                        List<RunToolCallEntity> calls, Instant now, String errorCode, String summary) {
+                if (calls == null || calls.isEmpty()) {
+                        return;
+                }
+                Map<String, Object> outcome = Map.of(
+                                "status", "cancelled",
+                                "summary", summary,
+                                "truncated", false);
+                for (RunToolCallEntity call : calls) {
+                        call.setStatus(RunToolCallStatus.CANCELLED);
+                        call.setFinishedAt(now);
+                        call.setErrorCode(errorCode);
+                        call.setOutcome(outcome);
+                        updateById(call);
+                }
+        }
 }

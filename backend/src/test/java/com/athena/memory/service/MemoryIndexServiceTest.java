@@ -1,57 +1,73 @@
 package com.athena.memory.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 
-
-
-import com.athena.preference.enums.UserMemorySource;
-import com.athena.memory.enums.MemoryScope;
-import com.athena.memory.enums.MemoryCategory;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import com.athena.knowledge.client.RemoteEmbeddingClient;
-import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.memory.client.MemoryQdrantClient;
+import com.athena.memory.MemoryIntegrationTestSupport;
+import com.athena.memory.client.MemoryQdrantClient.ScrollPage;
 import com.athena.preference.entity.UserMemoryEntity;
+import com.athena.preference.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
+import com.athena.preference.enums.UserMemorySource;
 import java.time.Instant;
-import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class MemoryIndexServiceTest {
 
+    private static final int DIMENSIONS = 8;
+
     @Test
     void deleteAfterIndexCancelsStaleUpsert() throws Exception {
-        MemoryQdrantClient qdrant = mock(MemoryQdrantClient.class);
-        RemoteEmbeddingClient embedding = mock(RemoteEmbeddingClient.class);
-        when(embedding.isConfigured()).thenReturn(true);
-        when(embedding.embed(anyList())).thenReturn(List.of(new float[] {0.1f, 0.2f}));
+        MemoryIntegrationTestSupport.withIsolatedQdrant(
+                "mem_idx_race",
+                DIMENSIONS,
+                qdrant -> {
+                    CountDownLatch embedEntered = new CountDownLatch(1);
+                    CountDownLatch releaseEmbed = new CountDownLatch(1);
+                    MemoryIndexService indexService =
+                            MemoryIntegrationTestSupport.createIndexService(
+                                    qdrant,
+                                    DIMENSIONS,
+                                    () -> {
+                                        embedEntered.countDown();
+                                        try {
+                                            releaseEmbed.await(5, TimeUnit.SECONDS);
+                                        } catch (InterruptedException e) {
+                                            Thread.currentThread().interrupt();
+                                        }
+                                    });
+                    try {
+                        UserMemoryEntity entity = new UserMemoryEntity();
+                        entity.setId("umem_race");
+                        entity.setUserId("u1");
+                        entity.setScope(MemoryScope.PERSONAL);
+                        entity.setCategory(MemoryCategory.FACT);
+                        entity.setPinned(false);
+                        entity.setContent("测试竞态记忆");
+                        entity.setSource(UserMemorySource.MANUAL);
+                        entity.setCreatedAt(Instant.now());
+                        entity.setUpdatedAt(Instant.now());
 
-        MemoryIndexService indexService =
-                new MemoryIndexService(qdrant, embedding, new ChineseTokenizer());
-        try {
-            UserMemoryEntity entity = new UserMemoryEntity();
-            entity.setId("umem_race");
-            entity.setUserId("u1");
-            entity.setScope(MemoryScope.PERSONAL);
-            entity.setCategory(MemoryCategory.FACT);
-            entity.setPinned(false);
-            entity.setContent("测试竞态记忆");
-            entity.setSource(UserMemorySource.MANUAL);
-            entity.setCreatedAt(Instant.now());
-            entity.setUpdatedAt(Instant.now());
+                        indexService.indexMemoryAsync(entity);
+                        assertThat(embedEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                        long epochAfterIndex = indexService.getMemoryEpoch("umem_race");
+                        assertThat(epochAfterIndex).isEqualTo(1L);
 
-            indexService.indexMemoryAsync(entity);
-            indexService.deleteMemoryAsync("umem_race");
-            indexService.awaitPendingWritesForTest();
+                        indexService.deleteMemoryAsync("umem_race");
+                        assertThat(indexService.getMemoryEpoch("umem_race"))
+                                .isGreaterThan(epochAfterIndex);
+                        assertThat(indexService.getTrackedMemoryEpochCount()).isEqualTo(1);
 
-            verify(qdrant, never()).upsert(any());
-            verify(qdrant).deleteByMemoryId("umem_race");
-        } finally {
-            indexService.shutdown();
-        }
+                        releaseEmbed.countDown();
+                        indexService.awaitPendingWritesForTest();
+
+                        ScrollPage page = qdrant.qdrantClient().scrollPoints(null, 50);
+                        assertThat(page.points()).isEmpty();
+                    } finally {
+                        releaseEmbed.countDown();
+                        indexService.shutdown();
+                    }
+                });
     }
 }

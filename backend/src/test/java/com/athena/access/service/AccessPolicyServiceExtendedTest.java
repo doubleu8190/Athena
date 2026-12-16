@@ -2,236 +2,290 @@ package com.athena.access.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.access.entity.ResourceVisibilityGrantEntity;
-import com.athena.access.mapper.ResourceVisibilityGrantMapper;
+import com.athena.access.AccessPostgresTestSupport;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.enums.GrantTargetType;
-import com.athena.access.enums.ResourceType;
-import com.athena.access.enums.VisibilityScope;
-import com.athena.org.entity.DepartmentEntity;
-import com.athena.org.entity.DeptAdminScopeEntity;
-import com.athena.org.entity.UserDepartmentEntity;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.DepartmentMapper;
-import com.athena.org.mapper.DeptAdminScopeMapper;
-import com.athena.org.mapper.UserDepartmentMapper;
-import com.athena.org.mapper.UserMapper;
 import com.athena.org.enums.DepartmentStatus;
-import com.athena.org.enums.UserStatus;
 import com.athena.security.enums.UserRole;
+import com.athena.security.enums.UserStatus;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 class AccessPolicyServiceExtendedTest {
 
-    private UserMapper userMapper;
-    private DepartmentMapper departmentMapper;
-    private UserDepartmentMapper userDepartmentMapper;
-    private DeptAdminScopeMapper deptAdminScopeMapper;
-    private ResourceVisibilityGrantMapper grantMapper;
-    private AccessPolicyService service;
+    @Test
+    void getUserSnapshotHandlesNullMissingInactiveAndDeptAdminSubtree() throws Exception {
+        AccessPostgresTestSupport.withIsolatedSchema("it_access_snap", ctx -> {
+            Instant now = ctx.clock().instant();
+            AccessPolicyService service = ctx.accessPolicyService();
 
-    @BeforeEach
-    void setUp() {
-        userMapper = mock(UserMapper.class);
-        departmentMapper = mock(DepartmentMapper.class);
-        userDepartmentMapper = mock(UserDepartmentMapper.class);
-        deptAdminScopeMapper = mock(DeptAdminScopeMapper.class);
-        grantMapper = mock(ResourceVisibilityGrantMapper.class);
-        service = new AccessPolicyService(
-                userMapper, departmentMapper, userDepartmentMapper, deptAdminScopeMapper, grantMapper);
-    }
+            assertThat(service.getUserSnapshot(null)).isNull();
+            assertThat(service.getUserSnapshot("  ")).isNull();
+            assertThat(service.getUserSnapshot("u_missing")).isNull();
 
-    private static UserEntity user(String id, String role, String status) {
-        UserEntity u = new UserEntity();
-        u.setId(id);
-        u.setRole(UserRole.fromValue(role));
-        u.setStatus(UserStatus.fromValue(status));
-        return u;
-    }
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_root", "root@example.com",
+                    UserRole.SUPER_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_dis", "dis@example.com",
+                    UserRole.MEMBER, UserStatus.DISABLED, now);
+            UserAccessSnapshot disSnap = service.getUserSnapshot("u_dis");
+            assertThat(disSnap).isNotNull();
+            assertThat(disSnap.isActive()).isFalse();
 
-    private static DepartmentEntity dept(String id, String path, String status) {
-        DepartmentEntity d = new DepartmentEntity();
-        d.setId(id);
-        d.setPath(path);
-        d.setStatus(DepartmentStatus.fromValue(status));
-        return d;
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_da", "da@example.com",
+                    UserRole.DEPT_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d_root", "ext_root", "Root",
+                    "/d_root/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d_child", "ext_child", "Child",
+                    "/d_root/d_child/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d_grand", "ext_grand", "Grand",
+                    "/d_root/d_child/d_grand/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUserDepartment(ctx.jdbc(), "u_da", "d_child", true);
+            AccessPostgresTestSupport.seedDeptAdminScope(
+                    ctx.jdbc(), "u_da", "d_child", true, "u_root", now);
+
+            UserAccessSnapshot snap = service.getUserSnapshot("u_da");
+            assertThat(snap).isNotNull();
+            assertThat(snap.directDepartmentIds()).containsExactly("d_child");
+            assertThat(snap.ancestorDepartmentIds()).containsExactlyInAnyOrder("d_child", "d_root");
+            assertThat(snap.managedDepartmentIds()).containsExactlyInAnyOrder("d_child", "d_grand");
+            assertThat(snap.subtreeManagedDepartmentIds())
+                    .containsExactlyInAnyOrder("d_child", "d_grand");
+        });
     }
 
     @Test
-    void getUserSnapshot_handlesNullInactiveDeptAdminSubtreeAndAncestors() {
-        assertThat(service.getUserSnapshot(null)).isNull();
-        assertThat(service.getUserSnapshot("  ")).isNull();
+    void canReadFilterRequireAndManageEnforceBoundaries() throws Exception {
+        AccessPostgresTestSupport.withIsolatedSchema("it_access_bnd", ctx -> {
+            Instant now = ctx.clock().instant();
+            AccessPolicyService service = ctx.accessPolicyService();
 
-        when(userMapper.selectOne(any())).thenReturn(null);
-        assertThat(service.getUserSnapshot("u_missing")).isNull();
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_mem", "mem@example.com",
+                    UserRole.MEMBER, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d_1", "ext_d1", "Dept 1",
+                    "/d_1/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUserDepartment(ctx.jdbc(), "u_mem", "d_1", true);
 
-        when(userMapper.selectOne(any())).thenReturn(user("u_dis", "member", "disabled"));
-        UserAccessSnapshot disSnap = service.getUserSnapshot("u_dis");
-        assertThat(disSnap.isActive()).isFalse();
+            ResourceAccessTarget companyTarget = new ResourceAccessTarget(
+                    ResourceType.SKILL, "sk_1", VisibilityScope.COMPANY, null, null);
+            ResourceAccessTarget deptTarget = new ResourceAccessTarget(
+                    ResourceType.SKILL, "sk_2", VisibilityScope.DEPARTMENT, null, "d_1");
 
-        // Dept admin with subtree scope + ancestor departments
-        when(userMapper.selectOne(any())).thenReturn(user("u_da", "dept_admin", "active"));
-        UserDepartmentEntity ud = new UserDepartmentEntity();
-        ud.setUserId("u_da");
-        ud.setDepartmentId("d_child");
-        when(userDepartmentMapper.selectList(any())).thenReturn(List.of(ud));
+            assertThat(service.canReadTarget("u_mem", companyTarget)).isTrue();
+            assertThat(service.canManageResource("u_mem", null)).isFalse();
+            assertThat(service.canManageResource("u_mem", companyTarget)).isFalse();
+            assertThat(service.canCreateResource(
+                    "u_mem", ResourceType.KNOWLEDGE_BASE, VisibilityScope.PERSONAL, null)).isTrue();
 
-        DepartmentEntity dRoot = dept("d_root", "/d_root/", "active");
-        DepartmentEntity dChild = dept("d_child", "/d_root/d_child/", "active");
-        DepartmentEntity dGrand = dept("d_grand", "/d_root/d_child/d_grand/", "active");
+            assertThatThrownBy(() -> service.requireManageable("u_mem", companyTarget, "skill_not_found"))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("permission_denied")
+                    .extracting(e -> ((DomainException) e).getStatus())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
 
-        DeptAdminScopeEntity scope = new DeptAdminScopeEntity();
-        scope.setUserId("u_da");
-        scope.setDepartmentId("d_child");
-        scope.setIncludeSubdepartments(true);
-        when(deptAdminScopeMapper.selectList(any())).thenReturn(List.of(scope));
+            assertThatThrownBy(() -> service.requireReadableOrNotFound("u_mem", deptTarget, "skill_not_found"))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("skill_not_found")
+                    .extracting(e -> ((DomainException) e).getStatus())
+                    .isEqualTo(HttpStatus.NOT_FOUND);
+            assertThatThrownBy(() -> service.requireManageable("u_mem", deptTarget, "skill_not_found"))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("skill_not_found");
 
-        when(departmentMapper.selectList(any()))
-                .thenReturn(List.of(dChild)) // member depts
-                .thenReturn(List.of(dRoot)) // extra ancestors
-                .thenReturn(List.of(dChild)) // scoped depts
-                .thenReturn(List.of(dRoot, dChild, dGrand)); // all active for subtree expansion
+            service.replaceResourceGrants(
+                    ResourceType.SKILL,
+                    "sk_2",
+                    List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)));
 
-        UserAccessSnapshot snap = service.getUserSnapshot("u_da");
-        assertThat(snap.directDepartmentIds()).containsExactly("d_child");
-        assertThat(snap.ancestorDepartmentIds()).containsExactlyInAnyOrder("d_child", "d_root");
-        assertThat(snap.managedDepartmentIds()).containsExactlyInAnyOrder("d_child", "d_grand");
-        assertThat(snap.subtreeManagedDepartmentIds()).containsExactlyInAnyOrder("d_child", "d_grand");
+            List<ResourceAccessTarget> filtered = service.filterReadableTargets(
+                    "u_mem", ResourceType.SKILL, List.of(companyTarget, deptTarget));
+            assertThat(filtered).containsExactly(companyTarget, deptTarget);
+            assertThat(service.filterReadableTargets("u_mem", ResourceType.SKILL, List.of())).isEmpty();
+
+            List<ResourceAccessTarget> supportFiltered = ScopedResourceSupport.filterReadable(
+                    service,
+                    "u_mem",
+                    ResourceType.SKILL,
+                    List.of(companyTarget, deptTarget),
+                    t -> t,
+                    ResourceAccessTarget::resourceId);
+            assertThat(supportFiltered).containsExactly(companyTarget, deptTarget);
+        });
     }
 
     @Test
-    void canReadFilterRequireAndManage_enforceBoundaries() {
-        when(userMapper.selectOne(any())).thenReturn(user("u_mem", "member", "active"));
-        when(userDepartmentMapper.selectList(any())).thenReturn(List.of());
+    void resolveAndValidateVisibilityAndGrantCrudPersistInPostgres() throws Exception {
+        AccessPostgresTestSupport.withIsolatedSchema("it_access_crud", ctx -> {
+            Instant now = ctx.clock().instant();
+            AccessPolicyService service = ctx.accessPolicyService();
 
-        ResourceAccessTarget companyTarget =
-                new ResourceAccessTarget(ResourceType.SKILL, "sk_1", VisibilityScope.COMPANY, null, null);
-        ResourceAccessTarget deptTarget =
-                new ResourceAccessTarget(ResourceType.SKILL, "sk_2", VisibilityScope.DEPARTMENT, null, "d_1");
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_admin", "admin@example.com",
+                    UserRole.SUPER_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_da", "da@example.com",
+                    UserRole.DEPT_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_d1_mem", "d1mem@example.com",
+                    UserRole.MEMBER, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_d2_mem", "d2mem@example.com",
+                    UserRole.MEMBER, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d1", "ext_d1", "Dept 1",
+                    "/d1/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d2", "ext_d2", "Dept 2",
+                    "/d2/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "d_archived", "ext_arch", "Archived",
+                    "/d_archived/", DepartmentStatus.ARCHIVED, now);
+            AccessPostgresTestSupport.seedUserDepartment(ctx.jdbc(), "u_d1_mem", "d1", true);
+            AccessPostgresTestSupport.seedUserDepartment(ctx.jdbc(), "u_d2_mem", "d2", true);
+            AccessPostgresTestSupport.seedDeptAdminScope(
+                    ctx.jdbc(), "u_da", "d1", false, "u_admin", now);
 
-        assertThat(service.canReadTarget("u_mem", companyTarget)).isTrue();
-        assertThat(service.canManageResource("u_mem", null)).isFalse();
-        assertThat(service.canManageResource("u_mem", companyTarget)).isFalse();
-        assertThat(service.canCreateResource("u_mem", ResourceType.KNOWLEDGE_BASE, VisibilityScope.PERSONAL, null)).isTrue();
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.PERSONAL,
+                    null, null, true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_scope_unsupported");
 
-        // Readable but not manageable -> 403 permission_denied
-        assertThatThrownBy(() -> service.requireManageable("u_mem", companyTarget, "skill_not_found"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("permission_denied")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.FORBIDDEN);
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT,
+                    "  ", null, true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("owner_department_required");
 
-        // Not readable -> 404 notFoundCode
-        when(grantMapper.selectList(any())).thenReturn(List.of());
-        assertThatThrownBy(() -> service.requireReadableOrNotFound("u_mem", deptTarget, "skill_not_found"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_not_found")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.NOT_FOUND);
-        assertThatThrownBy(() -> service.requireManageable("u_mem", deptTarget, "skill_not_found"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("skill_not_found");
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.COMPANY,
+                    "d1", null, true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("owner_department_not_allowed");
 
-        // filterReadableTargets with role grant
-        ResourceVisibilityGrantEntity roleGrant = new ResourceVisibilityGrantEntity();
-        roleGrant.setId("rvg_1");
-        roleGrant.setResourceType(ResourceType.SKILL);
-        roleGrant.setResourceId("sk_2");
-        roleGrant.setTargetType(GrantTargetType.ROLE);
-        roleGrant.setTargetId("member");
-        roleGrant.setIncludeSubdepartments(false);
-        roleGrant.setCreatedAt(Instant.now());
-        when(grantMapper.selectList(any())).thenReturn(List.of(roleGrant));
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.COMPANY, null,
+                    List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grants_not_allowed");
 
-        List<ResourceAccessTarget> filtered = service.filterReadableTargets(
-                "u_mem", ResourceType.SKILL, List.of(companyTarget, deptTarget));
-        assertThat(filtered).hasSize(2);
-        assertThat(service.filterReadableTargets("u_mem", ResourceType.SKILL, List.of())).isEmpty();
-    }
+            ResolvedVisibilityConfig defCfg = service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT,
+                    "d1", null, true, null, false);
+            assertThat(defCfg.grants()).hasSize(1);
+            assertThat(defCfg.grants().get(0).includeSubdepartments()).isTrue();
 
-    @Test
-    void resolveAndValidateVisibility_andGrantCrud() {
-        // Unsupported personal scope for SUBAGENT
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.PERSONAL, null, null, true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("visibility_scope_unsupported");
+            ResourceAccessTarget existingDeptTarget = new ResourceAccessTarget(
+                    ResourceType.SUBAGENT, "sub_1", VisibilityScope.DEPARTMENT, "u_admin", "d1");
+            ResolvedVisibilityConfig preserved = service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT,
+                    "d1", null, false, existingDeptTarget, true);
+            assertThat(preserved.grants()).isNull();
 
-        // Department required
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "  ", null, true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("owner_department_required");
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(
+                            new VisibilityGrantInput(GrantTargetType.ROLE, "member", false),
+                            new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grant_duplicate");
 
-        // Owner dept not allowed on company scope
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.COMPANY, "d1", null, true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("owner_department_not_allowed");
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "bad_role", false)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grant_role_invalid");
 
-        // Grants not allowed on company scope
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.COMPANY, null,
-                List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)), true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("visibility_grants_not_allowed");
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_da", ResourceType.KNOWLEDGE_BASE, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grant_forbidden");
 
-        // Super admin creating department resource with default grant
-        when(userMapper.selectOne(any())).thenReturn(user("u_admin", "super_admin", "active"));
-        when(userDepartmentMapper.selectList(any())).thenReturn(List.of());
-        when(departmentMapper.selectList(any())).thenReturn(List.of(dept("d1", "/d1/", "active")));
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_da", ResourceType.KNOWLEDGE_BASE, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d1", true)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grant_forbidden");
 
-        ResolvedVisibilityConfig defCfg = service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1", null, true, null, false);
-        assertThat(defCfg.grants()).hasSize(1);
-        assertThat(defCfg.grants().get(0).includeSubdepartments()).isTrue();
+            assertThatThrownBy(() -> service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d_archived", false)),
+                    true, null, false))
+                    .isInstanceOf(DomainException.class)
+                    .hasMessage("visibility_grant_department_not_found");
 
-        // Explicit grants validation: duplicate, invalid role, valid role + dept
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
-                List.of(
-                        new VisibilityGrantInput(GrantTargetType.ROLE, "member", false),
-                        new VisibilityGrantInput(GrantTargetType.ROLE, "member", false)),
-                true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("visibility_grant_duplicate");
+            ResolvedVisibilityConfig explicit = service.resolveAndValidateVisibility(
+                    "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
+                    List.of(
+                            new VisibilityGrantInput(GrantTargetType.ROLE, "member", false),
+                            new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d1", true)),
+                    true, null, false);
+            assertThat(explicit.grants()).hasSize(2);
 
-        assertThatThrownBy(() -> service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
-                List.of(new VisibilityGrantInput(GrantTargetType.ROLE, "bad_role", false)),
-                true, null, false))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("visibility_grant_role_invalid");
+            // 先写入旧授权（仅 d2 可读），确认依赖旧授权的 u_d2_mem 可读、u_d1_mem 不可读
+            service.replaceResourceGrants(
+                    ResourceType.SUBAGENT,
+                    "sub_1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d2", false)));
+            assertThat(service.canReadTarget("u_d2_mem", existingDeptTarget)).isTrue();
+            assertThat(service.canReadTarget("u_d1_mem", existingDeptTarget)).isFalse();
 
-        ResolvedVisibilityConfig explicit = service.resolveAndValidateVisibility(
-                "u_admin", ResourceType.SUBAGENT, VisibilityScope.DEPARTMENT, "d1",
-                List.of(
-                        new VisibilityGrantInput(GrantTargetType.ROLE, "member", false),
-                        new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d1", true)),
-                true, null, false);
-        assertThat(explicit.grants()).hasSize(2);
+            // 替换为新授权（ROLE:member + DEPARTMENT:d1），旧 d2 授权应被撤销
+            ctx.clock().advanceSeconds(120);
+            Instant grantTime = ctx.clock().instant();
+            List<VisibilityGrant> saved = service.replaceResourceGrants(
+                    ResourceType.SUBAGENT, "sub_1", explicit.grants());
+            assertThat(saved).hasSize(2);
+            assertThat(saved).allSatisfy(g -> assertThat(g.createdAt()).isEqualTo(grantTime));
+            List<VisibilityGrant> afterFirstReplace = service.listGrants(ResourceType.SUBAGENT, "sub_1");
+            assertThat(afterFirstReplace).hasSize(2);
+            assertThat(afterFirstReplace).noneMatch(g -> "d2".equals(g.targetId()));
+            assertThat(service.listGrantsForResources(ResourceType.SUBAGENT, List.of("sub_1"))
+                    .get("sub_1")).hasSize(2);
+            assertThat(service.listGrantsForResources(ResourceType.SUBAGENT, List.of()))
+                    .isEqualTo(Map.of());
+            assertThat(service.canReadTarget("u_d1_mem", existingDeptTarget)).isTrue();
+            assertThat(service.canReadTarget("u_d2_mem", existingDeptTarget)).isTrue();
 
-        // replaceResourceGrants + listGrantsForResources
-        List<VisibilityGrant> saved = service.replaceResourceGrants(
-                ResourceType.SUBAGENT, "sub_1", explicit.grants());
-        assertThat(saved).hasSize(2);
-        verify(grantMapper).delete(any());
-        assertThat(service.listGrantsForResources(ResourceType.SUBAGENT, List.of())).isEqualTo(Map.of());
+            // 再次替换为仅 DEPARTMENT:d1，依赖旧 ROLE:member 授权的 u_d2_mem 必须失去读取权限
+            service.replaceResourceGrants(
+                    ResourceType.SUBAGENT,
+                    "sub_1",
+                    List.of(new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "d1", true)));
+            List<VisibilityGrant> afterSecondReplace = service.listGrants(ResourceType.SUBAGENT, "sub_1");
+            assertThat(afterSecondReplace)
+                    .extracting(VisibilityGrant::targetType, VisibilityGrant::targetId)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple(GrantTargetType.DEPARTMENT, "d1"));
+            assertThat(service.canReadTarget("u_d1_mem", existingDeptTarget)).isTrue();
+            assertThat(service.canReadTarget("u_d2_mem", existingDeptTarget)).isFalse();
+
+            service.deleteResourceGrants(ResourceType.SUBAGENT, "sub_1");
+            assertThat(service.listGrants(ResourceType.SUBAGENT, "sub_1")).isEmpty();
+            assertThat(service.canReadTarget("u_d1_mem", existingDeptTarget)).isFalse();
+        });
     }
 }

@@ -25,7 +25,8 @@ public final class EvalCaseValidator {
     public static final int MAX_TITLE_LENGTH = 255;
     public static final int MAX_CATEGORY_LENGTH = 64;
 
-    private EvalCaseValidator() {}
+    private EvalCaseValidator() {
+    }
 
     public static void validateMetadata(
             String caseKey, String title, String category, String memberPath) {
@@ -98,26 +99,33 @@ public final class EvalCaseValidator {
             return;
         }
         for (ToolMockRule mock : toolMocks) {
-            if (mock == null
-                    || mock.toolName() == null
-                    || mock.response() == null
-                    || mock.response().status() == null) {
-                throw invalid("eval_case_tool_mocks_invalid");
-            }
-            if (mock.match() != null && mock.match().argsRegex() != null) {
-                for (Map.Entry<String, String> entry : mock.match().argsRegex().entrySet()) {
-                    if (entry.getKey() == null
-                            || entry.getKey().isBlank()
-                            || entry.getValue() == null) {
-                        throw invalid("eval_case_tool_mocks_invalid");
-                    }
-                    try {
-                        Pattern.compile(entry.getValue());
-                    } catch (PatternSyntaxException ex) {
-                        throw invalid("eval_case_tool_mocks_invalid");
-                    }
-                }
-            }
+            validateToolMockRule(mock);
+        }
+    }
+
+    private static void validateToolMockRule(ToolMockRule mock) {
+        if (mock == null
+                || mock.toolName() == null
+                || mock.response() == null
+                || mock.response().status() == null) {
+            throw invalid("eval_case_tool_mocks_invalid");
+        }
+        if (mock.match() == null || mock.match().argsRegex() == null) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : mock.match().argsRegex().entrySet()) {
+            validateArgsRegexEntry(entry);
+        }
+    }
+
+    private static void validateArgsRegexEntry(Map.Entry<String, String> entry) {
+        if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null) {
+            throw invalid("eval_case_tool_mocks_invalid");
+        }
+        try {
+            Pattern.compile(entry.getValue());
+        } catch (PatternSyntaxException ex) {
+            throw invalid("eval_case_tool_mocks_invalid");
         }
     }
 
@@ -137,25 +145,33 @@ public final class EvalCaseValidator {
             return;
         }
         for (GraderSpec grader : graders) {
-            if (grader == null
-                    || (grader.type() != EvalGraderType.RULE
-                            && grader.type() != EvalGraderType.LLM_JUDGE)) {
-                throw invalid("eval_case_graders_invalid");
-            }
-            if (grader.weight() != null
-                    && (!Double.isFinite(grader.weight()) || grader.weight() <= 0.0)) {
-                throw invalid("eval_case_graders_invalid");
-            }
-            if (grader.isLlmJudge()) {
-                if (grader.passThreshold() != null
-                        && (!Double.isFinite(grader.passThreshold())
-                                || grader.passThreshold() < 0.0
-                                || grader.passThreshold() > 1.0)) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-            } else {
-                validateRuleGrader(grader);
-            }
+            validateGraderSpec(grader);
+        }
+    }
+
+    private static void validateGraderSpec(GraderSpec grader) {
+        if (grader == null
+                || (grader.type() != EvalGraderType.RULE
+                        && grader.type() != EvalGraderType.LLM_JUDGE)) {
+            throw invalid("eval_case_graders_invalid");
+        }
+        if (grader.weight() != null
+                && (!Double.isFinite(grader.weight()) || grader.weight() <= 0.0)) {
+            throw invalid("eval_case_graders_invalid");
+        }
+        if (grader.isLlmJudge()) {
+            validateLlmJudgeThreshold(grader.passThreshold());
+        } else {
+            validateRuleGrader(grader);
+        }
+    }
+
+    private static void validateLlmJudgeThreshold(Double passThreshold) {
+        if (passThreshold != null
+                && (!Double.isFinite(passThreshold)
+                        || passThreshold < 0.0
+                        || passThreshold > 1.0)) {
+            throw invalid("eval_case_graders_invalid");
         }
     }
 
@@ -165,36 +181,44 @@ public final class EvalCaseValidator {
         }
         Map<String, Object> params = grader.safeParams();
         switch (grader.rule()) {
-            case REGEX_MATCH -> {
-                if (!(params.get("pattern") instanceof String pattern) || pattern.isEmpty()) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-                try {
-                    Pattern.compile(pattern, Pattern.DOTALL);
-                } catch (PatternSyntaxException ex) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-            }
-            case TOOL_CALLED, TOOL_NOT_CALLED -> {
-                if (!(params.get("tool_name") instanceof String toolName) || toolName.isBlank()) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-            }
-            case MAX_LATENCY_MS -> {
-                if (params.containsKey("max_ms")
-                        && (!(params.get("max_ms") instanceof Number n) || n.longValue() < 0)) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-            }
-            case MAX_TOKENS -> {
-                if (params.containsKey("max_tokens")
-                        && (!(params.get("max_tokens") instanceof Number n) || n.intValue() < 0)) {
-                    throw invalid("eval_case_graders_invalid");
-                }
-            }
+            case REGEX_MATCH -> validateRegexParam(params.get("pattern"));
+            case TOOL_CALLED, TOOL_NOT_CALLED -> validateToolNameParam(params.get("tool_name"));
+            case MAX_LATENCY_MS -> validateNonNegativeLongParam(params, "max_ms");
+            case MAX_TOKENS -> validateNonNegativeIntParam(params, "max_tokens");
             case CONTAINS_KEYWORDS, NOT_CONTAINS -> {
                 // contains_keywords / not_contains 允许空关键词列表，无需额外必填校验
             }
+        }
+    }
+
+    private static void validateRegexParam(Object rawPattern) {
+        if (!(rawPattern instanceof String pattern) || pattern.isEmpty()) {
+            throw invalid("eval_case_graders_invalid");
+        }
+        try {
+            Pattern.compile(pattern, Pattern.DOTALL);
+        } catch (PatternSyntaxException ex) {
+            throw invalid("eval_case_graders_invalid");
+        }
+    }
+
+    private static void validateToolNameParam(Object rawToolName) {
+        if (!(rawToolName instanceof String toolName) || toolName.isBlank()) {
+            throw invalid("eval_case_graders_invalid");
+        }
+    }
+
+    private static void validateNonNegativeLongParam(Map<String, Object> params, String key) {
+        if (params.containsKey(key)
+                && (!(params.get(key) instanceof Number n) || n.longValue() < 0)) {
+            throw invalid("eval_case_graders_invalid");
+        }
+    }
+
+    private static void validateNonNegativeIntParam(Map<String, Object> params, String key) {
+        if (params.containsKey(key)
+                && (!(params.get(key) instanceof Number n) || n.intValue() < 0)) {
+            throw invalid("eval_case_graders_invalid");
         }
     }
 

@@ -21,6 +21,40 @@ jobs:
   backend:
     name: Backend Checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: athena
+          POSTGRES_USER: athena_dev
+          POSTGRES_PASSWORD: U8YYdE7qEHPnrsLDrVgpjqme_XzQQ3r7o_OYH2KGvEE
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U athena_dev -d athena"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      qdrant:
+        image: qdrant/qdrant:v1.20.3
+        ports:
+          - 6333:6333
+    env:
+      ATHENA_REDIS_URL: redis://127.0.0.1:6379/0
+      ATHENA_STORAGE_ENDPOINT: http://127.0.0.1:9000
+      ATHENA_STORAGE_ACCESS_KEY: athena_ci
+      ATHENA_STORAGE_SECRET_KEY: athena_ci_storage_password
+      ATHENA_STORAGE_BUCKET: athena-ci
+      ATHENA_QDRANT_URL: http://127.0.0.1:6333
     defaults:
       run:
         working-directory: backend
@@ -42,5 +76,38 @@ jobs:
       - name: ArchUnit architecture and test strategy guardrails
         run: mvn -B test -Dtest=ArchitectureGuardrailTest,TestStrategyGuardrailTest -Dcheckstyle.skip=true
 
+      - name: Start MinIO for integration tests
+        run: |
+          docker run -d --name athena-ci-minio \
+            -p 9000:9000 \
+            -e MINIO_ROOT_USER="$ATHENA_STORAGE_ACCESS_KEY" \
+            -e MINIO_ROOT_PASSWORD="$ATHENA_STORAGE_SECRET_KEY" \
+            coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9 \
+            server /data
+
+      - name: Wait for Redis, MinIO and Qdrant
+        run: |
+          for i in $(seq 1 30); do
+            if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379 && printf "PING\r\n" >&3 && head -c 5 <&3 | grep -q "+PONG"'; then
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Redis did not become ready in time" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          curl --fail --silent --show-error --max-time 5 \
+            --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 \
+            "$ATHENA_STORAGE_ENDPOINT/minio/health/ready" >/dev/null
+          curl --fail --silent --show-error --max-time 5 \
+            --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 \
+            "$ATHENA_QDRANT_URL/healthz" >/dev/null
+
       - name: Run backend test suite
-        run: mvn -B test -Dcheckstyle.skip=true
+        run: >-
+          mvn -B test -Dcheckstyle.skip=true
+          -Dathena.it.require-postgres=true
+          -Dathena.it.require-redis=true
+          -Dathena.it.require-minio=true
+          -Dathena.it.require-qdrant=true

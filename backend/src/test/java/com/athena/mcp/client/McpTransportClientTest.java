@@ -1,26 +1,45 @@
 package com.athena.mcp.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.config.properties.McpProperties;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
-import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import io.modelcontextprotocol.spec.McpSchema;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -28,9 +47,6 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.OkHttpClient;
-import okhttp3.mockwebserver.MockResponse;
-import okhttp3.mockwebserver.MockWebServer;
-import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,11 +55,17 @@ import org.springframework.http.HttpStatus;
 
 class McpTransportClientTest {
 
+    private static final int TEST_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static SSLContext serverSslContext;
     private static SSLSocketFactory sslSocketFactory;
     private static X509TrustManager trustManager;
 
-    private MockWebServer server;
+    private HttpsServer httpsServer;
+    private final AtomicReference<HttpHandler> activeHandler = new AtomicReference<>();
     private OkHttpClient okHttpClient;
+    private String rpcUrl;
 
     @BeforeAll
     static void initTestTls() throws Exception {
@@ -101,9 +123,9 @@ class McpTransportClientTest {
                     break;
                 }
             }
-            SSLContext sslContext = SSLContext.getInstance("TLS");
-            sslContext.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
-            sslSocketFactory = sslContext.getSocketFactory();
+            serverSslContext = SSLContext.getInstance("TLS");
+            serverSslContext.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
+            sslSocketFactory = serverSslContext.getSocketFactory();
         } finally {
             Files.deleteIfExists(ksPath);
             Files.deleteIfExists(tempDir);
@@ -112,21 +134,33 @@ class McpTransportClientTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        server = new MockWebServer();
-        server.useHttps(sslSocketFactory, false);
-        server.start();
+        httpsServer = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        httpsServer.setHttpsConfigurator(new HttpsConfigurator(serverSslContext));
+        httpsServer.setExecutor(Executors.newCachedThreadPool());
+        httpsServer.createContext(
+                "/rpc",
+                exchange -> {
+                    HttpHandler handler = activeHandler.get();
+                    if (handler != null) {
+                        handler.handle(exchange);
+                    } else {
+                        sendResponse(exchange, 404, "text/plain", "");
+                    }
+                });
+        httpsServer.start();
+        rpcUrl = "https://localhost:" + httpsServer.getAddress().getPort() + "/rpc";
         okHttpClient =
                 new OkHttpClient.Builder().sslSocketFactory(sslSocketFactory, trustManager).build();
     }
 
     @AfterEach
-    void tearDown() throws Exception {
+    void tearDown() {
         if (okHttpClient != null) {
             okHttpClient.dispatcher().executorService().shutdown();
             okHttpClient.connectionPool().evictAll();
         }
-        if (server != null) {
-            server.shutdown();
+        if (httpsServer != null) {
+            httpsServer.stop(0);
         }
     }
 
@@ -140,70 +174,97 @@ class McpTransportClientTest {
     }
 
     @Test
-    void httpDiscoverParsesJsonAndSseResponsesAndEnforcesRedirectAndAuthGuards() throws Exception {
-        java.util.concurrent.atomic.AtomicInteger callCount = new java.util.concurrent.atomic.AtomicInteger(0);
-        java.util.concurrent.atomic.AtomicInteger postCount = new java.util.concurrent.atomic.AtomicInteger(0);
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        server.setDispatcher(
-                new okhttp3.mockwebserver.Dispatcher() {
-                    @Override
-                    public okhttp3.mockwebserver.MockResponse dispatch(RecordedRequest req) {
-                        if ("GET".equalsIgnoreCase(req.getMethod()) || "DELETE".equalsIgnoreCase(req.getMethod())) {
-                            return new MockResponse().setResponseCode(405);
-                        }
-                        if ("POST".equalsIgnoreCase(req.getMethod())) {
-                            postCount.incrementAndGet();
-                        }
-                        String body = req.getBody().readUtf8();
-                        String method = extractJsonRpcMethod(mapper, body);
-                        String idJson = extractJsonRpcId(mapper, body);
-                        int n = callCount.getAndIncrement();
-                        if ("initialize".equals(method)) {
-                            if (n == 0) {
-                                return new MockResponse()
-                                        .setResponseCode(200)
-                                        .addHeader("Content-Type", "text/event-stream")
-                                        .addHeader("Mcp-Session-Id", "mcp-sess-1")
-                                        .setBody(
-                                                "event: message\n"
-                                                        + "data: {\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\n\n");
-                            }
-                            if (n == 3) {
-                                return new MockResponse()
-                                        .setResponseCode(302)
-                                        .addHeader("Location", "https://169.254.169.254/latest");
-                            }
-                            return new MockResponse().setResponseCode(403);
-                        }
-                        if ("notifications/initialized".equals(method)) {
-                            return new MockResponse().setResponseCode(202);
-                        }
-                        return new MockResponse()
-                                .setResponseCode(200)
-                                .addHeader("Content-Type", "application/json")
-                                .setBody(
-                                        """
-                                        {
-                                          "jsonrpc": "2.0",
-                                          "id": %s,
-                                          "result": {
-                                            "tools": [
-                                              {
-                                                "name": "query_crm",
-                                                "description": "查询客户\\u0007信息",
-                                                "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}
-                                              }
-                                            ]
-                                          }
-                                        }
-                                        """.formatted(idJson));
+    void exposesConfiguredDeadlineMaxResponseBytesAndAllowedEnvNames() {
+        McpProperties props =
+                TestProperties.mcp()
+                        .deadlineSeconds(45)
+                        .maxResponseBytes(1024 * 1024)
+                        .stdioBaseEnvNames("PATH, LANG")
+                        .build();
+
+        McpTransportClient client = new McpTransportClient(props, okHttpClient);
+        assertEquals(Duration.ofSeconds(45), client.getDeadline());
+        assertEquals(1024 * 1024, client.getMaxResponseBytes());
+        assertEquals(Set.of("PATH", "LANG"), client.getAllowedStdioBaseEnvNames());
+    }
+
+    @Test
+    void httpDiscoverParsesJsonAndSseResponsesAndEnforcesRedirectAndAuthGuards() {
+        AtomicInteger callCount = new AtomicInteger(0);
+        AtomicInteger postCount = new AtomicInteger(0);
+        List<Map<String, String>> capturedHeaders = Collections.synchronizedList(new ArrayList<>());
+
+        activeHandler.set(
+                exchange -> {
+                    String httpMethod = exchange.getRequestMethod();
+                    if ("GET".equalsIgnoreCase(httpMethod) || "DELETE".equalsIgnoreCase(httpMethod)) {
+                        sendResponse(exchange, 405, "text/plain", "");
+                        return;
                     }
+                    if ("POST".equalsIgnoreCase(httpMethod)) {
+                        postCount.incrementAndGet();
+                    }
+                    String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
+                    String sessionHeader = exchange.getRequestHeaders().getFirst("Mcp-Session-Id");
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    capturedHeaders.add(
+                            Map.of(
+                                    "method",
+                                    method,
+                                    "auth",
+                                    authHeader != null ? authHeader : "",
+                                    "session",
+                                    sessionHeader != null ? sessionHeader : ""));
+                    int n = callCount.getAndIncrement();
+                    if ("initialize".equals(method)) {
+                        if (n == 0) {
+                            exchange.getResponseHeaders().add("Mcp-Session-Id", "mcp-sess-1");
+                            String sseBody =
+                                    "event: message\n"
+                                            + "data: {\"jsonrpc\":\"2.0\",\"id\":"
+                                            + idJson
+                                            + ",\"result\":{\"protocolVersion\":\"2025-03-26\","
+                                            + "\"capabilities\":{\"tools\":{}},"
+                                            + "\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\n\n";
+                            sendResponse(exchange, 200, "text/event-stream", sseBody);
+                            return;
+                        }
+                        if (n == 3) {
+                            exchange.getResponseHeaders()
+                                    .add("Location", "https://169.254.169.254/latest");
+                            sendResponse(exchange, 302, "text/plain", "");
+                            return;
+                        }
+                        sendResponse(exchange, 403, "text/plain", "");
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String toolsJson =
+                            """
+                            {
+                              "jsonrpc": "2.0",
+                              "id": %s,
+                              "result": {
+                                "tools": [
+                                  {
+                                    "name": "query_crm",
+                                    "description": "查询客户\\u0007信息",
+                                    "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}
+                                  }
+                                ]
+                              }
+                            }
+                            """
+                                    .formatted(idJson);
+                    sendResponse(exchange, 200, "application/json", toolsJson);
                 });
 
-        McpTransportClient client =
-                newClient(Duration.ofSeconds(10), McpTransportClient.DEFAULT_MAX_RESPONSE_BYTES);
-        String rpcUrl = server.url("/rpc").toString();
-
+        McpTransportClient client = newClient(Duration.ofSeconds(10), TEST_MAX_RESPONSE_BYTES);
         List<DiscoveredMcpTool> tools =
                 client.discover(
                         new StreamableHttpConfig(rpcUrl), Map.of("Authorization", "Bearer sec"));
@@ -211,14 +272,11 @@ class McpTransportClientTest {
         assertEquals("query_crm", tools.get(0).remoteName());
         assertEquals("查询客户信息", tools.get(0).description());
 
-        RecordedRequest initReq = server.takeRequest();
-        RecordedRequest notifyReq = server.takeRequest();
-        RecordedRequest listReq = server.takeRequest();
-        assertEquals("Bearer sec", initReq.getHeader("Authorization"));
-        assertEquals("mcp-sess-1", notifyReq.getHeader("Mcp-Session-Id"));
-        assertEquals("mcp-sess-1", listReq.getHeader("Mcp-Session-Id"));
+        assertTrue(capturedHeaders.size() >= 3);
+        assertEquals("Bearer sec", capturedHeaders.get(0).get("auth"));
+        assertEquals("mcp-sess-1", capturedHeaders.get(1).get("session"));
+        assertEquals("mcp-sess-1", capturedHeaders.get(2).get("session"));
 
-        // 验证 3xx 重定向被直接拒绝且不跟随
         DomainException redirectEx =
                 assertThrows(
                         DomainException.class,
@@ -226,7 +284,6 @@ class McpTransportClientTest {
         assertEquals("mcp_redirect_rejected", redirectEx.getCode());
         assertEquals(4, postCount.get());
 
-        // 验证 401/403 被拦截
         DomainException deniedEx =
                 assertThrows(
                         DomainException.class,
@@ -236,114 +293,173 @@ class McpTransportClientTest {
 
     @Test
     void sseLongLivedStreamReturnsImmediatelyOnFirstJsonRpcWithoutWaitingForEof() {
-        java.util.concurrent.atomic.AtomicInteger phase = new java.util.concurrent.atomic.AtomicInteger(0);
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        server.setDispatcher(
-                new okhttp3.mockwebserver.Dispatcher() {
-                    @Override
-                    public okhttp3.mockwebserver.MockResponse dispatch(RecordedRequest req) {
-                        int step = phase.getAndIncrement();
-                        String idJson = extractJsonRpcId(mapper, req.getBody().readUtf8());
-                        if (step == 0) {
-                            String rawEvent =
-                                    "event: message\n"
-                                            + "data: {\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\n\n";
-                            int rawBytes = rawEvent.getBytes(StandardCharsets.UTF_8).length;
-                            String padComment = ":" + " ".repeat(Math.max(1, 256 - rawBytes - 2)) + "\n";
-                            String firstEvent = padComment + rawEvent;
-                            String trailingKeepalive = ": keepalive\n\n";
-                            int firstEventBytes = firstEvent.getBytes(StandardCharsets.UTF_8).length;
-                            return new MockResponse()
-                                    .setResponseCode(200)
-                                    .addHeader("Content-Type", "text/event-stream")
-                                    .setBody(firstEvent + trailingKeepalive)
-                                    .throttleBody(firstEventBytes, 3200, TimeUnit.MILLISECONDS);
-                        }
-                        if (step == 1) {
-                            return new MockResponse().setResponseCode(202);
-                        }
-                        return new MockResponse()
-                                .setResponseCode(200)
-                                .addHeader("Content-Type", "application/json")
-                                .setBody(
-                                        """
-                                        {
-                                          "jsonrpc": "2.0",
-                                          "id": %s,
-                                          "result": {
-                                            "tools": [
-                                              {
-                                                "name": "ping",
-                                                "description": "健康检查",
-                                                "inputSchema": {"type": "object"}
-                                              }
-                                            ]
-                                          }
-                                        }
-                                        """.formatted(idJson));
+        AtomicInteger phase = new AtomicInteger(0);
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 405, "text/plain", "");
+                        return;
                     }
+                    int step = phase.getAndIncrement();
+                    String idJson = extractJsonRpcId(readRequestBody(exchange));
+                    if (step == 0) {
+                        String rawEvent =
+                                "event: message\n"
+                                        + "data: {\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"protocolVersion\":\"2025-03-26\","
+                                        + "\"capabilities\":{\"tools\":{}},"
+                                        + "\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\n\n";
+                        exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                        exchange.sendResponseHeaders(200, 0);
+                        try (OutputStream out = exchange.getResponseBody()) {
+                            out.write(rawEvent.getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                            try {
+                                Thread.sleep(3200);
+                            } catch (InterruptedException ignored) {
+                                Thread.currentThread().interrupt();
+                            }
+                            out.write(": keepalive\n\n".getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        } catch (IOException ignored) {
+                            // 客户端收到首个 JSON-RPC 后立即关闭流属预期行为
+                        }
+                        return;
+                    }
+                    if (step == 1) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String toolsJson =
+                            """
+                            {
+                              "jsonrpc": "2.0",
+                              "id": %s,
+                              "result": {
+                                "tools": [
+                                  {
+                                    "name": "ping",
+                                    "description": "健康检查",
+                                    "inputSchema": {"type": "object"}
+                                  }
+                                ]
+                              }
+                            }
+                            """
+                                    .formatted(idJson);
+                    sendResponse(exchange, 200, "application/json", toolsJson);
                 });
 
-        McpTransportClient client =
-                newClient(Duration.ofSeconds(2), McpTransportClient.DEFAULT_MAX_RESPONSE_BYTES);
+        McpTransportClient client = newClient(Duration.ofSeconds(2), TEST_MAX_RESPONSE_BYTES);
         long startNanos = System.nanoTime();
         List<DiscoveredMcpTool> tools =
-                client.discover(new StreamableHttpConfig(server.url("/rpc").toString()), Map.of());
+                client.discover(new StreamableHttpConfig(rpcUrl), Map.of());
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         assertEquals(1, tools.size());
         assertEquals("ping", tools.get(0).remoteName());
-        assertTrue(elapsedMs < 2000L, "SSE 应在收到首个 JSON-RPC 后立即返回而非等待 EOF, elapsedMs=" + elapsedMs);
+        assertTrue(elapsedMs < 2000L, "SSE 应在收到首个 JSON-RPC 后立即返回, elapsedMs=" + elapsedMs);
     }
 
-    private static String extractJsonRpcId(com.fasterxml.jackson.databind.ObjectMapper mapper, String body) {
-        try {
-            JsonNode node = mapper.readTree(body);
-            JsonNode idNode = node.get("id");
-            return idNode != null ? mapper.writeValueAsString(idNode) : "null";
-        } catch (Exception e) {
-            return "1";
-        }
+    @Test
+    void discoverSharesSingleDeadlineAcrossInitializeAndPaginatedListTools() {
+        AtomicInteger listPagesServed = new AtomicInteger(0);
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 405, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("initialize".equals(method)) {
+                        sleepQuietly(700L);
+                        String initJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"protocolVersion\":\"2025-03-26\","
+                                        + "\"capabilities\":{\"tools\":{}},"
+                                        + "\"serverInfo\":{\"name\":\"slow\",\"version\":\"1.0\"}}}";
+                        sendResponse(exchange, 200, "application/json", initJson);
+                        return;
+                    }
+                    int page = listPagesServed.incrementAndGet();
+                    if (page == 1) {
+                        sleepQuietly(700L);
+                        String page1Json =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"tools\":[{\"name\":\"tool_p1\","
+                                        + "\"description\":\"p1\",\"inputSchema\":{\"type\":\"object\"}}],"
+                                        + "\"nextCursor\":\"cursor_p2\"}}";
+                        sendResponse(exchange, 200, "application/json", page1Json);
+                        return;
+                    }
+                    sleepQuietly(900L);
+                    String page2Json =
+                            "{\"jsonrpc\":\"2.0\",\"id\":"
+                                    + idJson
+                                    + ",\"result\":{\"tools\":[{\"name\":\"tool_p2\","
+                                    + "\"description\":\"p2\",\"inputSchema\":{\"type\":\"object\"}}]}}";
+                    sendResponse(exchange, 200, "application/json", page2Json);
+                });
+
+        McpTransportClient client = newClient(Duration.ofSeconds(2), TEST_MAX_RESPONSE_BYTES);
+        long startNanos = System.nanoTime();
+        DomainException ex =
+                assertThrows(
+                        DomainException.class,
+                        () -> client.discover(new StreamableHttpConfig(rpcUrl), Map.of()));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertEquals(HttpStatus.GATEWAY_TIMEOUT, ex.getStatus());
+        assertEquals("mcp_discovery_timeout", ex.getCode());
+        assertEquals(2, listPagesServed.get(), "第 1 页应完成，第 2 页在共享截止时间耗尽时超时");
+        assertTrue(elapsedMs >= 1800L && elapsedMs < 2900L, "应在单一 2s 截止时间附近超时, elapsedMs=" + elapsedMs);
     }
 
-    private static String extractJsonRpcMethod(com.fasterxml.jackson.databind.ObjectMapper mapper, String body) {
+    private static void sleepQuietly(long millis) {
         try {
-            JsonNode node = mapper.readTree(body);
-            JsonNode m = node.get("method");
-            return m != null ? m.asText("") : "";
-        } catch (Exception e) {
-            return "";
+            Thread.sleep(millis);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 
     @Test
     void rejectsOversizedJsonAndSseResponsesExceedingMaxResponseBytes() {
         McpTransportClient tightClient = newClient(Duration.ofSeconds(5), 128);
-        String rpcUrl = server.url("/rpc").toString();
 
-        // 1. 普通 JSON 响应超限
-        String bigJson = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pad\":\"" + "x".repeat(200) + "\"}}";
-        server.enqueue(
-                new MockResponse()
-                        .setResponseCode(200)
-                        .addHeader("Content-Type", "application/json")
-                        .setBody(bigJson));
+        String bigJson =
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pad\":\"" + "x".repeat(200) + "\"}}";
+        activeHandler.set(
+                exchange -> {
+                    readRequestBody(exchange);
+                    sendResponse(exchange, 200, "application/json", bigJson);
+                });
         DomainException jsonEx =
                 assertThrows(
                         DomainException.class,
                         () -> tightClient.discover(new StreamableHttpConfig(rpcUrl), Map.of()));
         assertEquals("mcp_discovery_result_invalid", jsonEx.getCode());
 
-        // 2. SSE 流响应超限（含超长单行）
         String bigSse =
                 "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pad\":\""
                         + "y".repeat(200)
                         + "\"}}\n\n";
-        server.enqueue(
-                new MockResponse()
-                        .setResponseCode(200)
-                        .addHeader("Content-Type", "text/event-stream")
-                        .setBody(bigSse));
+        activeHandler.set(
+                exchange -> {
+                    readRequestBody(exchange);
+                    sendResponse(exchange, 200, "text/event-stream", bigSse);
+                });
         DomainException sseEx =
                 assertThrows(
                         DomainException.class,
@@ -383,7 +499,6 @@ class McpTransportClientTest {
 
     @Test
     void stdioDiscoverAndCallToolViaRealSubprocess() {
-        // 使用 /bin/sh 模拟一个最小 JSON-RPC 2.0 MCP Server（回显请求 id）
         String script =
                 "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
@@ -451,11 +566,7 @@ class McpTransportClientTest {
 
         McpTransportClient client =
                 new McpTransportClient(
-                        Set.of(),
-                        Map.of(),
-                        okHttpClient,
-                        Duration.ofSeconds(5),
-                        1024 * 1024);
+                        Set.of(), Map.of(), okHttpClient, Duration.ofSeconds(5), 1024 * 1024);
 
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         JsonNode callResult =
@@ -465,7 +576,8 @@ class McpTransportClientTest {
                         "probe_env",
                         Map.of(),
                         Duration.ofSeconds(5));
-        assertEquals("HOME=UNSET|ALLOWED=ok", callResult.get("content").get(0).get("text").asText());
+        assertEquals(
+                "HOME=UNSET|ALLOWED=ok", callResult.get("content").get(0).get("text").asText());
     }
 
     @Test
@@ -474,49 +586,82 @@ class McpTransportClientTest {
         assertEquals(
                 ToolSideEffectLevel.WRITE,
                 McpTransportClient.resolveSideEffectLevel(
-                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
-                                null, true, true, null, null, null)));
+                        new McpSchema.ToolAnnotations(null, true, true, null, null, null)));
         assertEquals(
                 ToolSideEffectLevel.READ_ONLY,
                 McpTransportClient.resolveSideEffectLevel(
-                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
-                                null, true, false, null, null, null)));
+                        new McpSchema.ToolAnnotations(null, true, false, null, null, null)));
         assertEquals(
                 ToolSideEffectLevel.WRITE,
                 McpTransportClient.resolveSideEffectLevel(
-                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
-                                null, false, false, null, null, null)));
+                        new McpSchema.ToolAnnotations(null, false, false, null, null, null)));
         assertEquals(
                 ToolSideEffectLevel.UNKNOWN,
                 McpTransportClient.resolveSideEffectLevel(
-                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
-                                null, null, null, null, null, null)));
+                        new McpSchema.ToolAnnotations(null, null, null, null, null, null)));
     }
 
     @Test
     void classifiesTransientNetworkAnd5xxErrorsSeparatelyFromAccessDenied() {
-        McpTransportClient client =
-                new McpTransportClient(
-                        Set.of(),
-                        Map.of(),
-                        new OkHttpClient(),
-                        Duration.ofSeconds(5),
-                        1024 * 1024);
-
         DomainException connRefused =
-                client.mapTransportException(new java.net.ConnectException("Connection refused"), false);
+                McpTransportClient.mapTransportException(
+                        new ConnectException("Connection refused"), false);
         assertEquals("mcp_tool_transient_failed", connRefused.getCode());
 
         DomainException http503 =
-                client.mapTransportException(new RuntimeException("HTTP 503 Service Unavailable"), false);
+                McpTransportClient.mapTransportException(
+                        new RuntimeException("HTTP 503 Service Unavailable"), false);
         assertEquals("mcp_tool_transient_failed", http503.getCode());
 
         DomainException http429 =
-                client.mapTransportException(new RuntimeException("429 Too Many Requests"), false);
+                McpTransportClient.mapTransportException(
+                        new RuntimeException("429 Too Many Requests"), false);
         assertEquals("mcp_tool_transient_failed", http429.getCode());
 
         DomainException auth403 =
-                client.mapTransportException(new RuntimeException("HTTP 403 Forbidden"), false);
+                McpTransportClient.mapTransportException(
+                        new RuntimeException("HTTP 403 Forbidden"), false);
         assertEquals("mcp_access_denied", auth403.getCode());
+    }
+
+    private static String readRequestBody(HttpExchange exchange) throws IOException {
+        try (InputStream in = exchange.getRequestBody()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void sendResponse(
+            HttpExchange exchange, int status, String contentType, String body)
+            throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        } else {
+            exchange.close();
+        }
+    }
+
+    private static String extractJsonRpcId(String body) {
+        try {
+            JsonNode node = MAPPER.readTree(body);
+            JsonNode idNode = node.get("id");
+            return idNode != null ? MAPPER.writeValueAsString(idNode) : "null";
+        } catch (Exception e) {
+            return "1";
+        }
+    }
+
+    private static String extractJsonRpcMethod(String body) {
+        try {
+            JsonNode node = MAPPER.readTree(body);
+            JsonNode m = node.get("method");
+            return m != null ? m.asText("") : "";
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

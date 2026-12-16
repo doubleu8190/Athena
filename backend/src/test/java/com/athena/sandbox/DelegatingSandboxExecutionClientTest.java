@@ -1,18 +1,20 @@
 package com.athena.sandbox;
 
-import com.athena.sandbox.enums.SandboxMode;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.enums.GrantTargetType;
-import com.athena.config.AthenaProperties;
+import com.athena.access.model.AccessModels.VisibilityGrant;
+import com.athena.common.enums.SandboxMode;
 import com.athena.config.MyBatisPlusConfig;
-import com.athena.config.TimeConfig;
+import com.athena.config.TestProperties;
+import com.athena.config.WebMvcConfig;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.RerankProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
 import com.athena.knowledge.entity.KnowledgeChunkEntity;
 import com.athena.knowledge.entity.ProjectKnowledgeBaseEntity;
 import com.athena.knowledge.model.KnowledgeModels;
-import com.athena.llm.model.LlmModels;
-import com.athena.skill.model.SkillModels;
 import java.time.Instant;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
@@ -21,54 +23,72 @@ class DelegatingSandboxExecutionClientTest {
 
     @Test
     void delegatingClient_properties_configs_andZeroCoveredEntities() {
-        AthenaProperties props = new AthenaProperties();
-        DelegatingSandboxExecutionClient client =
-                new DelegatingSandboxExecutionClient(props, new OkHttpClient());
-        assertThat(client.isRemote()).isFalse();
-        assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
+        DelegatingSandboxExecutionClient localClient =
+                new DelegatingSandboxExecutionClient(
+                        SandboxProperties.defaults(), SkillProperties.defaults(), new OkHttpClient());
+        assertThat(localClient.isRemote()).isFalse();
+        assertThat(localClient.isIsolatedRuntimeAvailable()).isFalse();
 
-        props.getSandbox().setMode(SandboxMode.REMOTE);
-        assertThat(client.isRemote()).isTrue();
-        assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
-        props.getSandbox().setEndpoint("http://sandbox:8080");
-        props.getSandbox().setAuthToken("secret");
-        assertThat(client.isIsolatedRuntimeAvailable()).isTrue();
+        DelegatingSandboxExecutionClient remoteNoEndpoint =
+                new DelegatingSandboxExecutionClient(
+                        TestProperties.sandbox().mode(SandboxMode.REMOTE).build(),
+                        SkillProperties.defaults(),
+                        new OkHttpClient());
+        assertThat(remoteNoEndpoint.isRemote()).isTrue();
+        assertThat(remoteNoEndpoint.isIsolatedRuntimeAvailable()).isFalse();
 
-        // Properties getters/setters
-        props.getEmbedding().setBaseUrl("http://embed");
-        props.getEmbedding().setApiKey("k");
-        props.getEmbedding().setModel("m");
-        props.getEmbedding().setDimensions(1024);
-        props.getEmbedding().setSendDimensions(false);
-        props.getEmbedding().setTimeoutSeconds(30.0);
-        props.getEmbedding().setBatchSize(16);
-        assertThat(props.getEmbedding().getBaseUrl()).isEqualTo("http://embed");
-        assertThat(props.getEmbedding().getApiKey()).isEqualTo("k");
-        assertThat(props.getEmbedding().getModel()).isEqualTo("m");
-        assertThat(props.getEmbedding().getDimensions()).isEqualTo(1024);
-        assertThat(props.getEmbedding().isSendDimensions()).isFalse();
-        assertThat(props.getEmbedding().getTimeoutSeconds()).isEqualTo(30.0);
-        assertThat(props.getEmbedding().getBatchSize()).isEqualTo(16);
+        DelegatingSandboxExecutionClient remoteReady =
+                new DelegatingSandboxExecutionClient(
+                        TestProperties.sandbox()
+                                .mode(SandboxMode.REMOTE)
+                                .endpoint("http://sandbox:8080")
+                                .authToken("secret")
+                                .build(),
+                        SkillProperties.defaults(),
+                        new OkHttpClient());
+        assertThat(remoteReady.isIsolatedRuntimeAvailable()).isTrue();
 
-        props.getRerank().setBaseUrl("http://rerank");
-        props.getRerank().setApiKey("k");
-        props.getRerank().setModel("bge");
-        props.getRerank().setCandidateLimit(32);
-        props.getRerank().setMinScore(0.3);
-        props.getRerank().setTimeoutSeconds(20.0);
-        props.getRerank().setMaxRetries(2);
-        assertThat(props.getRerank().getBaseUrl()).isEqualTo("http://rerank");
-        assertThat(props.getRerank().getApiKey()).isEqualTo("k");
-        assertThat(props.getRerank().getModel()).isEqualTo("bge");
-        assertThat(props.getRerank().getCandidateLimit()).isEqualTo(32);
-        assertThat(props.getRerank().getMinScore()).isEqualTo(0.3);
-        assertThat(props.getRerank().getTimeoutSeconds()).isEqualTo(20.0);
-        assertThat(props.getRerank().getMaxRetries()).isEqualTo(2);
+        // Properties record accessors
+        EmbeddingProperties embedding =
+                TestProperties.embedding()
+                        .baseUrl("http://embed")
+                        .apiKey("k")
+                        .model("m")
+                        .dimensions(1024)
+                        .sendDimensions(false)
+                        .timeoutSeconds(30.0)
+                        .batchSize(16)
+                        .build();
+        assertThat(embedding.baseUrl()).isEqualTo("http://embed");
+        assertThat(embedding.apiKey()).isEqualTo("k");
+        assertThat(embedding.model()).isEqualTo("m");
+        assertThat(embedding.dimensions()).isEqualTo(1024);
+        assertThat(embedding.sendDimensions()).isFalse();
+        assertThat(embedding.timeoutSeconds()).isEqualTo(30.0);
+        assertThat(embedding.batchSize()).isEqualTo(16);
+
+        RerankProperties rerank =
+                TestProperties.rerank()
+                        .baseUrl("http://rerank")
+                        .apiKey("k")
+                        .model("bge")
+                        .candidateLimit(32)
+                        .minScore(0.3)
+                        .timeoutSeconds(20.0)
+                        .maxRetries(2)
+                        .build();
+        assertThat(rerank.baseUrl()).isEqualTo("http://rerank");
+        assertThat(rerank.apiKey()).isEqualTo("k");
+        assertThat(rerank.model()).isEqualTo("bge");
+        assertThat(rerank.candidateLimit()).isEqualTo(32);
+        assertThat(rerank.minScore()).isEqualTo(0.3);
+        assertThat(rerank.timeoutSeconds()).isEqualTo(20.0);
+        assertThat(rerank.maxRetries()).isEqualTo(2);
 
         // Config beans
         MyBatisPlusConfig mpConfig = new MyBatisPlusConfig();
         assertThat(mpConfig.mybatisPlusInterceptor()).isNotNull();
-        assertThat(new TimeConfig().systemUtcClock()).isNotNull();
+        assertThat(new WebMvcConfig().systemUtcClock()).isNotNull();
 
         // Entities
         Instant now = Instant.now();
@@ -101,12 +121,15 @@ class DelegatingSandboxExecutionClientTest {
         com.athena.access.enums.ResourceType resType = com.athena.access.enums.ResourceType.values()[0];
         VisibilityGrant g = new VisibilityGrant("g_1", resType, "res_1", targetType, "usr_1", false, now);
         assertThat(KnowledgeModels.VisibilityGrantResponse.fromDomain(g).targetId()).isEqualTo("usr_1");
-        assertThat(SkillModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
-        assertThat(new SkillModels.VisibilityGrantRequestDto(targetType, "usr_1", false).toDomain().targetId())
+        assertThat(com.athena.access.model.AccessModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
+        assertThat(new com.athena.access.model.AccessModels.VisibilityGrantRequestDto(targetType, "usr_1", false)
+                .toDomain()
+                .targetId())
                 .isEqualTo("usr_1");
 
         // LlmModels scenario normalization
-        assertThat(LlmModels.normalizeOptionalScenarioText("  ", 100)).isNull();
-        assertThat(LlmModels.normalizeOptionalScenarioText(" coding ", 100)).isEqualTo("coding");
+        assertThat(com.athena.llm.model.LlmModels.normalizeOptionalScenarioText("  ", 100)).isNull();
+        assertThat(com.athena.llm.model.LlmModels.normalizeOptionalScenarioText(" coding ", 100))
+                .isEqualTo("coding");
     }
 }

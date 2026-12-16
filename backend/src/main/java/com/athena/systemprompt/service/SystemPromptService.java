@@ -116,25 +116,12 @@ public class SystemPromptService {
         requireSuperAdmin(actor);
         SystemPromptKind validKind = normalizeKind(kind);
         validateContent(request.content());
-        validateVersionId(request.expectedCurrentVersionId());
-
-        SystemPromptSettingEntity setting = settingMapper.selectByKindForUpdate(validKind);
-        if (setting == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
+        LockedPrompt locked = lockAndVerifyCas(validKind, request.expectedCurrentVersionId());
+        if (locked.current().getContent().equals(request.content())) {
+            return SystemPromptVersionResponse.fromEntity(locked.current());
         }
-        SystemPromptVersionEntity current = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
-        if (current == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
-        }
-        if (!setting.getCurrentVersionId().equals(request.expectedCurrentVersionId())) {
-            throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
-        }
-        if (current.getContent().equals(request.content())) {
-            return SystemPromptVersionResponse.fromEntity(current);
-        }
-
         return insertAndSwitch(
-                setting, validKind, request.content(), actor.user().id(), null);
+                locked.setting(), validKind, request.content(), actor.user().id(), null);
     }
 
     /**
@@ -146,31 +133,40 @@ public class SystemPromptService {
         requireSuperAdmin(actor);
         SystemPromptKind validKind = normalizeKind(kind);
         validateVersionId(request.sourceVersionId());
-        validateVersionId(request.expectedCurrentVersionId());
-
-        SystemPromptSettingEntity setting = settingMapper.selectByKindForUpdate(validKind);
-        if (setting == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
-        }
-        SystemPromptVersionEntity current = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
-        if (current == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
-        }
-        if (!setting.getCurrentVersionId().equals(request.expectedCurrentVersionId())) {
-            throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
-        }
+        LockedPrompt locked = lockAndVerifyCas(validKind, request.expectedCurrentVersionId());
 
         SystemPromptVersionEntity source = versionMapper.selectByIdAndKind(request.sourceVersionId(), validKind);
         if (source == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "system_prompt_not_found");
         }
-
         return insertAndSwitch(
-                setting,
+                locked.setting(),
                 validKind,
                 source.getContent(),
                 actor.user().id(),
                 source.getId());
+    }
+
+    private record LockedPrompt(
+            SystemPromptSettingEntity setting, SystemPromptVersionEntity current) {
+    }
+
+    private LockedPrompt lockAndVerifyCas(
+            SystemPromptKind validKind, String expectedCurrentVersionId) {
+        validateVersionId(expectedCurrentVersionId);
+        SystemPromptSettingEntity setting = settingMapper.selectByKindForUpdate(validKind);
+        if (setting == null) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
+        }
+        SystemPromptVersionEntity current =
+                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
+        if (current == null) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
+        }
+        if (!setting.getCurrentVersionId().equals(expectedCurrentVersionId)) {
+            throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
+        }
+        return new LockedPrompt(setting, current);
     }
 
     @SuppressWarnings("null")

@@ -1,20 +1,28 @@
 package com.athena.mcp.service;
 
 import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
+import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.service.ScopedResourceSupport;
 import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
+import com.athena.common.SecretCipherException;
+import com.athena.common.enums.SecretPurpose;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
-import com.athena.mcp.model.McpConfigValidator;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
+import com.athena.mcp.model.McpModels.McpHttpConfigResponse;
+import com.athena.mcp.model.McpModels.McpSecretMetadataResponse;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.model.McpModels.McpServerCreateRequest;
 import com.athena.mcp.model.McpModels.McpServerListResponse;
@@ -23,7 +31,9 @@ import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerToolResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
-import com.athena.mcp.service.McpServerToolSyncSupport.PreparedTool;
+import com.athena.mcp.model.McpModels.McpStdioConfigResponse;
+import com.athena.mcp.model.McpModels.StdioConfig;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
@@ -31,8 +41,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,7 +67,8 @@ public class McpService {
         private final AccessPolicyService accessPolicyService;
         private final McpTransportClient transportClient;
         private final TransactionTemplate transactionTemplate;
-        private final McpServerToolSyncSupport syncSupport;
+        private final SuperAdminSessionVerifier sessionVerifier;
+        private final SecretCipher secretCipher;
         private final Function<String, String> idFactory;
         private final Clock clock;
 
@@ -93,12 +109,8 @@ public class McpService {
                 this.accessPolicyService = accessPolicyService;
                 this.transportClient = transportClient;
                 this.transactionTemplate = transactionTemplate;
-                this.syncSupport = new McpServerToolSyncSupport(
-                                serverMapper,
-                                toolMapper,
-                                sessionVerifier,
-                                secretCipher,
-                                idFactory);
+                this.sessionVerifier = sessionVerifier;
+                this.secretCipher = secretCipher;
                 this.idFactory = idFactory;
                 this.clock = clock;
         }
@@ -107,26 +119,26 @@ public class McpService {
          * 管理员：注册 MCP Server（事务外完成远端工具发现，再在单事务内加密落库与写入授权）。
          */
         public McpServerResponse registerMcp(AuthContext actor, McpServerCreateRequest request) {
-                syncSupport.requireSuperAdmin(actor);
+                requireSuperAdmin(actor);
                 if (request == null) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
                 }
-                String normalizedName = McpConfigValidator.validateServerName(request.name());
+                String normalizedName = McpModels.validateServerName(request.name());
                 McpServerConfig config = request.toDomainConfig();
-                Map<String, String> secrets = McpConfigValidator.validateAndNormalizeSecrets(config, request.secrets());
+                Map<String, String> secrets = McpModels.validateAndNormalizeSecrets(config, request.secrets());
                 ResolvedVisibilityConfig visibility = accessPolicyService.resolveAndValidateVisibility(
                                 actor.user().id(),
                                 ResourceType.MCP_SERVER,
                                 request.parsedVisibilityScope(),
                                 request.ownerDepartmentId(),
-                                McpServerToolSyncSupport.toDomainGrants(request.visibilityGrants()),
+                                toDomainGrants(request.visibilityGrants()),
                                 true,
                                 null,
                                 false);
 
                 String serverId = idFactory.apply("mcp");
                 // 事务外执行远端工具发现，避免长耗时 I/O 持有数据库连接与行锁
-                List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
 
                 return executeAdminTx(
                                 actor,
@@ -155,7 +167,7 @@ public class McpService {
                 entity.setName(normalizedName);
                 entity.setTransport(config.transport());
                 entity.setConfig(config);
-                syncSupport.applySealedSecrets(entity, serverId, config.secretPurpose(), secrets);
+                applySealedSecrets(entity, serverId, config.secretPurpose(), secrets);
                 entity.setConfigVersion(1);
                 entity.setEnabled(true);
                 entity.setVisibilityScope(visibility.visibilityScope());
@@ -166,10 +178,10 @@ public class McpService {
                 entity.setToolsDiscoveredAt(now);
                 serverMapper.insert(entity);
 
-                syncSupport.insertTools(serverId, preparedTools, now);
+                insertTools(serverId, preparedTools, now);
                 List<VisibilityGrant> grants = accessPolicyService.replaceResourceGrants(
                                 ResourceType.MCP_SERVER, serverId, visibility.grants());
-                return McpServerToolSyncSupport.toServerResponse(entity, secrets.keySet(), grants);
+                return toServerResponse(entity, secrets.keySet(), grants);
         }
 
         /**
@@ -177,8 +189,8 @@ public class McpService {
          */
         @SuppressWarnings("null")
         public McpServerListResponse listMcpServers(AuthContext actor, int page, int pageSize) {
-                syncSupport.requireSuperAdmin(actor);
-                McpServerToolSyncSupport.validatePage(page, pageSize);
+                requireSuperAdmin(actor);
+                validatePage(page, pageSize);
                 long offset = (long) (page - 1) * pageSize;
 
                 Long total = serverMapper.selectCount(
@@ -202,9 +214,9 @@ public class McpService {
 
                 List<McpServerResponse> items = new ArrayList<>(rows.size());
                 for (McpServerEntity row : rows) {
-                        Map<String, String> decrypted = syncSupport.decryptSecrets(row);
+                        Map<String, String> decrypted = decryptSecrets(row);
                         List<VisibilityGrant> grants = grantsMap.getOrDefault(row.getId(), List.of());
-                        items.add(McpServerToolSyncSupport.toServerResponse(row, decrypted.keySet(), grants));
+                        items.add(toServerResponse(row, decrypted.keySet(), grants));
                 }
                 return new McpServerListResponse(items, totalCount, page, pageSize);
         }
@@ -213,11 +225,11 @@ public class McpService {
          * 管理员：读取单个未软删除 MCP Server 安全投影。
          */
         public McpServerResponse getMcpServer(AuthContext actor, String serverId) {
-                syncSupport.requireSuperAdmin(actor);
-                McpServerEntity row = syncSupport.loadActiveServer(serverId);
-                Map<String, String> decrypted = syncSupport.decryptSecrets(row);
+                requireSuperAdmin(actor);
+                McpServerEntity row = loadActiveServer(serverId);
+                Map<String, String> decrypted = decryptSecrets(row);
                 List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.MCP_SERVER, serverId);
-                return McpServerToolSyncSupport.toServerResponse(row, decrypted.keySet(), grants);
+                return toServerResponse(row, decrypted.keySet(), grants);
         }
 
         /**
@@ -225,29 +237,29 @@ public class McpService {
          */
         public McpServerResponse updateMcp(
                         AuthContext actor, String serverId, McpServerUpdateRequest request) {
-                syncSupport.requireSuperAdmin(actor);
+                requireSuperAdmin(actor);
                 if (request == null
                                 || request.expectedConfigVersion() == null
                                 || request.expectedConfigVersion() < 1) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
                 }
-                McpServerEntity existing = syncSupport.loadActiveServer(serverId);
-                McpServerToolSyncSupport.ensureConfigVersion(existing, request.expectedConfigVersion());
+                McpServerEntity existing = loadActiveServer(serverId);
+                ensureConfigVersion(existing, request.expectedConfigVersion());
 
-                String normalizedName = McpConfigValidator.validateServerName(request.name());
+                String normalizedName = McpModels.validateServerName(request.name());
                 McpServerConfig config = request.toDomainConfig();
-                Map<String, String> secrets = McpConfigValidator.validateAndNormalizeSecrets(config, request.secrets());
+                Map<String, String> secrets = McpModels.validateAndNormalizeSecrets(config, request.secrets());
                 ResolvedVisibilityConfig visibility = accessPolicyService.resolveAndValidateVisibility(
                                 actor.user().id(),
                                 ResourceType.MCP_SERVER,
                                 request.parsedVisibilityScope(),
                                 request.ownerDepartmentId(),
-                                McpServerToolSyncSupport.toDomainGrants(request.visibilityGrants()),
+                                toDomainGrants(request.visibilityGrants()),
                                 false,
                                 existing.toAccessTarget(),
                                 false);
 
-                List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
 
                 return executeAdminTx(
                                 actor,
@@ -270,12 +282,12 @@ public class McpService {
                         Map<String, String> secrets,
                         ResolvedVisibilityConfig visibility,
                         List<PreparedTool> preparedTools) {
-                McpServerEntity locked = syncSupport.lockActiveServer(serverId, expectedVersion);
+                McpServerEntity locked = lockActiveServer(serverId, expectedVersion);
                 Instant now = clock.instant();
                 locked.setName(normalizedName);
                 locked.setTransport(config.transport());
                 locked.setConfig(config);
-                syncSupport.applySealedSecrets(locked, serverId, config.secretPurpose(), secrets);
+                applySealedSecrets(locked, serverId, config.secretPurpose(), secrets);
                 locked.setVisibilityScope(visibility.visibilityScope());
                 locked.setOwnerDepartmentId(visibility.ownerDepartmentId());
                 locked.setToolsDiscoveredAt(now);
@@ -283,10 +295,10 @@ public class McpService {
                 locked.setConfigVersion(locked.getConfigVersion() + 1);
                 serverMapper.updateById(locked);
 
-                syncSupport.alignServerToolsInTx(serverId, preparedTools, now);
+                alignServerToolsInTx(serverId, preparedTools, now);
                 List<VisibilityGrant> grants = accessPolicyService.replaceResourceGrants(
                                 ResourceType.MCP_SERVER, serverId, visibility.grants());
-                return McpServerToolSyncSupport.toServerResponse(locked, secrets.keySet(), grants);
+                return toServerResponse(locked, secrets.keySet(), grants);
         }
 
         /**
@@ -294,12 +306,12 @@ public class McpService {
          */
         public McpServerResponse patchMcp(
                         AuthContext actor, String serverId, McpServerPatchRequest patch) {
-                syncSupport.requireSuperAdmin(actor);
+                requireSuperAdmin(actor);
                 if (patch == null || !patch.hasMutation()) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
                 }
-                McpServerEntity existing = syncSupport.loadActiveServer(serverId);
-                McpServerToolSyncSupport.ensureConfigVersion(existing, patch.expectedConfigVersion());
+                McpServerEntity existing = loadActiveServer(serverId);
+                ensureConfigVersion(existing, patch.expectedConfigVersion());
 
                 PatchPlan plan = buildPatchPlan(actor, existing, patch);
                 return executeAdminTx(
@@ -320,26 +332,26 @@ public class McpService {
         private PatchPlan buildPatchPlan(
                         AuthContext actor, McpServerEntity existing, McpServerPatchRequest patch) {
                 McpServerConfig currentConfig = existing.requireConfig();
-                Map<String, String> currentSecrets = syncSupport.decryptSecrets(existing);
+                Map<String, String> currentSecrets = decryptSecrets(existing);
                 String finalName = patch.name() != null
-                                ? McpConfigValidator.validateServerName(patch.name())
+                                ? McpModels.validateServerName(patch.name())
                                 : existing.getName();
                 McpServerConfig finalConfig = patch.config() != null
-                                ? McpConfigValidator.mergeServerConfig(currentConfig, patch.config())
+                                ? McpModels.mergeServerConfig(currentConfig, patch.config())
                                 : currentConfig;
-                Map<String, String> mergedSecrets = McpConfigValidator.mergeSecrets(
+                Map<String, String> mergedSecrets = McpModels.mergeSecrets(
                                 currentSecrets,
                                 finalConfig.transport(),
                                 patch.secretsUpsert(),
                                 patch.secretsRemove());
-                Map<String, String> validatedSecrets = McpConfigValidator.validateAndNormalizeSecrets(finalConfig,
+                Map<String, String> validatedSecrets = McpModels.validateAndNormalizeSecrets(finalConfig,
                                 mergedSecrets);
-                ResolvedVisibilityConfig visibility = McpServerToolSyncSupport.resolvePatchVisibility(
+                ResolvedVisibilityConfig visibility = resolvePatchVisibility(
                                 accessPolicyService, actor, existing, patch);
                 List<PreparedTool> preparedTools = null;
                 if (patch.rediscover()) {
                         List<DiscoveredMcpTool> discovered = transportClient.discover(finalConfig, validatedSecrets);
-                        preparedTools = syncSupport.prepareTools(discovered);
+                        preparedTools = prepareTools(discovered);
                 }
                 boolean finalEnabled = patch.enabled() != null
                                 ? Boolean.TRUE.equals(patch.enabled())
@@ -350,11 +362,11 @@ public class McpService {
 
         private McpServerResponse persistPatchedServer(
                         String serverId, int expectedVersion, PatchPlan plan) {
-                McpServerEntity locked = syncSupport.lockActiveServer(serverId, expectedVersion);
+                McpServerEntity locked = lockActiveServer(serverId, expectedVersion);
                 Instant now = clock.instant();
                 locked.setName(plan.finalName());
                 locked.setConfig(plan.finalConfig());
-                syncSupport.applySealedSecrets(
+                applySealedSecrets(
                                 locked, serverId, plan.finalConfig().secretPurpose(), plan.validatedSecrets());
                 locked.setEnabled(plan.finalEnabled());
                 if (plan.visibility() != null) {
@@ -362,7 +374,7 @@ public class McpService {
                         locked.setOwnerDepartmentId(plan.visibility().ownerDepartmentId());
                 }
                 if (plan.preparedTools() != null) {
-                        syncSupport.alignServerToolsInTx(serverId, plan.preparedTools(), now);
+                        alignServerToolsInTx(serverId, plan.preparedTools(), now);
                         locked.setToolsDiscoveredAt(now);
                 }
                 locked.setUpdatedAt(now);
@@ -373,7 +385,7 @@ public class McpService {
                                 ? accessPolicyService.replaceResourceGrants(
                                                 ResourceType.MCP_SERVER, serverId, plan.visibility().grants())
                                 : accessPolicyService.listGrants(ResourceType.MCP_SERVER, serverId);
-                return McpServerToolSyncSupport.toServerResponse(
+                return toServerResponse(
                                 locked, plan.validatedSecrets().keySet(), grants);
         }
 
@@ -382,7 +394,7 @@ public class McpService {
          */
         public McpServerResponse setMcpEnabled(
                         AuthContext actor, String serverId, Boolean enabled, Integer expectedConfigVersion) {
-                syncSupport.requireSuperAdmin(actor);
+                requireSuperAdmin(actor);
                 if (enabled == null || (expectedConfigVersion != null && expectedConfigVersion < 1)) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
                 }
@@ -390,7 +402,7 @@ public class McpService {
                                 actor,
                                 false,
                                 () -> {
-                                        McpServerEntity locked = syncSupport.lockActiveServer(serverId,
+                                        McpServerEntity locked = lockActiveServer(serverId,
                                                         expectedConfigVersion);
                                         Instant now = clock.instant();
                                         locked.setEnabled(enabled);
@@ -398,10 +410,10 @@ public class McpService {
                                         locked.setConfigVersion(locked.getConfigVersion() + 1);
                                         serverMapper.updateById(locked);
 
-                                        Map<String, String> decrypted = syncSupport.decryptSecrets(locked);
+                                        Map<String, String> decrypted = decryptSecrets(locked);
                                         List<VisibilityGrant> grants = accessPolicyService
                                                         .listGrants(ResourceType.MCP_SERVER, serverId);
-                                        return McpServerToolSyncSupport.toServerResponse(
+                                        return toServerResponse(
                                                         locked, decrypted.keySet(), grants);
                                 });
         }
@@ -410,23 +422,23 @@ public class McpService {
          * 管理员：使用已存加密凭据独立重发现远端工具，并在事务内按 remote_name 增量对齐。
          */
         public McpServerResponse rediscoverMcp(AuthContext actor, String serverId) {
-                syncSupport.requireSuperAdmin(actor);
-                McpServerEntity existing = syncSupport.loadActiveServer(serverId);
+                requireSuperAdmin(actor);
+                McpServerEntity existing = loadActiveServer(serverId);
                 int readVersion = existing.getConfigVersion();
                 McpServerConfig config = existing.requireConfig();
-                Map<String, String> secrets = syncSupport.decryptSecrets(existing);
+                Map<String, String> secrets = decryptSecrets(existing);
 
                 // 事务外远端发现，避免占用 DB 连接与行锁
-                List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
 
                 return executeAdminTx(
                                 actor,
                                 true,
                                 () -> {
-                                        McpServerEntity locked = syncSupport.lockActiveServer(serverId,
+                                        McpServerEntity locked = lockActiveServer(serverId,
                                                         readVersion);
                                         Instant now = clock.instant();
-                                        syncSupport.alignServerToolsInTx(serverId, preparedTools, now);
+                                        alignServerToolsInTx(serverId, preparedTools, now);
                                         locked.setToolsDiscoveredAt(now);
                                         locked.setUpdatedAt(now);
                                         locked.setConfigVersion(locked.getConfigVersion() + 1);
@@ -434,7 +446,7 @@ public class McpService {
 
                                         List<VisibilityGrant> grants = accessPolicyService
                                                         .listGrants(ResourceType.MCP_SERVER, serverId);
-                                        return McpServerToolSyncSupport.toServerResponse(
+                                        return toServerResponse(
                                                         locked, secrets.keySet(), grants);
                                 });
         }
@@ -444,12 +456,12 @@ public class McpService {
          */
         @SuppressWarnings("null")
         public void unregisterMcp(AuthContext actor, String serverId) {
-                syncSupport.requireSuperAdmin(actor);
+                requireSuperAdmin(actor);
                 executeAdminTx(
                                 actor,
                                 false,
                                 () -> {
-                                        McpServerEntity locked = syncSupport.lockActiveServer(serverId, null);
+                                        McpServerEntity locked = lockActiveServer(serverId, null);
                                         accessPolicyService.deleteResourceGrants(ResourceType.MCP_SERVER, serverId);
                                         toolMapper.delete(
                                                         new LambdaQueryWrapper<McpToolEntity>()
@@ -474,9 +486,9 @@ public class McpService {
         @SuppressWarnings("null")
         public McpServerToolListResponse listServerTools(
                         AuthContext actor, String serverId, int page, int pageSize) {
-                syncSupport.requireSuperAdmin(actor);
-                McpServerToolSyncSupport.validatePage(page, pageSize);
-                syncSupport.loadActiveServer(serverId);
+                requireSuperAdmin(actor);
+                validatePage(page, pageSize);
+                loadActiveServer(serverId);
                 long offset = (long) (page - 1) * pageSize;
 
                 Long total = toolMapper.selectCount(
@@ -497,21 +509,297 @@ public class McpService {
         }
 
         public Map<String, String> decryptServerSecrets(McpServerEntity row) {
-                return syncSupport.decryptSecrets(row);
+                return decryptSecrets(row);
         }
 
         private <T> T executeAdminTx(AuthContext actor, boolean mapIntegrity, Supplier<T> action) {
                 try {
                         return transactionTemplate.execute(
                                         status -> {
-                                                syncSupport.requireAdminInTransaction(actor);
+                                                requireAdminInTransaction(actor);
                                                 return action.get();
                                         });
                 } catch (DataIntegrityViolationException ex) {
                         if (mapIntegrity) {
-                                throw McpServerToolSyncSupport.mapIntegrityException(ex);
+                                throw mapIntegrityException(ex);
                         }
                         throw ex;
                 }
+        }
+
+        private record PreparedTool(
+                        String toolId,
+                        String functionName,
+                        String remoteName,
+                        String description,
+                        Map<String, Object> inputSchema,
+                        ToolSideEffectLevel sideEffectLevel) {
+        }
+
+        private List<PreparedTool> prepareTools(List<DiscoveredMcpTool> discovered) {
+                Set<String> seenRemoteNames = new HashSet<>();
+                List<PreparedTool> prepared = new ArrayList<>(discovered.size());
+                for (DiscoveredMcpTool tool : discovered) {
+                        if (!seenRemoteNames.add(tool.remoteName())) {
+                                throw new DomainException(HttpStatus.CONFLICT, "mcp_tool_conflict");
+                        }
+                        String toolId = idFactory.apply("tool");
+                        if (!toolId.startsWith("tool_")) {
+                                throw new DomainException(
+                                                HttpStatus.INTERNAL_SERVER_ERROR, "mcp_tool_id_factory_invalid");
+                        }
+                        String uuidHex = toolId.substring("tool_".length());
+                        String functionName = McpModels.FUNCTION_NAME_PREFIX + uuidHex;
+                        prepared.add(
+                                        new PreparedTool(
+                                                        toolId,
+                                                        functionName,
+                                                        tool.remoteName(),
+                                                        tool.description(),
+                                                        tool.inputSchema(),
+                                                        McpModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
+                }
+                return prepared;
+        }
+
+        private void insertTools(String serverId, List<PreparedTool> preparedTools, Instant createdAt) {
+                for (PreparedTool tool : preparedTools) {
+                        toolMapper.insert(newToolEntity(serverId, tool, createdAt));
+                }
+        }
+
+        /**
+         * 按 remote_name 增量对齐工具快照：无损保留既有工具 ID、function_name、审批开关及业务展示元信息。
+         */
+        @SuppressWarnings("null")
+        private void alignServerToolsInTx(String serverId, List<PreparedTool> desiredTools, Instant now) {
+                List<McpToolEntity> existingRows = toolMapper.selectList(
+                                new LambdaQueryWrapper<McpToolEntity>()
+                                                .eq(McpToolEntity::getServerId, serverId));
+                Map<String, McpToolEntity> existingByRemote = new HashMap<>(existingRows.size());
+                Set<String> desiredRemoteNames = new HashSet<>(desiredTools.size());
+                for (PreparedTool pt : desiredTools) {
+                        desiredRemoteNames.add(pt.remoteName());
+                }
+                for (McpToolEntity old : existingRows) {
+                        if (!desiredRemoteNames.contains(old.getRemoteName())) {
+                                toolMapper.deleteById(old.getId());
+                        } else {
+                                existingByRemote.put(old.getRemoteName(), old);
+                        }
+                }
+                for (PreparedTool tool : desiredTools) {
+                        McpToolEntity existing = existingByRemote.get(tool.remoteName());
+                        if (existing == null) {
+                                toolMapper.insert(newToolEntity(serverId, tool, now));
+                        } else {
+                                // 仅更新描述、输入 Schema 以及缺失时的默认副作用等级，
+                                // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
+                                toolMapper.updateDiscoveredFields(
+                                                existing.getId(), tool.description(), tool.inputSchema());
+                        }
+                }
+        }
+
+        private static McpToolEntity newToolEntity(String serverId, PreparedTool tool, Instant createdAt) {
+                McpToolEntity entity = new McpToolEntity();
+                entity.setId(tool.toolId());
+                entity.setServerId(serverId);
+                entity.setRemoteName(tool.remoteName());
+                entity.setFunctionName(tool.functionName());
+                entity.setDescription(tool.description());
+                entity.setInputSchema(tool.inputSchema());
+                entity.setRequiresApproval(false);
+                entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
+                entity.setDisplayName(null);
+                entity.setApprovalSummaryTemplate(null);
+                entity.setParameterLabels(Map.of());
+                entity.setResultLabels(Map.of());
+                entity.setCreatedAt(createdAt);
+                return entity;
+        }
+
+        private void applySealedSecrets(
+                        McpServerEntity entity,
+                        String serverId,
+                        SecretPurpose purpose,
+                        Map<String, String> secrets) {
+                if (secrets == null || secrets.isEmpty()) {
+                        entity.setSecretsCiphertext(null);
+                        entity.setSecretsNonce(null);
+                        entity.setSecretsKeyVersion(null);
+                        return;
+                }
+                if (secretCipher == null) {
+                        throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_secret_key_missing");
+                }
+                try {
+                        SecretCipher.SealedSecrets sealed = secretCipher.seal(serverId, purpose, secrets);
+                        entity.setSecretsCiphertext(sealed.ciphertext());
+                        entity.setSecretsNonce(sealed.nonce());
+                        entity.setSecretsKeyVersion(sealed.keyVersion());
+                } catch (SecretCipherException e) {
+                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, e.getCode());
+                }
+        }
+
+        private Map<String, String> decryptSecrets(McpServerEntity row) {
+                if (row.getSecretsCiphertext() == null || row.getSecretsNonce() == null) {
+                        return Collections.emptyMap();
+                }
+                if (secretCipher == null) {
+                        throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_secret_key_missing");
+                }
+                SecretPurpose purpose = row.getTransport() == McpTransport.STREAMABLE_HTTP
+                                ? SecretPurpose.HTTP_HEADERS
+                                : SecretPurpose.STDIO_ENVIRONMENT;
+                try {
+                        return secretCipher.open(
+                                        row.getId(),
+                                        purpose,
+                                        row.getSecretsCiphertext(),
+                                        row.getSecretsNonce(),
+                                        row.getSecretsKeyVersion());
+                } catch (SecretCipherException e) {
+                        throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, e.getCode());
+                }
+        }
+
+        @SuppressWarnings("null")
+        private McpServerEntity loadActiveServer(String serverId) {
+                if (serverId == null || serverId.isBlank()) {
+                        throw new DomainException(HttpStatus.NOT_FOUND, "mcp_server_not_found");
+                }
+                McpServerEntity row = serverMapper.selectOne(
+                                new LambdaQueryWrapper<McpServerEntity>()
+                                                .eq(McpServerEntity::getId, serverId)
+                                                .isNull(McpServerEntity::getDeletedAt));
+                if (row == null) {
+                        throw new DomainException(HttpStatus.NOT_FOUND, "mcp_server_not_found");
+                }
+                return row;
+        }
+
+        private McpServerEntity lockActiveServer(String serverId, Integer expectedConfigVersion) {
+                McpServerEntity locked = serverMapper.selectActiveByIdForUpdate(serverId);
+                if (locked == null) {
+                        throw new DomainException(HttpStatus.NOT_FOUND, "mcp_server_not_found");
+                }
+                if (expectedConfigVersion != null) {
+                        ensureConfigVersion(locked, expectedConfigVersion);
+                }
+                return locked;
+        }
+
+        private static void ensureConfigVersion(McpServerEntity entity, int expectedVersion) {
+                if (!entity.getConfigVersion().equals(expectedVersion)) {
+                        throw new DomainException(HttpStatus.CONFLICT, "mcp_config_version_conflict");
+                }
+        }
+
+        private void requireSuperAdmin(AuthContext actor) {
+                sessionVerifier.requireSuperAdmin(
+                                actor, true, "mcp_session_invalid", "mcp_admin_required", false);
+        }
+
+        private void requireAdminInTransaction(AuthContext actor) {
+                sessionVerifier.requireSuperAdmin(
+                                actor, false, "mcp_session_invalid", "mcp_authorization_changed", false);
+        }
+
+        private static ResolvedVisibilityConfig resolvePatchVisibility(
+                        AccessPolicyService accessPolicyService,
+                        AuthContext actor,
+                        McpServerEntity existing,
+                        McpServerPatchRequest patch) {
+                boolean hasVisibilityChange = patch.visibilityScope() != null
+                                || patch.ownerDepartmentIdSet()
+                                || patch.visibilityGrantsSet();
+                if (!hasVisibilityChange) {
+                        return null;
+                }
+                VisibilityScope targetScope = patch.visibilityScope() != null
+                                ? patch.visibilityScope()
+                                : existing.getVisibilityScope();
+                String targetDept = patch.ownerDepartmentIdSet()
+                                ? patch.ownerDepartmentId()
+                                : (targetScope == VisibilityScope.DEPARTMENT
+                                                ? existing.getOwnerDepartmentId()
+                                                : null);
+                List<VisibilityGrantInput> targetGrants = patch.visibilityGrantsSet() ? patch.visibilityGrants() : null;
+                return ScopedResourceSupport.resolveUpdatedVisibility(
+                                accessPolicyService,
+                                actor.user().id(),
+                                ResourceType.MCP_SERVER,
+                                existing.toAccessTarget(),
+                                targetScope,
+                                targetDept,
+                                patch.visibilityGrantsSet(),
+                                targetGrants);
+        }
+
+        private static McpServerResponse toServerResponse(
+                        McpServerEntity row, Set<String> secretNames, List<VisibilityGrant> grants) {
+                McpServerConfig config = row.requireConfig();
+                Object configDto;
+                if (config instanceof StreamableHttpConfig http) {
+                        configDto = new McpHttpConfigResponse(http.url());
+                } else {
+                        StdioConfig stdio = (StdioConfig) config;
+                        configDto = new McpStdioConfigResponse(stdio.command(), stdio.args(), stdio.cwd());
+                }
+
+                List<McpSecretMetadataResponse> secretMetadata = new ArrayList<>();
+                if (secretNames != null && !secretNames.isEmpty()) {
+                        for (String name : new TreeSet<>(secretNames)) {
+                                secretMetadata.add(new McpSecretMetadataResponse(name, true));
+                        }
+                }
+
+                return new McpServerResponse(
+                                row.getId(),
+                                row.getName(),
+                                row.getTransport(),
+                                configDto,
+                                secretMetadata,
+                                row.getConfigVersion() != null ? row.getConfigVersion() : 1,
+                                Boolean.TRUE.equals(row.getEnabled()),
+                                row.getVisibilityScope(),
+                                row.getOwnerDepartmentId(),
+                                grants != null ? grants : List.of(),
+                                row.getCreatedBy(),
+                                row.getCreatedAt(),
+                                row.getUpdatedAt(),
+                                row.getToolsDiscoveredAt());
+        }
+
+        @SuppressWarnings("null")
+        private static List<VisibilityGrantInput> toDomainGrants(
+                        List<McpModels.VisibilityGrantRequest> requests) {
+                if (requests == null) {
+                        return null;
+                }
+                return requests.stream().map(McpModels.VisibilityGrantRequest::toDomain).toList();
+        }
+
+        private static void validatePage(int page, int pageSize) {
+                if (page < 1 || pageSize < 1 || pageSize > 100) {
+                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_page_invalid");
+                }
+        }
+
+        private static DomainException mapIntegrityException(DataIntegrityViolationException ex) {
+                String msg = ex.getMostSpecificCause() != null
+                                ? ex.getMostSpecificCause().getMessage()
+                                : ex.getMessage();
+                String lower = msg != null ? msg.toLowerCase() : "";
+                if (lower.contains("uq_mcp_servers_name")) {
+                        return new DomainException(HttpStatus.CONFLICT, "mcp_server_name_conflict");
+                }
+                if (lower.contains("uq_mcp_tools")) {
+                        return new DomainException(HttpStatus.CONFLICT, "mcp_tool_conflict");
+                }
+                return new DomainException(
+                                HttpStatus.INTERNAL_SERVER_ERROR, "mcp_catalog_persistence_failed");
         }
 }

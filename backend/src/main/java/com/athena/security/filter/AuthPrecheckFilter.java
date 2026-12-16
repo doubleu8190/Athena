@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.IdentityHashMap;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,18 +171,11 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
         AuthContext context;
         try {
             context = authenticator.authenticate(token);
-        } catch (DataAccessException e) {
-            log.error("database_unavailable path={}", path, e);
-            writeJsonError(
-                    response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "database_unavailable");
-            return null;
         } catch (RuntimeException e) {
-            if (e.getCause() instanceof SQLException) {
+            if (e instanceof DataAccessException || e.getCause() instanceof SQLException) {
                 log.error("database_unavailable path={}", path, e);
                 writeJsonError(
-                        response,
-                        HttpServletResponse.SC_SERVICE_UNAVAILABLE,
-                        "database_unavailable");
+                        response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "database_unavailable");
                 return null;
             }
             throw e;
@@ -242,13 +236,31 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
         return OriginValidator.normalizeOrigin(scheme + "://" + netloc);
     }
 
-    private static void writeJsonError(HttpServletResponse response, int status, String detail)
+    static void writeJsonError(HttpServletResponse response, int status, String detail)
             throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
         byte[] body = ("{\"detail\":\"" + detail + "\"}").getBytes(StandardCharsets.UTF_8);
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentLength(body.length);
         response.getOutputStream().write(body);
+    }
+
+    /**
+     * 沿异常 cause 链查找目标异常类型（防止循环引用死循环）。
+     */
+    static <T extends Throwable> T findCause(Throwable throwable, Class<T> targetType) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable current = throwable;
+        while (current != null && visited.add(current)) {
+            if (targetType.isInstance(current)) {
+                return targetType.cast(current);
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 }

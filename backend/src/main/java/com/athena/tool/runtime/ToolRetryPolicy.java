@@ -21,7 +21,13 @@ import java.util.function.DoubleSupplier;
 /**
  * 工具调用失败重试策略、瞬态错误判定、观测性元数据丰富与结构化 LLM 错误格式化。
  */
-public final class ToolRetryPolicy {
+public record ToolRetryPolicy(
+        int maxRetries,
+        long initialBackoffMs,
+        long maxBackoffMs,
+        long totalTimeoutMs,
+        int sameArgsCircuitLimit,
+        int sameToolCircuitLimit) {
 
     private static final Set<String> RETRYABLE_READ_ONLY_BUILTINS = Set.of("knowledge_search", "memory_search");
 
@@ -45,26 +51,13 @@ public final class ToolRetryPolicy {
             "eval_tool_execution_blocked",
             "sandbox_approval_hash_mismatch");
 
-    private final int maxRetries;
-    private final long initialBackoffMs;
-    private final long maxBackoffMs;
-    private final long totalTimeoutMs;
-    private final int sameArgsCircuitLimit;
-    private final int sameToolCircuitLimit;
-
-    public ToolRetryPolicy(
-            int maxRetries,
-            long initialBackoffMs,
-            long maxBackoffMs,
-            long totalTimeoutMs,
-            int sameArgsCircuitLimit,
-            int sameToolCircuitLimit) {
-        this.maxRetries = Math.max(0, maxRetries);
-        this.initialBackoffMs = Math.max(0L, initialBackoffMs);
-        this.maxBackoffMs = Math.max(this.initialBackoffMs, maxBackoffMs);
-        this.totalTimeoutMs = Math.max(1000L, totalTimeoutMs);
-        this.sameArgsCircuitLimit = Math.max(1, sameArgsCircuitLimit);
-        this.sameToolCircuitLimit = Math.max(1, sameToolCircuitLimit);
+    public ToolRetryPolicy {
+        maxRetries = Math.max(0, maxRetries);
+        initialBackoffMs = Math.max(0L, initialBackoffMs);
+        maxBackoffMs = Math.max(initialBackoffMs, maxBackoffMs);
+        totalTimeoutMs = Math.max(1000L, totalTimeoutMs);
+        sameArgsCircuitLimit = Math.max(1, sameArgsCircuitLimit);
+        sameToolCircuitLimit = Math.max(1, sameToolCircuitLimit);
     }
 
     public static ToolRetryPolicy defaults() {
@@ -87,30 +80,6 @@ public final class ToolRetryPolicy {
 
     public static ToolRetryPolicy from(AthenaProperties properties) {
         return from(properties != null ? properties.getTool() : null);
-    }
-
-    public int maxRetries() {
-        return maxRetries;
-    }
-
-    public long initialBackoffMs() {
-        return initialBackoffMs;
-    }
-
-    public long maxBackoffMs() {
-        return maxBackoffMs;
-    }
-
-    public long totalTimeoutMs() {
-        return totalTimeoutMs;
-    }
-
-    public int sameArgsCircuitLimit() {
-        return sameArgsCircuitLimit;
-    }
-
-    public int sameToolCircuitLimit() {
-        return sameToolCircuitLimit;
     }
 
     /**

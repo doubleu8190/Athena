@@ -24,16 +24,6 @@ public class ToolRetryExecutor {
         void sleep(long millis) throws InterruptedException;
     }
 
-    private record AttemptOutcome(ToolExecutionResult terminalResult, boolean shouldRetry) {
-        static AttemptOutcome done(ToolExecutionResult result) {
-            return new AttemptOutcome(result, false);
-        }
-
-        static AttemptOutcome retry() {
-            return new AttemptOutcome(null, true);
-        }
-    }
-
     private volatile ToolRetryPolicy retryPolicy;
     private volatile Sleeper sleeper = Thread::sleep;
     private volatile LongSupplier nanoTimeSource = System::nanoTime;
@@ -72,102 +62,33 @@ public class ToolRetryExecutor {
         long deadlineNanos = nanoTimeSource.getAsLong() + policy.totalTimeoutMs() * 1_000_000L;
 
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
-            AttemptOutcome outcome = runSingleAttempt(
-                    policy,
-                    attempt,
-                    maxAttempts,
-                    deadlineNanos,
-                    allowRetry,
-                    catchNonTransientExceptions,
-                    transientErrorCode,
-                    transientErrorMessage,
-                    nonTransientExceptionCode,
-                    nonTransientExceptionMessage,
-                    invocation);
-            if (!outcome.shouldRetry()) {
-                return outcome.terminalResult();
+            long remainingMs = Math.max(100L, (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L);
+            ToolExecutionResult terminal = null;
+            try {
+                ToolExecutionResult result = invocation.invoke(Duration.ofMillis(remainingMs));
+                boolean transientErr = !result.success() && policy.isTransientErrorCode(result.errorCode());
+                if (result.success() || !shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
+                    terminal = withRetryMetadata(result, attempt + 1, transientErr);
+                }
+            } catch (DomainException de) {
+                boolean transientErr = policy.isTransientException(de) || policy.isTransientErrorCode(de.getCode());
+                if (!shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
+                    terminal = withRetryMetadata(ToolExecutionResult.error(de.getCode(), nonTransientExceptionMessage), attempt + 1, transientErr);
+                }
+            } catch (Exception ex) {
+                terminal = resolveUnexpectedException(
+                        policy, ex, attempt, maxAttempts, deadlineNanos, allowRetry,
+                        catchNonTransientExceptions, transientErrorCode, transientErrorMessage,
+                        nonTransientExceptionCode, nonTransientExceptionMessage);
+            }
+            if (terminal != null) {
+                return terminal;
             }
         }
-        return withRetryMetadata(
-                ToolExecutionResult.error(transientErrorCode, transientErrorMessage),
-                maxAttempts,
-                true);
+        return withRetryMetadata(ToolExecutionResult.error(transientErrorCode, transientErrorMessage), maxAttempts, true);
     }
 
-    private AttemptOutcome runSingleAttempt(
-            ToolRetryPolicy policy,
-            int attempt,
-            int maxAttempts,
-            long deadlineNanos,
-            boolean allowRetry,
-            boolean catchNonTransientExceptions,
-            String transientErrorCode,
-            String transientErrorMessage,
-            String nonTransientExceptionCode,
-            String nonTransientExceptionMessage,
-            RetryableInvocation invocation) {
-        long remainingBeforeMs = Math.max(100L, (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L);
-        Duration remainingTimeout = Duration.ofMillis(remainingBeforeMs);
-        try {
-            ToolExecutionResult result = invocation.invoke(remainingTimeout);
-            return handleReturnedResult(policy, result, attempt, maxAttempts, deadlineNanos, allowRetry);
-        } catch (DomainException de) {
-            return handleDomainException(
-                    policy, de, attempt, maxAttempts, deadlineNanos, allowRetry, nonTransientExceptionMessage);
-        } catch (Exception ex) {
-            return handleUnexpectedException(
-                    policy,
-                    ex,
-                    attempt,
-                    maxAttempts,
-                    deadlineNanos,
-                    allowRetry,
-                    catchNonTransientExceptions,
-                    transientErrorCode,
-                    transientErrorMessage,
-                    nonTransientExceptionCode,
-                    nonTransientExceptionMessage);
-        }
-    }
-
-    private AttemptOutcome handleReturnedResult(
-            ToolRetryPolicy policy,
-            ToolExecutionResult result,
-            int attempt,
-            int maxAttempts,
-            long deadlineNanos,
-            boolean allowRetry) {
-        if (result.success()) {
-            return AttemptOutcome.done(withRetryMetadata(result, attempt + 1, false));
-        }
-        boolean transientErr = policy.isTransientErrorCode(result.errorCode());
-        if (shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
-            return AttemptOutcome.retry();
-        }
-        return AttemptOutcome.done(withRetryMetadata(result, attempt + 1, transientErr));
-    }
-
-    private AttemptOutcome handleDomainException(
-            ToolRetryPolicy policy,
-            DomainException de,
-            int attempt,
-            int maxAttempts,
-            long deadlineNanos,
-            boolean allowRetry,
-            String nonTransientExceptionMessage) {
-        boolean transientErr = policy.isTransientException(de)
-                || policy.isTransientErrorCode(de.getCode());
-        if (shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
-            return AttemptOutcome.retry();
-        }
-        return AttemptOutcome.done(
-                withRetryMetadata(
-                        ToolExecutionResult.error(de.getCode(), nonTransientExceptionMessage),
-                        attempt + 1,
-                        transientErr));
-    }
-
-    private AttemptOutcome handleUnexpectedException(
+    private ToolExecutionResult resolveUnexpectedException(
             ToolRetryPolicy policy,
             Exception ex,
             int attempt,
@@ -181,23 +102,15 @@ public class ToolRetryExecutor {
             String nonTransientExceptionMessage) {
         boolean transientEx = policy.isTransientException(ex);
         if (shouldBackoffAndRetry(policy, allowRetry, transientEx, attempt, maxAttempts, deadlineNanos)) {
-            return AttemptOutcome.retry();
+            return null;
         }
         if (transientEx) {
-            return AttemptOutcome.done(
-                    withRetryMetadata(
-                            ToolExecutionResult.error(transientErrorCode, transientErrorMessage),
-                            attempt + 1,
-                            true));
+            return withRetryMetadata(ToolExecutionResult.error(transientErrorCode, transientErrorMessage), attempt + 1, true);
         }
         if (!catchNonTransientExceptions && ex instanceof RuntimeException runtimeEx) {
             throw runtimeEx;
         }
-        return AttemptOutcome.done(
-                withRetryMetadata(
-                        ToolExecutionResult.error(nonTransientExceptionCode, nonTransientExceptionMessage),
-                        attempt + 1,
-                        false));
+        return withRetryMetadata(ToolExecutionResult.error(nonTransientExceptionCode, nonTransientExceptionMessage), attempt + 1, false);
     }
 
     private boolean shouldBackoffAndRetry(

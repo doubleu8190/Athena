@@ -274,7 +274,7 @@ public class KnowledgeSearchService {
         if (!candidates.isEmpty() && !currentBases.isEmpty()) {
             chunkMapper.activeChunks(owner, currentBases,
                     candidates.stream().map(QdrantClient.RankedPoint::chunkId).toList())
-                    .forEach(row -> rows.put(row.getId(), row));
+                    .forEach(row -> rows.put(row.id(), row));
         }
         List<String> hitChannels = channels.size() == 2 ? List.of("hybrid") : List.copyOf(channels);
         List<SearchHit> ordered = new ArrayList<>();
@@ -550,18 +550,18 @@ public class KnowledgeSearchService {
     }
 
     private static SearchHit toSearchHit(ChunkProjection row, List<String> channels) {
-        ChunkLocator locator = row.getLocator() != null ? row.getLocator() : new ChunkLocator(ChunkLocatorKind.TEXT);
+        ChunkLocator locator = row.locator() != null ? row.locator() : new ChunkLocator(ChunkLocatorKind.TEXT);
         return new SearchHit(
-                row.getId(),
-                row.getDocumentId(),
-                row.getVersionId(),
-                row.getTitle(),
-                row.getContent(),
+                row.id(),
+                row.documentId(),
+                row.versionId(),
+                row.title(),
+                row.content(),
                 List.of(locator),
                 channels,
                 0.0,
-                row.getOrdinal() != null ? row.getOrdinal() : 0,
-                List.of(row.getId()),
-                row.getKnowledgeBaseId());
+                row.ordinal() != null ? row.ordinal() : 0,
+                List.of(row.id()),
+                row.knowledgeBaseId());
     }
 }

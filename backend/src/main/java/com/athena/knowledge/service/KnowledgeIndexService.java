@@ -35,8 +35,8 @@ public class KnowledgeIndexService {
         var rows = chunks.versionChunks(versionId);
         var saved = stages.load(versionId);
         boolean reusable = saved.size() == rows.size() && saved.stream().allMatch(s -> title.equals(s.indexedTitle()));
-        List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.getContent(),
-                c.getLocator() != null ? c.getLocator() : new ChunkLocator(ChunkLocatorKind.TEXT), title)).toList();
+        List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.content(),
+                c.locator() != null ? c.locator() : new ChunkLocator(ChunkLocatorKind.TEXT), title)).toList();
         List<float[]> vectors =
                 !reusable && embeddings.isConfigured() && embeddings.profileId().equals(profileId)
                         ? embeddings.embed(texts)
@@ -50,7 +50,7 @@ public class KnowledgeIndexService {
             float[] vector = reusable ? vector(saved.get(i).vector()) : vectors.isEmpty() ? null : vectors.get(i);
             String text = tokenizer.buildSearchDocumentText(texts.get(i));
             points.add(new QdrantClient.IndexPoint(
-                    row.getId(), baseId, row.getDocumentId(), versionId, profileId, text, vector));
+                    row.id(), baseId, row.documentId(), versionId, profileId, text, vector));
         }
         if (points.isEmpty()) {
             throw new IllegalStateException("knowledge_index_chunks_missing");

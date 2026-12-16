@@ -320,10 +320,10 @@ public class SubagentService {
                 .map(
                         s -> new ResourceAccessTarget(
                                 ResourceType.MCP_SERVER,
-                                s.getId(),
-                                s.getVisibilityScope(),
+                                s.id(),
+                                s.visibilityScope(),
                                 null,
-                                s.getOwnerDepartmentId()))
+                                s.ownerDepartmentId()))
                 .toList();
         List<ResourceAccessTarget> readable = accessPolicyService.filterReadableTargets(
                 userId, ResourceType.MCP_SERVER, candidates);
@@ -333,23 +333,23 @@ public class SubagentService {
 
         Map<String, EnabledMcpServerRow> serverMap = new LinkedHashMap<>();
         for (EnabledMcpServerRow s : servers) {
-            serverMap.put(s.getId(), s);
+            serverMap.put(s.id(), s);
         }
         List<String> serverIds = readable.stream().map(ResourceAccessTarget::resourceId).toList();
         List<McpToolRow> tools = subagentMapper.selectMcpToolsByServerIds(serverIds);
-        return tools.stream().map(t -> toMcpToolItem(t, serverMap.get(t.getServerId()))).toList();
+        return tools.stream().map(t -> toMcpToolItem(t, serverMap.get(t.serverId()))).toList();
     }
 
     private static AvailableToolItemResponse toMcpToolItem(
             McpToolRow tool, EnabledMcpServerRow server) {
         return new AvailableToolItemResponse(
-                tool.getId(),
-                tool.getFunctionName(),
-                tool.getDescription() != null ? tool.getDescription() : "",
+                tool.id(),
+                tool.functionName(),
+                tool.description() != null ? tool.description() : "",
                 AvailableToolSourceType.MCP,
-                Boolean.TRUE.equals(tool.getRequiresApproval()),
-                tool.getServerId(),
-                server != null ? server.getName() : null);
+                Boolean.TRUE.equals(tool.requiresApproval()),
+                tool.serverId(),
+                server != null ? server.name() : null);
     }
 
     private void applyTextAndExecutionUpdates(

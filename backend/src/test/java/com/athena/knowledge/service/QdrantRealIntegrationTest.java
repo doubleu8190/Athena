@@ -425,7 +425,7 @@ class QdrantRealIntegrationTest {
                     .isNull();
             var before =
                     chunks.versionChunks("v_runtime").stream()
-                            .map(KnowledgeChunkMapper.ChunkProjection::getId)
+                            .map(KnowledgeChunkMapper.ChunkProjection::id)
                             .toList();
             assertThat(before).hasSize(1);
             assertThat(stages.load("v_runtime")).hasSize(1);
@@ -441,7 +441,7 @@ class QdrantRealIntegrationTest {
                     .isEqualTo("v_runtime");
             assertThat(
                             chunks.versionChunks("v_runtime").stream()
-                                    .map(KnowledgeChunkMapper.ChunkProjection::getId)
+                                    .map(KnowledgeChunkMapper.ChunkProjection::id)
                                     .toList())
                     .isEqualTo(before);
             assertThat(stages.load("v_runtime")).isEmpty();

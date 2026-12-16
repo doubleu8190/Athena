@@ -57,90 +57,16 @@ public interface SubagentMapper extends BaseMapper<SubagentEntity> {
     })
     List<String> selectExistingMcpToolIds(@Param("toolIds") List<String> toolIds);
 
-    class EnabledMcpServerRow {
-        private String id;
-        private String name;
-        private VisibilityScope visibilityScope;
-        private String ownerDepartmentId;
+    record EnabledMcpServerRow(
+            String id,
+            String name,
+            VisibilityScope visibilityScope,
+            String ownerDepartmentId) {}
 
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
-
-        public String getName() {
-            return name;
-        }
-
-        public void setName(String name) {
-            this.name = name;
-        }
-
-        public VisibilityScope getVisibilityScope() {
-            return visibilityScope;
-        }
-
-        public void setVisibilityScope(VisibilityScope visibilityScope) {
-            this.visibilityScope = visibilityScope;
-        }
-
-        public String getOwnerDepartmentId() {
-            return ownerDepartmentId;
-        }
-
-        public void setOwnerDepartmentId(String ownerDepartmentId) {
-            this.ownerDepartmentId = ownerDepartmentId;
-        }
-    }
-
-    class McpToolRow {
-        private String id;
-        private String serverId;
-        private String functionName;
-        private String description;
-        private Boolean requiresApproval;
-
-        public String getId() {
-            return id;
-        }
-
-        public void setId(String id) {
-            this.id = id;
-        }
-
-        public String getServerId() {
-            return serverId;
-        }
-
-        public void setServerId(String serverId) {
-            this.serverId = serverId;
-        }
-
-        public String getFunctionName() {
-            return functionName;
-        }
-
-        public void setFunctionName(String functionName) {
-            this.functionName = functionName;
-        }
-
-        public String getDescription() {
-            return description;
-        }
-
-        public void setDescription(String description) {
-            this.description = description;
-        }
-
-        public Boolean getRequiresApproval() {
-            return requiresApproval;
-        }
-
-        public void setRequiresApproval(Boolean requiresApproval) {
-            this.requiresApproval = requiresApproval;
-        }
-    }
+    record McpToolRow(
+            String id,
+            String serverId,
+            String functionName,
+            String description,
+            Boolean requiresApproval) {}
 }

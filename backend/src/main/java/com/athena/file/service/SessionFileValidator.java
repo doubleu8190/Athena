@@ -1,9 +1,12 @@
 package com.athena.file.service;
 
+import com.athena.common.ArchivePaths;
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.config.JacksonConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -15,13 +18,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -30,7 +32,6 @@ import org.springframework.http.HttpStatus;
 final class SessionFileValidator {
 
     private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[\\x21-\\x7e]{1,128}$");
-    private static final Pattern CONTROL_PATTERN = Pattern.compile("[\\x00-\\x1f\\x7f]");
     private static final Set<String> GENERIC_MIMES = Set.of("", "application/octet-stream", "binary/octet-stream");
     private static final Set<String> SAFE_INLINE_PREVIEW_MIMES = Set.of("image/png", "image/jpeg", "image/webp");
     private static final Set<String> EXTRACTABLE_EXTENSIONS = Set.of(".pdf", ".docx", ".xlsx", ".pptx");
@@ -112,7 +113,7 @@ final class SessionFileValidator {
                 || ".".equals(base)
                 || "..".equals(base)
                 || base.length() > 255
-                || CONTROL_PATTERN.matcher(base).find()) {
+                || CommonUtils.containsControlChar(base)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_name_invalid");
         }
         return base;
@@ -144,7 +145,7 @@ final class SessionFileValidator {
 
         String officeMarker = officeMarkerForExtension(ext);
         if (officeMarker != null) {
-            validateOfficeZip(path, officeMarker);
+            validateOfficeZip(Files.newInputStream(path), officeMarker);
             return binarySpec.canonicalMime();
         }
 
@@ -225,24 +226,11 @@ final class SessionFileValidator {
     private static void validateArtifactBinary(String ext, byte[] content) {
         String officeMarker = officeMarkerForExtension(ext);
         if (officeMarker != null) {
-            validateOfficeZipBytes(content, ext, officeMarker);
+            validateOfficeZip(new ByteArrayInputStream(content), officeMarker);
             return;
         }
         if (!matchesMagicBytes(ext, content, Math.min(content.length, 16))) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-        }
-    }
-
-    private static void validateOfficeZipBytes(byte[] content, String ext, String officeMarker) {
-        Path tempFile = null;
-        try {
-            tempFile = Files.createTempFile("athena-artifact-", ext);
-            Files.write(tempFile, content);
-            validateOfficeZip(tempFile, officeMarker);
-        } catch (IOException e) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-        } finally {
-            deleteTempQuietly(tempFile);
         }
     }
 
@@ -334,18 +322,13 @@ final class SessionFileValidator {
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_mime_mismatch");
     }
 
-    private static void validateOfficeZip(Path path, String requiredMarker) {
-        try (ZipFile zipFile = new ZipFile(path.toFile())) {
+    private static void validateOfficeZip(InputStream rawStream, String requiredMarker) {
+        try (ZipInputStream zis = new ZipInputStream(rawStream)) {
             boolean found = false;
-            var entries = zipFile.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String name = entry.getName();
-                if (isUnsafeZipEntryName(name)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-                }
-                if (requiredMarker.equals(name)) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String normalized = ArchivePaths.validateMemberPath(entry.getName(), entry.isDirectory());
+                if (requiredMarker.equals(normalized)) {
                     found = true;
                 }
             }
@@ -353,17 +336,9 @@ final class SessionFileValidator {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
             }
-        } catch (DomainException e) {
-            throw e;
         } catch (Exception e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
         }
-    }
-
-    private static boolean isUnsafeZipEntryName(String name) {
-        return name.startsWith("/")
-                || name.contains("\\")
-                || Arrays.asList(name.split("/")).contains("..");
     }
 
     private static String decodeStrictUtf8(byte[] bytes, int length)

@@ -24,6 +24,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -134,32 +135,30 @@ public class SessionFileService {
         String sha256 = Hashes.sha256Hex(content);
         String fileId = Ids.newId("file");
         String objectKey = "session-artifacts/" + sha256.substring(0, 2) + "/" + fileId;
-
         objectStorageService.putBytes(objectKey, content, mimeType);
-        try {
-            SessionFileEntity published = transactionTemplate.execute(
-                    status -> publishArtifactInTx(
-                            sessionId,
-                            ownerId,
-                            fileId,
-                            safeFilename,
-                            mimeType,
-                            content.length,
-                            sha256,
-                            objectKey,
-                            sourceCallId,
-                            outputIndex));
-            if (published == null) {
-                throw new IllegalStateException("publish_artifact_returned_null");
-            }
-            if (!fileId.equals(published.getId())) {
-                safeDeleteOrphan(objectKey);
-            }
-            return SessionFileResponse.fromEntity(published);
-        } catch (RuntimeException ex) {
-            safeDeleteOrphan(objectKey);
-            throw ex;
-        }
+        SessionFileEntity candidate = buildBaseEntity(
+                fileId,
+                sessionId,
+                ownerId,
+                SessionFileSource.ARTIFACT,
+                safeFilename,
+                mimeType,
+                content.length,
+                sha256,
+                objectKey);
+        candidate.setSourceToolCallId(sourceCallId);
+        candidate.setOutputIndex(outputIndex);
+        return publishWithOrphanCleanup(
+                fileId,
+                objectKey,
+                () -> publishInTx(sessionId, ownerId, () -> {
+                    SessionFileEntity existing = sessionFileMapper.findByArtifactOrigin(sourceCallId, outputIndex);
+                    if (existing != null) {
+                        verifyArtifactOriginOwner(existing, sessionId, ownerId);
+                    }
+                    return existing;
+                }, candidate),
+                "publish_artifact_returned_null");
     }
 
     /**
@@ -258,26 +257,43 @@ public class SessionFileService {
             throws IOException {
         String fileId = Ids.newId("file");
         String objectKey = "session-files/" + sha256.substring(0, 2) + "/" + fileId;
-
         try (InputStream stream = Files.newInputStream(tempFile)) {
             objectStorageService.putStream(objectKey, stream, actualSize, mimeType);
         }
+        SessionFileEntity candidate = buildBaseEntity(
+                fileId,
+                sessionId,
+                ownerId,
+                SessionFileSource.UPLOAD,
+                safeFilename,
+                mimeType,
+                actualSize,
+                sha256,
+                objectKey);
+        candidate.setIdempotencyKey(validKey);
+        candidate.setRequestFingerprint(fingerprint);
+        return publishWithOrphanCleanup(
+                fileId,
+                objectKey,
+                () -> publishInTx(sessionId, ownerId, () -> {
+                    SessionFileEntity existing = sessionFileMapper.findUploadRequest(sessionId, ownerId, validKey);
+                    if (existing != null && !fingerprint.equals(existing.getRequestFingerprint())) {
+                        throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
+                    }
+                    return existing;
+                }, candidate),
+                "publish_upload_returned_null");
+    }
 
+    private SessionFileResponse publishWithOrphanCleanup(
+            String fileId,
+            String objectKey,
+            Supplier<SessionFileEntity> publishAction,
+            String nullResultError) {
         try {
-            SessionFileEntity published = transactionTemplate.execute(
-                    status -> publishUploadInTx(
-                            sessionId,
-                            ownerId,
-                            fileId,
-                            safeFilename,
-                            mimeType,
-                            actualSize,
-                            sha256,
-                            objectKey,
-                            validKey,
-                            fingerprint));
+            SessionFileEntity published = transactionTemplate.execute(status -> publishAction.get());
             if (published == null) {
-                throw new IllegalStateException("publish_upload_returned_null");
+                throw new IllegalStateException(nullResultError);
             }
             if (!fileId.equals(published.getId())) {
                 // 并发同键请求败者清理自己写入的孤儿对象
@@ -290,76 +306,19 @@ public class SessionFileService {
         }
     }
 
-    private SessionFileEntity publishUploadInTx(
+    private SessionFileEntity publishInTx(
             String sessionId,
             String ownerId,
-            String fileId,
-            String filename,
-            String mimeType,
-            long sizeBytes,
-            String sha256,
-            String objectKey,
-            String idempotencyKey,
-            String fingerprint) {
+            Supplier<SessionFileEntity> existingFinder,
+            SessionFileEntity candidate) {
         lockSessionForWrite(sessionId, ownerId);
-        SessionFileEntity existing = sessionFileMapper.findUploadRequest(sessionId, ownerId, idempotencyKey);
+        SessionFileEntity existing = existingFinder.get();
         if (existing != null) {
-            if (!fingerprint.equals(existing.getRequestFingerprint())) {
-                throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
-            }
             return existing;
         }
         ensureSessionFileQuota(sessionId);
-
-        SessionFileEntity entity = buildBaseEntity(
-                fileId,
-                sessionId,
-                ownerId,
-                SessionFileSource.UPLOAD,
-                filename,
-                mimeType,
-                sizeBytes,
-                sha256,
-                objectKey);
-        entity.setIdempotencyKey(idempotencyKey);
-        entity.setRequestFingerprint(fingerprint);
-        sessionFileMapper.insert(entity);
-        return entity;
-    }
-
-    private SessionFileEntity publishArtifactInTx(
-            String sessionId,
-            String ownerId,
-            String fileId,
-            String filename,
-            String mimeType,
-            long sizeBytes,
-            String sha256,
-            String objectKey,
-            String sourceCallId,
-            int outputIndex) {
-        lockSessionForWrite(sessionId, ownerId);
-        SessionFileEntity existing = sessionFileMapper.findByArtifactOrigin(sourceCallId, outputIndex);
-        if (existing != null) {
-            verifyArtifactOriginOwner(existing, sessionId, ownerId);
-            return existing;
-        }
-        ensureSessionFileQuota(sessionId);
-
-        SessionFileEntity entity = buildBaseEntity(
-                fileId,
-                sessionId,
-                ownerId,
-                SessionFileSource.ARTIFACT,
-                filename,
-                mimeType,
-                sizeBytes,
-                sha256,
-                objectKey);
-        entity.setSourceToolCallId(sourceCallId);
-        entity.setOutputIndex(outputIndex);
-        sessionFileMapper.insert(entity);
-        return entity;
+        sessionFileMapper.insert(candidate);
+        return candidate;
     }
 
     private SessionFileContentResponse readExtractedDocument(
@@ -445,19 +404,11 @@ public class SessionFileService {
         entity.setOwnerId(ownerId);
         entity.setSource(source);
         entity.setFilename(filename);
-        entity.setLabel(null);
         entity.setMimeType(mimeType);
         entity.setSizeBytes(sizeBytes);
         entity.setContentSha256(sha256);
         entity.setObjectKey(objectKey);
-        entity.setSourceToolCallId(null);
-        entity.setOutputIndex(null);
-        entity.setIdempotencyKey(null);
-        entity.setRequestFingerprint(null);
         entity.setExtractionStatus(FileExtractionStatus.NONE);
-        entity.setExtractedTextObjectKey(null);
-        entity.setExtractedTextBytes(null);
-        entity.setExtractionErrorCode(null);
         entity.setCreatedAt(clock.instant());
         return entity;
     }

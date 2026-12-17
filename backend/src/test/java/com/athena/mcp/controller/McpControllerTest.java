@@ -37,7 +37,7 @@ class McpControllerTest {
 
                     List<String> args =
                             McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"query\",\"description\":\"desc\",\"inputSchema\":{\"type\":\"object\"}}]");
+                                    "[{\"name\":\"query\",\"description\":\"desc\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}}}}]");
 
                     Map<String, Object> createPayload = new LinkedHashMap<>();
                     createPayload.put("name", "CRM MCP");

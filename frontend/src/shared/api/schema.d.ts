@@ -2071,6 +2071,10 @@ export interface components {
             input_schema: {
                 [key: string]: unknown;
             };
+            /** Output Schema */
+            output_schema: {
+                [key: string]: unknown;
+            };
             /** Model Name */
             function_name: string;
             /** Parameter Labels */

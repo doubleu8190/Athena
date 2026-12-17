@@ -10,6 +10,9 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from mcp_servers.enterprise_recruitment.tool_outputs import TOOL_OUTPUT_SCHEMAS
+from mcp_servers.enterprise_recruitment.vocab import TOOL_NAMES
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVER_MODULE = "mcp_servers.enterprise_recruitment.mcp_server"
 
@@ -85,7 +88,8 @@ class StdioProtocolAndCliTest(unittest.TestCase):
         for requested, expected in (
             ("2024-11-05", "2024-11-05"),
             ("2025-03-26", "2025-03-26"),
-            ("unsupported", "2025-03-26"),
+            ("2025-06-18", "2025-06-18"),
+            ("unsupported", "2025-06-18"),
         ):
             with self.subTest(requested=requested):
                 responses, _ = _run_stdio_session("analytics", self.db_path, [{
@@ -118,6 +122,14 @@ class StdioProtocolAndCliTest(unittest.TestCase):
                 f"Profile {profile} 工具数应为 {expected_count}，实际 {len(tools)}",
             )
             names = {t["name"] for t in tools}
+            for tool in tools:
+                output_schema = tool.get("outputSchema")
+                self.assertIsInstance(output_schema, dict, f"工具 {tool['name']} 缺少 outputSchema")
+                self.assertEqual(
+                    output_schema.get("type"),
+                    "object",
+                    f"工具 {tool['name']} 的 outputSchema.type 须为 object",
+                )
             # 验证不同 Profile 之间工具名零重叠
             overlap = all_tool_names.intersection(names)
             self.assertEqual(overlap, set(), f"Profile {profile} 存在重复注册工具: {overlap}")
@@ -126,6 +138,7 @@ class StdioProtocolAndCliTest(unittest.TestCase):
             self.assertIn("starting_stdio_server", stderr)
 
         self.assertEqual(len(all_tool_names), 53)
+        self.assertEqual(set(TOOL_OUTPUT_SCHEMAS.keys()), set(TOOL_NAMES))
 
     def test_cross_process_wal_shared_state_and_bound_operator(self) -> None:
         # 1. sim_admin 进程推进虚拟时钟 25 小时
@@ -166,6 +179,11 @@ class StdioProtocolAndCliTest(unittest.TestCase):
             bound_operator="QL0604",
         )
         ok_payload = json.loads(rec_res[0]["result"]["content"][0]["text"])
+        structured = rec_res[0]["result"].get("structuredContent")
+        self.assertIsInstance(structured, dict)
+        self.assertEqual(structured, ok_payload)
+        for req_key in TOOL_OUTPUT_SCHEMAS["rec_list_requisitions"]["required"]:
+            self.assertIn(req_key, structured)
         self.assertTrue(ok_payload["ok"])
         self.assertEqual(ok_payload["virtual_clock"], "2026-11-25T10:00:00+08:00")
 

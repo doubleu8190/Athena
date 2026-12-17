@@ -27,6 +27,9 @@ public class McpToolEntity {
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> inputSchema;
 
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> outputSchema;
+
     private Boolean requiresApproval;
     private ToolSideEffectLevel sideEffectLevel;
 
@@ -90,6 +93,14 @@ public class McpToolEntity {
 
     public void setInputSchema(Map<String, Object> inputSchema) {
         this.inputSchema = inputSchema;
+    }
+
+    public Map<String, Object> getOutputSchema() {
+        return outputSchema;
+    }
+
+    public void setOutputSchema(Map<String, Object> outputSchema) {
+        this.outputSchema = outputSchema;
     }
 
     public Boolean getRequiresApproval() {

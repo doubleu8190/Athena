@@ -57,10 +57,13 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         + "SET description = #{description}, "
                         + "input_schema = #{inputSchema, "
                         + "typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                        + "output_schema = #{outputSchema, "
+                        + "typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
                         + "side_effect_level = COALESCE(side_effect_level, 'UNKNOWN') "
                         + "WHERE id = #{id}")
         int updateDiscoveredFields(
                         @Param("id") String id,
                         @Param("description") String description,
-                        @Param("inputSchema") Map<String, Object> inputSchema);
+                        @Param("inputSchema") Map<String, Object> inputSchema,
+                        @Param("outputSchema") Map<String, Object> outputSchema);
 }

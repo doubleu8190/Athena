@@ -261,6 +261,10 @@ export function ToolMetadataDialog({
     () => extractToolSchemaParamNames(tool.input_schema),
     [tool.input_schema],
   );
+  const schemaResultFieldNames = useMemo(
+    () => extractToolSchemaParamNames(tool.output_schema),
+    [tool.output_schema],
+  );
   const canGenerateTemplate =
     Boolean(tool.description.trim()) || schemaParamNames.length > 0;
 
@@ -290,6 +294,12 @@ export function ToolMetadataDialog({
     );
     return schemaParamNames.filter((name) => !existingKeys.has(name));
   }, [schemaParamNames, values.parameter_labels]);
+  const missingSchemaResultFields = useMemo(() => {
+    const existingKeys = new Set(
+      values.result_labels.map((row) => row.key.trim()).filter(Boolean),
+    );
+    return schemaResultFieldNames.filter((name) => !existingKeys.has(name));
+  }, [schemaResultFieldNames, values.result_labels]);
 
   const close = () => {
     if (!pending) {
@@ -312,6 +322,23 @@ export function ToolMetadataDialog({
       ],
     }));
     setErrors((current) => ({ ...current, parameter_labels: undefined }));
+    setRequestError(null);
+  };
+
+  const handleImportSchemaResults = () => {
+    if (missingSchemaResultFields.length === 0) {
+      return;
+    }
+    setValues((current) => ({
+      ...current,
+      result_labels: [
+        ...current.result_labels,
+        ...missingSchemaResultFields.map((name) =>
+          newToolLabelRow("tool-result", name, ""),
+        ),
+      ],
+    }));
+    setErrors((current) => ({ ...current, result_labels: undefined }));
     setRequestError(null);
   };
 
@@ -720,9 +747,28 @@ export function ToolMetadataDialog({
           <ToolLabelEditorSection
             addLabel="添加结果字段"
             description="默认隐藏全部原始出参；仅已配置字段会从工具返回的结构化结果中按白名单向普通用户展示。"
-            emptyText="暂未配置可展示结果字段，默认隐藏全部原始出参。可点击“添加结果字段”配置出参白名单。"
+            emptyText="暂未配置可展示结果字段，默认隐藏全部原始出参。可点击“添加结果字段”或从 Schema 一键带入。"
             error={errors.result_labels}
             errorId={fieldId("result-labels-error")}
+            extraAction={
+              schemaResultFieldNames.length > 0 ? (
+                <Button
+                  disabled={pending || missingSchemaResultFields.length === 0}
+                  onClick={handleImportSchemaResults}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <Sparkles
+                    aria-hidden="true"
+                    focusable="false"
+                    size={13}
+                    strokeWidth={1.7}
+                  />
+                  一键带入 Schema 结果字段
+                </Button>
+              ) : null
+            }
             keyLabelPrefix="结果字段键名"
             keyPlaceholder="例如：order_no"
             labelPrefix="结果中文标签"

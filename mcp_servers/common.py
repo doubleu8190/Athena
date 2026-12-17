@@ -30,8 +30,8 @@ except ImportError:
     _SdkMCPServer = None
     _SdkToolError = None
 
-_DEFAULT_PROTOCOL_VERSION = "2025-03-26"
-_SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", _DEFAULT_PROTOCOL_VERSION)
+_DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+_SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", _DEFAULT_PROTOCOL_VERSION)
 
 
 class ToolError(Exception):
@@ -175,9 +175,14 @@ class MCPServer:
         self._logger = logging.getLogger(f"athena.mcp.{name}")
 
     def tool(
-        self, *, parameters: dict[str, dict[str, Any]] | None = None
+        self,
+        *,
+        parameters: dict[str, dict[str, Any]] | None = None,
+        output_schema: dict[str, Any] | None = None,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        """注册 MCP 工具函数并提取名称、描述与参数 Schema。"""
+        """注册 MCP 工具函数并提取名称、描述、入参及出参 Schema。"""
+        if not isinstance(output_schema, dict) or output_schema.get("type") != "object":
+            raise ValueError("MCP tool must declare an object output_schema")
 
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
             description = inspect.getdoc(fn) or ""
@@ -185,6 +190,7 @@ class MCPServer:
                 "name": fn.__name__,
                 "description": description,
                 "inputSchema": _build_input_schema(fn, parameters),
+                "outputSchema": output_schema,
                 "fn": fn,
             }
             return fn
@@ -222,6 +228,7 @@ class MCPServer:
                     "name": entry["name"],
                     "description": entry["description"],
                     "inputSchema": entry["inputSchema"],
+                    "outputSchema": entry["outputSchema"],
                 }
                 for entry in self._tools.values()
             ]
@@ -245,10 +252,13 @@ class MCPServer:
             try:
                 res = await fn(**arguments) if inspect.iscoroutinefunction(fn) else fn(**arguments)
                 text = json.dumps(res, ensure_ascii=False)
+                result_payload: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
+                if isinstance(res, dict):
+                    result_payload["structuredContent"] = res
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": {"content": [{"type": "text", "text": text}]},
+                    "result": result_payload,
                 }
             except ToolError as exc:
                 return {
@@ -313,8 +323,7 @@ class MCPServer:
                 sys.stdout.flush()
 
 
-if _SdkMCPServer is not None:
-    MCPServer = _SdkMCPServer
+# 保持自定义纯标准库 MCPServer（支持 parameters 与 output_schema 声明及 structuredContent 返回）
 if _SdkToolError is not None:
     ToolError = _SdkToolError
 

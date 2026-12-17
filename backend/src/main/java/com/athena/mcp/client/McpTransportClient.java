@@ -21,6 +21,7 @@ import io.modelcontextprotocol.client.transport.StdioClientTransport;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.ProtocolVersions;
 import java.io.EOFException;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -359,6 +360,15 @@ public class McpTransportClient {
         String cwd = stdioConfig.cwd();
         return new StdioClientTransport(params, MCP_JSON_MAPPER) {
             @Override
+            public List<String> protocolVersions() {
+                return List.of(
+                        ProtocolVersions.MCP_2024_11_05,
+                        ProtocolVersions.MCP_2025_03_26,
+                        ProtocolVersions.MCP_2025_06_18,
+                        ProtocolVersions.MCP_2025_11_25);
+            }
+
+            @Override
             protected ProcessBuilder getProcessBuilder() {
                 ProcessBuilder pb = super.getProcessBuilder();
                 pb.environment().clear();
@@ -508,9 +518,10 @@ public class McpTransportClient {
         if (cleanDesc.length() > McpModels.MAX_TOOL_DESCRIPTION_LENGTH) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
         }
-        Map<String, Object> schemaMap = validateAndConvertInputSchema(tool);
+        Map<String, Object> inputSchema = validateAndConvertInputSchema(tool);
+        Map<String, Object> outputSchema = validateAndConvertOutputSchema(tool);
         return new DiscoveredMcpTool(
-                remoteName, cleanDesc, schemaMap, resolveSideEffectLevel(tool.annotations()));
+                remoteName, cleanDesc, inputSchema, outputSchema, resolveSideEffectLevel(tool.annotations()));
     }
 
     @SuppressWarnings("unchecked")
@@ -522,17 +533,39 @@ public class McpTransportClient {
         if (!"object".equals(schemaMap.getOrDefault("type", "object"))) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
         }
+        validateSchemaBytes(schemaMap, "mcp_discovery_tool_invalid");
+        return schemaMap;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> validateAndConvertOutputSchema(McpSchema.Tool tool) {
+        if (tool.outputSchema() == null) {
+            throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_output_schema_invalid");
+        }
+        Map<String, Object> schemaMap;
+        try {
+            schemaMap = JSON_MAPPER.convertValue(tool.outputSchema(), Map.class);
+        } catch (IllegalArgumentException e) {
+            throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_output_schema_invalid");
+        }
+        if (schemaMap == null || !"object".equals(schemaMap.get("type"))) {
+            throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_output_schema_invalid");
+        }
+        validateSchemaBytes(schemaMap, "mcp_discovery_output_schema_invalid");
+        return schemaMap;
+    }
+
+    private static void validateSchemaBytes(Map<String, Object> schemaMap, String errorCode) {
         try {
             byte[] schemaBytes = JSON_MAPPER.writeValueAsBytes(schemaMap);
             if (schemaBytes.length > McpModels.MAX_TOOL_SCHEMA_BYTES) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
+                throw new DomainException(HttpStatus.BAD_GATEWAY, errorCode);
             }
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
-            throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
+            throw new DomainException(HttpStatus.BAD_GATEWAY, errorCode);
         }
-        return schemaMap;
     }
 
     static ToolSideEffectLevel resolveSideEffectLevel(McpSchema.ToolAnnotations annotations) {

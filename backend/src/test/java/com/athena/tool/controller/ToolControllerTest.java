@@ -58,6 +58,7 @@ class ToolControllerTest {
                     tool.setFunctionName("mcp__1");
                     tool.setDescription("查询客户");
                     tool.setInputSchema(Map.of("type", "object"));
+                    tool.setOutputSchema(Map.of("type", "object"));
                     tool.setRequiresApproval(false);
                     tool.setDisplayName("查询客户信息");
                     tool.setApprovalSummaryTemplate("查询客户 {customer_id}");

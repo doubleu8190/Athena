@@ -50,6 +50,7 @@ class ToolGovernanceServiceExtendedTest {
         t.setFunctionName("mcp__" + id);
         t.setDescription("Lookup");
         t.setInputSchema(Map.of("type", "object"));
+        t.setOutputSchema(Map.of("type", "object"));
         t.setRequiresApproval(false);
         t.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         t.setCreatedAt(now);

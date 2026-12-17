@@ -83,6 +83,7 @@ class ToolGovernanceServiceTest {
         tool.setDisplayName(displayName);
         tool.setDescription(description);
         tool.setInputSchema(Map.of("type", "object"));
+        tool.setOutputSchema(Map.of("type", "object"));
         tool.setRequiresApproval(requiresApproval);
         tool.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         tool.setCreatedAt(now);
@@ -224,6 +225,7 @@ class ToolGovernanceServiceTest {
                     assertTrue(resp.requiresApproval());
                     assertNull(resp.displayName());
                     assertEquals(Map.of("q", "关键词"), resp.parameterLabels());
+                    assertEquals(Map.of("type", "object"), resp.outputSchema());
 
                     McpToolEntity persisted = ctx.mcpToolMapper().selectById("tool_1");
                     assertTrue(persisted.getRequiresApproval());

@@ -340,6 +340,17 @@ describe("管理 API 契约", () => {
       adminErrorMessage(new ApiError(502, "mcp_discovery_failed")),
     ).toContain("连接");
     expect(
+      adminErrorMessage(
+        new ApiError(502, "mcp_discovery_output_schema_invalid"),
+      ),
+    ).toContain("outputSchema");
+    expect(
+      adminErrorMessage(new ApiError(502, "mcp_discovery_protocol_failed")),
+    ).toContain("协议握手");
+    expect(
+      adminErrorMessage(new ApiError(502, "mcp_discovery_tool_invalid")),
+    ).toContain("工具定义不合法");
+    expect(
       adminErrorMessage(new ApiError(504, "mcp_discovery_timeout")),
     ).toContain("超时");
     expect(

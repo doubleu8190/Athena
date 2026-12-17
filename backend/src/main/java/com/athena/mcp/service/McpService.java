@@ -533,6 +533,7 @@ public class McpService {
                         String remoteName,
                         String description,
                         Map<String, Object> inputSchema,
+                        Map<String, Object> outputSchema,
                         ToolSideEffectLevel sideEffectLevel) {
         }
 
@@ -557,6 +558,7 @@ public class McpService {
                                                         tool.remoteName(),
                                                         tool.description(),
                                                         tool.inputSchema(),
+                                                        tool.outputSchema(),
                                                         McpModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
                 }
                 return prepared;
@@ -593,10 +595,13 @@ public class McpService {
                         if (existing == null) {
                                 toolMapper.insert(newToolEntity(serverId, tool, now));
                         } else {
-                                // 仅更新描述、输入 Schema 以及缺失时的默认副作用等级，
+                                // 仅更新描述、输入/输出 Schema 以及缺失时的默认副作用等级，
                                 // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
                                 toolMapper.updateDiscoveredFields(
-                                                existing.getId(), tool.description(), tool.inputSchema());
+                                                existing.getId(),
+                                                tool.description(),
+                                                tool.inputSchema(),
+                                                tool.outputSchema());
                         }
                 }
         }
@@ -609,6 +614,7 @@ public class McpService {
                 entity.setFunctionName(tool.functionName());
                 entity.setDescription(tool.description());
                 entity.setInputSchema(tool.inputSchema());
+                entity.setOutputSchema(tool.outputSchema());
                 entity.setRequiresApproval(false);
                 entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
                 entity.setDisplayName(null);

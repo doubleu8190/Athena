@@ -247,7 +247,7 @@ class McpServiceTest {
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
                     List<String> args =
                             McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"search_docs\",\"description\":\"搜索文档\",\"inputSchema\":{\"type\":\"object\"}}]");
+                                    "[{\"name\":\"search_docs\",\"description\":\"搜索文档\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\"}}}}]");
 
                     McpServerResponse created =
                             ctx.mcpService()
@@ -311,6 +311,13 @@ class McpServiceTest {
                             ctx.mcpService().listServerTools(admin, created.id(), 1, 20);
                     assertEquals(1L, toolsResp.total());
                     assertEquals("search_docs", toolsResp.items().get(0).remoteName());
+                    assertEquals(
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of("items", Map.of("type", "array"))),
+                            toolsResp.items().get(0).outputSchema());
                 });
     }
 
@@ -320,8 +327,8 @@ class McpServiceTest {
         try {
             Files.writeString(
                     toolsFile,
-                    "[{\"name\":\"approve_leave\",\"description\":\"旧描述\",\"inputSchema\":{\"type\":\"object\"}},"
-                            + "{\"name\":\"legacy_tool\",\"description\":\"下线工具\",\"inputSchema\":{\"type\":\"object\"}}]");
+                    "[{\"name\":\"approve_leave\",\"description\":\"旧描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"}}}},"
+                            + "{\"name\":\"legacy_tool\",\"description\":\"下线工具\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
 
             McpPostgresTestSupport.withIsolatedSchema(
                     "mcp_rediscover",
@@ -368,8 +375,8 @@ class McpServiceTest {
 
                         Files.writeString(
                                 toolsFile,
-                                "[{\"name\":\"approve_leave\",\"description\":\"新描述：审批员工请假\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"employee\"]}},"
-                                        + "{\"name\":\"list_holidays\",\"description\":\"查询节假日\",\"inputSchema\":{\"type\":\"object\"}}]");
+                                "[{\"name\":\"approve_leave\",\"description\":\"新描述：审批员工请假\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"employee\"]},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"},\"approved\":{\"type\":\"boolean\"}},\"required\":[\"ticket_id\"]}},"
+                                        + "{\"name\":\"list_holidays\",\"description\":\"查询节假日\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
 
                         McpServerResponse rediscovered =
                                 ctx.mcpService().rediscoverMcp(admin, created.id());
@@ -421,7 +428,7 @@ class McpServiceTest {
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
                     List<String> args =
                             McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"approve_leave\",\"description\":\"初始描述\",\"inputSchema\":{\"type\":\"object\"}}]");
+                                    "[{\"name\":\"approve_leave\",\"description\":\"初始描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
 
                     McpServerResponse created =
                             ctx.mcpService()
@@ -461,18 +468,21 @@ class McpServiceTest {
                     adminEdit.setResultLabels(Map.of("ticket_id", "工单号"));
                     ctx.toolMapper().updateById(adminEdit);
 
-                    // 3. 重新发现仅更新发现字段（description 与 input_schema），不得将旧 NULL 写回
+                    // 3. 重新发现仅更新发现字段（description、input_schema 与 output_schema），不得将旧 NULL 写回
                     Map<String, Object> newSchema =
                             Map.of("type", "object", "required", List.of("employee"));
+                    Map<String, Object> newOutputSchema =
+                            Map.of("type", "object", "properties", Map.of("ticket_id", Map.of("type", "string")));
                     int affected =
                             ctx.toolMapper()
                                     .updateDiscoveredFields(
-                                            staleSnapshot.getId(), "重新发现后的新描述", newSchema);
+                                            staleSnapshot.getId(), "重新发现后的新描述", newSchema, newOutputSchema);
                     assertEquals(1, affected);
 
                     McpToolEntity after = ctx.toolMapper().selectById(staleSnapshot.getId());
                     assertEquals("重新发现后的新描述", after.getDescription());
                     assertEquals(newSchema, after.getInputSchema());
+                    assertEquals(newOutputSchema, after.getOutputSchema());
                     assertTrue(after.getRequiresApproval());
                     assertEquals("审批请假", after.getDisplayName());
                     assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", after.getApprovalSummaryTemplate());
@@ -620,6 +630,39 @@ class McpServiceTest {
                                                     .setMcpEnabled(admin, created.id(), false, 99));
                     assertEquals(HttpStatus.CONFLICT, casConflict.getStatus());
                     assertEquals("mcp_config_version_conflict", casConflict.getCode());
+                });
+    }
+
+    @Test
+    void registerRejectsToolsMissingOutputSchema() throws Exception {
+        McpPostgresTestSupport.withIsolatedSchema(
+                "mcp_missing_out",
+                ctx -> {
+                    AuthContext admin =
+                            McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
+                    List<String> args =
+                            McpPostgresTestSupport.stdioMcpScriptArgs(
+                                    "[{\"name\":\"legacy\",\"description\":\"无输出Schema\",\"inputSchema\":{\"type\":\"object\"}}]");
+                    DomainException ex =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.mcpService()
+                                                    .registerMcp(
+                                                            admin,
+                                                            new McpServerCreateRequest(
+                                                                    "Invalid Output MCP",
+                                                                    McpTransport.STDIO,
+                                                                    null,
+                                                                    "/bin/sh",
+                                                                    args,
+                                                                    "/tmp",
+                                                                    Map.of(),
+                                                                    VisibilityScope.COMPANY,
+                                                                    null,
+                                                                    null)));
+                    assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
+                    assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
                 });
     }
 }

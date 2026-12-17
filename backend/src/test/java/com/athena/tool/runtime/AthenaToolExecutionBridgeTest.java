@@ -95,6 +95,7 @@ class AthenaToolExecutionBridgeTest {
         tool.setRequiresApproval(requiresApproval);
         tool.setSideEffectLevel(sideEffectLevel);
         tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
+        tool.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
         tool.setResultLabels(resultLabels);
         tool.setCreatedAt(now);
         env.mcpToolMapper().insert(tool);
@@ -166,7 +167,7 @@ class AthenaToolExecutionBridgeTest {
                             null,
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_1",
@@ -284,7 +285,7 @@ class AthenaToolExecutionBridgeTest {
                             null,
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"customer_name\\\":\\\"字节\\\"}\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"customer_name\\\":\\\"字节\\\"}\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_1",
@@ -341,7 +342,7 @@ class AthenaToolExecutionBridgeTest {
                                     "dept_hr",
                                     true,
                                     ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                            "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                            "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     ToolIntegrationTestSupport.seedDepartmentGrant(
                             env.jdbc(), "mcp_server", "srv_hr", "dept_hr", now);
                     seedMcpTool(
@@ -463,7 +464,7 @@ class AthenaToolExecutionBridgeTest {
                             null,
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"should-not-run\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"should-not-run\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_write",
@@ -629,7 +630,7 @@ class AthenaToolExecutionBridgeTest {
                             null,
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_1",
@@ -1073,7 +1074,7 @@ class AthenaToolExecutionBridgeTest {
                             null,
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "mcp_tool_allowed",
@@ -1669,7 +1670,7 @@ class AthenaToolExecutionBridgeTest {
                             true,
                             ToolIntegrationTestSupport.stdioMcpCaptureCallArgs(
                                     captureFile.toString(),
-                                    "{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                    "{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_hr_terminate",
@@ -1766,7 +1767,7 @@ class AthenaToolExecutionBridgeTest {
                             ToolIntegrationTestSupport.stdioMcpFlakyCallArgs(
                                     roCounter.toString(),
                                     2,
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok_after_retry\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok_after_retry\"}],\"structuredContent\":{}}"));
                     seedMcpTool(
                             env,
                             "tool_ro",
@@ -1952,7 +1953,7 @@ class AthenaToolExecutionBridgeTest {
                             "dept_crm",
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
-                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{}}"));
                     ToolIntegrationTestSupport.seedDepartmentGrant(
                             env.jdbc(), "mcp_server", "srv_once", "dept_crm", now);
                     seedMcpTool(
@@ -2009,6 +2010,106 @@ class AthenaToolExecutionBridgeTest {
                     PreparedToolCall prepared = env.bridge().prepareToolCall(null, ctx);
                     assertFalse(prepared.isValid());
                     assertEquals("tool_unavailable", prepared.validationError().errorCode());
+                });
+    }
+
+    @Test
+    void appendOutputSchemaHintUsesCompactJsonAndFallsBackToSummaryWhenTooLong() {
+        Map<String, Object> smallSchema = Map.of(
+                "type", "object",
+                "properties", Map.of("ticket_id", Map.of("type", "string")),
+                "required", List.of("ticket_id"));
+        String smallHint = McpToolProvider.appendOutputSchemaHint("查询工单", smallSchema);
+        assertTrue(smallHint.startsWith("查询工单\n\nOutput Schema:\n{"));
+        assertTrue(smallHint.contains("\"ticket_id\""));
+
+        Map<String, Object> largeProps = new LinkedHashMap<>();
+        for (int i = 0; i < 40; i++) {
+            largeProps.put(
+                    "field_" + i,
+                    Map.of(
+                            "type", "string",
+                            "description", "这是一个用于测试超长输出Schema自动降级摘要的字段说明_" + i));
+        }
+        Map<String, Object> largeSchema = Map.of(
+                "type", "object",
+                "properties", largeProps,
+                "required", List.of("field_0"));
+        String largeHint = McpToolProvider.appendOutputSchemaHint("批量查询", largeSchema);
+        assertTrue(largeHint.contains("Output Schema Summary (fields):"));
+        assertTrue(largeHint.contains("- field_0 (string, required):"));
+        assertTrue(largeHint.length() <= 2150);
+    }
+
+    @Test
+    void mcpCallRejectsMissingOrInvalidStructuredContentAgainstOutputSchema() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_out_val",
+                props -> props.security().identityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+
+                    // 1. 缺少 structuredContent -> mcp_tool_output_invalid
+                    seedStdioServer(
+                            env,
+                            "srv_no_sc",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"plain only\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "mt_no_sc",
+                            "srv_no_sc",
+                            "ping",
+                            "mcp__no_sc",
+                            "No Structured",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+
+                    ToolExecutionResult missingSc = env.bridge().executeToolCall(
+                            null,
+                            new ToolExecutionContext(
+                                    "r_1", "s_1", "usr_1", "c1", "mcp__no_sc", "{}", null, ToolOptions.DEFAULT));
+                    assertFalse(missingSc.success());
+                    assertEquals("mcp_tool_output_invalid", missingSc.errorCode());
+
+                    // 2. structuredContent 不满足 output_schema（缺少 required 字段或类型不符）-> mcp_tool_output_invalid
+                    seedStdioServer(
+                            env,
+                            "srv_bad_sc",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"count\":\"not_int\"}}"));
+                    McpToolEntity badScTool = new McpToolEntity();
+                    badScTool.setId("mt_bad_sc");
+                    badScTool.setServerId("srv_bad_sc");
+                    badScTool.setRemoteName("stats");
+                    badScTool.setFunctionName("mcp__bad_sc");
+                    badScTool.setDescription("Bad Structured");
+                    badScTool.setRequiresApproval(false);
+                    badScTool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
+                    badScTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
+                    badScTool.setOutputSchema(Map.of(
+                            "type", "object",
+                            "properties", Map.of("count", Map.of("type", "integer")),
+                            "required", List.of("count")));
+                    badScTool.setCreatedAt(now);
+                    env.mcpToolMapper().insert(badScTool);
+
+                    ToolExecutionResult badSc = env.bridge().executeToolCall(
+                            null,
+                            new ToolExecutionContext(
+                                    "r_2", "s_2", "usr_1", "c2", "mcp__bad_sc", "{}", null, ToolOptions.DEFAULT));
+                    assertFalse(badSc.success());
+                    assertEquals("mcp_tool_output_invalid", badSc.errorCode());
                 });
     }
 }

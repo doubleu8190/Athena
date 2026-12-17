@@ -369,8 +369,8 @@ public final class SubagentPostgresTestSupport {
             Instant now) {
         jdbc.update(
                 "INSERT INTO mcp_tools (id, server_id, remote_name, function_name, description,"
-                        + " input_schema, requires_approval, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, '{}'::jsonb, ?, ?)",
+                        + " input_schema, output_schema, requires_approval, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?, '{}'::jsonb, '{\"type\":\"object\"}'::jsonb, ?, ?)",
                 id,
                 serverId,
                 functionName,

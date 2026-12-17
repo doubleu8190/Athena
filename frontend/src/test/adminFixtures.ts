@@ -100,6 +100,7 @@ export function makeAdminTool(
     description: "查询内部知识索引",
     display_name: null,
     input_schema: { type: "object" },
+    output_schema: { type: "object" },
     function_name: "mcp__0123456789abcdef0123456789abcdef",
     parameter_labels: {},
     remote_name: "knowledge_search",

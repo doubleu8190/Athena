@@ -492,6 +492,13 @@ describe("管理工具页", () => {
     let tool = makeAdminTool({
       display_name: "查询报销单",
       function_name: "mcp__22222222222222222222222222222222",
+      output_schema: {
+        type: "object",
+        properties: {
+          approval_status: { type: "string" },
+          order_no: { type: "string" },
+        },
+      },
       parameter_labels: { request_no: "报销单号" },
       remote_name: "get_expense",
       result_labels: { approval_status: "审批状态" },
@@ -604,6 +611,62 @@ describe("管理工具页", () => {
     expect(
       await screen.findByText("approval_status: 审批状态、total_amount: 报销总额"),
     ).toBeInTheDocument();
+  });
+
+  it("支持从 output_schema 一键带入未配置的结果字段并去重", async () => {
+    const tool = makeAdminTool({
+      display_name: "查询候选人",
+      function_name: "mcp__33333333333333333333333333333333",
+      output_schema: {
+        type: "object",
+        properties: {
+          candidate_id: { type: "string" },
+          status: { type: "string" },
+        },
+      },
+      remote_name: "get_candidate",
+      result_labels: { candidate_id: "候选人 ID" },
+      tool_id: "tool-candidate-query",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          return jsonResponse(listResponse([tool], 1, 20, 1));
+        }
+        throw new Error(`Unexpected request: ${method} ${url.pathname}`);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderApp("/admin/tools");
+
+    await screen.findByText("查询候选人");
+    await user.click(
+      screen.getByRole("button", {
+        name: `编辑业务展示：${tool.function_name}`,
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "编辑工具业务展示" });
+    const importBtn = within(dialog).getByRole("button", {
+      name: "一键带入 Schema 结果字段",
+    });
+    expect(importBtn).toBeEnabled();
+
+    await user.click(importBtn);
+
+    expect(within(dialog).getByLabelText("结果字段键名 1")).toHaveValue(
+      "candidate_id",
+    );
+    expect(within(dialog).getByLabelText("结果字段键名 2")).toHaveValue("status");
+    expect(importBtn).toBeDisabled();
   });
 
   it("支持全选当前页与批量开启审批，提交期间锁定控件并刷新目录", async () => {

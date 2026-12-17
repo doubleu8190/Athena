@@ -51,6 +51,7 @@ from mcp_servers.enterprise_recruitment.services.vendor_campus_service import (
     VendorCampusService,
 )
 from mcp_servers.enterprise_recruitment.tool_parameters import TOOL_PARAMETERS
+from mcp_servers.enterprise_recruitment.tool_outputs import TOOL_OUTPUT_SCHEMAS
 
 VALID_PROFILES = (
     "recruiter",
@@ -89,7 +90,10 @@ def _register_recruiter_tools(
 ) -> None:
     """注册 recruiter Profile 的 9 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_list_requisitions"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_list_requisitions"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_list_requisitions"],
+    )
     def rec_list_requisitions(
         operator_id: str,
         department_id: str | None = None,
@@ -113,7 +117,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_submit_application"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_submit_application"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_submit_application"],
+    )
     def rec_submit_application(
         operator_id: str,
         req_id: str,
@@ -137,7 +144,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_list_applications"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_list_applications"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_list_applications"],
+    )
     def rec_list_applications(
         operator_id: str,
         req_id: str | None = None,
@@ -163,7 +173,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_get_application_detail"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_get_application_detail"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_get_application_detail"],
+    )
     def rec_get_application_detail(
         operator_id: str, application_id: str
     ) -> dict[str, Any]:
@@ -178,7 +191,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_advance_or_reject_application"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_advance_or_reject_application"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_advance_or_reject_application"],
+    )
     def rec_advance_or_reject_application(
         operator_id: str,
         application_id: str,
@@ -204,7 +220,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_manage_talent_pool"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_manage_talent_pool"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_manage_talent_pool"],
+    )
     def rec_manage_talent_pool(
         operator_id: str,
         action: str,
@@ -230,7 +249,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_schedule_interview"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_schedule_interview"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_schedule_interview"],
+    )
     def rec_schedule_interview(
         operator_id: str,
         action: str,
@@ -264,7 +286,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_manage_offer_draft"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_manage_offer_draft"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_manage_offer_draft"],
+    )
     def rec_manage_offer_draft(
         operator_id: str,
         action: str,
@@ -300,7 +325,10 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["rec_issue_offer_and_handoff"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["rec_issue_offer_and_handoff"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["rec_issue_offer_and_handoff"],
+    )
     def rec_issue_offer_and_handoff(
         operator_id: str,
         action: str,
@@ -339,7 +367,10 @@ def _register_hiring_manager_tools(
 ) -> None:
     """注册 hiring_manager Profile 的 7 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_get_department_hc_overview"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_get_department_hc_overview"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_get_department_hc_overview"],
+    )
     def hm_get_department_hc_overview(
         operator_id: str,
         department_id: str | None = None,
@@ -357,7 +388,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_create_or_update_requisition"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_create_or_update_requisition"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_create_or_update_requisition"],
+    )
     def hm_create_or_update_requisition(
         operator_id: str,
         action: str,
@@ -401,7 +435,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_list_department_candidates"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_list_department_candidates"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_list_department_candidates"],
+    )
     def hm_list_department_candidates(
         operator_id: str,
         req_id: str | None = None,
@@ -423,7 +460,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_submit_resume_screening"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_submit_resume_screening"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_submit_resume_screening"],
+    )
     def hm_submit_resume_screening(
         operator_id: str,
         application_id: str,
@@ -445,7 +485,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_configure_interviewer_pool"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_configure_interviewer_pool"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_configure_interviewer_pool"],
+    )
     def hm_configure_interviewer_pool(
         operator_id: str,
         req_id: str,
@@ -467,7 +510,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_get_candidate_evaluation_summary"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_get_candidate_evaluation_summary"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_get_candidate_evaluation_summary"],
+    )
     def hm_get_candidate_evaluation_summary(
         operator_id: str,
         application_id: str,
@@ -483,7 +529,10 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["hm_submit_level_and_comp_proposal"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["hm_submit_level_and_comp_proposal"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["hm_submit_level_and_comp_proposal"],
+    )
     def hm_submit_level_and_comp_proposal(
         operator_id: str,
         application_id: str,
@@ -511,7 +560,10 @@ def _register_hiring_manager_tools(
 def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> None:
     """注册 interviewer Profile 的 5 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["iv_list_my_interviews"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["iv_list_my_interviews"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["iv_list_my_interviews"],
+    )
     def iv_list_my_interviews(
         operator_id: str,
         status: str | None = None,
@@ -531,7 +583,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["iv_get_interview_brief"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["iv_get_interview_brief"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["iv_get_interview_brief"],
+    )
     def iv_get_interview_brief(operator_id: str, interview_id: str) -> dict[str, Any]:
         """获取单场面试简报（含岗位要求、候选人脱敏资料、测评结论与面评）。
 
@@ -544,7 +599,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["iv_manage_availability_slots"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["iv_manage_availability_slots"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["iv_manage_availability_slots"],
+    )
     def iv_manage_availability_slots(
         operator_id: str,
         action: str,
@@ -568,7 +626,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["iv_submit_feedback"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["iv_submit_feedback"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["iv_submit_feedback"],
+    )
     def iv_submit_feedback(
         operator_id: str,
         interview_id: str,
@@ -596,7 +657,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["iv_report_candidate_no_show"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["iv_report_candidate_no_show"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["iv_report_candidate_no_show"],
+    )
     def iv_report_candidate_no_show(
         operator_id: str,
         interview_id: str,
@@ -620,7 +684,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
 def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> None:
     """注册 approver Profile 的 6 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_list_my_approvals"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_list_my_approvals"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_list_my_approvals"],
+    )
     def apr_list_my_approvals(
         operator_id: str,
         decision_filter: str = "PENDING",
@@ -642,7 +709,10 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_get_approval_detail"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_get_approval_detail"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_get_approval_detail"],
+    )
     def apr_get_approval_detail(operator_id: str, approval_id: str) -> dict[str, Any]:
         """查看审批单完整上下文（业务对象快照与全链路节点审批记录）。
 
@@ -655,7 +725,10 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_approve"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_approve"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_approve"],
+    )
     def apr_approve(
         operator_id: str,
         approval_id: str,
@@ -675,7 +748,10 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_reject"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_reject"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_reject"],
+    )
     def apr_reject(
         operator_id: str,
         approval_id: str,
@@ -695,7 +771,10 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_delegate_approval"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_delegate_approval"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_delegate_approval"],
+    )
     def apr_delegate_approval(
         operator_id: str,
         approval_id: str,
@@ -717,7 +796,10 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["apr_get_budget_and_band_reference"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["apr_get_budget_and_band_reference"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["apr_get_budget_and_band_reference"],
+    )
     def apr_get_budget_and_band_reference(
         operator_id: str,
         department_id: str | None = None,
@@ -747,7 +829,10 @@ def _register_vendor_ops_tools(
 ) -> None:
     """注册 vendor_ops Profile 的 8 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_assign_assessment"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_assign_assessment"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_assign_assessment"],
+    )
     def vop_assign_assessment(
         operator_id: str,
         application_id: str,
@@ -769,7 +854,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_get_assessment_result"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_get_assessment_result"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_get_assessment_result"],
+    )
     def vop_get_assessment_result(
         operator_id: str,
         application_id: str | None = None,
@@ -787,7 +875,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_initiate_background_check"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_initiate_background_check"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_initiate_background_check"],
+    )
     def vop_initiate_background_check(
         operator_id: str,
         application_id: str,
@@ -809,7 +900,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_handle_bgc_exception"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_handle_bgc_exception"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_handle_bgc_exception"],
+    )
     def vop_handle_bgc_exception(
         operator_id: str,
         action: str,
@@ -831,7 +925,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_list_agencies"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_list_agencies"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_list_agencies"],
+    )
     def vop_list_agencies(
         operator_id: str,
         status: str | None = None,
@@ -847,7 +944,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_submit_agency_candidate"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_submit_agency_candidate"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_submit_agency_candidate"],
+    )
     def vop_submit_agency_candidate(
         operator_id: str,
         agency_id: str,
@@ -869,7 +969,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_manage_agency_settlement"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_manage_agency_settlement"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_manage_agency_settlement"],
+    )
     def vop_manage_agency_settlement(
         operator_id: str,
         action: str,
@@ -895,7 +998,10 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["vop_manage_referral_bonus"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["vop_manage_referral_bonus"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["vop_manage_referral_bonus"],
+    )
     def vop_manage_referral_bonus(
         operator_id: str,
         action: str,
@@ -921,7 +1027,10 @@ def _register_vendor_ops_tools(
 def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -> None:
     """注册 campus_ops Profile 的 6 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_manage_event"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_manage_event"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_manage_event"],
+    )
     def cmp_manage_event(
         operator_id: str,
         action: str,
@@ -959,7 +1068,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_batch_assign_participants"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_batch_assign_participants"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_batch_assign_participants"],
+    )
     def cmp_batch_assign_participants(
         operator_id: str,
         event_id: str,
@@ -981,7 +1093,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_record_group_results"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_record_group_results"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_record_group_results"],
+    )
     def cmp_record_group_results(
         operator_id: str,
         event_id: str,
@@ -1001,7 +1116,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_batch_issue_standard_offers"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_batch_issue_standard_offers"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_batch_issue_standard_offers"],
+    )
     def cmp_batch_issue_standard_offers(
         operator_id: str,
         req_id: str,
@@ -1023,7 +1141,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_get_event_dashboard"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_get_event_dashboard"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_get_event_dashboard"],
+    )
     def cmp_get_event_dashboard(operator_id: str, event_id: str) -> dict[str, Any]:
         """查看校招场次看板（报名 / 到场 / 通过 / 候补 / 淘汰人数与关联需求 HC 余量）。
 
@@ -1036,7 +1157,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["cmp_convert_waitlist"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["cmp_convert_waitlist"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["cmp_convert_waitlist"],
+    )
     def cmp_convert_waitlist(
         operator_id: str,
         req_id: str,
@@ -1060,7 +1184,10 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
 def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> None:
     """注册 analytics Profile 的 5 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["ana_get_hiring_funnel"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_get_hiring_funnel"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_get_hiring_funnel"],
+    )
     def ana_get_hiring_funnel(
         operator_id: str,
         department_id: str | None = None,
@@ -1080,7 +1207,10 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["ana_get_hc_and_ttf_metrics"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_get_hc_and_ttf_metrics"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_get_hc_and_ttf_metrics"],
+    )
     def ana_get_hc_and_ttf_metrics(
         operator_id: str,
         department_id: str | None = None,
@@ -1098,7 +1228,10 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["ana_get_channel_roi_report"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_get_channel_roi_report"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_get_channel_roi_report"],
+    )
     def ana_get_channel_roi_report(
         operator_id: str,
         department_id: str | None = None,
@@ -1114,7 +1247,10 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["ana_get_interviewer_sla_report"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_get_interviewer_sla_report"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_get_interviewer_sla_report"],
+    )
     def ana_get_interviewer_sla_report(
         operator_id: str,
         department_id: str | None = None,
@@ -1130,7 +1266,10 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["ana_query_audit_logs"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_query_audit_logs"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_query_audit_logs"],
+    )
     def ana_query_audit_logs(
         operator_id: str,
         entity_id: str | None = None,
@@ -1160,7 +1299,10 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
 def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> None:
     """注册 sim_admin Profile 的 7 个工具。"""
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_get_clock"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_get_clock"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_get_clock"],
+    )
     def sim_get_clock() -> dict[str, Any]:
         """获取当前仿真虚拟时钟时间与上次批处理运行时间。
 
@@ -1168,7 +1310,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         禁止使用场景：仅用于测试仿真，不能用于生产业务的时间判断，也不能替代 sim_advance_time 推进时钟。"""
         return call_store(sim_svc.sim_get_clock)
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_advance_time"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_advance_time"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_advance_time"],
+    )
     def sim_advance_time(
         delta_hours: float | None = None,
         delta_days: float | None = None,
@@ -1186,7 +1331,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_candidate_interview_reply"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_candidate_interview_reply"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_candidate_interview_reply"],
+    )
     def sim_candidate_interview_reply(
         interview_id: str,
         reply: str,
@@ -1204,7 +1352,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_assessment_callback"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_assessment_callback"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_assessment_callback"],
+    )
     def sim_assessment_callback(
         assessment_id: str,
         score: float,
@@ -1224,7 +1375,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_bgc_callback"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_bgc_callback"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_bgc_callback"],
+    )
     def sim_bgc_callback(
         bgc_id: str,
         result: str,
@@ -1244,7 +1398,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_candidate_offer_reply"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_candidate_offer_reply"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_candidate_offer_reply"],
+    )
     def sim_candidate_offer_reply(
         offer_id: str,
         reply: str,
@@ -1264,7 +1421,10 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool(parameters=TOOL_PARAMETERS["sim_onboarding_and_state_control"])
+    @server.tool(
+        parameters=TOOL_PARAMETERS["sim_onboarding_and_state_control"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["sim_onboarding_and_state_control"],
+    )
     def sim_onboarding_and_state_control(
         action: str,
         handoff_id: str | None = None,

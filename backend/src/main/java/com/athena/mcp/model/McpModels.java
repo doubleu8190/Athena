@@ -195,6 +195,7 @@ public final class McpModels {
             String remoteName,
             String description,
             Map<String, Object> inputSchema,
+            Map<String, Object> outputSchema,
             ToolSideEffectLevel sideEffectLevel) {
     }
 
@@ -409,6 +410,7 @@ public final class McpModels {
             String functionName,
             String description,
             Map<String, Object> inputSchema,
+            Map<String, Object> outputSchema,
             String serverId,
             String remoteName,
             boolean requiresApproval,
@@ -429,6 +431,7 @@ public final class McpModels {
                 row.getFunctionName(),
                 row.getDescription() != null ? row.getDescription() : "",
                 row.getInputSchema() != null ? row.getInputSchema() : Map.of(),
+                row.getOutputSchema() != null ? row.getOutputSchema() : Map.of(),
                 row.getServerId(),
                 row.getRemoteName(),
                 Boolean.TRUE.equals(row.getRequiresApproval()),

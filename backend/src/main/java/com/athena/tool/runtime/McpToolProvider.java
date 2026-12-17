@@ -22,11 +22,13 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class McpToolProvider implements ToolProvider {
 
+    private static final int MAX_OUTPUT_SCHEMA_HINT_CHARS = 2048;
+    private static final int MAX_OUTPUT_PROP_DESC_CHARS = 80;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final McpServerMapper mcpServerMapper;
@@ -93,13 +97,15 @@ public class McpToolProvider implements ToolProvider {
                     ? mcpTool.getInputSchema()
                     : Map.of("type", "object", "properties", Map.of());
             Map<String, Object> schema = identityArgumentBinder.projectSchemaForModel(rawSchema);
+            String baseDescription = mcpTool.getDescription() != null ? mcpTool.getDescription() : "";
+            String descriptionWithOutput = appendOutputSchemaHint(baseDescription, mcpTool.getOutputSchema());
             descriptors.add(
                     new ToolDescriptor(
                             mcpTool.getId(),
                             mcpTool.getFunctionName(),
                             ToolProvider.buildFunctionTool(
                                     mcpTool.getFunctionName(),
-                                    mcpTool.getDescription() != null ? mcpTool.getDescription() : "",
+                                    descriptionWithOutput,
                                     schema)));
         }
         return descriptors;
@@ -244,19 +250,30 @@ public class McpToolProvider implements ToolProvider {
             String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
             return ToolExecutionResult.error("mcp_tool_error", errMsg);
         }
+        if (resultNode == null
+                || !resultNode.has("structuredContent")
+                || !resultNode.get("structuredContent").isObject()) {
+            return ToolExecutionResult.error(
+                    "mcp_tool_output_invalid", "MCP 工具返回缺少合法的 structuredContent 对象。");
+        }
+        Map<String, Object> structuredMap = JSON_MAPPER.convertValue(
+                resultNode.get("structuredContent"),
+                new TypeReference<>() {
+                });
+        Map<String, Object> outputSchema = tool.getOutputSchema() != null
+                ? tool.getOutputSchema()
+                : Map.of("type", "object");
+        ValidationOutcome outputValidation = argumentsValidator.validateMapArguments(
+                structuredMap, outputSchema, "$");
+        if (!outputValidation.valid()) {
+            return ToolExecutionResult.error(
+                    "mcp_tool_output_invalid",
+                    "MCP 工具返回结果不符合 output_schema：" + outputValidation.errorMessage());
+        }
         Map<String, Object> outcomeData = new LinkedHashMap<>();
         outcomeData.put("status", "ok");
         outcomeData.put("text", textOutput);
-        if (resultNode != null
-                && resultNode.has("structuredContent")
-                && resultNode.get("structuredContent").isObject()) {
-            outcomeData.put(
-                    "structured",
-                    JSON_MAPPER.convertValue(
-                            resultNode.get("structuredContent"),
-                            new TypeReference<>() {
-                            }));
-        }
+        outcomeData.put("structured", structuredMap);
         Map<String, String> resultLabels = tool.getResultLabels() != null
                 ? tool.getResultLabels()
                 : Map.of();
@@ -268,6 +285,81 @@ public class McpToolProvider implements ToolProvider {
                 textOutput.length() > 300 ? textOutput.substring(0, 300) : textOutput);
         outcomeData.put("truncated", false);
         return ToolExecutionResult.ok(textOutput, outcomeData);
+    }
+
+    static String appendOutputSchemaHint(String baseDescription, Map<String, Object> outputSchema) {
+        String base = baseDescription != null ? baseDescription : "";
+        if (outputSchema == null || outputSchema.isEmpty()) {
+            return base;
+        }
+        String hintBody = formatOutputSchemaHintBody(outputSchema);
+        if (hintBody.isEmpty()) {
+            return base;
+        }
+        return base.isEmpty() ? hintBody : base + "\n\n" + hintBody;
+    }
+
+    private static String formatOutputSchemaHintBody(Map<String, Object> outputSchema) {
+        try {
+            String compactJson = JSON_MAPPER.writeValueAsString(outputSchema);
+            if (compactJson.length() <= MAX_OUTPUT_SCHEMA_HINT_CHARS) {
+                return "Output Schema:\n" + compactJson;
+            }
+        } catch (JsonProcessingException ignored) {
+            // 序列化异常时降级为顶层字段摘要
+        }
+        return summarizeOutputSchemaProperties(outputSchema);
+    }
+
+    private static String summarizeOutputSchemaProperties(Map<String, Object> outputSchema) {
+        Object rawProps = outputSchema.get("properties");
+        if (!(rawProps instanceof Map<?, ?> props) || props.isEmpty()) {
+            return "Output Schema: {\"type\":\"object\"}";
+        }
+        Set<String> requiredFields = extractRequiredFields(outputSchema.get("required"));
+        StringBuilder sb = new StringBuilder("Output Schema Summary (fields):");
+        for (Map.Entry<?, ?> entry : props.entrySet()) {
+            String line = formatPropertySummaryLine(entry.getKey(), entry.getValue(), requiredFields);
+            if (sb.length() + line.length() > MAX_OUTPUT_SCHEMA_HINT_CHARS) {
+                sb.append("\n- ...");
+                break;
+            }
+            sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    private static Set<String> extractRequiredFields(Object rawRequired) {
+        if (!(rawRequired instanceof List<?> list) || list.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> required = new HashSet<>();
+        for (Object item : list) {
+            if (item instanceof String name && !name.isEmpty()) {
+                required.add(name);
+            }
+        }
+        return required;
+    }
+
+    private static String formatPropertySummaryLine(
+            Object rawKey, Object rawSchema, Set<String> requiredFields) {
+        String key = String.valueOf(rawKey);
+        String type = "any";
+        String desc = "";
+        if (rawSchema instanceof Map<?, ?> propMap) {
+            Object rawType = propMap.get("type");
+            if (rawType != null) {
+                type = String.valueOf(rawType);
+            }
+            Object rawDesc = propMap.get("description");
+            if (rawDesc instanceof String text && !text.isBlank()) {
+                desc = ToolProvider.truncateHint(text, MAX_OUTPUT_PROP_DESC_CHARS);
+            }
+        }
+        String reqTag = requiredFields.contains(key) ? ", required" : "";
+        String descSuffix = desc.isEmpty() ? "" : ": " + desc;
+        return "\n- " + key + " (" + type + reqTag + ")" + descSuffix;
     }
 
     @SuppressWarnings("null")

@@ -43,6 +43,24 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   visibility_grants_not_allowed: "全公司可见资源不允许配置附加授权。",
   mcp_discovery_failed:
     "服务端连接 MCP Server 或发现工具失败，配置未保存。",
+  mcp_discovery_output_schema_invalid:
+    "远端 MCP 工具缺少合法的 outputSchema（须为 type: object 的 JSON Schema），配置未保存。",
+  mcp_discovery_protocol_failed:
+    "远端 MCP Server 协议握手或响应格式异常，配置未保存。",
+  mcp_discovery_tool_invalid:
+    "远端 MCP Server 返回的工具定义不合法，配置未保存。",
+  mcp_discovery_result_invalid:
+    "远端 MCP Server 工具列表响应格式非法或超出大小限制，配置未保存。",
+  mcp_discovery_tool_limit:
+    "远端 MCP Server 暴露的工具数量超出平台上限，配置未保存。",
+  mcp_discovery_page_limit:
+    "远端 MCP Server 工具分页次数超出平台上限，配置未保存。",
+  mcp_discovery_transient_failed:
+    "连接远端 MCP Server 发生临时网络或进程错误，请稍后重试。",
+  mcp_redirect_rejected:
+    "远端 MCP Server 触发了被禁止的 HTTP 重定向，配置未保存。",
+  mcp_access_denied:
+    "远端 MCP Server 拒绝访问（401/403），请检查凭据配置。",
   mcp_discovery_timeout:
     "服务端连接或工具发现超时，配置未保存。",
   mcp_unavailable:

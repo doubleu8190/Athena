@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.properties.McpProperties;
+import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
@@ -254,7 +255,8 @@ class McpTransportClientTest {
                                   {
                                     "name": "query_crm",
                                     "description": "查询客户\\u0007信息",
-                                    "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}
+                                    "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
+                                    "outputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}
                                   }
                                 ]
                               }
@@ -342,7 +344,8 @@ class McpTransportClientTest {
                                   {
                                     "name": "ping",
                                     "description": "健康检查",
-                                    "inputSchema": {"type": "object"}
+                                    "inputSchema": {"type": "object"},
+                                    "outputSchema": {"type": "object"}
                                   }
                                 ]
                               }
@@ -398,7 +401,7 @@ class McpTransportClientTest {
                                 "{\"jsonrpc\":\"2.0\",\"id\":"
                                         + idJson
                                         + ",\"result\":{\"tools\":[{\"name\":\"tool_p1\","
-                                        + "\"description\":\"p1\",\"inputSchema\":{\"type\":\"object\"}}],"
+                                        + "\"description\":\"p1\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}],"
                                         + "\"nextCursor\":\"cursor_p2\"}}";
                         sendResponse(exchange, 200, "application/json", page1Json);
                         return;
@@ -408,7 +411,7 @@ class McpTransportClientTest {
                             "{\"jsonrpc\":\"2.0\",\"id\":"
                                     + idJson
                                     + ",\"result\":{\"tools\":[{\"name\":\"tool_p2\","
-                                    + "\"description\":\"p2\",\"inputSchema\":{\"type\":\"object\"}}]}}";
+                                    + "\"description\":\"p2\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}";
                     sendResponse(exchange, 200, "application/json", page2Json);
                 });
 
@@ -504,7 +507,7 @@ class McpTransportClientTest {
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo_env\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo_env\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
                         + "esac; "
                         + "done";
@@ -559,7 +562,7 @@ class McpTransportClientTest {
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"probe_env\",\"description\":\"探针\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"probe_env\",\"description\":\"探针\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"HOME=%s|ALLOWED=%s\"}]}}\\n' \"$id\" \"${HOME:-UNSET}\" \"${ALLOWED_VAR:-UNSET}\" ;; "
                         + "esac; "
                         + "done";
@@ -622,6 +625,113 @@ class McpTransportClientTest {
                 McpTransportClient.mapTransportException(
                         new RuntimeException("HTTP 403 Forbidden"), false);
         assertEquals("mcp_access_denied", auth403.getCode());
+    }
+
+    @Test
+    void convertToolEnforcesValidObjectOutputSchema() {
+        McpSchema.JsonSchema validInput = new McpSchema.JsonSchema(
+                "object", Map.of("id", Map.of("type", "string")), List.of("id"), null, null, null);
+
+        // 1. 缺失 outputSchema -> 502 mcp_discovery_output_schema_invalid
+        McpSchema.Tool missingOutput = McpSchema.Tool.builder()
+                .name("t_missing")
+                .description("desc")
+                .inputSchema(validInput)
+                .build();
+        DomainException missingEx = assertThrows(
+                DomainException.class, () -> McpTransportClient.convertTool(missingOutput));
+        assertEquals(HttpStatus.BAD_GATEWAY, missingEx.getStatus());
+        assertEquals("mcp_discovery_output_schema_invalid", missingEx.getCode());
+
+        // 2. 缺少显式 type 或 type 非 object -> 502 mcp_discovery_output_schema_invalid
+        McpSchema.Tool missingType = McpSchema.Tool.builder()
+                .name("t_no_type")
+                .description("desc")
+                .inputSchema(validInput)
+                .outputSchema(Map.of("properties", Map.of("ok", Map.of("type", "boolean"))))
+                .build();
+        assertEquals(
+                "mcp_discovery_output_schema_invalid",
+                assertThrows(DomainException.class, () -> McpTransportClient.convertTool(missingType))
+                        .getCode());
+
+        McpSchema.Tool arrayType = McpSchema.Tool.builder()
+                .name("t_array")
+                .description("desc")
+                .inputSchema(validInput)
+                .outputSchema(Map.of("type", "array"))
+                .build();
+        assertEquals(
+                "mcp_discovery_output_schema_invalid",
+                assertThrows(DomainException.class, () -> McpTransportClient.convertTool(arrayType))
+                        .getCode());
+
+        // 3. 超过 MAX_TOOL_SCHEMA_BYTES -> 502 mcp_discovery_output_schema_invalid
+        String hugeDesc = "x".repeat(McpModels.MAX_TOOL_SCHEMA_BYTES + 1024);
+        McpSchema.Tool oversizedOutput = McpSchema.Tool.builder()
+                .name("t_huge")
+                .description("desc")
+                .inputSchema(validInput)
+                .outputSchema(Map.of("type", "object", "description", hugeDesc))
+                .build();
+        assertEquals(
+                "mcp_discovery_output_schema_invalid",
+                assertThrows(DomainException.class, () -> McpTransportClient.convertTool(oversizedOutput))
+                        .getCode());
+
+        // 4. 显式 type: object（即使无 properties）合法通过
+        Map<String, Object> validEmptyPropsOutput = Map.of("type", "object");
+        McpSchema.Tool validTool = McpSchema.Tool.builder()
+                .name("t_ok")
+                .description("desc")
+                .inputSchema(validInput)
+                .outputSchema(validEmptyPropsOutput)
+                .build();
+        DiscoveredMcpTool converted = McpTransportClient.convertTool(validTool);
+        assertEquals(validEmptyPropsOutput, converted.outputSchema());
+    }
+
+    @Test
+    void stdioSupportsModernProtocolVersionsAndRejectsMissingOutputSchema() {
+        McpTransportClient client =
+                new McpTransportClient(
+                        Set.of("PATH"),
+                        Map.of("PATH", "/bin:/usr/bin"),
+                        okHttpClient,
+                        Duration.ofSeconds(5),
+                        1024 * 1024);
+
+        // 1. 2025-06-18 + 合法 outputSchema -> 正常发现
+        String okScript =
+                "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"modern\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"ping\",\"description\":\"ok\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done";
+        List<DiscoveredMcpTool> okTools =
+                client.discover(new StdioConfig("/bin/sh", List.of("-c", okScript), "/tmp"), Map.of());
+        assertEquals(1, okTools.size());
+        assertEquals("ping", okTools.get(0).remoteName());
+
+        // 2. 2025-03-26 + 缺失 outputSchema -> 抛出 502 mcp_discovery_output_schema_invalid
+        String missingScript =
+                "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"legacy\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"legacy_tool\",\"description\":\"no output\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done";
+        DomainException ex =
+                assertThrows(
+                        DomainException.class,
+                        () -> client.discover(
+                                new StdioConfig("/bin/sh", List.of("-c", missingScript), "/tmp"),
+                                Map.of()));
+        assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
+        assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
     }
 
     private static String readRequestBody(HttpExchange exchange) throws IOException {

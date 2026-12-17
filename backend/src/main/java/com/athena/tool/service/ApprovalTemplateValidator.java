@@ -14,21 +14,27 @@ final class ApprovalTemplateValidator {
     }
 
     private final String source;
+    private final String rootVariable;
     private final Deque<Block> blocks = new ArrayDeque<>();
     private int cursor;
 
-    private ApprovalTemplateValidator(String source) {
+    private ApprovalTemplateValidator(String source, String rootVariable) {
         this.source = source;
+        this.rootVariable = rootVariable;
     }
 
     static void validate(String template) {
+        validate(template, "args");
+    }
+
+    static void validate(String template, String rootVariable) {
         if (template == null || template.isBlank()) {
             return;
         }
         if (template.contains("__${") || template.contains("__%{")) {
             throw new ApprovalTemplateSyntaxException("不支持表达式预处理");
         }
-        new ApprovalTemplateValidator(template).scan();
+        new ApprovalTemplateValidator(template, rootVariable).scan();
     }
 
     private void scan() {
@@ -62,7 +68,7 @@ final class ApprovalTemplateValidator {
         int start = cursor + 4;
         int end = findClosing(source, start, "})]");
         ApprovalExpression.Compiled expression = ApprovalExpression.parse(source.substring(start, end),
-                allowedVariables());
+                allowedVariables(), rootVariable);
         if (!expression.type().isScalar()) {
             throw new ApprovalTemplateSyntaxException("输出表达式必须使用 fmt 或返回标量");
         }
@@ -73,7 +79,7 @@ final class ApprovalTemplateValidator {
         Control control = parseControl(cursor);
         if ("each".equals(control.attribute())) {
             String variable = parseEachVariable(control.value());
-            if ("args".equals(variable) || "fmt".equals(variable)) {
+            if ("args".equals(variable) || "result".equals(variable) || "fmt".equals(variable)) {
                 throw new ApprovalTemplateSyntaxException("循环变量不能使用保留名称 " + variable);
             }
             if (allowedVariables().contains(variable)) {
@@ -82,7 +88,7 @@ final class ApprovalTemplateValidator {
             blocks.push(new Block(variable));
         } else {
             ApprovalExpression.Compiled expression = ApprovalExpression.parseVariable(control.value(),
-                    allowedVariables());
+                    allowedVariables(), rootVariable);
             if (expression.type() != ApprovalExpression.ValueType.BOOLEAN) {
                 throw new ApprovalTemplateSyntaxException(
                         "th:" + control.attribute() + " 条件必须返回布尔值");
@@ -103,7 +109,7 @@ final class ApprovalTemplateValidator {
             throw new ApprovalTemplateSyntaxException("循环变量名不合法");
         }
         String iterable = trimmed.substring(colon + 1).trim();
-        ApprovalExpression.parseVariable(iterable, allowedVariables());
+        ApprovalExpression.parseVariable(iterable, allowedVariables(), rootVariable);
         return variable;
     }
 

@@ -131,10 +131,14 @@ class ToolControllerTest {
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
                                                     "{\"requires_approval\": true,"
-                                                            + " \"display_name\": \"查询客户信息\"}"))
+                                                            + " \"display_name\": \"查询客户信息\","
+                                                            + " \"result_summary_template\": \"客户：[(${fmt(result['name'])})]\"}"))
                             .andExpect(status().isOk())
                             .andExpect(header().string("Cache-Control", "no-store"))
-                            .andExpect(jsonPath("$.requires_approval").value(true));
+                            .andExpect(jsonPath("$.requires_approval").value(true))
+                            .andExpect(
+                                    jsonPath("$.result_summary_template")
+                                            .value("客户：[(${fmt(result['name'])})]"));
                 });
     }
 }

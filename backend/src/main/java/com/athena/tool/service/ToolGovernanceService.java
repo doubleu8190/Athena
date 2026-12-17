@@ -230,10 +230,39 @@ public class ToolGovernanceService {
                 approvalSummaryTemplateGenerator.generate(context));
     }
 
+    /**
+     * 管理员：生成结果摘要模板草稿，不修改数据库。
+     */
+    @SuppressWarnings("null")
+    public ToolSummaryTemplateGenerateResponse generateResultSummaryTemplate(
+            AuthContext actor, String toolId) {
+        requireSuperAdmin(actor);
+        if (toolId == null || toolId.isBlank() || toolId.length() > 64) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+        McpToolEntity tool = toolMapper.selectById(toolId);
+        if (tool == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+        McpServerEntity server = serverMapper.selectOne(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getId, tool.getServerId())
+                        .isNull(McpServerEntity::getDeletedAt));
+        if (server == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+
+        ApprovalSummaryTemplateGenerator.ResultSummaryTemplateContext context = new ApprovalSummaryTemplateGenerator.ResultSummaryTemplateContext(
+                toolId, tool.getDescription(), tool.getOutputSchema());
+        return new ToolSummaryTemplateGenerateResponse(
+                approvalSummaryTemplateGenerator.generateResult(context));
+    }
+
     private record NormalizedMetadataPatch(
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
+            String resultSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, String> resultLabels) {
     }
@@ -265,6 +294,13 @@ public class ToolGovernanceService {
         if (template != null) {
             validateApprovalTemplateSyntax(template);
         }
+        String resultTemplate = patch.resultSummaryTemplateSet()
+                ? ToolModels.validateResultSummaryTemplate(
+                        patch.resultSummaryTemplate())
+                : null;
+        if (resultTemplate != null) {
+            validateResultTemplateSyntax(resultTemplate);
+        }
         Map<String, String> paramLabels = patch.parameterLabelsSet()
                 ? ToolModels.validateLabelsMapping(patch.parameterLabels())
                 : null;
@@ -272,7 +308,7 @@ public class ToolGovernanceService {
                 ? ToolModels.validateLabelsMapping(patch.resultLabels())
                 : null;
         return new NormalizedMetadataPatch(
-                sideEffectLevel, displayName, template, paramLabels, resultLabels);
+                sideEffectLevel, displayName, template, resultTemplate, paramLabels, resultLabels);
     }
 
     private static void validateApprovalTemplateSyntax(String template) {
@@ -282,6 +318,16 @@ public class ToolGovernanceService {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "mcp_tool_approval_template_invalid");
+        }
+    }
+
+    private static void validateResultTemplateSyntax(String template) {
+        try {
+            ApprovalTemplateValidator.validate(template, "result");
+        } catch (ApprovalTemplateSyntaxException exception) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "mcp_tool_result_template_invalid");
         }
     }
 
@@ -298,6 +344,9 @@ public class ToolGovernanceService {
         }
         if (patch.approvalSummaryTemplateSet()) {
             locked.setApprovalSummaryTemplate(normalized.approvalSummaryTemplate());
+        }
+        if (patch.resultSummaryTemplateSet()) {
+            locked.setResultSummaryTemplate(normalized.resultSummaryTemplate());
         }
         if (patch.parameterLabelsSet()) {
             locked.setParameterLabels(normalized.parameterLabels());

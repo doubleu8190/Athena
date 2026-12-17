@@ -417,6 +417,7 @@ public final class McpModels {
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
+            String resultSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, String> resultLabels) {
     }
@@ -438,6 +439,7 @@ public final class McpModels {
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
+                row.getResultSummaryTemplate(),
                 safeStringMap(row.getParameterLabels()),
                 safeStringMap(row.getResultLabels()));
     }

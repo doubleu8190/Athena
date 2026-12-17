@@ -79,7 +79,7 @@ ASCII 方括号 `[` 保留给模板标记，纯文本中的方括号使用全角
 
 - 工具描述截断至 1600 个字符。参数元信息保持 `properties` 原顺序，包含参数名、类型（数组补充 `items.type`）、必填标记、枚举与描述。单参数描述截断至 200 个字符。
 - 参数元信息序列化超过 8000 个字符时，优先保留必填参数并压缩其描述；必填参数保留后，按原顺序在预算内追加非必填参数，超出预算时停止追加。若仅保留必填参数的名称、类型与必填标记仍超过上限，则按原顺序保留能在 8000 字符内放下的必填参数前缀。
-- 模型通过 `ModelProfileService.resolveRuntimeCredentials(null)` 解析系统默认模型，使用非流式 Chat Completions 调用，最大输出 1024 tokens、温度 0.2、单次请求超时 30 秒。
+- 模型通过 `ModelProfileService.resolveRuntimeCredentials(null)` 解析系统默认模型，使用非流式 Chat Completions 调用，最大输出 2048 tokens、温度 0.2、单次请求超时 60 秒。
 - 模型输出先去除首尾空白与 Markdown 代码围栏，剥离外层 ASCII 引号、「」、『』、《》等配对包装符号，折叠空白与换行并移除控制字符，再执行 500 字符上限与受限 Thymeleaf 语法校验。正文中的全角方括号「【】」不会被当作包装符号剥离。
 - 首次输出校验失败时，将错误原因追加到对话并重试 1 次；重试仍失败或调用异常时返回 502，不返回被截断的模板。
 
@@ -99,3 +99,18 @@ ASCII 方括号 `[` 保留给模板标记，纯文本中的方括号使用全角
 | 404 | `mcp_tool_not_found` | `tool_id` 缺失、工具不存在或所属 Server 已软删 |
 | 422 | `mcp_tool_summary_template_unavailable` | 工具描述为空且 `input_schema.properties` 无参数 |
 | 502 | `mcp_tool_summary_template_generation_failed` | 默认模型未配置或凭据无效、LLM 调用异常或超时、重试后仍未通过语法或 500 字符校验 |
+
+## 结果摘要模板（`result_summary_template`）
+
+管理员可在「编辑工具业务展示」弹窗中为工具配置 `result_summary_template`，用于将工具执行结果的结构化数据渲染为面向普通用户的纯文本结果摘要（支持保留换行展示）。
+
+### 根变量与降级策略
+
+- 根变量为 `result`（指向工具返回的 `structuredContent` 对象），与审批摘要模板的 `args` 严格对称；同样仅支持 `fmt(...)`、`th:if`、`th:unless`、`th:each`、三元/比较/逻辑表达式，模板上限 500 字符，输出上限 1000 字符，循环变量禁止命名为 `args`、`result`、`fmt`；结果数据归一化节点上限为 8192（适配列表类出参）。
+- 保存时执行受限 Thymeleaf 语法检查（根变量 `result`），非法时返回 422 `mcp_tool_result_template_invalid`；留空提交将清空模板。
+- 运行时读时投影：MCP 工具执行成功态（`status == "ok"`）按 `result_summary_template` 渲染摘要；未配置模板或运行时渲染失败时 `outcome.summary` 置空（不回退展示原始 `text`），仅展示状态、`result_labels` 白名单键值对及未配置白名单字段计数（`hidden_result_count`）。非成功态保留错误或取消摘要。
+
+### 智能生成结果摘要模板
+
+- 前置条件：要求 `output_schema.properties` 至少包含一个字段；缺少结果 Schema 字段时「智能生成」按钮禁用，后端返回 422 `mcp_tool_summary_template_unavailable`。
+- 接口：`POST /api/v1/admin/tools/{tool_id}/generate-result-summary-template`，无请求体，成功响应为 `{"template": "..."}`，设置 `Cache-Control: no-store`，仅超级管理员可调用，不写入数据库。

@@ -189,6 +189,52 @@ public class ToolCallProjectionHelper {
         return ToolModels.toFormattedArgumentMaps(resultItems);
     }
 
+    /**
+     * 为普通用户读时安全投影 MCP 工具执行结果：
+     * - 成功态按 result_summary_template 渲染摘要（未配置或失败置空，绝不回退原始 text）；
+     * - 按 result_labels 白名单输出 formatted_results 并统计 hidden_result_count；
+     * - 仅输出安全字段，绝不透出原始 text 与 structured。
+     */
+    public Map<String, Object> projectMcpOutcome(
+            Map<String, Object> rawOutcome, McpToolEntity mcpTool) {
+        if (rawOutcome == null || mcpTool == null) {
+            return rawOutcome;
+        }
+        String status = rawOutcome.get("status") != null
+                ? String.valueOf(rawOutcome.get("status"))
+                : "unknown";
+        boolean truncated = Boolean.TRUE.equals(rawOutcome.get("truncated"));
+
+        Map<String, Object> projected = new LinkedHashMap<>();
+        projected.put("status", status);
+        if ("ok".equals(status)) {
+            Map<String, Object> resultMapping = toolApprovalFormatter.extractResultMapping(rawOutcome);
+            String renderedSummary = "";
+            String template = mcpTool.getResultSummaryTemplate();
+            if (template != null && !template.isBlank() && !resultMapping.isEmpty()) {
+                String rendered = toolApprovalFormatter.renderResultSummary(
+                        template, resultMapping, mcpTool.getId());
+                if (rendered != null && !rendered.isBlank()) {
+                    renderedSummary = rendered;
+                }
+            }
+            ToolApprovalFormatter.WhitelistedFieldsResult whitelisted = toolApprovalFormatter
+                    .projectWhitelistedResultsWithHiddenCount(
+                            rawOutcome,
+                            mcpTool.getResultLabels() != null ? mcpTool.getResultLabels() : Map.of());
+            projected.put("summary", renderedSummary);
+            projected.put("formatted_results", ToolModels.toFormattedArgumentMaps(whitelisted.items()));
+            projected.put("hidden_result_count", whitelisted.hiddenCount());
+        } else {
+            String fallbackSummary = rawOutcome.get("summary") instanceof String s ? s : "";
+            projected.put("summary", fallbackSummary);
+            projected.put("formatted_results", List.of());
+            projected.put("hidden_result_count", 0);
+        }
+        projected.put("truncated", truncated);
+        return projected;
+    }
+
     public Map<String, Object> extractCallArguments(RunToolCallEntity call) {
         return parseArgumentsJson(objectMapper, extractCallArgumentsJson(executionMessageMapper, call));
     }

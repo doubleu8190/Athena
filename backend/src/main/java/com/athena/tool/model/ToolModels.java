@@ -23,6 +23,7 @@ public final class ToolModels {
 
     public static final int MAX_TOOL_DISPLAY_NAME_LENGTH = 120;
     public static final int MAX_APPROVAL_SUMMARY_TEMPLATE_LENGTH = 500;
+    public static final int MAX_RESULT_SUMMARY_TEMPLATE_LENGTH = 500;
     public static final int MAX_PARAMETER_LABELS_COUNT = 50;
     public static final int MAX_PARAMETER_LABEL_KEY_LENGTH = 128;
     public static final int MAX_PARAMETER_LABEL_VALUE_LENGTH = 120;
@@ -44,6 +45,7 @@ public final class ToolModels {
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
+            String resultSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, String> resultLabels) {
     }
@@ -97,10 +99,42 @@ public final class ToolModels {
             String displayName,
             boolean approvalSummaryTemplateSet,
             String approvalSummaryTemplate,
+            boolean resultSummaryTemplateSet,
+            String resultSummaryTemplate,
             boolean parameterLabelsSet,
             Map<String, String> parameterLabels,
             boolean resultLabelsSet,
             Map<String, String> resultLabels) {
+
+        public ToolMetadataPatch(
+                boolean requiresApprovalSet,
+                Boolean requiresApproval,
+                boolean sideEffectLevelSet,
+                ToolSideEffectLevel sideEffectLevel,
+                boolean displayNameSet,
+                String displayName,
+                boolean approvalSummaryTemplateSet,
+                String approvalSummaryTemplate,
+                boolean parameterLabelsSet,
+                Map<String, String> parameterLabels,
+                boolean resultLabelsSet,
+                Map<String, String> resultLabels) {
+            this(
+                    requiresApprovalSet,
+                    requiresApproval,
+                    sideEffectLevelSet,
+                    sideEffectLevel,
+                    displayNameSet,
+                    displayName,
+                    approvalSummaryTemplateSet,
+                    approvalSummaryTemplate,
+                    false,
+                    null,
+                    parameterLabelsSet,
+                    parameterLabels,
+                    resultLabelsSet,
+                    resultLabels);
+        }
 
         public ToolMetadataPatch(
                 boolean requiresApprovalSet,
@@ -122,6 +156,8 @@ public final class ToolModels {
                     displayName,
                     approvalSummaryTemplateSet,
                     approvalSummaryTemplate,
+                    false,
+                    null,
                     parameterLabelsSet,
                     parameterLabels,
                     resultLabelsSet,
@@ -133,6 +169,7 @@ public final class ToolModels {
                 "side_effect_level",
                 "display_name",
                 "approval_summary_template",
+                "result_summary_template",
                 "parameter_labels",
                 "result_labels");
 
@@ -162,6 +199,11 @@ public final class ToolModels {
                     ? StrictJsonNodes.optionalText(body.get("approval_summary_template"), "mcp_request_invalid")
                     : null;
 
+            boolean resultTemplateSet = body.has("result_summary_template");
+            String resultTemplate = resultTemplateSet
+                    ? StrictJsonNodes.optionalText(body.get("result_summary_template"), "mcp_request_invalid")
+                    : null;
+
             boolean paramLabelsSet = body.has("parameter_labels");
             Map<String, String> paramLabels = paramLabelsSet
                     ? StrictJsonNodes.optionalStringMap(body.get("parameter_labels"), "mcp_request_invalid")
@@ -181,6 +223,8 @@ public final class ToolModels {
                     displayName,
                     templateSet,
                     template,
+                    resultTemplateSet,
+                    resultTemplate,
                     paramLabelsSet,
                     paramLabels,
                     resultLabelsSet,
@@ -205,6 +249,7 @@ public final class ToolModels {
                     || sideEffectLevelSet
                     || displayNameSet
                     || approvalSummaryTemplateSet
+                    || resultSummaryTemplateSet
                     || parameterLabelsSet
                     || resultLabelsSet;
         }
@@ -230,6 +275,7 @@ public final class ToolModels {
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
+                row.getResultSummaryTemplate(),
                 safeStringMap(row.getParameterLabels()),
                 safeStringMap(row.getResultLabels()));
     }
@@ -282,6 +328,25 @@ public final class ToolModels {
                 || normalized.length() > MAX_APPROVAL_SUMMARY_TEMPLATE_LENGTH) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+        }
+        return normalized;
+    }
+
+    public static String validateResultSummaryTemplate(String value) {
+        if (value == null) {
+            return null;
+        }
+        if (CommonUtils.containsControlChar(value, true)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_result_template_invalid");
+        }
+        String normalized = value.trim();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        if (normalized.length() > MAX_RESULT_SUMMARY_TEMPLATE_LENGTH) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_result_template_invalid");
         }
         return normalized;
     }

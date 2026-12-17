@@ -38,13 +38,27 @@ public class ApprovalSummaryRenderer {
     static final int MAX_SUMMARY_CHARS = 1000;
     private static final Logger LOGGER = LoggerFactory.getLogger(ApprovalSummaryRenderer.class);
 
-    private final TemplateEngine engine = createEngine();
+    private final TemplateEngine argsEngine = createEngine();
+    private final TemplateEngine resultEngine = createEngine();
 
     public String render(String template, Map<String, Object> arguments) {
         return render(template, arguments, null);
     }
 
     public String render(String template, Map<String, Object> arguments, String source) {
+        return renderWithRoot(argsEngine, TemplateVariables.ARGS, template, arguments, source);
+    }
+
+    public String renderResult(String template, Map<String, Object> result, String source) {
+        return renderWithRoot(resultEngine, TemplateVariables.RESULT, template, result, source);
+    }
+
+    private String renderWithRoot(
+            TemplateEngine targetEngine,
+            String rootVariable,
+            String template,
+            Map<String, Object> payload,
+            String source) {
         if (template == null || template.isBlank()) {
             return null;
         }
@@ -53,34 +67,44 @@ public class ApprovalSummaryRenderer {
             return null;
         }
         try {
-            ApprovalTemplateValidator.validate(cleaned);
+            ApprovalTemplateValidator.validate(cleaned, rootVariable);
         } catch (ApprovalTemplateSyntaxException exception) {
             LOGGER.warn(
-                    "审批摘要模板语法无效 source={} reason={}",
+                    "摘要模板语法无效 source={} root={} reason={}",
                     source,
+                    rootVariable,
                     exception.getMessage());
             return null;
         }
         ApprovalRenderBudget.open();
         BoundedWriter writer = new BoundedWriter();
         try {
-            Map<String, Object> safeArguments;
+            Map<String, Object> safePayload;
             try {
-                safeArguments = normalizeArguments(arguments);
+                int maxNodes = TemplateVariables.RESULT.equals(rootVariable)
+                        ? ApprovalRenderBudget.MAX_RESULT_NODES
+                        : ApprovalRenderBudget.MAX_ARGUMENT_NODES;
+                safePayload = normalizeArguments(payload, maxNodes);
             } catch (ApprovalRenderLimitException exception) {
+                LOGGER.warn(
+                        "摘要数据归一化超限 source={} root={} reason={}",
+                        source,
+                        rootVariable,
+                        exception.getMessage());
                 return null;
             }
             Context context = new Context(Locale.SIMPLIFIED_CHINESE);
-            context.setVariable(TemplateVariables.ARGS, safeArguments);
-            engine.process(cleaned, context, writer);
+            context.setVariable(rootVariable, safePayload);
+            targetEngine.process(cleaned, context, writer);
             return finishOutput(writer.content(), false);
         } catch (RuntimeException exception) {
             if (hasLimitCause(exception)) {
                 return finishOutput(writer.content(), true);
             }
             LOGGER.warn(
-                    "审批摘要渲染失败 source={} reason={}",
+                    "摘要渲染失败 source={} root={} reason={}",
                     source,
+                    rootVariable,
                     exception.getClass().getSimpleName());
             return null;
         } finally {
@@ -89,10 +113,18 @@ public class ApprovalSummaryRenderer {
     }
 
     public void validateTemplate(String template) {
+        validateTemplateWithRoot(template, TemplateVariables.ARGS);
+    }
+
+    public void validateResultTemplate(String template) {
+        validateTemplateWithRoot(template, TemplateVariables.RESULT);
+    }
+
+    private static void validateTemplateWithRoot(String template, String rootVariable) {
         if (template == null || template.isBlank()) {
             return;
         }
-        ApprovalTemplateValidator.validate(ApprovalSummaryText.sanitize(template).trim());
+        ApprovalTemplateValidator.validate(ApprovalSummaryText.sanitize(template).trim(), rootVariable);
     }
 
     private static TemplateEngine createEngine() {
@@ -136,9 +168,10 @@ public class ApprovalSummaryRenderer {
         return false;
     }
 
-    private static Map<String, Object> normalizeArguments(Map<String, Object> arguments) {
+    private static Map<String, Object> normalizeArguments(
+            Map<String, Object> arguments, int maxNodes) {
         Map<String, Object> source = arguments == null ? Map.of() : arguments;
-        NodeCounter counter = new NodeCounter();
+        NodeCounter counter = new NodeCounter(maxNodes);
         Map<String, Object> normalized = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : source.entrySet()) {
             if (entry.getKey() != null) {
@@ -180,10 +213,15 @@ public class ApprovalSummaryRenderer {
     }
 
     private static final class NodeCounter {
+        private final int maxNodes;
         private int nodes;
 
+        private NodeCounter(int maxNodes) {
+            this.maxNodes = maxNodes;
+        }
+
         private void increment() {
-            if (++nodes > ApprovalRenderBudget.MAX_ARGUMENT_NODES) {
+            if (++nodes > maxNodes) {
                 throw new ApprovalRenderLimitException("审批摘要参数节点数量超过限制");
             }
         }
@@ -191,6 +229,7 @@ public class ApprovalSummaryRenderer {
 
     private static final class TemplateVariables {
         private static final String ARGS = "args";
+        private static final String RESULT = "result";
 
         private TemplateVariables() {
         }
@@ -260,7 +299,10 @@ public class ApprovalSummaryRenderer {
                 throw new TemplateProcessingException("循环表达式格式无效");
             }
             String variable = definition.substring(0, colon).trim();
-            if (!isIdentifier(variable) || "args".equals(variable) || "fmt".equals(variable)) {
+            if (!isIdentifier(variable)
+                    || "args".equals(variable)
+                    || "result".equals(variable)
+                    || "fmt".equals(variable)) {
                 throw new TemplateProcessingException("循环变量名无效");
             }
             String wrapped = definition.substring(colon + 1).trim();

@@ -802,4 +802,61 @@ class ApprovalSummaryTemplateGenerationTest {
         }
     }
 
+    @Test
+    void generatesAndValidatesResultSummaryTemplateAndRejectsMissingOutputSchema() throws Exception {
+        String resultEndpoint = "/api/v1/admin/tools/%s/generate-result-summary-template";
+        try (StubOpenAi llm = new StubOpenAi()) {
+            llm.enqueueContent("已生成单号 [(${fmt(args['order_no'])})]");
+            llm.enqueueContent("已生成单号 [(${fmt(result['order_no'])})]");
+            ToolIntegrationTestSupport.withIsolatedPg(
+                    "tool_gen_result",
+                    ctx -> {
+                        AuthContext admin = seedAdmin(ctx);
+                        seedServer(ctx, "srv_gen", admin.user().id());
+                        McpToolEntity noOutputTool =
+                                seedTool(ctx, "tool_no_out", "srv_gen", "有描述无出参", paymentSchema());
+                        noOutputTool.setOutputSchema(Map.of("type", "object"));
+                        ctx.mcpToolMapper().updateById(noOutputTool);
+
+                        ctx.mockMvc()
+                                .perform(
+                                        post(String.format(resultEndpoint, "tool_no_out"))
+                                                .requestAttr(
+                                                        AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                        admin))
+                                .andExpect(status().isUnprocessableEntity())
+                                .andExpect(
+                                        jsonPath("$.detail")
+                                                .value("mcp_tool_summary_template_unavailable"));
+                        assertThat(llm.requestCount()).isEqualTo(0);
+
+                        McpToolEntity withOutputTool =
+                                seedTool(ctx, "tool_with_out", "srv_gen", "创建报销单", paymentSchema());
+                        withOutputTool.setOutputSchema(
+                                Map.of(
+                                        "type",
+                                        "object",
+                                        "properties",
+                                        Map.of(
+                                                "order_no",
+                                                Map.of("type", "string", "description", "报销单号"))));
+                        ctx.mcpToolMapper().updateById(withOutputTool);
+                        seedDefaultModel(ctx, admin, llm.baseUrl(), 30);
+
+                        ctx.mockMvc()
+                                .perform(
+                                        post(String.format(resultEndpoint, "tool_with_out"))
+                                                .requestAttr(
+                                                        AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
+                                                        admin))
+                                .andExpect(status().isOk())
+                                .andExpect(header().string("Cache-Control", "no-store"))
+                                .andExpect(
+                                        jsonPath("$.template")
+                                                .value("已生成单号 [(${fmt(result['order_no'])})]"));
+                        assertThat(llm.requestCount()).isEqualTo(2);
+                    });
+        }
+    }
+
 }

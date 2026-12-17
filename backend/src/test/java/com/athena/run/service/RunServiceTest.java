@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.JacksonConfig;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
+import com.athena.mcp.entity.McpToolEntity;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.RunIntegrationTestSupport;
@@ -301,12 +302,26 @@ class RunServiceTest {
                             (List<Map<String, Object>>) detail.outcome().get("formatted_results");
                     assertNotNull(formattedResults);
                     assertEquals(2, formattedResults.size());
-                    assertTrue(
-                            formattedResults.stream()
-                                    .anyMatch(
-                                            r ->
-                                                    "重启结果".equals(r.get("label"))
-                                                            && "是".equals(r.get("value"))));
+                    assertTrue(formattedResults.stream()
+                            .anyMatch(
+                                    r -> "重启结果".equals(r.get("label"))
+                                            && "是".equals(r.get("value"))));
+                    assertEquals("", detail.outcome().get("summary"));
+                    assertEquals(0, detail.outcome().get("hidden_result_count"));
+                    assertFalse(detail.outcome().containsKey("text"));
+                    assertFalse(detail.outcome().containsKey("structured"));
+
+                    // 配置结果摘要模板后，读时按模板动态渲染并统计隐藏字段数
+                    McpToolEntity toolRow = ctx.mcpToolMapper().selectById("mcptool_1");
+                    toolRow.setResultSummaryTemplate(
+                            "服务重启[(${fmt(result['restarted'])})]，耗时 [(${fmt(result['duration_s'])})] 秒");
+                    toolRow.setResultLabels(Map.of("restarted", "重启结果"));
+                    ctx.mcpToolMapper().updateById(toolRow);
+
+                    RunToolCallDetailResponse withTemplate =
+                            ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
+                    assertEquals("服务重启是，耗时 3 秒", withTemplate.outcome().get("summary"));
+                    assertEquals(1, withTemplate.outcome().get("hidden_result_count"));
 
                     // 拒绝审批后 outcome.status 写入 cancelled
                     ctx.runService()

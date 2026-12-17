@@ -756,6 +756,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/tools/{tool_id}/generate-result-summary-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["generateResultSummaryTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/tools/batch-approval": {
         parameters: {
             query?: never;
@@ -2089,6 +2105,8 @@ export interface components {
             result_labels: {
                 [key: string]: string;
             };
+            /** Result Summary Template */
+            result_summary_template?: string | null;
             /** Server Id */
             server_id: string;
             /** Side Effect Level */
@@ -3711,6 +3729,8 @@ export interface components {
         RunToolOutcomeResponse: {
             /** Formatted Results */
             formatted_results: components["schemas"]["FormattedToolArgumentResponse"][];
+            /** Hidden Result Count */
+            hidden_result_count?: number;
             status: components["schemas"]["ToolOutcomeStatus"];
             /** Summary */
             summary: string;
@@ -4582,6 +4602,8 @@ export interface components {
             result_labels?: {
                 [key: string]: string;
             } | null;
+            /** Result Summary Template */
+            result_summary_template?: string | null;
             /** Side Effect Level */
             side_effect_level?: "READ_ONLY" | "WRITE" | "UNKNOWN" | null;
         };
@@ -6542,6 +6564,28 @@ export interface operations {
         };
     };
     generateApprovalSummaryTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ToolSummaryTemplateGenerateResponse"];
+                };
+            };
+        };
+    };
+    generateResultSummaryTemplate: {
         parameters: {
             query?: never;
             header?: never;

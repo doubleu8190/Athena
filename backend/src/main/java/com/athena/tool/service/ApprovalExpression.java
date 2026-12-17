@@ -22,15 +22,24 @@ final class ApprovalExpression {
     }
 
     static Compiled parseVariable(String source, Set<String> allowedVariables) {
+        return parseVariable(source, allowedVariables, "args");
+    }
+
+    static Compiled parseVariable(
+            String source, Set<String> allowedVariables, String rootVariable) {
         String trimmed = source == null ? "" : source.trim();
         if (!trimmed.startsWith("${") || !trimmed.endsWith("}")) {
             throw new ApprovalTemplateSyntaxException("变量表达式必须使用 ${...}");
         }
-        return parse(trimmed.substring(2, trimmed.length() - 1), allowedVariables);
+        return parse(trimmed.substring(2, trimmed.length() - 1), allowedVariables, rootVariable);
     }
 
     static Compiled parse(String source, Set<String> allowedVariables) {
-        Parser parser = new Parser(source, allowedVariables);
+        return parse(source, allowedVariables, "args");
+    }
+
+    static Compiled parse(String source, Set<String> allowedVariables, String rootVariable) {
+        Parser parser = new Parser(source, allowedVariables, rootVariable);
         Expr expression = parser.parse();
         return new Compiled(expression);
     }
@@ -243,12 +252,13 @@ final class ApprovalExpression {
         private final List<Token> tokens;
         private int cursor;
 
-        private Parser(String source, Set<String> allowedVariables) {
+        private Parser(String source, Set<String> allowedVariables, String rootVariable) {
             this.tokens = new Lexer(source).lex();
-            validateVariables(tokens, allowedVariables);
+            validateVariables(tokens, allowedVariables, rootVariable);
         }
 
-        private static void validateVariables(List<Token> tokens, Set<String> allowedVariables) {
+        private static void validateVariables(
+                List<Token> tokens, Set<String> allowedVariables, String rootVariable) {
             if (allowedVariables == null) {
                 return;
             }
@@ -261,7 +271,7 @@ final class ApprovalExpression {
                 if (next.kind == TokenKind.LEFT_PAREN) {
                     throw syntaxError(token, "只允许调用 fmt 函数");
                 }
-                if (!"args".equals(token.text) && !allowedVariables.contains(token.text)) {
+                if (!rootVariable.equals(token.text) && !allowedVariables.contains(token.text)) {
                     throw syntaxError(token, "未声明的变量: " + token.text);
                 }
             }

@@ -112,4 +112,18 @@ public class ToolController {
         return ResponseEntity.ok().body(resp);
     }
 
+    /**
+     * 调用系统默认模型生成结果摘要模板，仅返回生成结果，不写入数据库。
+     */
+    @PostMapping("/api/v1/admin/tools/{tool_id}/generate-result-summary-template")
+    public ResponseEntity<ToolSummaryTemplateGenerateResponse> generateResultSummaryTemplate(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            @PathVariable("tool_id") String toolId) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
+        ToolSummaryTemplateGenerateResponse resp = toolGovernanceService.generateResultSummaryTemplate(
+                AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId);
+        return ResponseEntity.ok().body(resp);
+    }
+
 }

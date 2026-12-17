@@ -1412,8 +1412,9 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
               formatted_results: [
                 { key: "order_no", label: "申请单号", value: "TR-2026-088" },
               ],
+              hidden_result_count: 2,
               status: "ok",
-              summary: "申请单已成功创建并进入审批流程。",
+              summary: "申请单已成功创建并进入审批流程。\n预计审批耗时 1 个工作日。",
               truncated: true,
             },
             protocol_tool_call_id: "call-mcp-anon",
@@ -1499,11 +1500,14 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     ).toBeInTheDocument();
     expect(within(stepList).getByText("执行成功")).toBeInTheDocument();
     expect(within(stepList).getByText("部分结果已省略展示")).toBeInTheDocument();
-    expect(
-      within(stepList).getByText("申请单已成功创建并进入审批流程。"),
-    ).toBeInTheDocument();
+    const resultSummary = within(stepList).getByText(/申请单已成功创建并进入审批流程。/);
+    expect(resultSummary).toHaveClass("whitespace-pre-line");
+    expect(resultSummary).toHaveTextContent("预计审批耗时 1 个工作日。");
     expect(within(stepList).getByText("申请单号")).toBeInTheDocument();
     expect(within(stepList).getByText("TR-2026-088")).toBeInTheDocument();
+    expect(
+      within(stepList).getByText("另有 2 个内部结果字段未向普通用户展示。"),
+    ).toBeInTheDocument();
 
     // 2. 空参数且无隐藏参数时显示「无额外可展示参数。」及「已取消」结果徽章
     await user.click(

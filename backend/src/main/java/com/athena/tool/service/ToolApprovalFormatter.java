@@ -133,35 +133,56 @@ public class ToolApprovalFormatter {
     }
 
     /**
+     * 使用受限 Thymeleaf 文本方言渲染结果摘要（根变量为 result）。
+     */
+    public String renderResultSummary(
+            String template, Map<String, Object> resultData, String source) {
+        return summaryRenderer.renderResult(template, resultData, source);
+    }
+
+    /**
+     * 按管理员配置的 result_labels 白名单精确抽取 MCP 结果字段，并统计隐藏字段数。
+     */
+    public WhitelistedFieldsResult projectWhitelistedResultsWithHiddenCount(
+            Map<String, Object> outcomeData, Map<String, String> resultLabels) {
+        Map<String, Object> targetMapping = extractResultMapping(outcomeData);
+        if (targetMapping.isEmpty()) {
+            return new WhitelistedFieldsResult(List.of(), 0);
+        }
+        return projectWhitelistedFields(targetMapping, resultLabels);
+    }
+
+    /**
      * 按管理员配置的 result_labels 白名单精确抽取 MCP 结果字段，绝不透出未命中字段或原始文本。
      */
     public List<FormattedToolArgument> projectWhitelistedResults(
             Map<String, Object> outcomeData, Map<String, String> resultLabels) {
-        if (resultLabels == null
-                || resultLabels.isEmpty()
-                || outcomeData == null
-                || outcomeData.isEmpty()) {
+        if (resultLabels == null || resultLabels.isEmpty()) {
             return List.of();
         }
-        Map<String, Object> targetMapping = null;
+        return projectWhitelistedResultsWithHiddenCount(outcomeData, resultLabels).items();
+    }
+
+    public Map<String, Object> extractResultMapping(Map<String, Object> outcomeData) {
+        if (outcomeData == null || outcomeData.isEmpty()) {
+            return Map.of();
+        }
         Object structured = outcomeData.get("structured");
-        if (structured instanceof Map<?, ?> rawMap) {
-            targetMapping = toStringObjectMap(rawMap);
-        } else if (outcomeData.get("text") instanceof String rawText && !rawText.isBlank()) {
+        if (structured instanceof Map<?, ?> rawMap && !rawMap.isEmpty()) {
+            return toStringObjectMap(rawMap);
+        }
+        if (outcomeData.get("text") instanceof String rawText && !rawText.isBlank()) {
             try {
                 Map<String, Object> parsed = JSON_MAPPER.readValue(rawText, new TypeReference<>() {
                 });
-                if (parsed != null) {
-                    targetMapping = parsed;
+                if (parsed != null && !parsed.isEmpty()) {
+                    return parsed;
                 }
             } catch (Exception ignored) {
-                targetMapping = null;
+                return Map.of();
             }
         }
-        if (targetMapping == null || targetMapping.isEmpty()) {
-            return List.of();
-        }
-        return projectWhitelistedFields(targetMapping, resultLabels).items();
+        return Map.of();
     }
 
     /**

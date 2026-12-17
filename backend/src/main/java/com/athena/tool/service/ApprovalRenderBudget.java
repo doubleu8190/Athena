@@ -6,6 +6,7 @@ final class ApprovalRenderBudget {
     static final int MAX_EXPRESSION_EVALUATIONS = 500;
     static final int MAX_OUTPUT_CHARS = 1000;
     static final int MAX_ARGUMENT_NODES = 512;
+    static final int MAX_RESULT_NODES = 8192;
     static final int MAX_ARGUMENT_DEPTH = 12;
 
     private static final ThreadLocal<ApprovalRenderBudget> CURRENT = new ThreadLocal<>();

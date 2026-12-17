@@ -312,6 +312,7 @@ export function ToolStepRow({
     : null;
   const outcomeSummary = outcome?.summary.trim() || null;
   const formattedResults = outcome?.formatted_results ?? [];
+  const hiddenResultCount = outcome?.hidden_result_count ?? 0;
 
   return (
     <li className="rounded-lg border border-border-subtle bg-canvas">
@@ -441,12 +442,23 @@ export function ToolStepRow({
                     ) : null}
                   </div>
                   {outcomeSummary ? (
-                    <p className="leading-relaxed text-text-primary">
+                    <p className="whitespace-pre-line leading-relaxed text-text-primary">
                       {outcomeSummary}
                     </p>
                   ) : null}
                   {formattedResults.length > 0 ? (
                     <FormattedKeyValueGrid items={formattedResults} />
+                  ) : null}
+                  {hiddenResultCount > 0 ? (
+                    <p className="text-[11px] text-text-tertiary">
+                      另有 {hiddenResultCount} 个内部结果字段未向普通用户展示。
+                    </p>
+                  ) : null}
+                  {outcome.status === "ok" &&
+                  !outcomeSummary &&
+                  formattedResults.length === 0 &&
+                  hiddenResultCount === 0 ? (
+                    <p className="text-text-tertiary">无额外可展示结果。</p>
                   ) : null}
                 </div>
               ) : (

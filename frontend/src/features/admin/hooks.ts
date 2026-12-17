@@ -18,6 +18,7 @@ import {
   deleteMcpServer,
   deleteModelProfile,
   deleteSubagent,
+  generateAdminToolResultSummaryTemplate,
   generateAdminToolSummaryTemplate,
   getCompressionPolicy,
   getMcpServer,
@@ -623,6 +624,25 @@ export function useGenerateAdminToolSummaryTemplateMutation(toolId: string) {
         throw authIdentityChangedError();
       }
       return generateAdminToolSummaryTemplate(toolId, signal);
+    },
+  });
+}
+
+export function useGenerateAdminToolResultSummaryTemplateMutation(
+  toolId: string,
+) {
+  return useMutation({
+    mutationFn: ({
+      identityEpoch,
+      signal,
+    }: {
+      identityEpoch: number;
+      signal?: AbortSignal;
+    }) => {
+      if (!isAuthIdentityCurrent(identityEpoch)) {
+        throw authIdentityChangedError();
+      }
+      return generateAdminToolResultSummaryTemplate(toolId, signal);
     },
   });
 }

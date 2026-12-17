@@ -213,6 +213,19 @@ export function generateAdminToolSummaryTemplate(
   );
 }
 
+export function generateAdminToolResultSummaryTemplate(
+  toolId: string,
+  signal?: AbortSignal,
+): Promise<AdminToolSummaryTemplateGenerateResponse> {
+  return apiPost(
+    "/api/v1/admin/tools/{tool_id}/generate-result-summary-template",
+    {
+      params: { path: { tool_id: toolId } },
+      signal,
+    },
+  );
+}
+
 export function batchUpdateAdminToolApproval(
   input: AdminToolBatchApprovalInput,
 ): Promise<AdminToolBatchApprovalResponse> {

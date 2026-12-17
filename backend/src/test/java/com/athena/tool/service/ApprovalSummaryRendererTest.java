@@ -149,4 +149,46 @@ class ApprovalSummaryRendererTest {
             assertNull(renderer.render(template, Map.of("name", "值")), template);
         }
     }
+
+    @Test
+    void rendersAndValidatesResultTemplatesWithResultRootVariable() {
+        String template =
+                "状态：[(${fmt(result['status'])})]"
+                        + "[# th:if=\"${result['ok'] == true}\"]（通过）[/]"
+                        + "[# th:each=\"item : ${result['items']}\"]；[(${fmt(item)})][/]";
+        renderer.validateResultTemplate(template);
+        assertEquals(
+                "状态：completed（通过）；A；B",
+                renderer.renderResult(
+                        template,
+                        Map.of("status", "completed", "ok", true, "items", List.of("A", "B")),
+                        "tool_res"));
+
+        assertThrows(
+                ApprovalTemplateSyntaxException.class,
+                () -> renderer.validateResultTemplate("[(${fmt(args['status'])})]"));
+        assertThrows(
+                ApprovalTemplateSyntaxException.class,
+                () ->
+                        renderer.validateResultTemplate(
+                                "[# th:each=\"result : ${result['items']}\"][/ ]"));
+        assertNull(
+                renderer.renderResult("[(${fmt(args['status'])})]", Map.of("status", "ok"), "t"));
+
+        // 验证大结果对象（超过参数 512 节点上限，但在 8192 节点以内）可正常渲染
+        List<Map<String, Object>> largeItems = new java.util.ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            for (int k = 0; k < 30; k++) {
+                row.put("field_" + k, "val_" + i + "_" + k);
+            }
+            largeItems.add(row);
+        }
+        assertEquals(
+                "共 20 条记录",
+                renderer.renderResult(
+                        "共 [(${fmt(result['total'])})] 条记录",
+                        Map.of("total", 20, "items", largeItems),
+                        "large_result"));
+    }
 }

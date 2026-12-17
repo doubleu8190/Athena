@@ -71,6 +71,8 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
     "工具展示元信息不符合规范，请检查名称长度、摘要模板或参数标签。",
   mcp_tool_approval_template_invalid:
     "审批摘要模板语法无效或包含不支持的表达式。",
+  mcp_tool_result_template_invalid:
+    "结果摘要模板语法无效、包含不支持的表达式或超出 500 字上限。",
   mcp_tool_summary_template_unavailable:
     "该工具缺少描述和参数 Schema，无法自动生成审批摘要模板。",
   mcp_tool_summary_template_generation_failed:

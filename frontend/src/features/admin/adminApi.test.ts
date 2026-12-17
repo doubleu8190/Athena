@@ -20,6 +20,7 @@ import {
   getMcpServer,
   getSystemPrompt,
   getSystemPromptVersion,
+  generateAdminToolResultSummaryTemplate,
   generateAdminToolSummaryTemplate,
   listAdminTools,
   listMcpServers,
@@ -229,6 +230,28 @@ describe("管理 API 契约", () => {
 
     expect(getRequestUrl(fetchMock.mock.calls[0][0])).toBe(
       `/api/v1/admin/tools/${tool.tool_id}/generate-approval-summary-template`,
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      signal: controller.signal,
+    });
+    expect(fetchMock.mock.calls[0][1]?.body ?? null).toBeNull();
+  });
+
+  it("生成结果摘要模板使用独立 POST 端点且不发送请求体", async () => {
+    const tool = makeAdminTool({ tool_id: "tool-result-gen" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ template: "结果：[(${fmt(result['ok'])})]" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    await expect(
+      generateAdminToolResultSummaryTemplate(tool.tool_id, controller.signal),
+    ).resolves.toEqual({ template: "结果：[(${fmt(result['ok'])})]" });
+
+    expect(getRequestUrl(fetchMock.mock.calls[0][0])).toBe(
+      `/api/v1/admin/tools/${tool.tool_id}/generate-result-summary-template`,
     );
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: "POST",

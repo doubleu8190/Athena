@@ -39,6 +39,9 @@ public class McpToolEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String approvalSummaryTemplate;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String resultSummaryTemplate;
+
     @TableField(typeHandler = JsonbStringMapTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
     private Map<String, String> parameterLabels;
 
@@ -133,6 +136,14 @@ public class McpToolEntity {
 
     public void setApprovalSummaryTemplate(String approvalSummaryTemplate) {
         this.approvalSummaryTemplate = approvalSummaryTemplate;
+    }
+
+    public String getResultSummaryTemplate() {
+        return resultSummaryTemplate;
+    }
+
+    public void setResultSummaryTemplate(String resultSummaryTemplate) {
+        this.resultSummaryTemplate = resultSummaryTemplate;
     }
 
     public Map<String, String> getParameterLabels() {

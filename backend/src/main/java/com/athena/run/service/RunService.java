@@ -1042,11 +1042,7 @@ public class RunService {
 
         Map<String, Object> enrichedOutcome = call.getOutcome();
         if (mcpTool != null && enrichedOutcome != null) {
-            List<Map<String, Object>> formattedResults = toolCallProjectionHelper
-                    .projectWhitelistedResults(enrichedOutcome, mcpTool);
-            Map<String, Object> copy = new LinkedHashMap<>(enrichedOutcome);
-            copy.put("formatted_results", formattedResults);
-            enrichedOutcome = copy;
+            enrichedOutcome = toolCallProjectionHelper.projectMcpOutcome(enrichedOutcome, mcpTool);
         }
 
         return RunToolCallDetailResponse.fromEntityProjected(

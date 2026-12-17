@@ -350,6 +350,14 @@ export function AdminToolsPage() {
                             </dd>
                           </div>
                         ) : null}
+                        {tool.result_summary_template?.trim() ? (
+                          <div className={ADMIN_DETAIL_WIDE_CLASS}>
+                            <dt>结果摘要模板</dt>
+                            <dd className="[overflow-wrap:anywhere]">
+                              {tool.result_summary_template.trim()}
+                            </dd>
+                          </div>
+                        ) : null}
                         {resultLabelEntries.length > 0 ? (
                           <div className={ADMIN_DETAIL_WIDE_CLASS}>
                             <dt>可展示结果字段</dt>

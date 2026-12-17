@@ -231,6 +231,54 @@ class ToolGovernanceServiceTest {
                     assertTrue(persisted.getRequiresApproval());
                     assertNull(persisted.getDisplayName());
                     assertEquals(Map.of("q", "关键词"), persisted.getParameterLabels());
+
+                    // 验证 result_summary_template 保存、清空与语法校验
+                    String validResultTpl = "单号：[(${fmt(result['order_no'])})]";
+                    AdminToolResponse savedResultTpl =
+                            ctx.toolGovernanceService()
+                                    .updateToolMetadata(
+                                            admin,
+                                            "tool_1",
+                                            ToolMetadataPatch.fromJsonNode(
+                                                    MAPPER.valueToTree(
+                                                            Map.of(
+                                                                    "result_summary_template",
+                                                                    validResultTpl))));
+                    assertEquals(validResultTpl, savedResultTpl.resultSummaryTemplate());
+                    assertEquals(
+                            validResultTpl,
+                            ctx.mcpToolMapper().selectById("tool_1").getResultSummaryTemplate());
+
+                    AdminToolResponse clearedResultTpl =
+                            ctx.toolGovernanceService()
+                                    .updateToolMetadata(
+                                            admin,
+                                            "tool_1",
+                                            ToolMetadataPatch.fromJsonNode(
+                                                    MAPPER.valueToTree(
+                                                            Map.of(
+                                                                    "result_summary_template",
+                                                                    "   "))));
+                    assertNull(clearedResultTpl.resultSummaryTemplate());
+                    assertNull(ctx.mcpToolMapper().selectById("tool_1").getResultSummaryTemplate());
+
+                    DomainException invalidResultTpl =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.toolGovernanceService()
+                                                    .updateToolMetadata(
+                                                            admin,
+                                                            "tool_1",
+                                                            ToolMetadataPatch.fromJsonNode(
+                                                                    MAPPER.valueToTree(
+                                                                            Map.of(
+                                                                                    "result_summary_template",
+                                                                                    "[(${fmt(args['order_no'])})]"
+                                                                            )))));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, invalidResultTpl.getStatus());
+                    assertEquals(
+                            "mcp_tool_result_template_invalid", invalidResultTpl.getCode());
                 });
     }
 

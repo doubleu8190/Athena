@@ -15,6 +15,7 @@ export const MCP_SERVER_NAME_MAX_LENGTH = 120;
 export const MCP_SECRET_MAX_BYTES = 16 * 1024;
 export const TOOL_DISPLAY_NAME_MAX_LENGTH = 120;
 export const APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH = 500;
+export const RESULT_SUMMARY_TEMPLATE_MAX_LENGTH = 500;
 export const TOOL_PARAMETER_LABELS_MAX_COUNT = 50;
 export const TOOL_PARAMETER_LABEL_KEY_MAX_LENGTH = 128;
 export const TOOL_PARAMETER_LABEL_VALUE_MAX_LENGTH = 120;
@@ -570,6 +571,7 @@ export interface ToolMetadataFormValues {
   side_effect_level?: ToolSideEffectLevel;
   display_name: string;
   approval_summary_template: string;
+  result_summary_template: string;
   parameter_labels: ToolParameterLabelRow[];
   result_labels: ToolParameterLabelRow[];
 }
@@ -578,6 +580,7 @@ export type ToolMetadataField =
   | "side_effect_level"
   | "display_name"
   | "approval_summary_template"
+  | "result_summary_template"
   | "parameter_labels"
   | "result_labels";
 
@@ -615,14 +618,23 @@ export function extractToolSchemaParamNames(
 
 /** 将参数名编码为 ASCII 与 Unicode 转义字面量，避免特殊字符触发内联表达式提前结束。 */
 export function approvalSummaryArgExpression(paramName: string): string {
+  return summaryRootExpression("args", paramName);
+}
+
+/** 将结果字段名编码为 ASCII 与 Unicode 转义字面量，生成 result[...] 表达式。 */
+export function resultSummaryFieldExpression(fieldName: string): string {
+  return summaryRootExpression("result", fieldName);
+}
+
+function summaryRootExpression(rootVar: string, fieldName: string): string {
   let literal = "";
-  for (let index = 0; index < paramName.length; index += 1) {
-    const char = paramName.charAt(index);
+  for (let index = 0; index < fieldName.length; index += 1) {
+    const char = fieldName.charAt(index);
     literal += /^[A-Za-z0-9_.-]$/u.test(char)
       ? char
-      : `\\u${paramName.charCodeAt(index).toString(16).padStart(4, "0")}`;
+      : `\\u${fieldName.charCodeAt(index).toString(16).padStart(4, "0")}`;
   }
-  return '[(${fmt(args["' + literal + '"])})]';
+  return `[(${"$"}{fmt(${rootVar}["${literal}"])})]`;
 }
 
 function mapToolLabelRows(
@@ -699,6 +711,7 @@ export function toolMetadataForm(tool: AdminTool): ToolMetadataFormValues {
     side_effect_level,
     display_name: tool.display_name ?? "",
     approval_summary_template: tool.approval_summary_template ?? "",
+    result_summary_template: tool.result_summary_template ?? "",
     parameter_labels: mapToolLabelRows(tool.parameter_labels, "param"),
     result_labels: mapToolLabelRows(tool.result_labels, "result"),
   };
@@ -729,6 +742,16 @@ export function validateToolMetadataForm(values: ToolMetadataFormValues): {
     errors.approval_summary_template = `审批摘要模板不能超过 ${APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH} 个字符。`;
   }
 
+  if (hasDisallowedTemplateControlCharacter(values.result_summary_template)) {
+    errors.result_summary_template =
+      "结果摘要模板仅允许换行、回车与制表符，不能包含其他控制字符。";
+  } else if (
+    unicodeLength(values.result_summary_template.trim()) >
+    RESULT_SUMMARY_TEMPLATE_MAX_LENGTH
+  ) {
+    errors.result_summary_template = `结果摘要模板不能超过 ${RESULT_SUMMARY_TEMPLATE_MAX_LENGTH} 个字符。`;
+  }
+
   // 入参白名单与出参白名单共用对称键名/标签校验规则（最多 50 项，键名 ≤ 128，标签 ≤ 120，禁控制字符与重复键）。
   const paramValidation = validateToolLabelMap(
     values.parameter_labels,
@@ -757,6 +780,8 @@ export function validateToolMetadataForm(values: ToolMetadataFormValues): {
       display_name: values.display_name.trim() || null,
       approval_summary_template:
         values.approval_summary_template.trim() || null,
+      result_summary_template:
+        values.result_summary_template.trim() || null,
       parameter_labels: paramValidation.labels,
       result_labels: resultValidation.labels,
     },

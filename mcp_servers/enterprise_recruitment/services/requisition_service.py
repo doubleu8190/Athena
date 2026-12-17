@@ -19,8 +19,24 @@ from mcp_servers.enterprise_recruitment.services import (
     execute_write_tool,
     find_employee_by_role,
     is_department_frozen,
+    optional_enum,
+    optional_enum_list,
+    optional_fiscal_quarter,
+    require_enum,
     resolve_city_tier,
     resolve_dept_vp,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    APPROVAL_BIZ_TYPES,
+    APPROVAL_DECISION_FILTERS,
+    HC_TYPES,
+    INTERVIEW_ROUND_TYPES,
+    JOB_FAMILIES,
+    LEVELS,
+    PRIORITIES,
+    RECRUITMENT_TYPES,
+    REQUISITION_ACTIONS,
+    REQUISITION_STATUSES,
 )
 
 HIGH_LEVELS = frozenset({"P8", "P9", "M2", "M3"})
@@ -167,6 +183,9 @@ class RequisitionService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
+        status = optional_enum(status, REQUISITION_STATUSES, "status")
+        recruitment_type = optional_enum(recruitment_type, RECRUITMENT_TYPES, "recruitment_type")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []
@@ -213,6 +232,8 @@ class RequisitionService:
         department_id: str | None = None,
         fiscal_quarter: str | None = None,
     ) -> dict[str, Any]:
+        fiscal_quarter = optional_fiscal_quarter(fiscal_quarter)
+
         def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
             if department_id:
                 assert_department_scope(conn, op, department_id)
@@ -290,9 +311,13 @@ class RequisitionService:
         required_interview_rounds: list[str] | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, REQUISITION_ACTIONS, "action")
+        required_interview_rounds = optional_enum_list(
+            required_interview_rounds, INTERVIEW_ROUND_TYPES, "required_interview_rounds"
+        )
 
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+            nonlocal job_family, level, hc_type, recruitment_type, priority
             if act == "CREATE":
                 if not department_id or not job_title or not job_family or not level:
                     raise RecruitmentError(
@@ -308,6 +333,11 @@ class RequisitionService:
                     )
                 if hc_total < 1:
                     raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "hc_total 必须大于等于 1。")
+                job_family = require_enum(job_family, JOB_FAMILIES, "job_family")
+                level = require_enum(level, LEVELS, "level")
+                hc_type = require_enum(hc_type, HC_TYPES, "hc_type")
+                recruitment_type = require_enum(recruitment_type, RECRUITMENT_TYPES, "recruitment_type")
+                priority = require_enum(priority, PRIORITIES, "priority")
 
                 budget = conn.execute(
                     "SELECT * FROM headcount_budgets WHERE department_id = ? ORDER BY fiscal_quarter DESC LIMIT 1",
@@ -536,12 +566,16 @@ class RequisitionService:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+            nonlocal required_interview_rounds
             req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
             if req is None:
                 raise RecruitmentError(ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。")
             assert_department_scope(conn, op, req["department_id"])
             if not interviewer_ids:
                 raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "interviewer_ids 不能为空。")
+            required_interview_rounds = optional_enum_list(
+                required_interview_rounds, INTERVIEW_ROUND_TYPES, "required_interview_rounds"
+            )
 
             for emp_id in interviewer_ids:
                 emp = conn.execute(
@@ -605,7 +639,8 @@ class RequisitionService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        filt = (decision_filter or "PENDING").strip().upper()
+        filt = require_enum(decision_filter or "PENDING", APPROVAL_DECISION_FILTERS, "decision_filter")
+        biz_type = optional_enum(biz_type, APPROVAL_BIZ_TYPES, "biz_type")
 
         def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
             where = ["n.assignee_id = ?"]
@@ -906,6 +941,8 @@ class RequisitionService:
                 requester_id=wf["requester_id"],
                 operator_id=delegate_to_employee_id,
             )
+            if delegate_to_employee_id == op.employee_id:
+                raise RecruitmentError(ErrorCode.INVALID_DELEGATE, "禁止转签给自己。")
             conn.execute(
                 "UPDATE approval_nodes SET assignee_id = ?, comment = ? WHERE node_id = ?",
                 (delegate_to_employee_id, f"[转审自 {op.employee_id}] {reason}".strip(), node["node_id"]),
@@ -948,6 +985,9 @@ class RequisitionService:
         job_family: str | None = None,
         level: str | None = None,
     ) -> dict[str, Any]:
+        job_family = optional_enum(job_family, JOB_FAMILIES, "job_family")
+        level = optional_enum(level, LEVELS, "level")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             b_where: list[str] = []
             b_params: list[Any] = []

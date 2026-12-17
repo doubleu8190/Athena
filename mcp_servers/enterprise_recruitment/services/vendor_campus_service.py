@@ -14,6 +14,19 @@ from mcp_servers.enterprise_recruitment.services import (
     execute_read_tool,
     execute_write_tool,
     is_department_frozen,
+    optional_enum,
+    require_enum,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    AGENCY_SETTLEMENT_ACTIONS,
+    AGENCY_SETTLEMENT_STATUSES,
+    AGENCY_STATUSES,
+    ATTENDANCE_STATUSES,
+    CAMPUS_EVENT_ACTIONS,
+    CAMPUS_EVENT_TYPES,
+    EVALUATION_RESULTS,
+    REFERRAL_BONUS_ACTIONS,
+    REFERRAL_BONUS_STATUSES,
 )
 from mcp_servers.enterprise_recruitment.services.requisition_service import create_approval_workflow
 
@@ -28,6 +41,8 @@ class VendorCampusService:
     # ---------------- 猎头与内推结算 (vendor_ops) ----------------
 
     def vop_list_agencies(self, *, operator_id: str, status: str | None = None) -> dict[str, Any]:
+        status = optional_enum(status, AGENCY_STATUSES, "status")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             if status:
                 rows = conn.execute(
@@ -61,7 +76,8 @@ class VendorCampusService:
         note: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, AGENCY_SETTLEMENT_ACTIONS, "action")
+        status = optional_enum(status, AGENCY_SETTLEMENT_STATUSES, "status")
         if act == "LIST":
             def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 where: list[str] = []
@@ -186,7 +202,8 @@ class VendorCampusService:
         status: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, REFERRAL_BONUS_ACTIONS, "action")
+        status = optional_enum(status, REFERRAL_BONUS_STATUSES, "status")
         if act == "LIST":
             def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 if status:
@@ -270,7 +287,8 @@ class VendorCampusService:
         interviewer_ids: list[str] | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, CAMPUS_EVENT_ACTIONS, "action")
+        event_type = require_enum(event_type or "GROUP_INTERVIEW", CAMPUS_EVENT_TYPES, "event_type")
         if act == "LIST":
             def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 rows = conn.execute("SELECT * FROM campus_events ORDER BY start_at ASC").fetchall()
@@ -465,8 +483,16 @@ class VendorCampusService:
             summary = {"PASS": 0, "WAITLIST": 0, "FAIL": 0}
             for item in results:
                 app_id = str(item.get("application_id") or "")
-                att = str(item.get("attendance_status") or "CHECKED_IN").upper()
-                eval_res = str(item.get("evaluation_result") or "").upper()
+                att = require_enum(
+                    str(item.get("attendance_status") or "CHECKED_IN"),
+                    ATTENDANCE_STATUSES,
+                    "results[].attendance_status",
+                )
+                eval_res = require_enum(
+                    str(item.get("evaluation_result") or ""),
+                    EVALUATION_RESULTS,
+                    "results[].evaluation_result",
+                )
                 score = float(item.get("score") or 0.0)
                 note = str(item.get("note") or "")
                 part = conn.execute(

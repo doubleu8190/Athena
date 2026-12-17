@@ -104,7 +104,38 @@ except ImportError:
             return {"type": "null"}
         return {"type": "string"}
 
-    def _build_input_schema(fn: Callable[..., Any]) -> dict[str, Any]:
+    def _merge_schema_overrides(schema: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+        """将参数级描述与 enum 等约束合并进按类型注解生成的 Schema。"""
+        merged = dict(schema)
+        branches = merged.get("anyOf")
+        if isinstance(branches, list):
+            for key in ("description", "title"):
+                if key in override:
+                    merged[key] = override[key]
+            branch_override = {k: v for k, v in override.items() if k not in ("description", "title")}
+            new_branches = []
+            for branch in branches:
+                if isinstance(branch, dict) and branch.get("type") == "null":
+                    new_branches.append(branch)
+                elif isinstance(branch, dict):
+                    new_branches.append(_merge_schema_overrides(branch, branch_override))
+                else:
+                    new_branches.append(branch)
+            merged["anyOf"] = new_branches
+            return merged
+        for key, value in override.items():
+            existing = merged.get(key)
+            if key == "items" and isinstance(value, dict) and isinstance(existing, dict):
+                merged[key] = _merge_schema_overrides(existing, value)
+            elif isinstance(value, dict) and isinstance(existing, dict):
+                merged[key] = _merge_schema_overrides(existing, value)
+            else:
+                merged[key] = value
+        return merged
+
+    def _build_input_schema(
+        fn: Callable[..., Any], parameter_schemas: dict[str, dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
         """基于函数签名与类型注解生成合规 MCP inputSchema。"""
         sig = inspect.signature(fn)
         try:
@@ -121,6 +152,9 @@ except ImportError:
                 required.append(param_name)
             else:
                 prop_schema["default"] = param.default
+            override = (parameter_schemas or {}).get(param_name)
+            if override:
+                prop_schema = _merge_schema_overrides(prop_schema, override)
             properties[param_name] = prop_schema
 
         return {
@@ -137,7 +171,9 @@ except ImportError:
             self._tools: dict[str, dict[str, Any]] = {}
             self._logger = logging.getLogger(f"athena.mcp.{name}")
 
-        def tool(self) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def tool(
+            self, *, parameters: dict[str, dict[str, Any]] | None = None
+        ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
             """注册 MCP 工具函数并提取名称、描述与参数 Schema。"""
 
             def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -145,7 +181,7 @@ except ImportError:
                 self._tools[fn.__name__] = {
                     "name": fn.__name__,
                     "description": description,
-                    "inputSchema": _build_input_schema(fn),
+                    "inputSchema": _build_input_schema(fn, parameters),
                     "fn": fn,
                 }
                 return fn

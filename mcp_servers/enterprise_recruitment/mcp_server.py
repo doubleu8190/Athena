@@ -35,6 +35,7 @@ from mcp_servers.enterprise_recruitment.services.interview_service import Interv
 from mcp_servers.enterprise_recruitment.services.offer_bgc_service import OfferBgcService
 from mcp_servers.enterprise_recruitment.services.requisition_service import RequisitionService
 from mcp_servers.enterprise_recruitment.services.simulation_service import SimulationService
+from mcp_servers.enterprise_recruitment.tool_parameters import TOOL_PARAMETERS
 from mcp_servers.enterprise_recruitment.services.vendor_campus_service import VendorCampusService
 
 VALID_PROFILES = (
@@ -72,7 +73,7 @@ def _register_recruiter_tools(
 ) -> None:
     """注册 recruiter Profile 的 9 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_list_requisitions"])
     def rec_list_requisitions(
         operator_id: str,
         department_id: str | None = None,
@@ -81,7 +82,7 @@ def _register_recruiter_tools(
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查询招聘需求列表（支持按部门、状态、社招/校招筛选）。"""
+        """查询招聘需求列表（支持按部门、status（DRAFT / PENDING_APPROVAL / OPEN / FROZEN / FILLED / CLOSED / CANCELLED）、recruitment_type（SOCIAL / CAMPUS / EXECUTIVE）筛选）。"""
         return call_store(
             lambda: req_svc.rec_list_requisitions(
                 operator_id=operator_id,
@@ -93,7 +94,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_submit_application"])
     def rec_submit_application(
         operator_id: str,
         req_id: str,
@@ -102,7 +103,7 @@ def _register_recruiter_tools(
         referrer_employee_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """录入候选人并创建投递记录（执行黑名单、查重、冷却期与归属期校验）。"""
+        """录入候选人并创建投递记录（执行黑名单、查重、冷却期与归属期校验）。source_channel 可选 DIRECT / JOB_BOARD / REFERRAL / AGENCY / CAMPUS / TALENT_POOL；candidate_payload 至少包含 name、phone、email。"""
         return call_store(
             lambda: cand_svc.rec_submit_application(
                 operator_id=operator_id,
@@ -114,7 +115,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_list_applications"])
     def rec_list_applications(
         operator_id: str,
         req_id: str | None = None,
@@ -124,7 +125,7 @@ def _register_recruiter_tools(
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查询投递列表（支持按需求、阶段、渠道与关键词过滤）。"""
+        """查询投递列表（支持按需求、stage、source_channel 与关键词过滤）。"""
         return call_store(
             lambda: cand_svc.rec_list_applications(
                 operator_id=operator_id,
@@ -137,7 +138,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_get_application_detail"])
     def rec_get_application_detail(operator_id: str, application_id: str) -> dict[str, Any]:
         """查看单个投递的全景详情（含简历、笔试、面试、Offer、背调与入职交接）。"""
         return call_store(
@@ -147,7 +148,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_advance_or_reject_application"])
     def rec_advance_or_reject_application(
         operator_id: str,
         application_id: str,
@@ -157,7 +158,11 @@ def _register_recruiter_tools(
         pool_category: str = "SILVER_MEDALIST",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """推进投递阶段、淘汰（写入 90 天冷却期）、撤回或转入人才库。"""
+        """推进投递阶段（ADVANCE）、淘汰（REJECT，写入 90 天冷却期）或转入人才库（TALENT_POOL）。
+
+        action 可选：ADVANCE / REJECT / TALENT_POOL；target_stage 仅在 ADVANCE 时使用，可选 SCREENING / ASSESSMENT / INTERVIEWING / OFFER_DRAFT。
+        pool_category 可选：SILVER_MEDALIST / HIGH_POTENTIAL / FUTURE_FIT / DECLINED_OFFER。
+        """
         return call_store(
             lambda: cand_svc.rec_advance_or_reject_application(
                 operator_id=operator_id,
@@ -170,7 +175,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_manage_talent_pool"])
     def rec_manage_talent_pool(
         operator_id: str,
         action: str,
@@ -180,7 +185,7 @@ def _register_recruiter_tools(
         target_req_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """检索人才库或从人才库激活候选人投递至新岗位（校验冷却期）。"""
+        """检索人才库（SEARCH）或从人才库激活候选人投递至新岗位（REACTIVATE，校验冷却期）。"""
         return call_store(
             lambda: cand_svc.rec_manage_talent_pool(
                 operator_id=operator_id,
@@ -193,7 +198,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_schedule_interview"])
     def rec_schedule_interview(
         operator_id: str,
         action: str,
@@ -209,7 +214,7 @@ def _register_recruiter_tools(
     ) -> dict[str, Any]:
         """查询可约时段（FIND_SLOTS）、安排（SCHEDULE）、改期（RESCHEDULE）或取消（CANCEL）面试。
 
-        首轮技术面试的 round_type 为 TECH_1，线下面试的 mode 为 ONSITE。
+        round_type 可选：TECH_1 / TECH_2 / HM_FINAL / HR_FINAL / EXEC_PANEL / CAMPUS_GROUP；mode 可选：ONSITE / VIDEO。
         校验笔试门禁、利益冲突及排期冲突。
         """
         return call_store(
@@ -228,7 +233,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_manage_offer_draft"])
     def rec_manage_offer_draft(
         operator_id: str,
         action: str,
@@ -243,7 +248,7 @@ def _register_recruiter_tools(
         planned_start_date: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """创建/修订 Offer 草案或提交审批（按薪资带宽分位自动路由 2/3/4 级审批链）。"""
+        """创建（CREATE）/ 修订（REVISE）Offer 草案、提交审批（SUBMIT_APPROVAL）或撤回（REVOKE），按薪资带宽分位自动路由 2/3/4 级审批链。"""
         return call_store(
             lambda: offer_svc.rec_manage_offer_draft(
                 operator_id=operator_id,
@@ -261,7 +266,7 @@ def _register_recruiter_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["rec_issue_offer_and_handoff"])
     def rec_issue_offer_and_handoff(
         operator_id: str,
         action: str,
@@ -300,7 +305,7 @@ def _register_hiring_manager_tools(
 ) -> None:
     """注册 hiring_manager Profile 的 7 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_get_department_hc_overview"])
     def hm_get_department_hc_overview(
         operator_id: str,
         department_id: str | None = None,
@@ -315,7 +320,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_create_or_update_requisition"])
     def hm_create_or_update_requisition(
         operator_id: str,
         action: str,
@@ -336,7 +341,8 @@ def _register_hiring_manager_tools(
     ) -> dict[str, Any]:
         """创建（CREATE）、编辑（UPDATE）、冻结（FREEZE）、解冻（UNFREEZE）或关闭（CLOSE）本部门招聘需求。
 
-        CREATE 必须提供 department_id、job_title、job_family 和 level。
+        CREATE 必须提供 department_id、job_title、job_family 和 level；job_family 可选 TECH / HARDWARE / PRODUCT / SALES / GNA，level 可选 P5–P9、M1–M3。
+        hc_type 可选 PLANNED / BACKFILL / INCREMENTAL，recruitment_type 可选 SOCIAL / CAMPUS / EXECUTIVE，priority 可选 P0_URGENT / P1_HIGH / P2_NORMAL。
         创建与编辑时校验编制冻结与审批条件。
         """
         return call_store(
@@ -360,7 +366,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_list_department_candidates"])
     def hm_list_department_candidates(
         operator_id: str,
         req_id: str | None = None,
@@ -368,7 +374,7 @@ def _register_hiring_manager_tools(
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查看所辖部门岗位下的候选人投递列表（受部门 ABAC 限制）。"""
+        """查看所辖部门岗位下的候选人投递列表（受部门 ABAC 限制）；stage 可选值同投递阶段枚举。"""
         return call_store(
             lambda: cand_svc.hm_list_department_candidates(
                 operator_id=operator_id,
@@ -379,7 +385,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_submit_resume_screening"])
     def hm_submit_resume_screening(
         operator_id: str,
         application_id: str,
@@ -387,7 +393,7 @@ def _register_hiring_manager_tools(
         comment: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """对本部门待筛选简历提交通过/淘汰/转岗决定。"""
+        """对本部门待筛选简历提交初筛决定（decision 可选：PASS / REJECT / TRANSFER_SUGGEST）。"""
         return call_store(
             lambda: cand_svc.hm_submit_resume_screening(
                 operator_id=operator_id,
@@ -398,7 +404,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_configure_interviewer_pool"])
     def hm_configure_interviewer_pool(
         operator_id: str,
         req_id: str,
@@ -417,7 +423,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_get_candidate_evaluation_summary"])
     def hm_get_candidate_evaluation_summary(
         operator_id: str,
         application_id: str,
@@ -430,7 +436,7 @@ def _register_hiring_manager_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["hm_submit_level_and_comp_proposal"])
     def hm_submit_level_and_comp_proposal(
         operator_id: str,
         application_id: str,
@@ -439,7 +445,7 @@ def _register_hiring_manager_tools(
         justification: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """提交候选人建议定级与薪资方案（校验必面轮次完整，供 HR 起草 Offer 参考）。"""
+        """提交候选人建议定级（proposed_level 可选 P5–P9、M1–M3）与薪资方案（校验必面轮次完整，供 HR 起草 Offer 参考）。"""
         return call_store(
             lambda: iv_svc.hm_submit_level_and_comp_proposal(
                 operator_id=operator_id,
@@ -455,14 +461,14 @@ def _register_hiring_manager_tools(
 def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> None:
     """注册 interviewer Profile 的 5 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["iv_list_my_interviews"])
     def iv_list_my_interviews(
         operator_id: str,
         status: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
     ) -> dict[str, Any]:
-        """查询指派给当前面试官的面试场次列表。"""
+        """查询指派给当前面试官的面试场次列表；status 可选 SCHEDULED / CANDIDATE_CONFIRMED / RESCHEDULE_REQUESTED / COMPLETED / CANCELLED / CANDIDATE_NO_SHOW。"""
         return call_store(
             lambda: iv_svc.iv_list_my_interviews(
                 operator_id=operator_id,
@@ -472,7 +478,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["iv_get_interview_brief"])
     def iv_get_interview_brief(operator_id: str, interview_id: str) -> dict[str, Any]:
         """获取单场面试简报（强制脱敏期望薪资/猎头费用，未提交面评前屏蔽同场他人面评）。"""
         return call_store(
@@ -482,7 +488,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["iv_manage_availability_slots"])
     def iv_manage_availability_slots(
         operator_id: str,
         action: str,
@@ -491,7 +497,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
         slot_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """查询、新增、屏蔽或释放本人的面试官空闲时段。"""
+        """查询（LIST）、新增（ADD）或屏蔽（BLOCK）本人的面试官空闲时段。"""
         return call_store(
             lambda: iv_svc.iv_manage_availability_slots(
                 operator_id=operator_id,
@@ -503,7 +509,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["iv_submit_feedback"])
     def iv_submit_feedback(
         operator_id: str,
         interview_id: str,
@@ -531,7 +537,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["iv_report_candidate_no_show"])
     def iv_report_candidate_no_show(
         operator_id: str,
         interview_id: str,
@@ -552,7 +558,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
 def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> None:
     """注册 approver Profile 的 6 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_list_my_approvals"])
     def apr_list_my_approvals(
         operator_id: str,
         decision_filter: str = "PENDING",
@@ -560,7 +566,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查询本人待审批或已处理的审批单列表（涵盖需求、Offer、背调例外、结算、内推）。"""
+        """查询本人待审批或已处理的审批单列表（涵盖需求、Offer、背调例外、结算、内推）。decision_filter 可选 PENDING / HISTORY，biz_type 可选 REQ_INCREMENTAL / OFFER_APPROVAL / BGC_YELLOW_WAIVER / AGENCY_EXCEPTION。"""
         return call_store(
             lambda: req_svc.apr_list_my_approvals(
                 operator_id=operator_id,
@@ -571,7 +577,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_get_approval_detail"])
     def apr_get_approval_detail(operator_id: str, approval_id: str) -> dict[str, Any]:
         """查看审批单完整上下文（含业务对象快照与全链路节点审批记录）。"""
         return call_store(
@@ -581,7 +587,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_approve"])
     def apr_approve(
         operator_id: str,
         approval_id: str,
@@ -598,7 +604,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_reject"])
     def apr_reject(
         operator_id: str,
         approval_id: str,
@@ -615,7 +621,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_delegate_approval"])
     def apr_delegate_approval(
         operator_id: str,
         approval_id: str,
@@ -634,7 +640,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["apr_get_budget_and_band_reference"])
     def apr_get_budget_and_band_reference(
         operator_id: str,
         department_id: str | None = None,
@@ -661,7 +667,7 @@ def _register_vendor_ops_tools(
 ) -> None:
     """注册 vendor_ops Profile 的 8 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_assign_assessment"])
     def vop_assign_assessment(
         operator_id: str,
         application_id: str,
@@ -680,7 +686,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_get_assessment_result"])
     def vop_get_assessment_result(
         operator_id: str,
         application_id: str | None = None,
@@ -695,7 +701,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_initiate_background_check"])
     def vop_initiate_background_check(
         operator_id: str,
         application_id: str,
@@ -714,7 +720,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_handle_bgc_exception"])
     def vop_handle_bgc_exception(
         operator_id: str,
         action: str,
@@ -722,7 +728,7 @@ def _register_vendor_ops_tools(
         justification: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """处理背调黄灯例外申请（路由至 HRD 审批）或红灯撤回 Offer 释放 HC。"""
+        """查看背调分项报告（GET_REPORT）、对黄灯发起特批审批（REQUEST_YELLOW_WAIVER）或对红灯发起申诉复核（FILE_RED_APPEAL）。"""
         return call_store(
             lambda: offer_svc.vop_handle_bgc_exception(
                 operator_id=operator_id,
@@ -733,12 +739,12 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_list_agencies"])
     def vop_list_agencies(
         operator_id: str,
         status: str | None = None,
     ) -> dict[str, Any]:
-        """查询合作猎头供应商列表（含费率、归属期、保证期与当前合同状态）。"""
+        """查询合作猎头供应商列表（含费率、归属期、保证期与当前合同状态；status 可选 ACTIVE / SUSPENDED）。"""
         return call_store(
             lambda: vc_svc.vop_list_agencies(
                 operator_id=operator_id,
@@ -746,7 +752,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_submit_agency_candidate"])
     def vop_submit_agency_candidate(
         operator_id: str,
         agency_id: str,
@@ -765,7 +771,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_manage_agency_settlement"])
     def vop_manage_agency_settlement(
         operator_id: str,
         action: str,
@@ -788,7 +794,7 @@ def _register_vendor_ops_tools(
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["vop_manage_referral_bonus"])
     def vop_manage_referral_bonus(
         operator_id: str,
         action: str,
@@ -811,7 +817,7 @@ def _register_vendor_ops_tools(
 def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -> None:
     """注册 campus_ops Profile 的 6 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_manage_event"])
     def cmp_manage_event(
         operator_id: str,
         action: str,
@@ -827,7 +833,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         interviewer_ids: list | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """创建、更新、关闭或列出校园招聘场次（宣讲会/群面/集中终面）。"""
+        """创建（CREATE）、更新（UPDATE）、关闭（CLOSE）或列出（LIST）校园招聘场次；event_type 可选 CAREER_TALK / GROUP_INTERVIEW / ASSESSMENT_SESSION。"""
         return call_store(
             lambda: vc_svc.cmp_manage_event(
                 operator_id=operator_id,
@@ -846,7 +852,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_batch_assign_participants"])
     def cmp_batch_assign_participants(
         operator_id: str,
         event_id: str,
@@ -865,14 +871,14 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_record_group_results"])
     def cmp_record_group_results(
         operator_id: str,
         event_id: str,
         results: list,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """批量录入校招群面结果并推进投递阶段。results 每项包含 application_id、evaluation_result（PASS / WAITLIST / FAIL）和 score。"""
+        """批量录入校招群面结果并推进投递阶段。results 每项包含 application_id、evaluation_result（PASS / WAITLIST / FAIL）、attendance_status（REGISTERED / CHECKED_IN / ABSENT）、score 和 note。"""
         return call_store(
             lambda: vc_svc.cmp_record_group_results(
                 operator_id=operator_id,
@@ -882,7 +888,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_batch_issue_standard_offers"])
     def cmp_batch_issue_standard_offers(
         operator_id: str,
         req_id: str,
@@ -901,7 +907,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_get_event_dashboard"])
     def cmp_get_event_dashboard(operator_id: str, event_id: str) -> dict[str, Any]:
         """查看校招场次看板（报名/到场/通过/候补/淘汰人数与关联需求 HC 余量）。"""
         return call_store(
@@ -911,7 +917,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["cmp_convert_waitlist"])
     def cmp_convert_waitlist(
         operator_id: str,
         req_id: str,
@@ -932,7 +938,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
 def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> None:
     """注册 analytics Profile 的 5 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["ana_get_hiring_funnel"])
     def ana_get_hiring_funnel(
         operator_id: str,
         department_id: str | None = None,
@@ -949,7 +955,7 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["ana_get_hc_and_ttf_metrics"])
     def ana_get_hc_and_ttf_metrics(
         operator_id: str,
         department_id: str | None = None,
@@ -964,7 +970,7 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["ana_get_channel_roi_report"])
     def ana_get_channel_roi_report(
         operator_id: str,
         department_id: str | None = None,
@@ -977,7 +983,7 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["ana_get_interviewer_sla_report"])
     def ana_get_interviewer_sla_report(
         operator_id: str,
         department_id: str | None = None,
@@ -990,7 +996,7 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["ana_query_audit_logs"])
     def ana_query_audit_logs(
         operator_id: str,
         entity_id: str | None = None,
@@ -1000,7 +1006,7 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查询不可变操作审计日志（支持按实体、操作人、结果状态含 DENIED、工具名过滤）。"""
+        """查询不可变操作审计日志（支持按实体、操作人、结果状态 SUCCESS / DENIED / ERROR、工具名过滤）。"""
         return call_store(
             lambda: ana_svc.ana_query_audit_logs(
                 operator_id=operator_id,
@@ -1017,12 +1023,12 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
 def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> None:
     """注册 sim_admin Profile 的 7 个工具。"""
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_get_clock"])
     def sim_get_clock() -> dict[str, Any]:
         """获取当前仿真虚拟时钟时间。"""
         return call_store(sim_svc.sim_get_clock)
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_advance_time"])
     def sim_advance_time(
         delta_hours: float | None = None,
         delta_days: float | None = None,
@@ -1037,13 +1043,13 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_candidate_interview_reply"])
     def sim_candidate_interview_reply(
         interview_id: str,
         reply: str,
         note: str = "",
     ) -> dict[str, Any]:
-        """模拟候选人对面试邀请的回复（CONFIRM / RESCHEDULE_REQUEST / WITHDRAW）。"""
+        """模拟候选人对面试邀请的回复（CONFIRM / REQUEST_RESCHEDULE / WITHDRAW）。"""
         return call_store(
             lambda: sim_svc.sim_candidate_interview_reply(
                 interview_id=interview_id,
@@ -1052,7 +1058,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_assessment_callback"])
     def sim_assessment_callback(
         assessment_id: str,
         score: float,
@@ -1069,14 +1075,14 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_bgc_callback"])
     def sim_bgc_callback(
         bgc_id: str,
         result: str,
         items_json: dict | str,
         risk_summary: str = "",
     ) -> dict[str, Any]:
-        """模拟第三方背调机构报告回传（GREEN / YELLOW / RED）。"""
+        """模拟第三方背调机构报告回传（GREEN / YELLOW / RED / APPEAL_CLEARED）。"""
         return call_store(
             lambda: sim_svc.sim_bgc_callback(
                 bgc_id=bgc_id,
@@ -1086,7 +1092,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_candidate_offer_reply"])
     def sim_candidate_offer_reply(
         offer_id: str,
         reply: str,
@@ -1103,14 +1109,14 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
             )
         )
 
-    @server.tool()
+    @server.tool(parameters=TOOL_PARAMETERS["sim_onboarding_and_state_control"])
     def sim_onboarding_and_state_control(
         action: str,
         handoff_id: str | None = None,
         medical_passed: bool | None = None,
         exit_date: str | None = None,
     ) -> dict[str, Any]:
-        """模拟体检回调、入职报到（转正式员工+生成猎头结算/内推奖金单）、入职爽约、试用期离职与全库重置/快照。"""
+        """模拟体检回调、入职报到（转正式员工+生成猎头结算/内推奖金单）、入职爽约、试用期离职与全库重置/快照。action 可选：SUBMIT_MEDICAL / REPORT_ONBOARDED / MARK_NO_SHOW / PROBATION_EXIT / RESET_BASELINE / DUMP_SNAPSHOT。"""
         return call_store(
             lambda: sim_svc.sim_onboarding_and_state_control(
                 action=action,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable
 from typing import Any
@@ -9,7 +10,60 @@ from typing import Any
 from mcp_servers.enterprise_recruitment.auth import OperatorContext, authenticate_operator
 from mcp_servers.enterprise_recruitment.clock import get_clock_iso
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, compute_request_hash
-from mcp_servers.enterprise_recruitment.errors import DENIED_ERROR_CODES, RecruitmentError
+from mcp_servers.enterprise_recruitment.errors import DENIED_ERROR_CODES, ErrorCode, RecruitmentError
+
+
+def require_enum(value: str | None, allowed: tuple[str, ...], field_name: str) -> str:
+    """校验必填枚举参数并返回规范化后的大写取值。"""
+    normalized = (value or "").strip().upper()
+    if normalized not in allowed:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"参数 {field_name} 取值无效（{value!r}），可选值：{' / '.join(allowed)}。",
+        )
+    return normalized
+
+
+def optional_enum(value: str | None, allowed: tuple[str, ...], field_name: str) -> str | None:
+    """校验可选枚举参数；空值视为未传入。"""
+    if value is None or not value.strip():
+        return None
+    return require_enum(value, allowed, field_name)
+
+
+def optional_choice(value: str | None, allowed: tuple[str, ...], field_name: str) -> str | None:
+    """校验大小写敏感的枚举取值（用于工具名等小写标识）。"""
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip()
+    if normalized not in allowed:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"参数 {field_name} 取值无效（{value!r}），可选值：{' / '.join(allowed)}。",
+        )
+    return normalized
+
+
+def optional_enum_list(
+    values: list[str] | None, allowed: tuple[str, ...], field_name: str
+) -> list[str] | None:
+    """逐项校验可选枚举数组并返回规范化后的取值。"""
+    if values is None:
+        return None
+    return [require_enum(value, allowed, f"{field_name}[{index}]") for index, value in enumerate(values)]
+
+
+def optional_fiscal_quarter(value: str | None) -> str | None:
+    """校验可选财季参数，格式为 YYYY-Qn（n 取 1-4）。"""
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip().upper()
+    if re.fullmatch(r"\d{4}-Q[1-4]", normalized) is None:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"参数 fiscal_quarter 取值无效（{value!r}），格式应为 YYYY-Qn（例如 2026-Q4）。",
+        )
+    return normalized
 
 
 def resolve_city_tier(city: str) -> str:

@@ -13,6 +13,13 @@ from mcp_servers.enterprise_recruitment.clock import (
 )
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, next_entity_id
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
+from mcp_servers.enterprise_recruitment.services import require_enum
+from mcp_servers.enterprise_recruitment.vocab import (
+    BGC_RESULT_STATUSES,
+    CANDIDATE_INTERVIEW_REPLIES,
+    CANDIDATE_OFFER_REPLIES,
+    ONBOARDING_CONTROL_ACTIONS,
+)
 
 
 class SimulationService:
@@ -68,7 +75,7 @@ class SimulationService:
         reply: str,
         note: str = "",
     ) -> dict[str, Any]:
-        rep = (reply or "").strip().upper()
+        rep = require_enum(reply, CANDIDATE_INTERVIEW_REPLIES, "reply")
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
             iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
@@ -91,11 +98,6 @@ class SimulationService:
                 conn.execute(
                     "UPDATE applications SET stage = 'WITHDRAWN', rejection_reason = ?, updated_at = ? WHERE application_id = ?",
                     (note or "候选人主动放弃面试", clock, iv["application_id"]),
-                )
-            else:
-                raise RecruitmentError(
-                    ErrorCode.INVALID_PARAMETER,
-                    f"不支持的 reply={reply!r}，仅支持 CONFIRM/REQUEST_RESCHEDULE/WITHDRAW。",
                 )
             self._db.append_audit_log(
                 conn,
@@ -171,12 +173,7 @@ class SimulationService:
         items_json: dict[str, Any] | str,
         risk_summary: str = "",
     ) -> dict[str, Any]:
-        res_u = (result or "").strip().upper()
-        if res_u not in ("GREEN", "YELLOW", "RED", "APPEAL_CLEARED"):
-            raise RecruitmentError(
-                ErrorCode.INVALID_PARAMETER,
-                f"不支持的背调结论 {result!r}，仅支持 GREEN/YELLOW/RED/APPEAL_CLEARED。",
-            )
+        res_u = require_enum(result, BGC_RESULT_STATUSES, "result")
         items_str = items_json if isinstance(items_json, str) else json.dumps(items_json, ensure_ascii=False)
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
@@ -213,7 +210,7 @@ class SimulationService:
         counter_salary_cny: float | None = None,
         note: str = "",
     ) -> dict[str, Any]:
-        rep = (reply or "").strip().upper()
+        rep = require_enum(reply, CANDIDATE_OFFER_REPLIES, "reply")
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
             ofr = conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
@@ -261,11 +258,6 @@ class SimulationService:
                     (clock, ofr["req_id"]),
                 )
                 new_status = "DECLINED"
-            else:
-                raise RecruitmentError(
-                    ErrorCode.INVALID_PARAMETER,
-                    f"不支持的 reply={reply!r}，仅支持 ACCEPT/COUNTER_OFFER/DECLINE。",
-                )
 
             self._db.append_audit_log(
                 conn,
@@ -290,7 +282,7 @@ class SimulationService:
         medical_passed: bool = True,
         exit_date: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, ONBOARDING_CONTROL_ACTIONS, "action")
         if act == "RESET_BASELINE":
             return self._db.reset_to_baseline()
         if act == "DUMP_SNAPSHOT":
@@ -483,8 +475,3 @@ class SimulationService:
                     "probation_exit_date": ex_date,
                     "affected_settlements": voided_stls,
                 }
-
-            raise RecruitmentError(
-                ErrorCode.INVALID_PARAMETER,
-                f"不支持的 action={action!r}，仅支持 SUBMIT_MEDICAL/REPORT_ONBOARDED/MARK_NO_SHOW/PROBATION_EXIT/RESET_BASELINE/DUMP_SNAPSHOT。",
-            )

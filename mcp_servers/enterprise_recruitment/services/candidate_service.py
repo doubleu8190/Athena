@@ -16,9 +16,94 @@ from mcp_servers.enterprise_recruitment.auth import (
 from mcp_servers.enterprise_recruitment.clock import add_days_iso, parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, next_entity_id
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
-from mcp_servers.enterprise_recruitment.services import execute_read_tool, execute_write_tool
+from mcp_servers.enterprise_recruitment.services import (
+    execute_read_tool,
+    execute_write_tool,
+    optional_enum,
+    require_enum,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    ADVANCE_TARGET_STAGES,
+    APPLICATION_ADVANCE_ACTIONS,
+    APPLICATION_STAGES,
+    POOL_CATEGORIES,
+    RESUME_SCREENING_DECISIONS,
+    SOURCE_CHANNELS,
+    TALENT_POOL_ACTIONS,
+)
 
 TERMINAL_STAGES = frozenset({"REJECTED", "WITHDRAWN", "NO_SHOW", "TALENT_POOLED", "ONBOARDED"})
+
+CANDIDATE_PAYLOAD_FIELDS = frozenset(
+    {
+        "name",
+        "phone",
+        "email",
+        "id_card_last4",
+        "city",
+        "years_experience",
+        "education_degree",
+        "school",
+        "current_company",
+        "current_title",
+        "current_salary_monthly_cny",
+        "expected_salary_monthly_cny",
+        "skills",
+        "resume_summary",
+        "is_campus_grad",
+        "graduation_year",
+        "bgc_consent_signed",
+    }
+)
+
+
+def _validate_candidate_payload(payload: Any) -> None:
+    if not isinstance(payload, dict):
+        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload 必须是对象。")
+    unknown = sorted(set(payload) - CANDIDATE_PAYLOAD_FIELDS)
+    if unknown:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"candidate_payload 包含不支持的字段：{', '.join(unknown)}。",
+        )
+    missing = [
+        field
+        for field in ("name", "phone", "email")
+        if not isinstance(payload.get(field), str) or not payload[field].strip()
+    ]
+    if missing:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"candidate_payload 缺少必填字段：{', '.join(missing)}。",
+        )
+    for field in (
+        "id_card_last4",
+        "city",
+        "education_degree",
+        "school",
+        "current_company",
+        "current_title",
+        "resume_summary",
+    ):
+        if payload.get(field) is not None and not isinstance(payload[field], str):
+            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是字符串。")
+    for field in ("years_experience", "current_salary_monthly_cny", "expected_salary_monthly_cny"):
+        value = payload.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是数字。")
+    graduation_year = payload.get("graduation_year")
+    if graduation_year is not None and (
+        isinstance(graduation_year, bool) or not isinstance(graduation_year, int)
+    ):
+        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload.graduation_year 必须是整数。")
+    for field in ("is_campus_grad", "bgc_consent_signed"):
+        if payload.get(field) is not None and not isinstance(payload[field], bool):
+            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是布尔值。")
+    skills = payload.get("skills")
+    if skills is not None and (
+        not isinstance(skills, list) or any(not isinstance(skill, str) for skill in skills)
+    ):
+        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload.skills 必须是字符串数组。")
 
 REFERRAL_BONUS_BY_LEVEL: dict[str, float] = {
     "P5": 5000.0,
@@ -113,14 +198,10 @@ def _upsert_candidate(
     payload: dict[str, Any],
     clock_iso: str,
 ) -> sqlite3.Row:
+    _validate_candidate_payload(payload)
     phone = str(payload.get("phone") or "").strip()
     email = str(payload.get("email") or "").strip()
     name = str(payload.get("name") or "").strip()
-    if not phone or not email or not name:
-        raise RecruitmentError(
-            ErrorCode.INVALID_PARAMETER,
-            "candidate_payload 必须包含 name、phone 与 email。",
-        )
     _check_blacklist(conn, phone=phone, email=email)
 
     existing = conn.execute(
@@ -265,7 +346,7 @@ class CandidateService:
         referrer_employee_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        channel = (source_channel or "DIRECT").strip().upper()
+        channel = require_enum(source_channel or "DIRECT", SOURCE_CHANNELS, "source_channel")
 
         def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
@@ -458,6 +539,9 @@ class CandidateService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
+        stage = optional_enum(stage, APPLICATION_STAGES, "stage")
+        source_channel = optional_enum(source_channel, SOURCE_CHANNELS, "source_channel")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []
@@ -595,7 +679,9 @@ class CandidateService:
         pool_category: str = "SILVER_MEDALIST",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, APPLICATION_ADVANCE_ACTIONS, "action")
+        target_stage = optional_enum(target_stage, ADVANCE_TARGET_STAGES, "target_stage")
+        pool_category = require_enum(pool_category, POOL_CATEGORIES, "pool_category")
 
         def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
@@ -709,7 +795,8 @@ class CandidateService:
         target_req_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, TALENT_POOL_ACTIONS, "action")
+        pool_category = optional_enum(pool_category, POOL_CATEGORIES, "pool_category")
         if act == "SEARCH":
             def _search(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 where = ["t.status = 'ACTIVE'"]
@@ -832,6 +919,8 @@ class CandidateService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
+        stage = optional_enum(stage, APPLICATION_STAGES, "stage")
+
         def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
             allowed_depts = get_subtree_department_ids(conn, op.managed_department_ids)
             if req_id:
@@ -913,7 +1002,7 @@ class CandidateService:
         comment: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        dec = (decision or "").strip().upper()
+        dec = require_enum(decision, RESUME_SCREENING_DECISIONS, "decision")
 
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()

@@ -9,7 +9,13 @@ from typing import Any
 from mcp_servers.enterprise_recruitment.auth import OperatorContext, get_subtree_department_ids
 from mcp_servers.enterprise_recruitment.clock import parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
-from mcp_servers.enterprise_recruitment.services import execute_read_tool
+from mcp_servers.enterprise_recruitment.services import (
+    execute_read_tool,
+    optional_choice,
+    optional_enum,
+    optional_fiscal_quarter,
+)
+from mcp_servers.enterprise_recruitment.vocab import AUDIT_RESULT_STATUSES, RECRUITMENT_TYPES, TOOL_NAMES
 
 ANALYTICS_ROLES = ("ANALYST", "HR_LEAD", "HRD", "CFO")
 
@@ -29,6 +35,8 @@ class AnalyticsService:
         req_id: str | None = None,
         recruitment_type: str | None = None,
     ) -> dict[str, Any]:
+        recruitment_type = optional_enum(recruitment_type, RECRUITMENT_TYPES, "recruitment_type")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []
@@ -100,6 +108,8 @@ class AnalyticsService:
         department_id: str | None = None,
         fiscal_quarter: str | None = None,
     ) -> dict[str, Any]:
+        fiscal_quarter = optional_fiscal_quarter(fiscal_quarter)
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> dict[str, Any]:
             clock_dt = parse_iso_datetime(clock)
             where: list[str] = []
@@ -341,6 +351,9 @@ class AnalyticsService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
+        result_status = optional_enum(result_status, AUDIT_RESULT_STATUSES, "result_status")
+        tool_name = optional_choice(tool_name, TOOL_NAMES, "tool_name")
+
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []

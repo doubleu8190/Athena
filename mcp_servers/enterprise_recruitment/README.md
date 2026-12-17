@@ -13,6 +13,8 @@ mcp_servers/enterprise_recruitment/
 ├── accounts.py                   # 每个 RBAC 角色一个独立测试账号的幂等创建与查询
 ├── errors.py                     # 标准化业务错误码与结构化异常
 ├── seed_data.py                  # Athena 基线快照（24 部门、42 员工、14 需求、54 候选人等）
+├── vocab.py                      # 工具参数枚举定义（Schema 与业务校验共用）
+├── tool_parameters.py            # 53 个工具的参数描述与 enum Schema 覆盖
 ├── services/                     # 7 个领域服务
 │   ├── requisition_service.py
 │   ├── candidate_service.py

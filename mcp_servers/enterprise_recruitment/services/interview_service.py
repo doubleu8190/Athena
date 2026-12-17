@@ -15,7 +15,21 @@ from mcp_servers.enterprise_recruitment.auth import (
 from mcp_servers.enterprise_recruitment.clock import add_hours_iso, parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, next_entity_id
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
-from mcp_servers.enterprise_recruitment.services import execute_read_tool, execute_write_tool
+from mcp_servers.enterprise_recruitment.services import (
+    execute_read_tool,
+    execute_write_tool,
+    optional_enum,
+    require_enum,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    AVAILABILITY_SLOT_ACTIONS,
+    FEEDBACK_RECOMMENDATIONS,
+    INTERVIEW_MODES,
+    INTERVIEW_ROUND_TYPES,
+    INTERVIEW_SCHEDULE_ACTIONS,
+    INTERVIEW_STATUSES,
+    LEVELS,
+)
 
 
 def _intervals_overlap(s1: str, e1: str, s2: str, e2: str) -> bool:
@@ -279,7 +293,9 @@ class InterviewService:
         interview_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, INTERVIEW_SCHEDULE_ACTIONS, "action")
+        round_type = optional_enum(round_type, INTERVIEW_ROUND_TYPES, "round_type")
+        mode = require_enum(mode or "VIDEO", INTERVIEW_MODES, "mode")
         if act == "FIND_SLOTS":
             def _find(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 emps = interviewer_ids or []
@@ -519,6 +535,8 @@ class InterviewService:
         date_from: str | None = None,
         date_to: str | None = None,
     ) -> dict[str, Any]:
+        status = optional_enum(status, INTERVIEW_STATUSES, "status")
+
         def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
             where = ["i.interviewer_ids_json LIKE ?"]
             params: list[Any] = [f'%"{op.employee_id}"%']
@@ -652,7 +670,7 @@ class InterviewService:
         slot_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, AVAILABILITY_SLOT_ACTIONS, "action")
         if act == "LIST":
             def _list(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
                 rows = conn.execute(
@@ -734,9 +752,7 @@ class InterviewService:
         concerns: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        rec_u = (recommendation or "").strip().upper()
-        if rec_u not in ("STRONG_HIRE", "HIRE", "LEAN_NO_HIRE", "NO_HIRE"):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"无效的录用建议 {recommendation!r}。")
+        rec_u = require_enum(recommendation, FEEDBACK_RECOMMENDATIONS, "recommendation")
         if not (1.0 <= float(overall_score) <= 5.0):
             raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "overall_score 须在 1.0–5.0 之间。")
 
@@ -940,6 +956,8 @@ class InterviewService:
         justification: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        proposed_level = require_enum(proposed_level, LEVELS, "proposed_level")
+
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
             if app is None:

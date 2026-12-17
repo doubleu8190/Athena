@@ -14,6 +14,15 @@ from mcp_servers.enterprise_recruitment.services import (
     execute_read_tool,
     execute_write_tool,
     is_department_frozen,
+    optional_enum,
+    require_enum,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    BGC_EXCEPTION_ACTIONS,
+    BGC_PACKAGE_LEVELS,
+    LEVELS,
+    OFFER_DRAFT_ACTIONS,
+    OFFER_HANDOFF_ACTIONS,
 )
 from mcp_servers.enterprise_recruitment.services.interview_service import (
     check_interview_rounds_complete,
@@ -108,7 +117,8 @@ class OfferBgcService:
         planned_start_date: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, OFFER_DRAFT_ACTIONS, "action")
+        level = optional_enum(level, LEVELS, "level")
 
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
@@ -424,7 +434,7 @@ class OfferBgcService:
         documents_verified: bool | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, OFFER_HANDOFF_ACTIONS, "action")
 
         def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
@@ -669,9 +679,7 @@ class OfferBgcService:
         package_level: str = "STANDARD",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        pkg = (package_level or "STANDARD").strip().upper()
-        if pkg not in ("STANDARD", "EXECUTIVE"):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "package_level 仅支持 STANDARD 或 EXECUTIVE。")
+        pkg = require_enum(package_level or "STANDARD", BGC_PACKAGE_LEVELS, "package_level")
 
         def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
             app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
@@ -726,7 +734,7 @@ class OfferBgcService:
         justification: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        act = (action or "").strip().upper()
+        act = require_enum(action, BGC_EXCEPTION_ACTIONS, "action")
         if act == "GET_REPORT":
             def _get(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
                 row = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()

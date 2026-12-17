@@ -687,6 +687,7 @@ function CreateCaseDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const severitySelectId = useId();
   const [caseKey, setCaseKey] = useState("");
   const [title, setTitle] = useState("");
   const [severity, setSeverity] = useState<EvalCaseSeverity>("normal");
@@ -774,16 +775,27 @@ function CreateCaseDialog({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">严重度</label>
-                <select
-                  className="h-9 w-full rounded-lg border border-border-default bg-canvas px-3 text-sm"
-                  value={severity}
-                  onChange={(e) => setSeverity(e.target.value as EvalCaseSeverity)}
+                <label
+                  className="mb-1 block text-xs font-medium"
+                  htmlFor={severitySelectId}
                 >
-                  <option value="normal">normal</option>
-                  <option value="critical">critical</option>
-                  <option value="smoke">smoke</option>
-                </select>
+                  严重度
+                </label>
+                <Select
+                  onValueChange={(value) =>
+                    setSeverity(value as EvalCaseSeverity)
+                  }
+                  value={severity}
+                >
+                  <SelectTrigger id={severitySelectId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="normal">normal</SelectItem>
+                    <SelectItem value="critical">critical</SelectItem>
+                    <SelectItem value="smoke">smoke</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div>
@@ -841,6 +853,8 @@ function CreateCaseDialog({
   );
 }
 
+const DEFAULT_TOOL_EXECUTION_MODE = "__default__";
+
 function CreateRunDialog({
   datasets,
   defaultDatasetId,
@@ -854,6 +868,8 @@ function CreateRunDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: (run: EvalRun) => void;
 }) {
+  const datasetSelectId = useId();
+  const toolExecutionModeSelectId = useId();
   const [datasetId, setDatasetId] = useState(defaultDatasetId ?? datasets[0]?.id ?? "");
   const [name, setName] = useState("");
   const [trialsPerCase, setTrialsPerCase] = useState(1);
@@ -926,18 +942,27 @@ function CreateRunDialog({
               <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
             ) : null}
             <div>
-              <label className="mb-1 block text-xs font-medium">评测集</label>
-              <select
-                className="h-9 w-full rounded-lg border border-border-default bg-canvas px-3 text-sm"
-                value={effectiveDatasetId}
-                onChange={(e) => setDatasetId(e.target.value)}
+              <label
+                className="mb-1 block text-xs font-medium"
+                htmlFor={datasetSelectId}
               >
-                {datasets.map((ds) => (
-                  <option key={ds.id} value={ds.id}>
-                    {ds.name} (v{ds.latest_version_no})
-                  </option>
-                ))}
-              </select>
+                评测集
+              </label>
+              <Select
+                onValueChange={setDatasetId}
+                value={effectiveDatasetId || undefined}
+              >
+                <SelectTrigger id={datasetSelectId}>
+                  <SelectValue placeholder="选择评测集" />
+                </SelectTrigger>
+                <SelectContent>
+                  {datasets.map((ds) => (
+                    <SelectItem key={ds.id} value={ds.id}>
+                      {ds.name} (v{ds.latest_version_no})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium">实验名称</label>
@@ -970,19 +995,38 @@ function CreateRunDialog({
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">
+              <label
+                className="mb-1 block text-xs font-medium"
+                htmlFor={toolExecutionModeSelectId}
+              >
                 外部 MCP 工具执行模式
               </label>
-              <select
-                className="w-full rounded-md border border-border-default bg-surface px-3 py-2 text-sm"
-                value={toolExecutionMode}
-                onChange={(e) => setToolExecutionMode(e.target.value)}
+              <Select
+                onValueChange={(value) =>
+                  setToolExecutionMode(
+                    value === DEFAULT_TOOL_EXECUTION_MODE ? "" : value,
+                  )
+                }
+                value={toolExecutionMode || DEFAULT_TOOL_EXECUTION_MODE}
               >
-                <option value="">默认服务配置（推荐 MOCK_EXTERNAL）</option>
-                <option value="MOCK_EXTERNAL">MOCK_EXTERNAL（外部 MCP 必须命中 Mock）</option>
-                <option value="READ_ONLY_LIVE">READ_ONLY_LIVE（仅只读 MCP 实跑，写操作/未标注拦截）</option>
-                <option value="LIVE_WITH_MOCK">LIVE_WITH_MOCK（未命中 Mock 时穿透实跑，仅 Staging 联调）</option>
-              </select>
+                <SelectTrigger id={toolExecutionModeSelectId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={DEFAULT_TOOL_EXECUTION_MODE}>
+                    默认服务配置（推荐 MOCK_EXTERNAL）
+                  </SelectItem>
+                  <SelectItem value="MOCK_EXTERNAL">
+                    MOCK_EXTERNAL（外部 MCP 必须命中 Mock）
+                  </SelectItem>
+                  <SelectItem value="READ_ONLY_LIVE">
+                    READ_ONLY_LIVE（仅只读 MCP 实跑，写操作/未标注拦截）
+                  </SelectItem>
+                  <SelectItem value="LIVE_WITH_MOCK">
+                    LIVE_WITH_MOCK（未命中 Mock 时穿透实跑，仅 Staging 联调）
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <details className="space-y-2">
               <summary className="cursor-pointer text-sm">配置覆写与预算</summary>

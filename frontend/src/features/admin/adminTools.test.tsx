@@ -428,6 +428,16 @@ describe("管理工具页", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "编辑工具业务展示" });
 
+    const sideEffectSelect = within(dialog).getByRole("combobox", {
+      name: "副作用等级（评测隔离）",
+    });
+    expect(sideEffectSelect).toHaveTextContent("未标注");
+    await user.click(sideEffectSelect);
+    await user.click(
+      screen.getByRole("option", { name: /只读（READ_ONLY/ }),
+    );
+    expect(sideEffectSelect).toHaveTextContent("只读");
+
     await user.type(
       within(dialog).getByLabelText("中文展示名（可选）"),
       "发起付款",
@@ -456,7 +466,7 @@ describe("管理工具页", () => {
     });
 
     expect(patchedBody).toEqual({
-      side_effect_level: "UNKNOWN",
+      side_effect_level: "READ_ONLY",
       display_name: "发起付款",
       approval_summary_template: "{payee} {amount}",
       parameter_labels: {

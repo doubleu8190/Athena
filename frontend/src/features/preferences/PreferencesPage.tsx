@@ -29,6 +29,11 @@ import {
   EmptyState,
   InlineAlert,
   Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Skeleton,
   Switch,
   Textarea,
@@ -63,6 +68,15 @@ import {
   type UserMemory,
 } from "./model";
 import { SettingsLayout } from "./SettingsLayout";
+
+const MEMORY_CATEGORY_OPTIONS: readonly MemoryCategory[] = [
+  "preference",
+  "fact",
+  "decision",
+  "experience",
+];
+const EMPTY_PROJECT_VALUE = "__empty_project__";
+const COMPACT_SELECT_CLASS = "h-8 w-auto px-2.5 text-xs";
 
 function memorySourceBadge(source: UserMemory["source"]) {
   if (source === "chat_explicit" || source === "chat_auto") {
@@ -1027,49 +1041,89 @@ export function PreferencesPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
-                aria-label="新记忆归属"
-                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
-                onChange={(e) => {
-                  const val = e.target.value as MemoryScope;
-                  setNewMemoryScope(val);
-                  if (val === "project" && !newMemoryProjectId && projects.length > 0) {
+              <Select
+                onValueChange={(value) => {
+                  const next = value as MemoryScope;
+                  setNewMemoryScope(next);
+                  if (
+                    next === "project" &&
+                    !newMemoryProjectId &&
+                    projects.length > 0
+                  ) {
                     setNewMemoryProjectId(projects[0].id);
                   }
                 }}
                 value={newMemoryScope}
               >
-                <option value="personal">个人全局</option>
-                <option value="project">项目专属</option>
-              </select>
+                <SelectTrigger
+                  aria-label="新记忆归属"
+                  className={COMPACT_SELECT_CLASS}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent
+                  align="start"
+                  className="w-auto max-w-[var(--radix-select-content-available-width)]"
+                >
+                  <SelectItem value="personal">个人全局</SelectItem>
+                  <SelectItem value="project">项目专属</SelectItem>
+                </SelectContent>
+              </Select>
 
               {newMemoryScope === "project" ? (
-                <select
-                  aria-label="新记忆所属项目"
-                  className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
-                  onChange={(e) => setNewMemoryProjectId(e.target.value)}
-                  value={newMemoryProjectId}
+                <Select
+                  onValueChange={(value) =>
+                    setNewMemoryProjectId(
+                      value === EMPTY_PROJECT_VALUE ? "" : value,
+                    )
+                  }
+                  value={newMemoryProjectId || EMPTY_PROJECT_VALUE}
                 >
-                  <option value="">选择项目…</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label="新记忆所属项目"
+                    className={cn(COMPACT_SELECT_CLASS, "max-w-[220px]")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent
+                    align="start"
+                    className="w-auto max-w-[var(--radix-select-content-available-width)]"
+                  >
+                    <SelectItem value={EMPTY_PROJECT_VALUE}>
+                      选择项目…
+                    </SelectItem>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : null}
 
-              <select
-                aria-label="新记忆分类"
-                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
-                onChange={(e) => setNewMemoryCategory(e.target.value as MemoryCategory)}
+              <Select
+                onValueChange={(value) =>
+                  setNewMemoryCategory(value as MemoryCategory)
+                }
                 value={newMemoryCategory}
               >
-                <option value="preference">偏好</option>
-                <option value="fact">事实</option>
-                <option value="decision">决策</option>
-                <option value="experience">经历</option>
-              </select>
+                <SelectTrigger
+                  aria-label="新记忆分类"
+                  className={COMPACT_SELECT_CLASS}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent
+                  align="start"
+                  className="w-auto max-w-[var(--radix-select-content-available-width)]"
+                >
+                  {MEMORY_CATEGORY_OPTIONS.map((category) => (
+                    <SelectItem key={category} value={category}>
+                      {MEMORY_CATEGORY_LABELS[category]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
               <label
                 className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary select-none"
@@ -1138,40 +1192,61 @@ export function PreferencesPage() {
             </div>
 
             {scopeFilter === "project" ? (
-              <select
-                aria-label="按项目筛选记忆"
-                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
-                onChange={(e) => {
-                  setProjectFilter(e.target.value);
+              <Select
+                onValueChange={(value) => {
+                  const nextProject =
+                    value === EMPTY_PROJECT_VALUE ? "" : value;
+                  setProjectFilter(nextProject);
                   setPage(1);
-                  updateUrlScope("project", e.target.value);
+                  updateUrlScope("project", nextProject);
                 }}
-                value={projectFilter}
+                value={projectFilter || EMPTY_PROJECT_VALUE}
               >
-                <option value="">全部项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="按项目筛选记忆"
+                  className={cn(COMPACT_SELECT_CLASS, "max-w-[220px]")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent
+                  align="start"
+                  className="w-auto max-w-[var(--radix-select-content-available-width)]"
+                >
+                  <SelectItem value={EMPTY_PROJECT_VALUE}>全部项目</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             ) : null}
 
-            <select
-              aria-label="按分类筛选记忆"
-              className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
-              onChange={(e) => {
-                setCategoryFilter(e.target.value as "all" | MemoryCategory);
+            <Select
+              onValueChange={(value) => {
+                setCategoryFilter(value as "all" | MemoryCategory);
                 setPage(1);
               }}
               value={categoryFilter}
             >
-              <option value="all">全部分类</option>
-              <option value="preference">偏好</option>
-              <option value="fact">事实</option>
-              <option value="decision">决策</option>
-              <option value="experience">经历</option>
-            </select>
+              <SelectTrigger
+                aria-label="按分类筛选记忆"
+                className={COMPACT_SELECT_CLASS}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent
+                align="start"
+                className="w-auto max-w-[var(--radix-select-content-available-width)]"
+              >
+                <SelectItem value="all">全部分类</SelectItem>
+                {MEMORY_CATEGORY_OPTIONS.map((category) => (
+                  <SelectItem key={category} value={category}>
+                    {MEMORY_CATEGORY_LABELS[category]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
             <label
               className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary select-none"

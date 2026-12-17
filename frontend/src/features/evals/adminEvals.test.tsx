@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -220,6 +220,44 @@ describe("AdminEvalsPage", () => {
     expect(await screen.findByText("退货政策查询")).toBeInTheDocument();
 
     const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "添加用例" }));
+    const caseDialog = screen.getByRole("dialog", { name: "添加测试用例" });
+    const severitySelect = within(caseDialog).getByRole("combobox", {
+      name: "严重度",
+    });
+    expect(severitySelect).toHaveTextContent("normal");
+    await user.click(severitySelect);
+    await user.click(screen.getByRole("option", { name: "critical" }));
+    expect(severitySelect).toHaveTextContent("critical");
+    await user.click(within(caseDialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "添加测试用例" }),
+      ).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "发起评测" }));
+    const runDialog = screen.getByRole("dialog", { name: "发起评测实验" });
+    expect(
+      within(runDialog).getByRole("combobox", { name: "评测集" }),
+    ).toHaveTextContent("核心冒烟集 (v1)");
+    const modeSelect = within(runDialog).getByRole("combobox", {
+      name: "外部 MCP 工具执行模式",
+    });
+    expect(modeSelect).toHaveTextContent("默认服务配置（推荐 MOCK_EXTERNAL）");
+    await user.click(modeSelect);
+    await user.click(
+      screen.getByRole("option", { name: /READ_ONLY_LIVE（仅只读/ }),
+    );
+    expect(modeSelect).toHaveTextContent("READ_ONLY_LIVE");
+    await user.click(within(runDialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "发起评测实验" }),
+      ).not.toBeInTheDocument();
+    });
+
     await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
 
     expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();

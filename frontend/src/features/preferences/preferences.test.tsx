@@ -78,6 +78,7 @@ function installPreferencesFetch(options: PreferencesMockOptions = {}) {
     custom_instructions: string;
     memory_enabled: boolean;
   }> = [];
+  const createPayloads: Array<Record<string, unknown>> = [];
 
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -132,7 +133,10 @@ function installPreferencesFetch(options: PreferencesMockOptions = {}) {
               createError.status,
             );
           }
-          const body = JSON.parse(String(init?.body)) as { content: string };
+          const body = JSON.parse(String(init?.body)) as {
+            content: string;
+          } & Record<string, unknown>;
+          createPayloads.push(body);
           const created = makeMemory({
             content: body.content,
             id: `umem-created-${nextMemorySeq++}`,
@@ -186,6 +190,7 @@ function installPreferencesFetch(options: PreferencesMockOptions = {}) {
   return {
     fetchMock,
     putPayloads,
+    createPayloads,
     setCreateError(next: { detail: string; status: number } | null) {
       createError = next;
     },
@@ -445,12 +450,22 @@ describe("工作偏好与显式记忆页面（/preferences）", () => {
     // 手动新增一条备忘。
     const addTextarea = screen.getByLabelText("手动添加显式备忘");
     await user.type(addTextarea, "合同评审优先检查付款周期");
+    const categorySelect = screen.getByRole("combobox", { name: "新记忆分类" });
+    expect(categorySelect).toHaveTextContent("事实");
+    await user.click(categorySelect);
+    await user.click(screen.getByRole("option", { name: "偏好" }));
+    expect(categorySelect).toHaveTextContent("偏好");
     await user.click(screen.getByRole("button", { name: "添加备忘" }));
 
     expect(
       await screen.findByText("合同评审优先检查付款周期"),
     ).toBeInTheDocument();
     expect(screen.getByText("手动添加")).toBeInTheDocument();
+    expect(controller.createPayloads[0]).toMatchObject({
+      category: "preference",
+      content: "合同评审优先检查付款周期",
+      scope: "personal",
+    });
     expect(addTextarea).toHaveValue("");
     expect(screen.getByText(/已保存 2 \/ 500 条/)).toBeInTheDocument();
 

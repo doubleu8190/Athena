@@ -70,6 +70,9 @@ class ToolParameterSchemaTest(unittest.TestCase):
                 self.assertEqual(len(tools), expected_count)
                 total_tools += len(tools)
                 for tool in tools:
+                    description = tool.get("description", "")
+                    self.assertIn("使用场景：", description, f"{tool['name']} 缺少使用场景")
+                    self.assertIn("禁止使用场景：", description, f"{tool['name']} 缺少禁止使用场景")
                     schema = tool["inputSchema"]
                     for name, prop in schema["properties"].items():
                         self.assertTrue(

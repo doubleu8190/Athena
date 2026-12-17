@@ -20,101 +20,122 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
 
-    /**
-     * 检索与详情投影行（仅投影正文、来源定位与文档归属字段）。
-     */
-    record ChunkProjection(
-            String id,
-            String documentId,
-            String versionId,
-            Integer ordinal,
-            String content,
-            ChunkLocator locator,
-            String title,
-            String knowledgeBaseId) {}
+        /**
+         * 检索与详情投影行（仅投影正文、来源定位与文档归属字段）。
+         */
+        record ChunkProjection(
+                        String id,
+                        String documentId,
+                        String versionId,
+                        Integer ordinal,
+                        String content,
+                        ChunkLocator locator,
+                        String title,
+                        String knowledgeBaseId) {
+        }
 
-    @Insert("""
-            INSERT INTO knowledge_chunks(id, document_id, version_id, ordinal, content, locator, token_count)
-            VALUES(#{id}, #{documentId}, #{versionId}, #{ordinal}, #{content}, #{locator, typeHandler=com.athena.knowledge.typehandler.ChunkLocatorTypeHandler}, #{tokenCount})
-            """)
-    void insertChunk(@Param("id") String id, @Param("documentId") String documentId,
-            @Param("versionId") String versionId, @Param("ordinal") int ordinal,
-            @Param("content") String content, @Param("locator") ChunkLocator locator,
-            @Param("tokenCount") int tokenCount);
+        record ChunkInsertRow(
+                        String id,
+                        String documentId,
+                        String versionId,
+                        int ordinal,
+                        String content,
+                        ChunkLocator locator,
+                        int tokenCount) {
+        }
 
-    /**
-     * 读取单个可见分片详情（按文档与知识库权限过滤）。
-     */
-    @Select("""
-            SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
-                   d.title, d.knowledge_base_id
-            FROM knowledge_chunks c
-            JOIN knowledge_document_versions v ON v.id = c.version_id
-            JOIN knowledge_documents d ON d.id = v.document_id
-            JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
-            WHERE c.id = #{chunkId}
-              AND d.knowledge_base_id = #{baseId}
-              AND d.deleted_at IS NULL
-              AND kb.deleted_at IS NULL
-              AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
-            """)
-    @Results(id = "chunkProjectionMap", value = {})
-    @ConstructorArgs({
-        @Arg(column = "id", javaType = String.class, id = true),
-        @Arg(column = "document_id", javaType = String.class),
-        @Arg(column = "version_id", javaType = String.class),
-        @Arg(column = "ordinal", javaType = Integer.class),
-        @Arg(column = "content", javaType = String.class),
-        @Arg(column = "locator", javaType = ChunkLocator.class, typeHandler = ChunkLocatorTypeHandler.class),
-        @Arg(column = "title", javaType = String.class),
-        @Arg(column = "knowledge_base_id", javaType = String.class)
-    })
-    ChunkProjection getVisibleChunk(
-            @Param("ownerId") String ownerId,
-            @Param("baseId") String baseId,
-            @Param("chunkId") String chunkId);
+        default void insertChunksBatch(List<ChunkInsertRow> rows) {
+                if (rows == null || rows.isEmpty()) {
+                        return;
+                }
+                insertChunksBatchInternal(rows);
+        }
 
-    @Select("""
-            <script>
-            SELECT v.id AS version_id, v.embedding_profile_id
-            FROM knowledge_document_versions v
-            JOIN knowledge_documents d ON d.active_version_id = v.id AND d.id = v.document_id
-            JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
-            WHERE d.knowledge_base_id IN
-            <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-            AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
-            AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
-            </script>
-            """)
-    List<VisibleVersion> visibleVersions(@Param("ownerId") String ownerId, @Param("baseIds") List<String> baseIds);
+        @Insert("""
+                        <script>
+                        INSERT INTO knowledge_chunks(id, document_id, version_id, ordinal, content, locator, token_count)
+                        VALUES
+                        <foreach collection="rows" item="row" separator=",">
+                            (#{row.id}, #{row.documentId}, #{row.versionId}, #{row.ordinal}, #{row.content}, #{row.locator, typeHandler=com.athena.knowledge.typehandler.ChunkLocatorTypeHandler}, #{row.tokenCount})
+                        </foreach>
+                        </script>
+                        """)
+        void insertChunksBatchInternal(@Param("rows") List<ChunkInsertRow> rows);
 
-    record VisibleVersion(String versionId, String embeddingProfileId) {}
+        /**
+         * 读取单个可见分片详情（按文档与知识库权限过滤）。
+         */
+        @Select("""
+                        SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
+                               d.title, d.knowledge_base_id
+                        FROM knowledge_chunks c
+                        JOIN knowledge_document_versions v ON v.id = c.version_id
+                        JOIN knowledge_documents d ON d.id = v.document_id
+                        JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+                        WHERE c.id = #{chunkId}
+                          AND d.knowledge_base_id = #{baseId}
+                          AND d.deleted_at IS NULL
+                          AND kb.deleted_at IS NULL
+                          AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
+                        """)
+        @Results(id = "chunkProjectionMap", value = {})
+        @ConstructorArgs({
+                        @Arg(column = "id", javaType = String.class, id = true),
+                        @Arg(column = "document_id", javaType = String.class),
+                        @Arg(column = "version_id", javaType = String.class),
+                        @Arg(column = "ordinal", javaType = Integer.class),
+                        @Arg(column = "content", javaType = String.class),
+                        @Arg(column = "locator", javaType = ChunkLocator.class, typeHandler = ChunkLocatorTypeHandler.class),
+                        @Arg(column = "title", javaType = String.class),
+                        @Arg(column = "knowledge_base_id", javaType = String.class)
+        })
+        ChunkProjection getVisibleChunk(
+                        @Param("ownerId") String ownerId,
+                        @Param("baseId") String baseId,
+                        @Param("chunkId") String chunkId);
 
-    @Select("""
-            <script>
-            SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
-                   d.title, d.knowledge_base_id
-            FROM knowledge_chunks c
-            JOIN knowledge_documents d ON d.id = c.document_id AND d.active_version_id = c.version_id
-            JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
-            WHERE c.id IN
-            <foreach collection="chunkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-            AND d.knowledge_base_id IN
-            <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-            AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
-            AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
-            </script>
-            """)
-    @ResultMap("chunkProjectionMap")
-    List<ChunkProjection> activeChunks(@Param("ownerId") String ownerId,
-            @Param("baseIds") List<String> baseIds, @Param("chunkIds") List<String> chunkIds);
+        @Select("""
+                        <script>
+                        SELECT v.id AS version_id, v.embedding_profile_id
+                        FROM knowledge_document_versions v
+                        JOIN knowledge_documents d ON d.active_version_id = v.id AND d.id = v.document_id
+                        JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+                        WHERE d.knowledge_base_id IN
+                        <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                        AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
+                        AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
+                        </script>
+                        """)
+        List<VisibleVersion> visibleVersions(@Param("ownerId") String ownerId, @Param("baseIds") List<String> baseIds);
 
-    @Select("""
-            SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
-                   d.title, d.knowledge_base_id
-            FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-            WHERE c.version_id = #{versionId} ORDER BY c.ordinal
-            """)
-    @ResultMap("chunkProjectionMap")
-    List<ChunkProjection> versionChunks(@Param("versionId") String versionId);
+        record VisibleVersion(String versionId, String embeddingProfileId) {
+        }
+
+        @Select("""
+                        <script>
+                        SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
+                               d.title, d.knowledge_base_id
+                        FROM knowledge_chunks c
+                        JOIN knowledge_documents d ON d.id = c.document_id AND d.active_version_id = c.version_id
+                        JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+                        WHERE c.id IN
+                        <foreach collection="chunkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                        AND d.knowledge_base_id IN
+                        <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                        AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
+                        AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
+                        </script>
+                        """)
+        @ResultMap("chunkProjectionMap")
+        List<ChunkProjection> activeChunks(@Param("ownerId") String ownerId,
+                        @Param("baseIds") List<String> baseIds, @Param("chunkIds") List<String> chunkIds);
+
+        @Select("""
+                        SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
+                               d.title, d.knowledge_base_id
+                        FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+                        WHERE c.version_id = #{versionId} ORDER BY c.ordinal
+                        """)
+        @ResultMap("chunkProjectionMap")
+        List<ChunkProjection> versionChunks(@Param("versionId") String versionId);
 }

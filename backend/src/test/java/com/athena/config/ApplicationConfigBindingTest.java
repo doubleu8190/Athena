@@ -46,7 +46,10 @@ class ApplicationConfigBindingTest {
         assertEquals("athena_dev", env.getProperty("spring.datasource.username"));
         String dbPassword = env.getProperty("spring.datasource.password");
         assertTrue(dbPassword != null && !dbPassword.isBlank());
-        assertEquals("5", env.getProperty("spring.datasource.hikari.maximum-pool-size"));
+        assertEquals("20", env.getProperty("spring.datasource.hikari.maximum-pool-size"));
+        assertEquals("5", env.getProperty("spring.datasource.hikari.minimum-idle"));
+        assertEquals("10000", env.getProperty("spring.datasource.hikari.connection-timeout"));
+        assertEquals("30000", env.getProperty("spring.datasource.hikari.leak-detection-threshold"));
         assertEquals("redis://127.0.0.1:6379/0", env.getProperty("spring.data.redis.url"));
 
         Binder binder = Binder.get(env);
@@ -115,6 +118,9 @@ class ApplicationConfigBindingTest {
                                 Map.entry("ATHENA_DATABASE_USERNAME", "athena_user"),
                                 Map.entry("ATHENA_DATABASE_PASSWORD", "p@ssword"),
                                 Map.entry("ATHENA_DATABASE_POOL_SIZE", "16"),
+                                Map.entry("ATHENA_DATABASE_MIN_IDLE", "4"),
+                                Map.entry("ATHENA_DATABASE_CONNECTION_TIMEOUT_MS", "8000"),
+                                Map.entry("ATHENA_DATABASE_LEAK_DETECTION_MS", "0"),
                                 Map.entry("ATHENA_REDIS_URL", "redis://redis.internal:6379/1"),
                                 Map.entry("ATHENA_STORAGE_ENDPOINT", "minio.internal:9000"),
                                 Map.entry("ATHENA_STORAGE_ACCESS_KEY", "ak"),
@@ -163,6 +169,9 @@ class ApplicationConfigBindingTest {
         assertEquals("athena_user", env.getProperty("spring.datasource.username"));
         assertEquals("p@ssword", env.getProperty("spring.datasource.password"));
         assertEquals("16", env.getProperty("spring.datasource.hikari.maximum-pool-size"));
+        assertEquals("4", env.getProperty("spring.datasource.hikari.minimum-idle"));
+        assertEquals("8000", env.getProperty("spring.datasource.hikari.connection-timeout"));
+        assertEquals("0", env.getProperty("spring.datasource.hikari.leak-detection-threshold"));
         assertEquals("redis://redis.internal:6379/1", env.getProperty("spring.data.redis.url"));
 
         Binder binder = Binder.get(env);

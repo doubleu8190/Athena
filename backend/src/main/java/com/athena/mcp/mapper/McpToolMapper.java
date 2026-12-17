@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.List;
 import java.util.Map;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.ResultMap;
@@ -66,4 +67,36 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         @Param("description") String description,
                         @Param("inputSchema") Map<String, Object> inputSchema,
                         @Param("outputSchema") Map<String, Object> outputSchema);
+
+        default void insertBatch(List<McpToolEntity> rows) {
+                if (rows == null || rows.isEmpty()) {
+                        return;
+                }
+                insertBatchInternal(rows);
+        }
+
+        /**
+         * 批量插入新发现的 MCP 工具。
+         */
+        @Insert({
+                        "<script>",
+                        "INSERT INTO mcp_tools (",
+                        "id, server_id, remote_name, function_name, description, ",
+                        "input_schema, output_schema, requires_approval, bound_to_main_agent, ",
+                        "side_effect_level, display_name, approval_summary_template, result_summary_template, ",
+                        "parameter_labels, result_labels, created_at",
+                        ") VALUES ",
+                        "<foreach collection='rows' item='row' separator=','>",
+                        "(#{row.id}, #{row.serverId}, #{row.remoteName}, #{row.functionName}, #{row.description}, ",
+                        "#{row.inputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, ",
+                        "#{row.outputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, ",
+                        "#{row.requiresApproval}, #{row.boundToMainAgent}, #{row.sideEffectLevel}, ",
+                        "#{row.displayName}, #{row.approvalSummaryTemplate}, #{row.resultSummaryTemplate}, ",
+                        "#{row.parameterLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",
+                        "#{row.resultLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",
+                        "#{row.createdAt})",
+                        "</foreach>",
+                        "</script>"
+        })
+        void insertBatchInternal(@Param("rows") List<McpToolEntity> rows);
 }

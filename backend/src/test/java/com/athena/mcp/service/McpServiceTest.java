@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.common.enums.SecretPurpose;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.mcp.McpPostgresTestSupport;
+import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
@@ -35,8 +37,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -666,6 +670,172 @@ class McpServiceTest {
                                                                     null)));
                     assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
                     assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
+                });
+    }
+
+    @Test
+    void registerAndRediscoverSyncToolsAtDiscoveryLimitAndBatchInsert() throws Exception {
+        McpPostgresTestSupport.withIsolatedSchema(
+                "mcp_batch_tools",
+                ctx -> {
+                    AuthContext admin =
+                            McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
+                    int discoveryLimit = McpTransportClient.MAX_DISCOVERED_TOOLS;
+                    Path toolsFile = Files.createTempFile("mcp-batch-tools-", ".json");
+                    try {
+                        List<Map<String, Object>> initialTools = new ArrayList<>(discoveryLimit);
+                        for (int i = 0; i < discoveryLimit; i++) {
+                            initialTools.add(
+                                    Map.of(
+                                            "name",
+                                            String.format("tool_%03d", i),
+                                            "description",
+                                            "初始工具 " + i,
+                                            "inputSchema",
+                                            Map.of("type", "object"),
+                                            "outputSchema",
+                                            Map.of("type", "object")));
+                        }
+                        Files.writeString(toolsFile, MAPPER.writeValueAsString(initialTools));
+
+                        List<String> args =
+                                McpPostgresTestSupport.stdioMcpFileBackedScriptArgs(
+                                        toolsFile.toString());
+                        McpServerResponse created =
+                                ctx.mcpService()
+                                        .registerMcp(
+                                                admin,
+                                                new McpServerCreateRequest(
+                                                        "Batch Tools MCP",
+                                                        McpTransport.STDIO,
+                                                        null,
+                                                        "/bin/sh",
+                                                        args,
+                                                        "/tmp",
+                                                        Map.of(),
+                                                        VisibilityScope.COMPANY,
+                                                        null,
+                                                        null));
+
+                        List<McpToolEntity> inserted =
+                                ctx.toolMapper()
+                                        .selectList(
+                                                new LambdaQueryWrapper<McpToolEntity>()
+                                                        .eq(
+                                                                McpToolEntity::getServerId,
+                                                                created.id()));
+                        assertEquals(discoveryLimit, inserted.size());
+
+                        // 构造第二批工具清单：淘汰前 190 个旧工具，保留最后 10 个并更新描述，新增 190 个新工具
+                        List<Map<String, Object>> nextTools = new ArrayList<>(discoveryLimit);
+                        for (int i = 190; i < discoveryLimit; i++) {
+                            nextTools.add(
+                                    Map.of(
+                                            "name",
+                                            String.format("tool_%03d", i),
+                                            "description",
+                                            "保留更新工具 " + i,
+                                            "inputSchema",
+                                            Map.of("type", "object"),
+                                            "outputSchema",
+                                            Map.of("type", "object")));
+                        }
+                        for (int i = discoveryLimit; i < discoveryLimit + 190; i++) {
+                            nextTools.add(
+                                    Map.of(
+                                            "name",
+                                            String.format("tool_%03d", i),
+                                            "description",
+                                            "新增工具 " + i,
+                                            "inputSchema",
+                                            Map.of("type", "object"),
+                                            "outputSchema",
+                                            Map.of("type", "object")));
+                        }
+                        Files.writeString(toolsFile, MAPPER.writeValueAsString(nextTools));
+
+                        String patchJson =
+                                "{\"expected_config_version\":1,\"rediscover\":true}";
+                        McpServerPatchRequest patch =
+                                McpServerPatchRequest.fromJsonNode(MAPPER.readTree(patchJson));
+                        McpServerResponse patched =
+                                ctx.mcpService().patchMcp(admin, created.id(), patch);
+                        assertEquals(2, patched.configVersion());
+
+                        List<McpToolEntity> synced =
+                                ctx.toolMapper()
+                                        .selectList(
+                                                new LambdaQueryWrapper<McpToolEntity>()
+                                                        .eq(
+                                                                McpToolEntity::getServerId,
+                                                                created.id()));
+                        assertEquals(discoveryLimit, synced.size());
+
+                        Map<String, McpToolEntity> byRemoteName =
+                                synced.stream()
+                                        .collect(
+                                                Collectors.toMap(
+                                                        McpToolEntity::getRemoteName, t -> t));
+                        assertFalse(byRemoteName.containsKey("tool_000"));
+                        assertFalse(byRemoteName.containsKey("tool_189"));
+                        assertEquals(
+                                "保留更新工具 190",
+                                byRemoteName.get("tool_190").getDescription());
+                        assertEquals(
+                                "新增工具 389",
+                                byRemoteName.get("tool_389").getDescription());
+
+                        // 直接验证 McpToolMapper.insertBatch 超过 200 条记录的真实 PostgreSQL 批量写库能力
+                        ctx.toolMapper()
+                                .delete(
+                                        new LambdaQueryWrapper<McpToolEntity>()
+                                                .eq(McpToolEntity::getServerId, created.id()));
+                        int mapperBatchCount = 220;
+                        List<McpToolEntity> batchEntities = new ArrayList<>(mapperBatchCount);
+                        for (int i = 0; i < mapperBatchCount; i++) {
+                            McpToolEntity entity = new McpToolEntity();
+                            entity.setId(String.format("tool_batch_%03d", i));
+                            entity.setServerId(created.id());
+                            entity.setRemoteName(String.format("batch_remote_%03d", i));
+                            entity.setFunctionName(String.format("mcp_batch_%03d", i));
+                            entity.setDescription("批量工具 " + i);
+                            entity.setInputSchema(Map.of("type", "object"));
+                            entity.setOutputSchema(Map.of("type", "object"));
+                            entity.setRequiresApproval(i % 2 == 0);
+                            entity.setBoundToMainAgent(false);
+                            entity.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
+                            entity.setParameterLabels(Map.of("q", "查询词"));
+                            entity.setResultLabels(Map.of("ok", "结果"));
+                            entity.setCreatedAt(ctx.clock().instant());
+                            batchEntities.add(entity);
+                        }
+                        ctx.toolMapper().insertBatch(batchEntities);
+
+                        List<McpToolEntity> batchStored =
+                                ctx.toolMapper()
+                                        .selectList(
+                                                new LambdaQueryWrapper<McpToolEntity>()
+                                                        .eq(
+                                                                McpToolEntity::getServerId,
+                                                                created.id()));
+                        assertEquals(mapperBatchCount, batchStored.size());
+                        Map<String, McpToolEntity> storedByRemote =
+                                batchStored.stream()
+                                        .collect(
+                                                Collectors.toMap(
+                                                        McpToolEntity::getRemoteName, t -> t));
+                        assertEquals(
+                                "批量工具 0",
+                                storedByRemote.get("batch_remote_000").getDescription());
+                        assertEquals(
+                                "查询词",
+                                storedByRemote.get("batch_remote_000").getParameterLabels().get("q"));
+                        assertEquals(
+                                "批量工具 219",
+                                storedByRemote.get("batch_remote_219").getDescription());
+                    } finally {
+                        Files.deleteIfExists(toolsFile);
+                    }
                 });
     }
 }

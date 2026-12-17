@@ -564,9 +564,23 @@ public class McpService {
                 return prepared;
         }
 
+        private static final int TOOL_WRITE_BATCH_SIZE = 200;
+
         private void insertTools(String serverId, List<PreparedTool> preparedTools, Instant createdAt) {
+                if (preparedTools == null || preparedTools.isEmpty()) {
+                        return;
+                }
+                List<McpToolEntity> entities = new ArrayList<>(preparedTools.size());
                 for (PreparedTool tool : preparedTools) {
-                        toolMapper.insert(newToolEntity(serverId, tool, createdAt));
+                        entities.add(newToolEntity(serverId, tool, createdAt));
+                }
+                insertToolEntitiesBatch(entities);
+        }
+
+        private void insertToolEntitiesBatch(List<McpToolEntity> entities) {
+                for (int start = 0; start < entities.size(); start += TOOL_WRITE_BATCH_SIZE) {
+                        int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, entities.size());
+                        toolMapper.insertBatch(entities.subList(start, end));
                 }
         }
 
@@ -583,17 +597,27 @@ public class McpService {
                 for (PreparedTool pt : desiredTools) {
                         desiredRemoteNames.add(pt.remoteName());
                 }
+                List<String> obsoleteToolIds = new ArrayList<>();
                 for (McpToolEntity old : existingRows) {
                         if (!desiredRemoteNames.contains(old.getRemoteName())) {
-                                toolMapper.deleteById(old.getId());
+                                obsoleteToolIds.add(old.getId());
                         } else {
                                 existingByRemote.put(old.getRemoteName(), old);
                         }
                 }
+                if (!obsoleteToolIds.isEmpty()) {
+                        for (int start = 0; start < obsoleteToolIds.size(); start += TOOL_WRITE_BATCH_SIZE) {
+                                int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, obsoleteToolIds.size());
+                                toolMapper.delete(
+                                                new LambdaQueryWrapper<McpToolEntity>()
+                                                                .in(McpToolEntity::getId, obsoleteToolIds.subList(start, end)));
+                        }
+                }
+                List<McpToolEntity> toolsToInsert = new ArrayList<>();
                 for (PreparedTool tool : desiredTools) {
                         McpToolEntity existing = existingByRemote.get(tool.remoteName());
                         if (existing == null) {
-                                toolMapper.insert(newToolEntity(serverId, tool, now));
+                                toolsToInsert.add(newToolEntity(serverId, tool, now));
                         } else {
                                 // 仅更新描述、输入/输出 Schema 以及缺失时的默认副作用等级，
                                 // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
@@ -603,6 +627,9 @@ public class McpService {
                                                 tool.inputSchema(),
                                                 tool.outputSchema());
                         }
+                }
+                if (!toolsToInsert.isEmpty()) {
+                        insertToolEntitiesBatch(toolsToInsert);
                 }
         }
 

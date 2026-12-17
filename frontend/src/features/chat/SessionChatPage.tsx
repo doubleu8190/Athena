@@ -250,6 +250,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     [currentRunToolCallsQuery.data?.pages, subagentTasks.length],
   );
 
+  const hasAnswerText = Boolean(transientText);
   const progressSlot = useMemo(() => {
     // 零 Run 空会话必须返回 null，确保 ChatMessageList 正常渲染「开始这段对话」空态。
     if (!run || !status) {
@@ -258,7 +259,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     return (
       <ExecutionProgressAccordion
         disclosure={reasoningDisclosure}
-        hasAnswerText={Boolean(transientText)}
+        hasAnswerText={hasAnswerText}
         hasReasoning={run.has_reasoning}
         liveReasoningRounds={liveReasoning}
         onPreviewFile={handlePreviewFile}
@@ -271,6 +272,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     );
   }, [
     handlePreviewFile,
+    hasAnswerText,
     liveReasoning,
     reasoningDisclosure,
     run,
@@ -278,7 +280,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     status,
     streamEvents,
     subagentTasks,
-    transientText,
   ]);
 
   const topAlertSlot = useMemo(() => {

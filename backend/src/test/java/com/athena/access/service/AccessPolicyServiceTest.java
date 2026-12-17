@@ -20,6 +20,7 @@ import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.web.DomainException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -231,6 +232,115 @@ class AccessPolicyServiceTest {
             assertThat(config.grants())
                     .containsExactly(new VisibilityGrantInput(
                             GrantTargetType.DEPARTMENT, "dept_fin", false));
+        });
+    }
+
+    @Test
+    void prefixPruningAndLikeEscapingHandleWildcardsAndRedundantSubpathsOffline() {
+        assertThat(AccessPolicyService.pruneRedundantPrefixes(null)).isEmpty();
+        assertThat(AccessPolicyService.pruneRedundantPrefixes(List.of())).isEmpty();
+        assertThat(AccessPolicyService.pruneRedundantPrefixes(List.of(
+                "/dept_root/dept_rd/dept_platform/",
+                "/dept_root/dept_rd/",
+                "/dept_root/dept_rd/",
+                "/dept_root/dept_fin/")))
+                .containsExactly("/dept_root/dept_rd/", "/dept_root/dept_fin/");
+
+        assertThat(AccessPolicyService.escapeLikePrefix("/dept_rd/"))
+                .isEqualTo("/dept\\_rd/");
+        assertThat(AccessPolicyService.escapeLikePrefix("/a%b\\c_d/"))
+                .isEqualTo("/a\\%b\\\\c\\_d/");
+    }
+
+    @Test
+    void deptAdminSubtreeExpansionEscapesUnderscoreAndSupportsMultipleDisjointSubtrees()
+            throws Exception {
+        AccessPostgresTestSupport.withIsolatedSchema("it_access_sub", ctx -> {
+            Instant now = ctx.clock().instant();
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "usr_root", "root@example.com",
+                    UserRole.SUPER_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "usr_multi_admin", "multi@example.com",
+                    UserRole.DEPT_ADMIN, UserStatus.ACTIVE, now);
+
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_rd", "ext_rd", "RD",
+                    "/dept_root/dept_rd/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_rd_sub", "ext_rd_sub", "RD Sub",
+                    "/dept_root/dept_rd/dept_rd_sub/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_rd_archived", "ext_rd_arch", "RD Archived",
+                    "/dept_root/dept_rd/dept_rd_archived/", DepartmentStatus.ARCHIVED, now);
+            // 下划线若未转义，LIKE '/dept_root/dept_rd/%' 会误匹配 '/deptXroot/deptXrd/...'
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_lookalike", "ext_look", "Lookalike",
+                    "/deptXroot/deptXrd/dept_lookalike/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_ops", "ext_ops", "Ops",
+                    "/dept_root/dept_ops/", DepartmentStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedDepartment(
+                    ctx.jdbc(), "dept_ops_sub", "ext_ops_sub", "Ops Sub",
+                    "/dept_root/dept_ops/dept_ops_sub/", DepartmentStatus.ACTIVE, now);
+
+            AccessPostgresTestSupport.seedDeptAdminScope(
+                    ctx.jdbc(), "usr_multi_admin", "dept_rd", true, "usr_root", now);
+            AccessPostgresTestSupport.seedDeptAdminScope(
+                    ctx.jdbc(), "usr_multi_admin", "dept_rd_sub", true, "usr_root", now);
+            AccessPostgresTestSupport.seedDeptAdminScope(
+                    ctx.jdbc(), "usr_multi_admin", "dept_ops", true, "usr_root", now);
+
+            UserAccessSnapshot snapshot = ctx.accessPolicyService().getUserSnapshot("usr_multi_admin");
+            assertThat(snapshot).isNotNull();
+            assertThat(snapshot.managedDepartmentIds())
+                    .containsExactlyInAnyOrder("dept_rd", "dept_rd_sub", "dept_ops", "dept_ops_sub");
+            assertThat(snapshot.subtreeManagedDepartmentIds())
+                    .containsExactlyInAnyOrder("dept_rd", "dept_rd_sub", "dept_ops", "dept_ops_sub");
+            assertThat(snapshot.managedDepartmentIds())
+                    .doesNotContain("dept_rd_archived", "dept_lookalike");
+        });
+    }
+
+    @Test
+    void replaceResourceGrantsPersistsAcrossMultipleBatchesAndReplacesExisting() throws Exception {
+        AccessPostgresTestSupport.withIsolatedSchema("it_access_batch", ctx -> {
+            int batchCount = 225;
+            List<VisibilityGrantInput> batchInputs = new ArrayList<>(batchCount);
+            for (int i = 0; i < batchCount; i++) {
+                batchInputs.add(new VisibilityGrantInput(
+                        GrantTargetType.DEPARTMENT,
+                        String.format("dept_%03d", i),
+                        i % 2 == 0));
+            }
+
+            List<VisibilityGrant> saved = ctx.accessPolicyService().replaceResourceGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1", batchInputs);
+            assertThat(saved).hasSize(batchCount);
+
+            List<VisibilityGrant> persisted = ctx.accessPolicyService().listGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1");
+            assertThat(persisted).hasSize(batchCount);
+            assertThat(persisted.get(0).targetId()).isEqualTo("dept_000");
+            assertThat(persisted.get(0).includeSubdepartments()).isTrue();
+            assertThat(persisted.get(batchCount - 1).targetId()).isEqualTo("dept_224");
+            assertThat(persisted.get(batchCount - 1).includeSubdepartments()).isTrue();
+
+            List<VisibilityGrantInput> replacement = List.of(
+                    new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "dept_a", false),
+                    new VisibilityGrantInput(GrantTargetType.DEPARTMENT, "dept_b", true),
+                    new VisibilityGrantInput(GrantTargetType.ROLE, "member", false));
+            List<VisibilityGrant> replaced = ctx.accessPolicyService().replaceResourceGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1", replacement);
+            assertThat(replaced).hasSize(3);
+            assertThat(ctx.accessPolicyService().listGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1")).hasSize(3);
+
+            List<VisibilityGrant> cleared = ctx.accessPolicyService().replaceResourceGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1", List.of());
+            assertThat(cleared).isEmpty();
+            assertThat(ctx.accessPolicyService().listGrants(
+                    ResourceType.KNOWLEDGE_BASE, "kb_batch_1")).isEmpty();
         });
     }
 }

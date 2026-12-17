@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.knowledge.KnowledgeIntegrationTestSupport;
 import com.athena.knowledge.client.QdrantClient;
+import com.athena.knowledge.mapper.KnowledgeIndexStageMapper.StageInsertRow;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.security.enums.UserRole;
@@ -45,7 +46,7 @@ class KnowledgeIndexServiceTest {
                             "{\"kind\":\"text\"}",
                             ctx.embeddingClient().profileId(),
                             ctx.clock().instant());
-                    ctx.stageMapper().save("c1", "[1,0,0]", "Title");
+                    ctx.stageMapper().saveBatch(List.of(new StageInsertRow("c1", "[1,0,0]", "Title")));
                     ctx.embeddingServer().resetRequestCount();
 
                     ctx.indexService()

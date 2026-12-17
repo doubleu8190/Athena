@@ -1295,9 +1295,20 @@ public class RunContextAssembler {
         if (project != null) {
             addNonBlankIds(selectedIds, project.getDefaultSkillIds());
         }
-        for (SkillEntity s : skillService.listEnabledSkillsForUser(run.getOwnerId())) {
+        List<SkillEntity> enabledSkills = skillService.listEnabledSkillsForUser(run.getOwnerId());
+        if (enabledSkills.isEmpty()) {
+            return skills;
+        }
+        List<String> versionIds = new ArrayList<>(enabledSkills.size());
+        for (SkillEntity s : enabledSkills) {
+            if (s.getCurrentVersionId() != null && !s.getCurrentVersionId().isBlank()) {
+                versionIds.add(s.getCurrentVersionId());
+            }
+        }
+        Map<String, SkillVersionEntity> versionsById = skillService.getVersionEntitiesByIds(versionIds);
+        for (SkillEntity s : enabledSkills) {
             SkillVersionEntity ver = s.getCurrentVersionId() != null
-                    ? skillService.getVersionEntity(s.getCurrentVersionId())
+                    ? versionsById.get(s.getCurrentVersionId())
                     : null;
             SkillManifest manifest = ver != null ? ver.getManifest() : null;
             String name = manifest != null && !manifest.name().isBlank() ? manifest.name().trim() : s.getSlug();

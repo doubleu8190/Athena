@@ -9,7 +9,10 @@ spring:
     username: ${ATHENA_DATABASE_USERNAME:athena_dev}
     password: ${ATHENA_DATABASE_PASSWORD:U8YYdE7qEHPnrsLDrVgpjqme_XzQQ3r7o_OYH2KGvEE}
     hikari:
-      maximum-pool-size: ${ATHENA_DATABASE_POOL_SIZE:5}
+      maximum-pool-size: ${ATHENA_DATABASE_POOL_SIZE:20}
+      minimum-idle: ${ATHENA_DATABASE_MIN_IDLE:5}
+      connection-timeout: ${ATHENA_DATABASE_CONNECTION_TIMEOUT_MS:10000}
+      leak-detection-threshold: ${ATHENA_DATABASE_LEAK_DETECTION_MS:30000}
   data:
     redis:
       url: ${ATHENA_REDIS_URL:redis://${ATHENA_HOST:127.0.0.1}:6379/0}

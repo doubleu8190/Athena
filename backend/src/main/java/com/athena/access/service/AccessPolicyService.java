@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -263,6 +264,8 @@ public class AccessPolicyService {
                 visibilityScope, normalizedDept, validated.normalized());
     }
 
+    private static final int GRANT_WRITE_BATCH_SIZE = 200;
+
     @Transactional(rollbackFor = Exception.class)
     public List<VisibilityGrant> replaceResourceGrants(
             ResourceType resourceType,
@@ -273,6 +276,7 @@ public class AccessPolicyService {
             return List.of();
         }
         Instant now = Instant.now(clock);
+        List<ResourceVisibilityGrantEntity> entities = new ArrayList<>(grants.size());
         List<VisibilityGrant> saved = new ArrayList<>(grants.size());
         for (VisibilityGrantInput input : grants) {
             ResourceVisibilityGrantEntity entity = new ResourceVisibilityGrantEntity();
@@ -283,8 +287,12 @@ public class AccessPolicyService {
             entity.setTargetId(input.targetId());
             entity.setIncludeSubdepartments(input.includeSubdepartments());
             entity.setCreatedAt(now);
-            grantMapper.insert(entity);
+            entities.add(entity);
             saved.add(toModel(entity));
+        }
+        for (int start = 0; start < entities.size(); start += GRANT_WRITE_BATCH_SIZE) {
+            int end = Math.min(start + GRANT_WRITE_BATCH_SIZE, entities.size());
+            grantMapper.insertBatch(entities.subList(start, end));
         }
         return saved;
     }
@@ -648,30 +656,69 @@ public class AccessPolicyService {
             List<String> subtreePaths,
             Set<String> managedIds,
             Set<String> subtreeManagedIds) {
-        if (subtreePaths.isEmpty()) {
+        List<String> prefixes = pruneRedundantPrefixes(subtreePaths);
+        if (prefixes.isEmpty()) {
             return;
         }
-        List<DepartmentEntity> allActive = departmentMapper.selectList(
-                new LambdaQueryWrapper<DepartmentEntity>()
-                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
-        for (DepartmentEntity dept : allActive) {
-            if (matchesAnyPrefix(dept.getPath(), subtreePaths)) {
-                managedIds.add(dept.getId());
-                subtreeManagedIds.add(dept.getId());
-            }
+        // 利用 departments(path varchar_pattern_ops) 前缀索引仅查询命中子树的活跃部门 ID
+        LambdaQueryWrapper<DepartmentEntity> query = new LambdaQueryWrapper<DepartmentEntity>()
+                .select(DepartmentEntity::getId)
+                .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE)
+                .and(wrapper -> {
+                    for (int i = 0; i < prefixes.size(); i++) {
+                        if (i > 0) {
+                            wrapper.or();
+                        }
+                        wrapper.likeRight(DepartmentEntity::getPath, escapeLikePrefix(prefixes.get(i)));
+                    }
+                });
+        List<DepartmentEntity> matched = departmentMapper.selectList(query);
+        for (DepartmentEntity dept : matched) {
+            managedIds.add(dept.getId());
+            subtreeManagedIds.add(dept.getId());
         }
     }
 
-    private static boolean matchesAnyPrefix(String path, List<String> prefixes) {
-        if (path == null) {
-            return false;
+    static List<String> pruneRedundantPrefixes(List<String> prefixes) {
+        if (prefixes == null || prefixes.isEmpty()) {
+            return List.of();
         }
+        List<String> sorted = new ArrayList<>();
         for (String prefix : prefixes) {
-            if (path.startsWith(prefix)) {
-                return true;
+            if (prefix != null && !prefix.isEmpty()) {
+                sorted.add(prefix);
             }
         }
-        return false;
+        if (sorted.isEmpty()) {
+            return List.of();
+        }
+        sorted.sort(Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder()));
+        List<String> minimal = new ArrayList<>(sorted.size());
+        for (String candidate : sorted) {
+            boolean covered = false;
+            for (String kept : minimal) {
+                if (candidate.startsWith(kept)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                minimal.add(candidate);
+            }
+        }
+        return minimal;
+    }
+
+    static String escapeLikePrefix(String prefix) {
+        StringBuilder escaped = new StringBuilder(prefix.length() + 4);
+        for (int i = 0; i < prefix.length(); i++) {
+            char c = prefix.charAt(i);
+            if (c == '\\' || c == '%' || c == '_') {
+                escaped.append('\\');
+            }
+            escaped.append(c);
+        }
+        return escaped.toString();
     }
 
     private void ensureAllDepartmentsActive(List<String> deptIdsToCheck) {

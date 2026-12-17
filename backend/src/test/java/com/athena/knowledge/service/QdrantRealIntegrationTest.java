@@ -309,7 +309,8 @@ class QdrantRealIntegrationTest {
             qdrant.delete("version_id", "v_hidden");
 
 
-            stages.save("leave", KnowledgeIndexService.json(vectors.get(0)), "Validation");
+            stages.saveBatch(List.of(new KnowledgeIndexStageMapper.StageInsertRow(
+                    "leave", KnowledgeIndexService.json(vectors.get(0)), "Validation")));
             assertThat(KnowledgeIndexService.vector(stages.load("v_leave").get(0).vector()))
                     .hasSize(1024);
             stages.deleteVersion("v_leave");

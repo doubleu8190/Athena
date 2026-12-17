@@ -45,10 +45,14 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -116,6 +120,41 @@ public class SkillService {
             return null;
         }
         return versionMapper.selectById(versionId);
+    }
+
+    private static final int VERSION_QUERY_BATCH_SIZE = 200;
+
+    /**
+     * 按版本 ID 集合分批 IN 查询技能版本，避免循环 N+1 查询与单条 SQL 绑定参数过长。
+     */
+    @SuppressWarnings("null")
+    public Map<String, SkillVersionEntity> getVersionEntitiesByIds(Collection<String> versionIds) {
+        if (versionIds == null || versionIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> validIds = new LinkedHashSet<>();
+        for (String id : versionIds) {
+            if (id != null && !id.isBlank()) {
+                validIds.add(id);
+            }
+        }
+        if (validIds.isEmpty()) {
+            return Map.of();
+        }
+        List<String> uniqueIds = new ArrayList<>(validIds);
+        Map<String, SkillVersionEntity> result = new LinkedHashMap<>(uniqueIds.size());
+        for (int start = 0; start < uniqueIds.size(); start += VERSION_QUERY_BATCH_SIZE) {
+            int end = Math.min(start + VERSION_QUERY_BATCH_SIZE, uniqueIds.size());
+            List<SkillVersionEntity> rows = versionMapper.selectList(
+                    new LambdaQueryWrapper<SkillVersionEntity>()
+                            .in(SkillVersionEntity::getId, uniqueIds.subList(start, end)));
+            for (SkillVersionEntity row : rows) {
+                if (row != null && row.getId() != null) {
+                    result.put(row.getId(), row);
+                }
+            }
+        }
+        return result;
     }
 
     @SuppressWarnings("null")
@@ -604,10 +643,15 @@ public class SkillService {
         List<String> skillIds = skills.stream().map(SkillEntity::getId).toList();
         Map<String, List<VisibilityGrant>> grantsMap = accessPolicyService.listGrantsForResources(ResourceType.SKILL,
                 skillIds);
+        List<String> versionIds = skills.stream()
+                .map(SkillEntity::getCurrentVersionId)
+                .filter(id -> id != null && !id.isBlank())
+                .toList();
+        Map<String, SkillVersionEntity> versionsById = getVersionEntitiesByIds(versionIds);
         List<SkillSummaryResponse> result = new ArrayList<>(skills.size());
         for (SkillEntity skill : skills) {
             SkillVersionEntity ver = skill.getCurrentVersionId() != null
-                    ? versionMapper.selectById(skill.getCurrentVersionId())
+                    ? versionsById.get(skill.getCurrentVersionId())
                     : null;
             List<VisibilityGrant> grants = grantsMap.getOrDefault(skill.getId(), List.of());
             result.add(SkillSummaryResponse.from(skill, ver, grants));

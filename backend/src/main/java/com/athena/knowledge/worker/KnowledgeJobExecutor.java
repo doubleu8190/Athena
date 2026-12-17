@@ -13,10 +13,12 @@ import com.athena.knowledge.enums.KnowledgeJobKind;
 import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
+import com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkInsertRow;
 import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
 import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.KnowledgeIndexStageMapper;
+import com.athena.knowledge.mapper.KnowledgeIndexStageMapper.StageInsertRow;
 import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
@@ -46,6 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 final class KnowledgeJobExecutor {
 
     static final int MAX_ATTEMPTS = 3;
+    static final int STAGE_WRITE_BATCH_SIZE = 200;
     static final String LEASE_EXHAUSTED_ERROR_CODE = "knowledge_lease_exhausted";
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeJobExecutor.class);
@@ -244,11 +247,13 @@ final class KnowledgeJobExecutor {
                 });
     }
 
-    private void stageChunks(
+    void stageChunks(
             ClaimedJob job,
             List<ChunkPiece> chunks,
             List<float[]> vectors,
             List<String> warnings) {
+        // 在获取数据库行锁前完成分片 ID 分配与向量 JSON 序列化，缩短事务持锁时间
+        PreparedStageRows prepared = prepareStageRows(job, chunks, vectors);
         transactionTemplate.executeWithoutResult(
                 status -> {
                     // 严格维持 知识库 -> 文档 -> 任务 -> 版本 行锁顺序，避免交叉死锁
@@ -269,11 +274,40 @@ final class KnowledgeJobExecutor {
                     if (!chunkMapper.versionChunks(job.versionId()).isEmpty()) {
                         return;
                     }
-                    persistChunksAndStageVectors(job, chunks, vectors);
+                    persistChunksAndStageVectors(prepared);
                     version.setWarnings(warnings != null ? warnings : List.of());
                     version.setChunkCount(chunks.size());
                     versionMapper.updateById(version);
                 });
+    }
+
+    static PreparedStageRows prepareStageRows(
+            ClaimedJob job, List<ChunkPiece> chunks, List<float[]> vectors) {
+        if (chunks.size() != vectors.size()) {
+            throw new IllegalArgumentException(
+                    "chunks size (" + chunks.size() + ") != vectors size (" + vectors.size() + ")");
+        }
+        int size = chunks.size();
+        List<ChunkInsertRow> chunkRows = new ArrayList<>(size);
+        List<StageInsertRow> stageRows = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            ChunkPiece piece = chunks.get(i);
+            ChunkLocator locator = piece.locator() != null ? piece.locator() : new ChunkLocator(ChunkLocatorKind.TEXT);
+            String chunkId = Ids.newId("kchk");
+            chunkRows.add(new ChunkInsertRow(
+                    chunkId,
+                    job.documentId(),
+                    job.versionId(),
+                    i,
+                    piece.content(),
+                    locator,
+                    piece.tokenCount()));
+            stageRows.add(new StageInsertRow(
+                    chunkId,
+                    KnowledgeIndexService.json(vectors.get(i)),
+                    job.title()));
+        }
+        return new PreparedStageRows(chunkRows, stageRows);
     }
 
     private static boolean canStageVersion(
@@ -290,22 +324,17 @@ final class KnowledgeJobExecutor {
                 && job.versionId().equals(doc.getPendingVersionId());
     }
 
-    private void persistChunksAndStageVectors(
-            ClaimedJob job, List<ChunkPiece> chunks, List<float[]> vectors) {
-        for (int i = 0; i < chunks.size(); i++) {
-            ChunkPiece piece = chunks.get(i);
-            ChunkLocator locator = piece.locator() != null ? piece.locator() : new ChunkLocator(ChunkLocatorKind.TEXT);
-            String chunkId = Ids.newId("kchk");
-            chunkMapper.insertChunk(
-                    chunkId,
-                    job.documentId(),
-                    job.versionId(),
-                    i,
-                    piece.content(),
-                    locator,
-                    piece.tokenCount());
-            stages.save(chunkId, KnowledgeIndexService.json(vectors.get(i)), job.title());
+    private void persistChunksAndStageVectors(PreparedStageRows prepared) {
+        List<ChunkInsertRow> chunkRows = prepared.chunkRows();
+        List<StageInsertRow> stageRows = prepared.stageRows();
+        for (int start = 0; start < chunkRows.size(); start += STAGE_WRITE_BATCH_SIZE) {
+            int end = Math.min(start + STAGE_WRITE_BATCH_SIZE, chunkRows.size());
+            chunkMapper.insertChunksBatch(chunkRows.subList(start, end));
+            stages.saveBatch(stageRows.subList(start, end));
         }
+    }
+
+    record PreparedStageRows(List<ChunkInsertRow> chunkRows, List<StageInsertRow> stageRows) {
     }
 
     private void indexAndPublish(ClaimedJob job, AtomicBoolean lostLease) {

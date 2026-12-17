@@ -15,7 +15,10 @@ import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
 import com.athena.skill.runtime.SkillPackageService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
+import com.athena.skill.entity.SkillVersionEntity;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -131,6 +134,55 @@ class SkillServiceTest {
                                                             null));
                     assertEquals(HttpStatus.FORBIDDEN, permEx.getStatus());
                     assertEquals("permission_denied", permEx.getCode());
+                });
+    }
+
+    @Test
+    void getVersionEntitiesByIdsLoadsMultipleVersionsInBatch() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_batch_ver",
+                null,
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext ownerAuth =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_batch", UserRole.MEMBER, now);
+                    SkillAdminDetailsResponse first =
+                            ctx.personalSkillService()
+                                    .createPersonal(
+                                            ownerAuth,
+                                            new SkillPersonalCreateRequest(
+                                                    "技能一", "描述一", "# 指南一"),
+                                            "idem-batch-1");
+                    SkillAdminDetailsResponse second =
+                            ctx.personalSkillService()
+                                    .createPersonal(
+                                            ownerAuth,
+                                            new SkillPersonalCreateRequest(
+                                                    "技能二", "描述二", "# 指南二"),
+                                            "idem-batch-2");
+
+                    assertEquals(Map.of(), ctx.skillService().getVersionEntitiesByIds(null));
+                    assertEquals(Map.of(), ctx.skillService().getVersionEntitiesByIds(List.of()));
+                    assertEquals(
+                            Map.of(),
+                            ctx.skillService().getVersionEntitiesByIds(Arrays.asList(null, "", "   ")));
+
+                    Map<String, SkillVersionEntity> batch =
+                            ctx.skillService()
+                                    .getVersionEntitiesByIds(
+                                            Arrays.asList(
+                                                    first.currentVersionId(),
+                                                    second.currentVersionId(),
+                                                    first.currentVersionId(),
+                                                    null,
+                                                    "  "));
+                    assertEquals(2, batch.size());
+                    assertEquals("技能一", batch.get(first.currentVersionId()).getManifest().name());
+                    assertEquals("技能二", batch.get(second.currentVersionId()).getManifest().name());
+
+                    // userDirectory 内部 buildSummaries 也应通过批量查询完整返回两条技能摘要
+                    assertEquals(2, ctx.skillService().userDirectory(ownerAuth).items().size());
                 });
     }
 }

@@ -30,6 +30,7 @@ import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthSessionPort;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -56,6 +57,7 @@ public class OrgService {
 
     public static final int MAX_DEPARTMENT_DEPTH = 64;
     static final int MAX_DEPARTMENT_PATH_LENGTH = 2048;
+    private static final int WRITE_BATCH_SIZE = 200;
     private static final String MOCK_DEPT_EXTERNAL_PREFIX = "mock_dept_";
 
     private final UserMapper userMapper;
@@ -694,9 +696,10 @@ public class OrgService {
         return synced;
     }
 
+    @SuppressWarnings("null")
     private int archiveMissingDepartments(
             List<DepartmentEntity> existing, Set<String> syncedExternalIds, Instant now) {
-        int archived = 0;
+        List<String> toArchiveIds = new ArrayList<>();
         for (DepartmentEntity department : existing) {
             String externalId = department.getExternalId();
             if (!syncedExternalIds.contains(externalId)
@@ -704,13 +707,22 @@ public class OrgService {
                     && department.getStatus() != DepartmentStatus.ARCHIVED) {
                 department.setStatus(DepartmentStatus.ARCHIVED);
                 department.setUpdatedAt(now);
-                departmentMapper.updateById(department);
-                archived++;
+                toArchiveIds.add(department.getId());
             }
         }
-        return archived;
+        for (int start = 0; start < toArchiveIds.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, toArchiveIds.size());
+            departmentMapper.update(
+                    null,
+                    new LambdaUpdateWrapper<DepartmentEntity>()
+                            .set(DepartmentEntity::getStatus, DepartmentStatus.ARCHIVED)
+                            .set(DepartmentEntity::getUpdatedAt, now)
+                            .in(DepartmentEntity::getId, toArchiveIds.subList(start, end)));
+        }
+        return toArchiveIds.size();
     }
 
+    @SuppressWarnings("null")
     private EmployeeSyncResult syncFeishuEmployees(
             MergedEmployees employees,
             List<UserEntity> existingUsers,
@@ -732,6 +744,7 @@ public class OrgService {
         }
 
         Set<String> activeIds = new HashSet<>();
+        Map<String, List<UserDepartmentEntity>> membershipsByUserId = new LinkedHashMap<>();
         int upserted = 0;
         for (RemoteEmployee employee : employees.active()) {
             UserEntity matched = matchEmployee(employee, byUnionId, byOpenId);
@@ -740,11 +753,15 @@ public class OrgService {
             }
             UserEntity user = upsertFeishuEmployee(employee, matched, emailOwners, now);
             indexFeishuIds(user, byUnionId, byOpenId);
-            replaceEmployeeDepartments(user.getId(), employee.departmentExternalIds(), departments);
+            List<UserDepartmentEntity> userMemberships = new ArrayList<>();
+            collectEmployeeMemberships(
+                    user.getId(), employee.departmentExternalIds(), departments, userMemberships);
+            membershipsByUserId.put(user.getId(), userMemberships);
             activeIds.add(user.getId());
             departed.remove(user.getId());
             upserted++;
         }
+        replaceEmployeeDepartmentsBatch(membershipsByUserId);
 
         for (RemoteEmployee employee : employees.inactive()) {
             UserEntity user = matchEmployee(employee, byUnionId, byOpenId);
@@ -754,19 +771,28 @@ public class OrgService {
                 departed.put(user.getId(), user);
             }
         }
-        int disabled = 0;
+        List<String> toDisableIds = new ArrayList<>();
         int sessionsRevoked = 0;
         for (UserEntity user : departed.values()) {
             if (user.getStatus() != UserStatus.DISABLED) {
                 user.setStatus(UserStatus.DISABLED);
                 user.setLastSyncedAt(now);
                 user.setUpdatedAt(now);
-                userMapper.updateById(user);
-                disabled++;
+                toDisableIds.add(user.getId());
             }
             sessionsRevoked += authSessionPort.revokeAllByUserId(user.getId(), now);
         }
-        return new EmployeeSyncResult(upserted, disabled, sessionsRevoked);
+        for (int start = 0; start < toDisableIds.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, toDisableIds.size());
+            userMapper.update(
+                    null,
+                    new LambdaUpdateWrapper<UserEntity>()
+                            .set(UserEntity::getStatus, UserStatus.DISABLED)
+                            .set(UserEntity::getLastSyncedAt, now)
+                            .set(UserEntity::getUpdatedAt, now)
+                            .in(UserEntity::getId, toDisableIds.subList(start, end)));
+        }
+        return new EmployeeSyncResult(upserted, toDisableIds.size(), sessionsRevoked);
     }
 
     private static void indexFeishuIds(
@@ -830,12 +856,11 @@ public class OrgService {
         }
     }
 
-    @SuppressWarnings("null")
-    private void replaceEmployeeDepartments(
-            String userId, List<String> externalIds, Map<String, DepartmentEntity> departments) {
-        userDepartmentMapper.delete(
-                new LambdaQueryWrapper<UserDepartmentEntity>()
-                        .eq(UserDepartmentEntity::getUserId, userId));
+    private static void collectEmployeeMemberships(
+            String userId,
+            List<String> externalIds,
+            Map<String, DepartmentEntity> departments,
+            List<UserDepartmentEntity> out) {
         if (externalIds == null) {
             return;
         }
@@ -847,8 +872,31 @@ public class OrgService {
                 membership.setUserId(userId);
                 membership.setDepartmentId(department.getId());
                 membership.setPrimaryDepartment(assigned.size() == 1);
-                userDepartmentMapper.insert(membership);
+                out.add(membership);
             }
+        }
+    }
+
+    @SuppressWarnings("null")
+    private void replaceEmployeeDepartmentsBatch(
+            Map<String, List<UserDepartmentEntity>> membershipsByUserId) {
+        if (membershipsByUserId.isEmpty()) {
+            return;
+        }
+        List<String> syncedUserIds = new ArrayList<>(membershipsByUserId.keySet());
+        List<UserDepartmentEntity> desiredMemberships = new ArrayList<>();
+        for (List<UserDepartmentEntity> userMemberships : membershipsByUserId.values()) {
+            desiredMemberships.addAll(userMemberships);
+        }
+        for (int start = 0; start < syncedUserIds.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, syncedUserIds.size());
+            userDepartmentMapper.delete(
+                    new LambdaQueryWrapper<UserDepartmentEntity>()
+                            .in(UserDepartmentEntity::getUserId, syncedUserIds.subList(start, end)));
+        }
+        for (int start = 0; start < desiredMemberships.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, desiredMemberships.size());
+            userDepartmentMapper.insertBatch(desiredMemberships.subList(start, end));
         }
     }
 
@@ -955,6 +1003,10 @@ public class OrgService {
         deptAdminScopeMapper.delete(
                 new LambdaQueryWrapper<DeptAdminScopeEntity>()
                         .eq(DeptAdminScopeEntity::getUserId, targetUserId));
+        if (effectiveScopes.isEmpty()) {
+            return;
+        }
+        List<DeptAdminScopeEntity> entities = new ArrayList<>(effectiveScopes.size());
         for (ManagedDepartmentInput scope : effectiveScopes) {
             DeptAdminScopeEntity entity = new DeptAdminScopeEntity();
             entity.setUserId(targetUserId);
@@ -962,7 +1014,11 @@ public class OrgService {
             entity.setIncludeSubdepartments(scope.includeSubdepartments());
             entity.setGrantedBy(grantedByUserId);
             entity.setCreatedAt(now);
-            deptAdminScopeMapper.insert(entity);
+            entities.add(entity);
+        }
+        for (int start = 0; start < entities.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, entities.size());
+            deptAdminScopeMapper.insertBatch(entities.subList(start, end));
         }
     }
 

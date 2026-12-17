@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -48,7 +49,8 @@ public class MemoryIndexService {
     private final SearchTextTokenizer tokenizer;
     private final ExecutorService searchExecutor;
     private final ExecutorService writeExecutor;
-    private final ConcurrentHashMap<String, AtomicLong> memoryEpochs = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> memoryEpochs = new ConcurrentHashMap<>();
+    private final AtomicLong memoryEpochSequence = new AtomicLong();
     private final AtomicLong projectEpoch = new AtomicLong();
 
     public MemoryIndexService(
@@ -87,8 +89,8 @@ public class MemoryIndexService {
         if (memoryId == null) {
             return 0L;
         }
-        AtomicLong counter = memoryEpochs.get(memoryId);
-        return counter != null ? counter.get() : 0L;
+        Long current = memoryEpochs.get(memoryId);
+        return current != null ? current : 0L;
     }
 
     public void indexMemoryAsync(UserMemoryEntity entity) {
@@ -96,22 +98,35 @@ public class MemoryIndexService {
             return;
         }
         UserMemoryEntity snapshot = copySnapshot(entity);
-        long expectedEpoch = memoryEpochs
-                .computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong())
-                .incrementAndGet();
+        long expectedEpoch = bumpMemoryEpoch(snapshot.getId());
         long expectedProjectEpoch = projectEpoch.get();
-        writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
+        try {
+            writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
+        } catch (RejectedExecutionException e) {
+            releaseMemoryEpoch(snapshot.getId(), expectedEpoch);
+            throw e;
+        }
     }
 
     public void deleteMemoryAsync(String memoryId) {
         if (memoryId == null || memoryId.isBlank()) {
             return;
         }
-        memoryEpochs.computeIfAbsent(memoryId, ignored -> new AtomicLong()).incrementAndGet();
-        writeExecutor.execute(
-                () -> runDeleteWithRetry(
-                        "memoryId=" + memoryId,
-                        () -> qdrantClient.deleteByMemoryId(memoryId)));
+        long expectedEpoch = bumpMemoryEpoch(memoryId);
+        try {
+            writeExecutor.execute(() -> {
+                try {
+                    runDeleteWithRetry(
+                            "memoryId=" + memoryId,
+                            () -> qdrantClient.deleteByMemoryId(memoryId));
+                } finally {
+                    releaseMemoryEpoch(memoryId, expectedEpoch);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            releaseMemoryEpoch(memoryId, expectedEpoch);
+            throw e;
+        }
     }
 
     public void deleteProjectMemoriesAsync(String userId, String projectId) {
@@ -211,11 +226,13 @@ public class MemoryIndexService {
     }
 
     void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {
-        if (entity == null
-                || !isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
+        if (entity == null) {
             return;
         }
         try {
+            if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
+                return;
+            }
             String indexText = tokenizer.buildSearchDocumentText(entity.getContent());
             float[] vector = embedSingleIfConfigured(entity.getContent());
             if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
@@ -227,6 +244,8 @@ public class MemoryIndexService {
             qdrantClient.upsert(toMemoryPoint(entity, indexText, vector));
         } catch (Exception e) {
             log.warn("索引记忆到 Qdrant 失败: memoryId={}, err={}", entity.getId(), e.getMessage());
+        } finally {
+            releaseMemoryEpoch(entity.getId(), expectedEpoch);
         }
     }
 
@@ -339,11 +358,27 @@ public class MemoryIndexService {
         }
     }
 
+    private long bumpMemoryEpoch(String memoryId) {
+        // 使用全局单调递增序列避免键回收后 epoch 重置为 1 引发的 ABA 竞态
+        return memoryEpochs.compute(
+                memoryId, (key, current) -> memoryEpochSequence.incrementAndGet());
+    }
+
+    private void releaseMemoryEpoch(String memoryId, long expectedEpoch) {
+        if (memoryId == null) {
+            return;
+        }
+        // 与 bumpMemoryEpoch 共享同一键桶锁，仅在无更新的后续任务排队时原子移除条目
+        memoryEpochs.compute(
+                memoryId,
+                (key, current) -> (current != null && current == expectedEpoch) ? null : current);
+    }
+
     private boolean isWriteStillCurrent(
             String memoryId, long expectedEpoch, long expectedProjectEpoch) {
-        AtomicLong current = memoryEpochs.get(memoryId);
+        Long current = memoryEpochs.get(memoryId);
         return current != null
-                && current.get() == expectedEpoch
+                && current == expectedEpoch
                 && projectEpoch.get() == expectedProjectEpoch;
     }
 

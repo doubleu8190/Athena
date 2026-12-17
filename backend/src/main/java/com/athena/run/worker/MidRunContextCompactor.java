@@ -463,14 +463,15 @@ public final class MidRunContextCompactor {
     }
 
     private static String buildExecutionSummaryMessageContent(String summaryText) {
-        String wrapped = PromptBoundarySanitizer.wrapTag(
-                PromptBoundarySanitizer.RUN_EXECUTION_SUMMARY_TAG, summaryText);
-        if (wrapped.isEmpty()) {
+        if (summaryText == null || summaryText.isBlank()) {
             return "";
         }
+        String sanitized = summaryText.strip();
         return RunContextAssembler.REFERENCE_CONTEXT_PREFIX
                 + "<" + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG + ">\n"
-                + wrapped
+                + "<" + PromptBoundarySanitizer.RUN_EXECUTION_SUMMARY_TAG + ">\n"
+                + sanitized
+                + "\n</" + PromptBoundarySanitizer.RUN_EXECUTION_SUMMARY_TAG + ">"
                 + "\n</" + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG + ">";
     }
 

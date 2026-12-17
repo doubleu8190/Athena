@@ -17,6 +17,9 @@ from mcp_servers.enterprise_recruitment.services import (
     optional_enum,
     require_enum,
 )
+from mcp_servers.enterprise_recruitment.services.requisition_service import (
+    create_approval_workflow,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     AGENCY_SETTLEMENT_ACTIONS,
     AGENCY_SETTLEMENT_STATUSES,
@@ -28,7 +31,6 @@ from mcp_servers.enterprise_recruitment.vocab import (
     REFERRAL_BONUS_ACTIONS,
     REFERRAL_BONUS_STATUSES,
 )
-from mcp_servers.enterprise_recruitment.services.requisition_service import create_approval_workflow
 
 
 class VendorCampusService:
@@ -40,17 +42,23 @@ class VendorCampusService:
 
     # ---------------- 猎头与内推结算 (vendor_ops) ----------------
 
-    def vop_list_agencies(self, *, operator_id: str, status: str | None = None) -> dict[str, Any]:
+    def vop_list_agencies(
+        self, *, operator_id: str, status: str | None = None
+    ) -> dict[str, Any]:
         status = optional_enum(status, AGENCY_STATUSES, "status")
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             if status:
                 rows = conn.execute(
                     "SELECT * FROM agencies WHERE status = ? ORDER BY agency_id ASC",
                     (status,),
                 ).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM agencies ORDER BY agency_id ASC").fetchall()
+                rows = conn.execute(
+                    "SELECT * FROM agencies ORDER BY agency_id ASC"
+                ).fetchall()
             return {"items": [dict(r) for r in rows], "total": len(rows)}
 
         return execute_read_tool(
@@ -79,7 +87,10 @@ class VendorCampusService:
         act = require_enum(action, AGENCY_SETTLEMENT_ACTIONS, "action")
         status = optional_enum(status, AGENCY_SETTLEMENT_STATUSES, "status")
         if act == "LIST":
-            def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+
+            def _list(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
                 where: list[str] = []
                 params: list[Any] = []
                 if agency_id:
@@ -107,15 +118,22 @@ class VendorCampusService:
                 handler=_list,
             )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             if not settlement_id:
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 settlement_id。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER,
+                    f"action={act} 必须提供 settlement_id。",
+                )
             stl = conn.execute(
                 "SELECT * FROM agency_settlements WHERE settlement_id = ?",
                 (settlement_id,),
             ).fetchone()
             if stl is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"猎头结算单 {settlement_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"猎头结算单 {settlement_id} 不存在。"
+                )
             old_status = str(stl["status"])
 
             if act == "CONFIRM_PAYMENT":
@@ -123,7 +141,10 @@ class VendorCampusService:
                     raise RecruitmentError(
                         ErrorCode.GUARANTEE_PERIOD_NOT_MET,
                         f"结算单 {settlement_id} 尚未过保（过保日期 {stl['guarantee_end_date']}），禁止确认付款。",
-                        {"settlement_id": settlement_id, "guarantee_end_date": stl["guarantee_end_date"]},
+                        {
+                            "settlement_id": settlement_id,
+                            "guarantee_end_date": stl["guarantee_end_date"],
+                        },
                     )
                 if old_status == "VOIDED_PROBATION_EXIT":
                     raise RecruitmentError(
@@ -141,13 +162,19 @@ class VendorCampusService:
                     (clock, settlement_id),
                 )
                 updated = dict(
-                    conn.execute("SELECT * FROM agency_settlements WHERE settlement_id = ?", (settlement_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM agency_settlements WHERE settlement_id = ?",
+                        (settlement_id,),
+                    ).fetchone()
                 )
                 return ({"settlement": updated}, settlement_id, old_status, "PAID")
 
             if act == "REQUEST_EXCEPTION":
                 if old_status in ("PAID", "VOIDED_PROBATION_EXIT"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"结算单状态 {old_status} 不可提交异常审批。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"结算单状态 {old_status} 不可提交异常审批。",
+                    )
                 approval = create_approval_workflow(
                     conn,
                     biz_type="AGENCY_EXCEPTION",
@@ -169,9 +196,17 @@ class VendorCampusService:
                     (approval["approval_id"], clock, settlement_id),
                 )
                 updated = dict(
-                    conn.execute("SELECT * FROM agency_settlements WHERE settlement_id = ?", (settlement_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM agency_settlements WHERE settlement_id = ?",
+                        (settlement_id,),
+                    ).fetchone()
                 )
-                return ({"settlement": updated, "approval": approval}, settlement_id, old_status, "PENDING_APPROVAL")
+                return (
+                    {"settlement": updated, "approval": approval},
+                    settlement_id,
+                    old_status,
+                    "PENDING_APPROVAL",
+                )
 
             raise RecruitmentError(
                 ErrorCode.INVALID_PARAMETER,
@@ -186,7 +221,12 @@ class VendorCampusService:
             allowed_roles=("VENDOR_OPS", "HR_LEAD", "HRD"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "action": act, "settlement_id": settlement_id, "note": note},
+            request_payload={
+                "operator_id": operator_id,
+                "action": act,
+                "settlement_id": settlement_id,
+                "note": note,
+            },
             entity_type="agency_settlement",
             default_entity_id=settlement_id or "SETTLEMENT",
             action_name=act,
@@ -205,14 +245,19 @@ class VendorCampusService:
         act = require_enum(action, REFERRAL_BONUS_ACTIONS, "action")
         status = optional_enum(status, REFERRAL_BONUS_STATUSES, "status")
         if act == "LIST":
-            def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+
+            def _list(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
                 if status:
                     rows = conn.execute(
                         "SELECT * FROM referral_bonuses WHERE status = ? ORDER BY bonus_id ASC",
                         (status,),
                     ).fetchall()
                 else:
-                    rows = conn.execute("SELECT * FROM referral_bonuses ORDER BY bonus_id ASC").fetchall()
+                    rows = conn.execute(
+                        "SELECT * FROM referral_bonuses ORDER BY bonus_id ASC"
+                    ).fetchall()
                 return {"items": [dict(r) for r in rows], "total": len(rows)}
 
             return execute_read_tool(
@@ -228,27 +273,51 @@ class VendorCampusService:
             )
 
         if act == "APPROVE_PAYOUT":
-            def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+
+            def _run(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> tuple[dict[str, Any], str, str | None, str | None]:
                 if not bonus_id:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "APPROVE_PAYOUT 必须提供 bonus_id。")
-                row = conn.execute("SELECT * FROM referral_bonuses WHERE bonus_id = ?", (bonus_id,)).fetchone()
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER,
+                        "APPROVE_PAYOUT 必须提供 bonus_id。",
+                    )
+                row = conn.execute(
+                    "SELECT * FROM referral_bonuses WHERE bonus_id = ?", (bonus_id,)
+                ).fetchone()
                 if row is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"内推奖金记录 {bonus_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"内推奖金记录 {bonus_id} 不存在。"
+                    )
                 old_status = str(row["status"])
                 if old_status == "INELIGIBLE_POLICY":
                     raise RecruitmentError(
                         ErrorCode.REFERRAL_INELIGIBLE_POLICY,
                         f"内推记录 {bonus_id} 不符合激励政策（{row['ineligible_reason']}），禁止发放。",
-                        {"bonus_id": bonus_id, "ineligible_reason": row["ineligible_reason"]},
+                        {
+                            "bonus_id": bonus_id,
+                            "ineligible_reason": row["ineligible_reason"],
+                        },
                     )
                 if old_status != "ELIGIBLE":
                     raise RecruitmentError(
                         ErrorCode.GUARANTEE_PERIOD_NOT_MET,
                         f"内推记录 {bonus_id} 当前状态为 {old_status}（生效日期 {row['eligible_date']}），未满 90 天不可发放。",
-                        {"bonus_id": bonus_id, "status": old_status, "eligible_date": row["eligible_date"]},
+                        {
+                            "bonus_id": bonus_id,
+                            "status": old_status,
+                            "eligible_date": row["eligible_date"],
+                        },
                     )
-                conn.execute("UPDATE referral_bonuses SET status = 'APPROVED' WHERE bonus_id = ?", (bonus_id,))
-                updated = dict(conn.execute("SELECT * FROM referral_bonuses WHERE bonus_id = ?", (bonus_id,)).fetchone())
+                conn.execute(
+                    "UPDATE referral_bonuses SET status = 'APPROVED' WHERE bonus_id = ?",
+                    (bonus_id,),
+                )
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM referral_bonuses WHERE bonus_id = ?", (bonus_id,)
+                    ).fetchone()
+                )
                 return ({"referral_bonus": updated}, bonus_id, old_status, "APPROVED")
 
             return execute_write_tool(
@@ -259,14 +328,21 @@ class VendorCampusService:
                 allowed_roles=("VENDOR_OPS", "HR_LEAD", "HRD"),
                 bound_operator=self._bound_operator,
                 idempotency_key=idempotency_key,
-                request_payload={"operator_id": operator_id, "action": act, "bonus_id": bonus_id},
+                request_payload={
+                    "operator_id": operator_id,
+                    "action": act,
+                    "bonus_id": bonus_id,
+                },
                 entity_type="referral_bonus",
                 default_entity_id=bonus_id or "BONUS",
                 action_name="APPROVE_PAYOUT",
                 handler=_run,
             )
 
-        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"不支持的 action={action!r}，仅支持 LIST/APPROVE_PAYOUT。")
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"不支持的 action={action!r}，仅支持 LIST/APPROVE_PAYOUT。",
+        )
 
     # ---------------- 校招批量运营 (campus_ops, 6 工具) ----------------
 
@@ -288,10 +364,17 @@ class VendorCampusService:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         act = require_enum(action, CAMPUS_EVENT_ACTIONS, "action")
-        event_type = require_enum(event_type or "GROUP_INTERVIEW", CAMPUS_EVENT_TYPES, "event_type")
+        event_type = require_enum(
+            event_type or "GROUP_INTERVIEW", CAMPUS_EVENT_TYPES, "event_type"
+        )
         if act == "LIST":
-            def _list(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
-                rows = conn.execute("SELECT * FROM campus_events ORDER BY start_at ASC").fetchall()
+
+            def _list(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
+                rows = conn.execute(
+                    "SELECT * FROM campus_events ORDER BY start_at ASC"
+                ).fetchall()
                 items = []
                 for r in rows:
                     d = dict(r)
@@ -311,22 +394,38 @@ class VendorCampusService:
                 handler=_list,
             )
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             if act == "CREATE":
-                if not event_name or not school or not city or not req_id or not start_at or not end_at:
+                if (
+                    not event_name
+                    or not school
+                    or not city
+                    or not req_id
+                    or not start_at
+                    or not end_at
+                ):
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER,
                         "CREATE 校招场次须提供 event_name、school、city、req_id、start_at 与 end_at。",
                     )
-                req = conn.execute("SELECT recruitment_type FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+                req = conn.execute(
+                    "SELECT recruitment_type FROM requisitions WHERE req_id = ?",
+                    (req_id,),
+                ).fetchone()
                 if req is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。"
+                    )
                 if req["recruitment_type"] != "CAMPUS":
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER,
                         f"岗位 {req_id} 类型为 {req['recruitment_type']}，校招场次仅可关联 CAMPUS 岗位。",
                     )
-                new_id = next_entity_id(conn, "campus_events", "event_id", "CMP-2026-", width=3)
+                new_id = next_entity_id(
+                    conn, "campus_events", "event_id", "CMP-2026-", width=3
+                )
                 conn.execute(
                     "INSERT INTO campus_events "
                     "(event_id, event_name, school, city, event_type, req_id, start_at, end_at, capacity, interviewer_ids_json, status) "
@@ -344,15 +443,25 @@ class VendorCampusService:
                         json.dumps(interviewer_ids or ["QL0607"], ensure_ascii=False),
                     ),
                 )
-                row = dict(conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (new_id,)).fetchone())
+                row = dict(
+                    conn.execute(
+                        "SELECT * FROM campus_events WHERE event_id = ?", (new_id,)
+                    ).fetchone()
+                )
                 row["interviewer_ids"] = json.loads(row.pop("interviewer_ids_json"))
                 return ({"event": row}, new_id, None, "OPEN")
 
             if not event_id:
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 event_id。")
-            ev = conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (event_id,)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 event_id。"
+                )
+            ev = conn.execute(
+                "SELECT * FROM campus_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
             if ev is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
+                )
 
             if act == "UPDATE":
                 conn.execute(
@@ -366,15 +475,30 @@ class VendorCampusService:
                         event_id,
                     ),
                 )
-                row = dict(conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (event_id,)).fetchone())
+                row = dict(
+                    conn.execute(
+                        "SELECT * FROM campus_events WHERE event_id = ?", (event_id,)
+                    ).fetchone()
+                )
                 row["interviewer_ids"] = json.loads(row.pop("interviewer_ids_json"))
                 return ({"event": row}, event_id, ev["status"], row["status"])
 
             if act == "CLOSE":
-                conn.execute("UPDATE campus_events SET status = 'COMPLETED' WHERE event_id = ?", (event_id,))
-                return ({"event_id": event_id, "status": "COMPLETED"}, event_id, ev["status"], "COMPLETED")
+                conn.execute(
+                    "UPDATE campus_events SET status = 'COMPLETED' WHERE event_id = ?",
+                    (event_id,),
+                )
+                return (
+                    {"event_id": event_id, "status": "COMPLETED"},
+                    event_id,
+                    ev["status"],
+                    "COMPLETED",
+                )
 
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"不支持的 action={action!r}，仅支持 CREATE/UPDATE/CLOSE/LIST。")
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER,
+                f"不支持的 action={action!r}，仅支持 CREATE/UPDATE/CLOSE/LIST。",
+            )
 
         return execute_write_tool(
             self._db,
@@ -411,12 +535,21 @@ class VendorCampusService:
         batch_group: str = "GROUP-A",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            ev = conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (event_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            ev = conn.execute(
+                "SELECT * FROM campus_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
             if ev is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
+                )
             if ev["status"] not in ("OPEN", "IN_PROGRESS"):
-                raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"场次 {event_id} 状态为 {ev['status']}，不可分配人员。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    f"场次 {event_id} 状态为 {ev['status']}，不可分配人员。",
+                )
             existing_cnt = int(
                 conn.execute(
                     "SELECT COUNT(*) FROM campus_event_participants WHERE event_id = ?",
@@ -427,26 +560,52 @@ class VendorCampusService:
                 raise RecruitmentError(
                     ErrorCode.CAPACITY_EXCEEDED,
                     f"场次 {event_id} 剩余席位不足（容量 {ev['capacity']}，已分配 {existing_cnt}，本次 {len(application_ids)}）。",
-                    {"capacity": ev["capacity"], "existing": existing_cnt, "requested": len(application_ids)},
+                    {
+                        "capacity": ev["capacity"],
+                        "existing": existing_cnt,
+                        "requested": len(application_ids),
+                    },
                 )
             assigned = []
             for app_id in application_ids:
-                app = conn.execute("SELECT req_id FROM applications WHERE application_id = ?", (app_id,)).fetchone()
+                app = conn.execute(
+                    "SELECT req_id FROM applications WHERE application_id = ?",
+                    (app_id,),
+                ).fetchone()
                 if app is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递 {app_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"投递 {app_id} 不存在。"
+                    )
                 if ev["req_id"] and app["req_id"] != ev["req_id"]:
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER,
                         f"投递 {app_id} 所属岗位 {app['req_id']} 与场次关联岗位 {ev['req_id']} 不匹配。",
                     )
-                pid = next_entity_id(conn, "campus_event_participants", "participant_id", "CP-2026-", width=3)
+                pid = next_entity_id(
+                    conn,
+                    "campus_event_participants",
+                    "participant_id",
+                    "CP-2026-",
+                    width=3,
+                )
                 conn.execute(
                     "INSERT INTO campus_event_participants (participant_id, event_id, application_id, batch_group, attendance_status) "
                     "VALUES (?, ?, ?, ?, 'REGISTERED')",
                     (pid, event_id, app_id, batch_group),
                 )
-                assigned.append({"participant_id": pid, "application_id": app_id, "batch_group": batch_group})
-            return ({"event_id": event_id, "assigned": assigned, "count": len(assigned)}, event_id, None, "ASSIGNED")
+                assigned.append(
+                    {
+                        "participant_id": pid,
+                        "application_id": app_id,
+                        "batch_group": batch_group,
+                    }
+                )
+            return (
+                {"event_id": event_id, "assigned": assigned, "count": len(assigned)},
+                event_id,
+                None,
+                "ASSIGNED",
+            )
 
         return execute_write_tool(
             self._db,
@@ -476,10 +635,16 @@ class VendorCampusService:
         results: list[dict[str, Any]],
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            ev = conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (event_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            ev = conn.execute(
+                "SELECT * FROM campus_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
             if ev is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
+                )
             summary = {"PASS": 0, "WAITLIST": 0, "FAIL": 0}
             for item in results:
                 app_id = str(item.get("application_id") or "")
@@ -500,7 +665,9 @@ class VendorCampusService:
                     (event_id, app_id),
                 ).fetchone()
                 if part is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"场次 {event_id} 未找到参与者 {app_id}。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"场次 {event_id} 未找到参与者 {app_id}。"
+                    )
                 conn.execute(
                     "UPDATE campus_event_participants SET attendance_status = ?, evaluation_result = ?, score = ?, note = ? "
                     "WHERE participant_id = ?",
@@ -527,7 +694,16 @@ class VendorCampusService:
                         "WHERE application_id = ?",
                         (note or "校招群面未通过", cd_until, clock, app_id),
                     )
-            return ({"event_id": event_id, "recorded_count": len(results), "summary": summary}, event_id, None, "RECORDED")
+            return (
+                {
+                    "event_id": event_id,
+                    "recorded_count": len(results),
+                    "summary": summary,
+                },
+                event_id,
+                None,
+                "RECORDED",
+            )
 
         return execute_write_tool(
             self._db,
@@ -537,7 +713,11 @@ class VendorCampusService:
             allowed_roles=("CAMPUS_OPS", "HR_LEAD", "HRD"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "event_id": event_id, "results": results},
+            request_payload={
+                "operator_id": operator_id,
+                "event_id": event_id,
+                "results": results,
+            },
             entity_type="campus_event",
             default_entity_id=event_id,
             action_name="RECORD_GROUP_RESULTS",
@@ -553,25 +733,45 @@ class VendorCampusService:
         planned_start_date: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             if not application_ids:
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "application_ids 不能为空。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER, "application_ids 不能为空。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if req is None:
                 raise RecruitmentError(ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。")
             if req["recruitment_type"] != "CAMPUS":
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"岗位 {req_id} 非校招岗位。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER, f"岗位 {req_id} 非校招岗位。"
+                )
             if req["status"] != "OPEN":
-                raise RecruitmentError(ErrorCode.REQ_NOT_OPEN, f"岗位 {req_id} 状态为 {req['status']}，不可批签 Offer。")
+                raise RecruitmentError(
+                    ErrorCode.REQ_NOT_OPEN,
+                    f"岗位 {req_id} 状态为 {req['status']}，不可批签 Offer。",
+                )
             if is_department_frozen(conn, req["department_id"]):
-                raise RecruitmentError(ErrorCode.DEPARTMENT_HC_FROZEN, f"部门 {req['department_id']} 预算已冻结。")
+                raise RecruitmentError(
+                    ErrorCode.DEPARTMENT_HC_FROZEN,
+                    f"部门 {req['department_id']} 预算已冻结。",
+                )
 
-            hc_avail = int(req["hc_total"]) - int(req["hc_reserved"]) - int(req["hc_filled"])
+            hc_avail = (
+                int(req["hc_total"]) - int(req["hc_reserved"]) - int(req["hc_filled"])
+            )
             if hc_avail < len(application_ids):
                 raise RecruitmentError(
                     ErrorCode.HC_EXHAUSTED,
                     f"校招岗位 {req_id} 剩余可用编制（{hc_avail}）不足以批量签发 {len(application_ids)} 份 Offer，整批已回滚。",
-                    {"req_id": req_id, "hc_available": hc_avail, "requested_count": len(application_ids)},
+                    {
+                        "req_id": req_id,
+                        "hc_available": hc_avail,
+                        "requested_count": len(application_ids),
+                    },
                 )
 
             band = conn.execute(
@@ -585,23 +785,48 @@ class VendorCampusService:
 
             issued_offers = []
             for app_id in application_ids:
-                app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (app_id,)).fetchone()
+                app = conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?", (app_id,)
+                ).fetchone()
                 if app is None or app["req_id"] != req_id:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"投递 {app_id} 不存在或不属于岗位 {req_id}。")
-                ofr_id = next_entity_id(conn, "offers", "offer_id", "OFR-2026-", width=3)
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER,
+                        f"投递 {app_id} 不存在或不属于岗位 {req_id}。",
+                    )
+                ofr_id = next_entity_id(
+                    conn, "offers", "offer_id", "OFR-2026-", width=3
+                )
                 conn.execute(
                     "INSERT INTO offers "
                     "(offer_id, application_id, req_id, version_no, is_latest, level, monthly_salary_cny, "
                     "salary_months, sign_on_bonus_cny, equity_shares, probation_months, planned_start_date, "
                     "band_status, approval_id, status, expires_at, extended_at, created_by, created_at) "
                     "VALUES (?, ?, ?, 1, 1, ?, ?, ?, 0, 0, 6, ?, 'WITHIN_BAND', NULL, 'EXTENDED', ?, ?, ?, ?)",
-                    (ofr_id, app_id, req_id, req["level"], std_salary, std_months, planned_start_date, expires_at, clock, op.employee_id, clock),
+                    (
+                        ofr_id,
+                        app_id,
+                        req_id,
+                        req["level"],
+                        std_salary,
+                        std_months,
+                        planned_start_date,
+                        expires_at,
+                        clock,
+                        op.employee_id,
+                        clock,
+                    ),
                 )
                 conn.execute(
                     "UPDATE applications SET stage = 'OFFER_EXTENDED', updated_at = ? WHERE application_id = ?",
                     (clock, app_id),
                 )
-                issued_offers.append({"offer_id": ofr_id, "application_id": app_id, "monthly_salary_cny": std_salary})
+                issued_offers.append(
+                    {
+                        "offer_id": ofr_id,
+                        "application_id": app_id,
+                        "monthly_salary_cny": std_salary,
+                    }
+                )
 
             conn.execute(
                 "UPDATE requisitions SET hc_reserved = hc_reserved + ?, updated_at = ? WHERE req_id = ?",
@@ -614,7 +839,12 @@ class VendorCampusService:
                 ).fetchone()
             )
             return (
-                {"req_id": req_id, "issued_count": len(issued_offers), "offers": issued_offers, "requisition_hc": updated_hc},
+                {
+                    "req_id": req_id,
+                    "issued_count": len(issued_offers),
+                    "offers": issued_offers,
+                    "requisition_hc": updated_hc,
+                },
                 req_id,
                 str(req["hc_reserved"]),
                 str(updated_hc["hc_reserved"]),
@@ -640,11 +870,19 @@ class VendorCampusService:
             handler=_run,
         )
 
-    def cmp_get_event_dashboard(self, *, operator_id: str, event_id: str) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
-            ev = conn.execute("SELECT * FROM campus_events WHERE event_id = ?", (event_id,)).fetchone()
+    def cmp_get_event_dashboard(
+        self, *, operator_id: str, event_id: str
+    ) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
+            ev = conn.execute(
+                "SELECT * FROM campus_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
             if ev is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
+                )
             parts = conn.execute(
                 "SELECT * FROM campus_event_participants WHERE event_id = ?",
                 (event_id,),
@@ -666,7 +904,11 @@ class VendorCampusService:
                     "passed": passed,
                     "waitlist": waitlist,
                     "failed": failed,
-                    "seat_utilization_pct": round(total / int(ev["capacity"]) * 100.0, 2) if int(ev["capacity"]) > 0 else 0.0,
+                    "seat_utilization_pct": round(
+                        total / int(ev["capacity"]) * 100.0, 2
+                    )
+                    if int(ev["capacity"]) > 0
+                    else 0.0,
                 },
             }
 
@@ -690,11 +932,17 @@ class VendorCampusService:
         count: int = 1,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if req is None:
                 raise RecruitmentError(ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。")
-            hc_avail = int(req["hc_total"]) - int(req["hc_reserved"]) - int(req["hc_filled"])
+            hc_avail = (
+                int(req["hc_total"]) - int(req["hc_reserved"]) - int(req["hc_filled"])
+            )
             if hc_avail < count:
                 raise RecruitmentError(
                     ErrorCode.HC_EXHAUSTED,
@@ -719,8 +967,15 @@ class VendorCampusService:
                     "UPDATE applications SET stage = 'OFFER_DRAFT', updated_at = ? WHERE application_id = ?",
                     (clock, r["application_id"]),
                 )
-                converted.append({"application_id": r["application_id"], "score": r["score"]})
-            return ({"req_id": req_id, "converted": converted, "count": len(converted)}, req_id, "WAITLIST", "OFFER_DRAFT")
+                converted.append(
+                    {"application_id": r["application_id"], "score": r["score"]}
+                )
+            return (
+                {"req_id": req_id, "converted": converted, "count": len(converted)},
+                req_id,
+                "WAITLIST",
+                "OFFER_DRAFT",
+            )
 
         return execute_write_tool(
             self._db,
@@ -730,7 +985,11 @@ class VendorCampusService:
             allowed_roles=("CAMPUS_OPS", "HR_LEAD", "HRD"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "req_id": req_id, "count": count},
+            request_payload={
+                "operator_id": operator_id,
+                "req_id": req_id,
+                "count": count,
+            },
             entity_type="requisition",
             default_entity_id=req_id,
             action_name="CONVERT_WAITLIST",

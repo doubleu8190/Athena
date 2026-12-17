@@ -24,290 +24,299 @@ from pathlib import Path
 from typing import Any, cast, get_args, get_origin
 
 try:
-    from mcp.server import MCPServer  # type: ignore[import-not-found]
-    from mcp.server.mcpserver.exceptions import ToolError  # type: ignore[import-not-found]
+    from mcp.server import MCPServer as _SdkMCPServer  # type: ignore[import-not-found]
+    from mcp.server.mcpserver.exceptions import ToolError as _SdkToolError  # type: ignore[import-not-found]
 except ImportError:
+    _SdkMCPServer = None
+    _SdkToolError = None
 
-    _DEFAULT_PROTOCOL_VERSION = "2025-03-26"
-    _SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", _DEFAULT_PROTOCOL_VERSION)
+_DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+_SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", _DEFAULT_PROTOCOL_VERSION)
 
-    class ToolError(Exception):
-        """纯标准库兜底 ToolError：向 MCP 调用方透传业务错误码与说明。"""
 
-    def _type_name_to_schema(type_name: str) -> dict[str, Any]:
-        """将基础类型名或 PEP 604 字符串注解转换为 JSON Schema。"""
-        cleaned = type_name.strip()
-        if cleaned.startswith("Annotated[") and cleaned.endswith("]"):
-            inner = cleaned[len("Annotated[") : -1]
-            return _type_name_to_schema(inner.split(",", 1)[0].strip())
-        if "|" in cleaned:
-            parts = [p.strip() for p in cleaned.split("|") if p.strip()]
-            non_none = [p for p in parts if p != "None"]
-            has_none = len(non_none) < len(parts)
-            if len(non_none) == 1:
-                base = _type_name_to_schema(non_none[0])
-                return {"anyOf": [base, {"type": "null"}]} if has_none else base
-            return {"anyOf": [_type_name_to_schema(p) for p in parts]}
-        if cleaned.startswith("Optional[") and cleaned.endswith("]"):
-            inner = cleaned[len("Optional[") : -1].strip()
-            return {"anyOf": [_type_name_to_schema(inner), {"type": "null"}]}
-        mapping: dict[str, dict[str, Any]] = {
-            "str": {"type": "string"},
-            "int": {"type": "integer"},
-            "float": {"type": "number"},
-            "bool": {"type": "boolean"},
-            "None": {"type": "null"},
-            "dict": {"type": "object"},
-            "list": {"type": "array"},
-        }
-        return mapping.get(cleaned, {"type": "string"})
+class ToolError(Exception):
+    """纯标准库兜底 ToolError：向 MCP 调用方透传业务错误码与说明。"""
 
-    def _annotation_to_schema(annotation: Any) -> dict[str, Any]:
-        """将运行时类型注解转换为 JSON Schema。"""
-        if annotation is inspect.Parameter.empty:
-            return {"type": "string"}
-        if isinstance(annotation, str):
-            return _type_name_to_schema(annotation)
+def _type_name_to_schema(type_name: str) -> dict[str, Any]:
+    """将基础类型名或 PEP 604 字符串注解转换为 JSON Schema。"""
+    cleaned = type_name.strip()
+    if cleaned.startswith("Annotated[") and cleaned.endswith("]"):
+        inner = cleaned[len("Annotated[") : -1]
+        return _type_name_to_schema(inner.split(",", 1)[0].strip())
+    if "|" in cleaned:
+        parts = [p.strip() for p in cleaned.split("|") if p.strip()]
+        non_none = [p for p in parts if p != "None"]
+        has_none = len(non_none) < len(parts)
+        if len(non_none) == 1:
+            base = _type_name_to_schema(non_none[0])
+            return {"anyOf": [base, {"type": "null"}]} if has_none else base
+        return {"anyOf": [_type_name_to_schema(p) for p in parts]}
+    if cleaned.startswith("Optional[") and cleaned.endswith("]"):
+        inner = cleaned[len("Optional[") : -1].strip()
+        return {"anyOf": [_type_name_to_schema(inner), {"type": "null"}]}
+    mapping: dict[str, dict[str, Any]] = {
+        "str": {"type": "string"},
+        "int": {"type": "integer"},
+        "float": {"type": "number"},
+        "bool": {"type": "boolean"},
+        "None": {"type": "null"},
+        "dict": {"type": "object"},
+        "list": {"type": "array"},
+    }
+    return mapping.get(cleaned, {"type": "string"})
 
-        origin = get_origin(annotation)
-        if origin is not None:
-            if getattr(typing, "Annotated", None) is origin:
-                args = get_args(annotation)
-                if args:
-                    return _annotation_to_schema(args[0])
-            if origin in (dict,):
-                return {"type": "object"}
-            if origin in (list, tuple, set):
-                return {"type": "array"}
+def _annotation_to_schema(annotation: Any) -> dict[str, Any]:
+    """将运行时类型注解转换为 JSON Schema。"""
+    if annotation is inspect.Parameter.empty:
+        return {"type": "string"}
+    if isinstance(annotation, str):
+        return _type_name_to_schema(annotation)
+
+    origin = get_origin(annotation)
+    if origin is not None:
+        if getattr(typing, "Annotated", None) is origin:
             args = get_args(annotation)
             if args:
-                non_none = [a for a in args if a is not type(None)]
-                has_none = len(non_none) < len(args)
-                if len(non_none) == 1:
-                    base = _annotation_to_schema(non_none[0])
-                    return {"anyOf": [base, {"type": "null"}]} if has_none else base
-                return {"anyOf": [_annotation_to_schema(a) for a in args]}
-
-        if annotation is bool:
-            return {"type": "boolean"}
-        if annotation is int:
-            return {"type": "integer"}
-        if annotation is float:
-            return {"type": "number"}
-        if annotation is str:
-            return {"type": "string"}
-        if annotation is dict:
+                return _annotation_to_schema(args[0])
+        if origin in (dict,):
             return {"type": "object"}
-        if annotation is list:
+        if origin in (list, tuple, set):
             return {"type": "array"}
-        if annotation is type(None):
-            return {"type": "null"}
+        args = get_args(annotation)
+        if args:
+            non_none = [a for a in args if a is not type(None)]
+            has_none = len(non_none) < len(args)
+            if len(non_none) == 1:
+                base = _annotation_to_schema(non_none[0])
+                return {"anyOf": [base, {"type": "null"}]} if has_none else base
+            return {"anyOf": [_annotation_to_schema(a) for a in args]}
+
+    if annotation is bool:
+        return {"type": "boolean"}
+    if annotation is int:
+        return {"type": "integer"}
+    if annotation is float:
+        return {"type": "number"}
+    if annotation is str:
         return {"type": "string"}
+    if annotation is dict:
+        return {"type": "object"}
+    if annotation is list:
+        return {"type": "array"}
+    if annotation is type(None):
+        return {"type": "null"}
+    return {"type": "string"}
 
-    def _merge_schema_overrides(schema: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-        """将参数级描述与 enum 等约束合并进按类型注解生成的 Schema。"""
-        merged = dict(schema)
-        branches = merged.get("anyOf")
-        if isinstance(branches, list):
-            for key in ("description", "title"):
-                if key in override:
-                    merged[key] = override[key]
-            branch_override = {k: v for k, v in override.items() if k not in ("description", "title")}
-            new_branches = []
-            for branch in branches:
-                if isinstance(branch, dict) and branch.get("type") == "null":
-                    new_branches.append(branch)
-                elif isinstance(branch, dict):
-                    new_branches.append(_merge_schema_overrides(branch, branch_override))
-                else:
-                    new_branches.append(branch)
-            merged["anyOf"] = new_branches
-            return merged
-        for key, value in override.items():
-            existing = merged.get(key)
-            if key == "items" and isinstance(value, dict) and isinstance(existing, dict):
-                merged[key] = _merge_schema_overrides(existing, value)
-            elif isinstance(value, dict) and isinstance(existing, dict):
-                merged[key] = _merge_schema_overrides(existing, value)
+def _merge_schema_overrides(schema: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """将参数级描述与 enum 等约束合并进按类型注解生成的 Schema。"""
+    merged = dict(schema)
+    branches = merged.get("anyOf")
+    if isinstance(branches, list):
+        for key in ("description", "title"):
+            if key in override:
+                merged[key] = override[key]
+        branch_override = {k: v for k, v in override.items() if k not in ("description", "title")}
+        new_branches = []
+        for branch in branches:
+            if isinstance(branch, dict) and branch.get("type") == "null":
+                new_branches.append(branch)
+            elif isinstance(branch, dict):
+                new_branches.append(_merge_schema_overrides(branch, branch_override))
             else:
-                merged[key] = value
+                new_branches.append(branch)
+        merged["anyOf"] = new_branches
         return merged
+    for key, value in override.items():
+        existing = merged.get(key)
+        if key == "items" and isinstance(value, dict) and isinstance(existing, dict):
+            merged[key] = _merge_schema_overrides(existing, value)
+        elif isinstance(value, dict) and isinstance(existing, dict):
+            merged[key] = _merge_schema_overrides(existing, value)
+        else:
+            merged[key] = value
+    return merged
 
-    def _build_input_schema(
-        fn: Callable[..., Any], parameter_schemas: dict[str, dict[str, Any]] | None = None
-    ) -> dict[str, Any]:
-        """基于函数签名与类型注解生成合规 MCP inputSchema。"""
-        sig = inspect.signature(fn)
-        try:
-            hints = typing.get_type_hints(fn, include_extras=True)
-        except (TypeError, NameError):
-            hints = {}
+def _build_input_schema(
+    fn: Callable[..., Any], parameter_schemas: dict[str, dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """基于函数签名与类型注解生成合规 MCP inputSchema。"""
+    sig = inspect.signature(fn)
+    try:
+        hints = typing.get_type_hints(fn, include_extras=True)
+    except (TypeError, NameError):
+        hints = {}
 
-        properties: dict[str, Any] = {}
-        required: list[str] = []
-        for param_name, param in sig.parameters.items():
-            ann = hints.get(param_name, param.annotation)
-            prop_schema = _annotation_to_schema(ann)
-            if param.default is inspect.Parameter.empty:
-                required.append(param_name)
-            else:
-                prop_schema["default"] = param.default
-            override = (parameter_schemas or {}).get(param_name)
-            if override:
-                prop_schema = _merge_schema_overrides(prop_schema, override)
-            properties[param_name] = prop_schema
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for param_name, param in sig.parameters.items():
+        ann = hints.get(param_name, param.annotation)
+        prop_schema = _annotation_to_schema(ann)
+        if param.default is inspect.Parameter.empty:
+            required.append(param_name)
+        else:
+            prop_schema["default"] = param.default
+        override = (parameter_schemas or {}).get(param_name)
+        if override:
+            prop_schema = _merge_schema_overrides(prop_schema, override)
+        properties[param_name] = prop_schema
 
-        return {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-        }
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+    }
 
-    class MCPServer:
-        """纯标准库兜底 MCPServer：支持 @tool() 注册与 stdio JSON-RPC 2.0 协议。"""
+class MCPServer:
+    """纯标准库兜底 MCPServer：支持 @tool() 注册与 stdio JSON-RPC 2.0 协议。"""
 
-        def __init__(self, name: str) -> None:
-            self.name = name
-            self._tools: dict[str, dict[str, Any]] = {}
-            self._logger = logging.getLogger(f"athena.mcp.{name}")
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._tools: dict[str, dict[str, Any]] = {}
+        self._logger = logging.getLogger(f"athena.mcp.{name}")
 
-        def tool(
-            self, *, parameters: dict[str, dict[str, Any]] | None = None
-        ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-            """注册 MCP 工具函数并提取名称、描述与参数 Schema。"""
+    def tool(
+        self, *, parameters: dict[str, dict[str, Any]] | None = None
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """注册 MCP 工具函数并提取名称、描述与参数 Schema。"""
 
-            def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-                description = inspect.getdoc(fn) or ""
-                self._tools[fn.__name__] = {
-                    "name": fn.__name__,
-                    "description": description,
-                    "inputSchema": _build_input_schema(fn, parameters),
-                    "fn": fn,
+        def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            description = inspect.getdoc(fn) or ""
+            self._tools[fn.__name__] = {
+                "name": fn.__name__,
+                "description": description,
+                "inputSchema": _build_input_schema(fn, parameters),
+                "fn": fn,
+            }
+            return fn
+
+        return decorator
+
+    async def _dispatch_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        """处理单条 JSON-RPC 2.0 请求；通知类消息返回 None。"""
+        req_id = request.get("id")
+        method = request.get("method")
+        params = request.get("params") or {}
+
+        if req_id is None and "id" not in request:
+            return None
+
+        if method == "initialize":
+            requested_version = params.get("protocolVersion") if isinstance(params, dict) else None
+            protocol_version = (
+                requested_version if requested_version in _SUPPORTED_PROTOCOL_VERSIONS
+                else _DEFAULT_PROTOCOL_VERSION
+            )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": protocol_version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": self.name, "version": "1.0.0"},
+                },
+            }
+
+        if method == "tools/list":
+            tools_payload = [
+                {
+                    "name": entry["name"],
+                    "description": entry["description"],
+                    "inputSchema": entry["inputSchema"],
                 }
-                return fn
+                for entry in self._tools.values()
+            ]
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"tools": tools_payload},
+            }
 
-            return decorator
-
-        async def _dispatch_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
-            """处理单条 JSON-RPC 2.0 请求；通知类消息返回 None。"""
-            req_id = request.get("id")
-            method = request.get("method")
-            params = request.get("params") or {}
-
-            if req_id is None and "id" not in request:
-                return None
-
-            if method == "initialize":
-                requested_version = params.get("protocolVersion") if isinstance(params, dict) else None
-                protocol_version = (
-                    requested_version if requested_version in _SUPPORTED_PROTOCOL_VERSIONS
-                    else _DEFAULT_PROTOCOL_VERSION
-                )
+        if method == "tools/call":
+            tool_name = params.get("name")
+            arguments = params.get("arguments") or {}
+            entry = self._tools.get(tool_name) if isinstance(tool_name, str) else None
+            if entry is None:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": f"Unknown tool: {tool_name!r}"},
+                }
+            fn = entry["fn"]
+            try:
+                res = await fn(**arguments) if inspect.iscoroutinefunction(fn) else fn(**arguments)
+                text = json.dumps(res, ensure_ascii=False)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": text}]},
+                }
+            except ToolError as exc:
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "protocolVersion": protocol_version,
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": self.name, "version": "1.0.0"},
+                        "content": [{"type": "text", "text": str(exc)}],
+                        "isError": True,
                     },
                 }
-
-            if method == "tools/list":
-                tools_payload = [
-                    {
-                        "name": entry["name"],
-                        "description": entry["description"],
-                        "inputSchema": entry["inputSchema"],
-                    }
-                    for entry in self._tools.values()
-                ]
+            except Exception as exc:
+                self._logger.exception("tool_call_failed tool=%s", tool_name)
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": {"tools": tools_payload},
+                    "result": {
+                        "content": [{"type": "text", "text": f"internal_error: {exc}"}],
+                        "isError": True,
+                    },
                 }
 
-            if method == "tools/call":
-                tool_name = params.get("name")
-                arguments = params.get("arguments") or {}
-                entry = self._tools.get(tool_name) if isinstance(tool_name, str) else None
-                if entry is None:
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": -32602, "message": f"Unknown tool: {tool_name!r}"},
-                    }
-                fn = entry["fn"]
-                try:
-                    res = await fn(**arguments) if inspect.iscoroutinefunction(fn) else fn(**arguments)
-                    text = json.dumps(res, ensure_ascii=False)
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {"content": [{"type": "text", "text": text}]},
-                    }
-                except ToolError as exc:
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {
-                            "content": [{"type": "text", "text": str(exc)}],
-                            "isError": True,
-                        },
-                    }
-                except Exception as exc:
-                    self._logger.exception("tool_call_failed tool=%s", tool_name)
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {
-                            "content": [{"type": "text", "text": f"internal_error: {exc}"}],
-                            "isError": True,
-                        },
-                    }
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method!r}"},
+        }
 
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32601, "message": f"Method not found: {method!r}"},
-            }
+    async def run_stdio_async(self) -> None:
+        """逐行读取 stdin 并向 stdout 输出单行 JSON-RPC 2.0 响应。"""
+        while True:
+            raw_line = await asyncio.to_thread(sys.stdin.readline)
+            if raw_line == "":
+                break
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                request = json.loads(line)
+            except json.JSONDecodeError as exc:
+                err_resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                }
+                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
 
-        async def run_stdio_async(self) -> None:
-            """逐行读取 stdin 并向 stdout 输出单行 JSON-RPC 2.0 响应。"""
-            while True:
-                raw_line = await asyncio.to_thread(sys.stdin.readline)
-                if raw_line == "":
-                    break
-                line = raw_line.strip()
-                if not line:
-                    continue
-                try:
-                    request = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    err_resp = {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {"code": -32700, "message": f"Parse error: {exc}"},
-                    }
-                    sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
-                    sys.stdout.flush()
-                    continue
+            if not isinstance(request, dict):
+                err_resp = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+                sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
 
-                if not isinstance(request, dict):
-                    err_resp = {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {"code": -32600, "message": "Invalid Request"},
-                    }
-                    sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
-                    sys.stdout.flush()
-                    continue
+            response = await self._dispatch_request(request)
+            if response is not None:
+                sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
 
-                response = await self._dispatch_request(request)
-                if response is not None:
-                    sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-                    sys.stdout.flush()
+
+if _SdkMCPServer is not None:
+    MCPServer = _SdkMCPServer
+if _SdkToolError is not None:
+    ToolError = _SdkToolError
 
 
 def configure_stderr_logging(logger_name: str, tag: str) -> logging.Logger:

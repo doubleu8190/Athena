@@ -38,12 +38,20 @@ def _intervals_overlap(s1: str, e1: str, s2: str, e2: str) -> bool:
     return ds1 < de2 and ds2 < de1
 
 
-def check_interview_rounds_complete(conn: sqlite3.Connection, application_id: str) -> tuple[bool, dict[str, Any]]:
+def check_interview_rounds_complete(
+    conn: sqlite3.Connection, application_id: str
+) -> tuple[bool, dict[str, Any]]:
     """校验投递是否满足岗位要求的全部面试轮次与正向面评门禁（R10）。"""
-    app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+    app = conn.execute(
+        "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+    ).fetchone()
     if app is None:
-        raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-    req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+        raise RecruitmentError(
+            ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+        )
+    req = conn.execute(
+        "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+    ).fetchone()
     required_rounds: list[str] = json.loads(req["required_interview_rounds_json"])
 
     interviews = conn.execute(
@@ -92,7 +100,9 @@ def _check_schedule_conflicts(
     exclude_interview_id: str | None = None,
 ) -> None:
     if parse_iso_datetime(end_at) <= parse_iso_datetime(start_at):
-        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "面试结束时间必须晚于开始时间。")
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER, "面试结束时间必须晚于开始时间。"
+        )
 
     # 1. 面试官槽位冲突与既有面试重叠
     for emp_id in interviewer_ids:
@@ -102,13 +112,20 @@ def _check_schedule_conflicts(
             (emp_id,),
         ).fetchall()
         for slot in slot_rows:
-            if exclude_interview_id and slot["booked_interview_id"] == exclude_interview_id:
+            if (
+                exclude_interview_id
+                and slot["booked_interview_id"] == exclude_interview_id
+            ):
                 continue
             if _intervals_overlap(start_at, end_at, slot["start_at"], slot["end_at"]):
                 raise RecruitmentError(
                     ErrorCode.SCHEDULE_CONFLICT,
                     f"面试官 {emp_id} 在时段 {start_at}~{end_at} 存在已占用或屏蔽槽位（{slot['slot_id']}）。",
-                    {"conflict_type": "INTERVIEWER_SLOT", "interviewer_id": emp_id, "slot_id": slot["slot_id"]},
+                    {
+                        "conflict_type": "INTERVIEWER_SLOT",
+                        "interviewer_id": emp_id,
+                        "slot_id": slot["slot_id"],
+                    },
                 )
 
     active_ivs = conn.execute(
@@ -126,20 +143,35 @@ def _check_schedule_conflicts(
             raise RecruitmentError(
                 ErrorCode.SCHEDULE_CONFLICT,
                 f"面试官 {overlap_emps} 在时段 {start_at}~{end_at} 与面试 {iv['interview_id']} 时间冲突。",
-                {"conflict_type": "INTERVIEWER_INTERVIEW", "interviewer_ids": overlap_emps, "conflict_interview_id": iv["interview_id"]},
+                {
+                    "conflict_type": "INTERVIEWER_INTERVIEW",
+                    "interviewer_ids": overlap_emps,
+                    "conflict_interview_id": iv["interview_id"],
+                },
             )
         if mode == "ONSITE" and room_id and iv["room_id"] == room_id:
             raise RecruitmentError(
                 ErrorCode.SCHEDULE_CONFLICT,
                 f"会议室 {room_id} 在时段 {start_at}~{end_at} 已被面试 {iv['interview_id']} 占用。",
-                {"conflict_type": "MEETING_ROOM", "room_id": room_id, "conflict_interview_id": iv["interview_id"]},
+                {
+                    "conflict_type": "MEETING_ROOM",
+                    "room_id": room_id,
+                    "conflict_interview_id": iv["interview_id"],
+                },
             )
-        iv_app = conn.execute("SELECT candidate_id FROM applications WHERE application_id = ?", (iv["application_id"],)).fetchone()
+        iv_app = conn.execute(
+            "SELECT candidate_id FROM applications WHERE application_id = ?",
+            (iv["application_id"],),
+        ).fetchone()
         if iv_app is not None and iv_app["candidate_id"] == candidate_id:
             raise RecruitmentError(
                 ErrorCode.SCHEDULE_CONFLICT,
                 f"候选人 {candidate_id} 在时段 {start_at}~{end_at} 已有其他面试 {iv['interview_id']}。",
-                {"conflict_type": "CANDIDATE", "candidate_id": candidate_id, "conflict_interview_id": iv["interview_id"]},
+                {
+                    "conflict_type": "CANDIDATE",
+                    "candidate_id": candidate_id,
+                    "conflict_interview_id": iv["interview_id"],
+                },
             )
 
 
@@ -173,7 +205,11 @@ def _check_conflict_of_interest(
             raise RecruitmentError(
                 ErrorCode.INTERVIEWER_CONFLICT_OF_INTEREST,
                 f"面试回避拦截：面试官 {emp_id} 与候选人存在同前东家冲突（{cand_company}）。",
-                {"interviewer_id": emp_id, "company": cand_company, "reason": "PRIOR_COMPANY_CONFLICT"},
+                {
+                    "interviewer_id": emp_id,
+                    "company": cand_company,
+                    "reason": "PRIOR_COMPANY_CONFLICT",
+                },
             )
 
 
@@ -195,18 +231,33 @@ class InterviewService:
         valid_hours: float = 96.0,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
             if app["stage"] not in ("APPLIED", "SCREENING", "ASSESSMENT"):
                 raise RecruitmentError(
                     ErrorCode.INVALID_STATE_TRANSITION,
                     f"投递 {application_id} 当前处于 {app['stage']}，仅初筛或测评阶段可派发笔试。",
                 )
-            req = conn.execute("SELECT assessment_pass_score FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
-            pass_score = float(req["assessment_pass_score"]) if req and req["assessment_pass_score"] is not None else 75.0
-            asm_id = next_entity_id(conn, "assessments", "assessment_id", "ASM-2026-", width=3)
+            req = conn.execute(
+                "SELECT assessment_pass_score FROM requisitions WHERE req_id = ?",
+                (app["req_id"],),
+            ).fetchone()
+            pass_score = (
+                float(req["assessment_pass_score"])
+                if req and req["assessment_pass_score"] is not None
+                else 75.0
+            )
+            asm_id = next_entity_id(
+                conn, "assessments", "assessment_id", "ASM-2026-", width=3
+            )
             deadline = add_hours_iso(clock, valid_hours)
             conn.execute(
                 "INSERT INTO assessments (assessment_id, application_id, test_template, status, pass_score, score, assigned_at, deadline_at, completed_at, report_summary) "
@@ -219,7 +270,11 @@ class InterviewService:
                     "UPDATE applications SET stage = 'ASSESSMENT', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-            asm_row = dict(conn.execute("SELECT * FROM assessments WHERE assessment_id = ?", (asm_id,)).fetchone())
+            asm_row = dict(
+                conn.execute(
+                    "SELECT * FROM assessments WHERE assessment_id = ?", (asm_id,)
+                ).fetchone()
+            )
             return ({"assessment": asm_row}, asm_id, old_stage, "ASSIGNED")
 
         return execute_write_tool(
@@ -249,11 +304,18 @@ class InterviewService:
         application_id: str | None = None,
         assessment_id: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             if assessment_id:
-                row = conn.execute("SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM assessments WHERE assessment_id = ?",
+                    (assessment_id,),
+                ).fetchone()
                 if row is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"测评记录 {assessment_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"测评记录 {assessment_id} 不存在。"
+                    )
                 return {"items": [dict(row)], "total": 1}
             if application_id:
                 rows = conn.execute(
@@ -261,7 +323,9 @@ class InterviewService:
                     (application_id,),
                 ).fetchall()
                 return {"items": [dict(r) for r in rows], "total": len(rows)}
-            rows = conn.execute("SELECT * FROM assessments ORDER BY assigned_at DESC LIMIT 50").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM assessments ORDER BY assigned_at DESC LIMIT 50"
+            ).fetchall()
             return {"items": [dict(r) for r in rows], "total": len(rows)}
 
         return execute_read_tool(
@@ -297,7 +361,10 @@ class InterviewService:
         round_type = optional_enum(round_type, INTERVIEW_ROUND_TYPES, "round_type")
         mode = require_enum(mode or "VIDEO", INTERVIEW_MODES, "mode")
         if act == "FIND_SLOTS":
-            def _find(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+
+            def _find(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
                 emps = interviewer_ids or []
                 where = ["status = 'AVAILABLE'"]
                 params: list[Any] = []
@@ -318,7 +385,12 @@ class InterviewService:
                         params,
                     ).fetchall()
                 ]
-                rooms = [dict(r) for r in conn.execute("SELECT * FROM meeting_rooms ORDER BY room_id ASC").fetchall()]
+                rooms = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM meeting_rooms ORDER BY room_id ASC"
+                    ).fetchall()
+                ]
                 return {"available_slots": slots, "meeting_rooms": rooms}
 
             return execute_read_tool(
@@ -333,18 +405,36 @@ class InterviewService:
                 handler=_find,
             )
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             if act == "SCHEDULE":
-                if not application_id or not round_type or not interviewer_ids or not start_at or not end_at:
+                if (
+                    not application_id
+                    or not round_type
+                    or not interviewer_ids
+                    or not start_at
+                    or not end_at
+                ):
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER,
                         "SCHEDULE 必须提供 application_id、round_type、interviewer_ids、start_at 与 end_at。",
                     )
-                app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+                app = conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?",
+                    (application_id,),
+                ).fetchone()
                 if app is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-                req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
-                cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                    )
+                req = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+                ).fetchone()
+                cand = conn.execute(
+                    "SELECT * FROM candidates WHERE candidate_id = ?",
+                    (app["candidate_id"],),
+                ).fetchone()
 
                 # R06 笔试强门禁
                 if int(req["assessment_required"]) == 1:
@@ -361,12 +451,18 @@ class InterviewService:
 
                 mode_u = (mode or "VIDEO").strip().upper()
                 if mode_u == "ONSITE" and room_id:
-                    rm = conn.execute("SELECT 1 FROM meeting_rooms WHERE room_id = ?", (room_id,)).fetchone()
+                    rm = conn.execute(
+                        "SELECT 1 FROM meeting_rooms WHERE room_id = ?", (room_id,)
+                    ).fetchone()
                     if rm is None:
-                        raise RecruitmentError(ErrorCode.NOT_FOUND, f"会议室 {room_id} 不存在。")
+                        raise RecruitmentError(
+                            ErrorCode.NOT_FOUND, f"会议室 {room_id} 不存在。"
+                        )
 
                 # R08 回避原则
-                _check_conflict_of_interest(conn, app_row=app, cand_row=cand, interviewer_ids=interviewer_ids)
+                _check_conflict_of_interest(
+                    conn, app_row=app, cand_row=cand, interviewer_ids=interviewer_ids
+                )
                 # R07 三维冲突校验
                 _check_schedule_conflicts(
                     conn,
@@ -384,7 +480,9 @@ class InterviewService:
                     (application_id,),
                 ).fetchone()
                 round_no = int(cnt_row[0]) + 1
-                iv_id = next_entity_id(conn, "interviews", "interview_id", "IV-2026-", width=3)
+                iv_id = next_entity_id(
+                    conn, "interviews", "interview_id", "IV-2026-", width=3
+                )
                 feedback_due = add_hours_iso(end_at, 24.0)
                 conn.execute(
                     "INSERT INTO interviews "
@@ -416,8 +514,14 @@ class InterviewService:
                         "UPDATE applications SET stage = 'INTERVIEWING', updated_at = ? WHERE application_id = ?",
                         (clock, application_id),
                     )
-                iv_row = dict(conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (iv_id,)).fetchone())
-                iv_row["interviewer_ids"] = json.loads(iv_row.pop("interviewer_ids_json"))
+                iv_row = dict(
+                    conn.execute(
+                        "SELECT * FROM interviews WHERE interview_id = ?", (iv_id,)
+                    ).fetchone()
+                )
+                iv_row["interviewer_ids"] = json.loads(
+                    iv_row.pop("interviewer_ids_json")
+                )
                 return ({"interview": iv_row}, iv_id, None, "SCHEDULED")
 
             if act == "RESCHEDULE":
@@ -426,17 +530,34 @@ class InterviewService:
                         ErrorCode.INVALID_PARAMETER,
                         "RESCHEDULE 必须提供 interview_id、start_at 与 end_at。",
                     )
-                iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+                iv = conn.execute(
+                    "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+                ).fetchone()
                 if iv is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                    )
                 if iv["status"] in ("COMPLETED", "CANCELLED"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"面试 {interview_id} 状态为 {iv['status']}，不可改期。")
-                app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (iv["application_id"],)).fetchone()
-                cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
-                new_interviewers = interviewer_ids or json.loads(iv["interviewer_ids_json"])
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"面试 {interview_id} 状态为 {iv['status']}，不可改期。",
+                    )
+                app = conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?",
+                    (iv["application_id"],),
+                ).fetchone()
+                cand = conn.execute(
+                    "SELECT * FROM candidates WHERE candidate_id = ?",
+                    (app["candidate_id"],),
+                ).fetchone()
+                new_interviewers = interviewer_ids or json.loads(
+                    iv["interviewer_ids_json"]
+                )
                 new_mode = (mode or iv["mode"]).strip().upper()
                 new_room = room_id if room_id is not None else iv["room_id"]
-                _check_conflict_of_interest(conn, app_row=app, cand_row=cand, interviewer_ids=new_interviewers)
+                _check_conflict_of_interest(
+                    conn, app_row=app, cand_row=cand, interviewer_ids=new_interviewers
+                )
                 _check_schedule_conflicts(
                     conn,
                     application_id=iv["application_id"],
@@ -474,25 +595,48 @@ class InterviewService:
                         "WHERE interviewer_id = ? AND status = 'AVAILABLE' AND start_at < ? AND end_at > ?",
                         (interview_id, emp_id, end_at, start_at),
                     )
-                iv_row = dict(conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone())
-                iv_row["interviewer_ids"] = json.loads(iv_row.pop("interviewer_ids_json"))
+                iv_row = dict(
+                    conn.execute(
+                        "SELECT * FROM interviews WHERE interview_id = ?",
+                        (interview_id,),
+                    ).fetchone()
+                )
+                iv_row["interviewer_ids"] = json.loads(
+                    iv_row.pop("interviewer_ids_json")
+                )
                 return ({"interview": iv_row}, interview_id, iv["status"], "SCHEDULED")
 
             if act == "CANCEL":
                 if not interview_id:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "CANCEL 必须提供 interview_id。")
-                iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER, "CANCEL 必须提供 interview_id。"
+                    )
+                iv = conn.execute(
+                    "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+                ).fetchone()
                 if iv is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                    )
                 if iv["status"] == "COMPLETED":
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, "已完成面试不可取消。")
-                conn.execute("UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?", (interview_id,))
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION, "已完成面试不可取消。"
+                    )
+                conn.execute(
+                    "UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?",
+                    (interview_id,),
+                )
                 conn.execute(
                     "UPDATE interviewer_slots SET status = 'AVAILABLE', booked_interview_id = NULL "
                     "WHERE booked_interview_id = ?",
                     (interview_id,),
                 )
-                return ({"interview_id": interview_id, "status": "CANCELLED"}, interview_id, iv["status"], "CANCELLED")
+                return (
+                    {"interview_id": interview_id, "status": "CANCELLED"},
+                    interview_id,
+                    iv["status"],
+                    "CANCELLED",
+                )
 
             raise RecruitmentError(
                 ErrorCode.INVALID_PARAMETER,
@@ -537,7 +681,9 @@ class InterviewService:
     ) -> dict[str, Any]:
         status = optional_enum(status, INTERVIEW_STATUSES, "status")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             where = ["i.interviewer_ids_json LIKE ?"]
             params: list[Any] = [f'%"{op.employee_id}"%']
             if status:
@@ -576,27 +722,49 @@ class InterviewService:
             profile="interviewer",
             tool_name="iv_list_my_interviews",
             operator_id=operator_id,
-            allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+            allowed_roles=(
+                "INTERVIEWER",
+                "HIRING_MANAGER",
+                "DEPT_VP",
+                "HR_RECRUITER",
+                "HR_LEAD",
+            ),
             bound_operator=self._bound_operator,
             entity_type="interview",
             entity_id=operator_id,
             handler=_run,
         )
 
-    def iv_get_interview_brief(self, *, operator_id: str, interview_id: str) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
-            iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+    def iv_get_interview_brief(
+        self, *, operator_id: str, interview_id: str
+    ) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
+            iv = conn.execute(
+                "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+            ).fetchone()
             if iv is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                )
             assigned = json.loads(iv["interviewer_ids_json"])
             if op.employee_id not in assigned:
                 raise RecruitmentError(
                     ErrorCode.PERMISSION_DENIED,
                     f"员工 {op.employee_id} 非面试 {interview_id} 的指派面试官，无权查看。",
                 )
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (iv["application_id"],)).fetchone()
-            cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?",
+                (iv["application_id"],),
+            ).fetchone()
+            cand = conn.execute(
+                "SELECT * FROM candidates WHERE candidate_id = ?",
+                (app["candidate_id"],),
+            ).fetchone()
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             assessments = [
                 {
                     "assessment_id": a["assessment_id"],
@@ -626,7 +794,9 @@ class InterviewService:
                     (app["application_id"],),
                 ).fetchall():
                     fbd = dict(fb)
-                    fbd["dimension_scores"] = json.loads(fbd.pop("dimension_scores_json"))
+                    fbd["dimension_scores"] = json.loads(
+                        fbd.pop("dimension_scores_json")
+                    )
                     peer_feedbacks.append(fbd)
 
             ivd = dict(iv)
@@ -640,7 +810,9 @@ class InterviewService:
                     "job_title": req["job_title"],
                     "department_id": req["department_id"],
                     "level": req["level"],
-                    "required_interview_rounds": json.loads(req["required_interview_rounds_json"]),
+                    "required_interview_rounds": json.loads(
+                        req["required_interview_rounds_json"]
+                    ),
                 },
                 "candidate": project_candidate(cand, viewer_role="interviewer"),
                 "assessments": assessments,
@@ -653,7 +825,13 @@ class InterviewService:
             profile="interviewer",
             tool_name="iv_get_interview_brief",
             operator_id=operator_id,
-            allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+            allowed_roles=(
+                "INTERVIEWER",
+                "HIRING_MANAGER",
+                "DEPT_VP",
+                "HR_RECRUITER",
+                "HR_LEAD",
+            ),
             bound_operator=self._bound_operator,
             entity_type="interview",
             entity_id=interview_id,
@@ -672,7 +850,10 @@ class InterviewService:
     ) -> dict[str, Any]:
         act = require_enum(action, AVAILABILITY_SLOT_ACTIONS, "action")
         if act == "LIST":
-            def _list(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+
+            def _list(
+                conn: sqlite3.Connection, op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
                 rows = conn.execute(
                     "SELECT * FROM interviewer_slots WHERE interviewer_id = ? ORDER BY start_at ASC",
                     (op.employee_id,),
@@ -684,56 +865,105 @@ class InterviewService:
                 profile="interviewer",
                 tool_name="iv_manage_availability_slots",
                 operator_id=operator_id,
-                allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+                allowed_roles=(
+                    "INTERVIEWER",
+                    "HIRING_MANAGER",
+                    "DEPT_VP",
+                    "HR_RECRUITER",
+                    "HR_LEAD",
+                ),
                 bound_operator=self._bound_operator,
                 entity_type="interviewer_slot",
                 entity_id=operator_id,
                 handler=_list,
             )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             if act == "ADD":
                 if not start_at or not end_at:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "ADD 槽位必须提供 start_at 与 end_at。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER,
+                        "ADD 槽位必须提供 start_at 与 end_at。",
+                    )
                 if parse_iso_datetime(end_at) <= parse_iso_datetime(start_at):
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "end_at 必须晚于 start_at。")
-                new_id = next_entity_id(conn, "interviewer_slots", "slot_id", "SLT-2026-", width=4)
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER, "end_at 必须晚于 start_at。"
+                    )
+                new_id = next_entity_id(
+                    conn, "interviewer_slots", "slot_id", "SLT-2026-", width=4
+                )
                 conn.execute(
                     "INSERT INTO interviewer_slots (slot_id, interviewer_id, start_at, end_at, status, booked_interview_id) "
                     "VALUES (?, ?, ?, ?, 'AVAILABLE', NULL)",
                     (new_id, op.employee_id, start_at, end_at),
                 )
-                row = dict(conn.execute("SELECT * FROM interviewer_slots WHERE slot_id = ?", (new_id,)).fetchone())
+                row = dict(
+                    conn.execute(
+                        "SELECT * FROM interviewer_slots WHERE slot_id = ?", (new_id,)
+                    ).fetchone()
+                )
                 return ({"slot": row}, new_id, None, "AVAILABLE")
 
             if act == "BLOCK":
                 if not slot_id:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "BLOCK 必须提供 slot_id。")
-                slot = conn.execute("SELECT * FROM interviewer_slots WHERE slot_id = ?", (slot_id,)).fetchone()
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER, "BLOCK 必须提供 slot_id。"
+                    )
+                slot = conn.execute(
+                    "SELECT * FROM interviewer_slots WHERE slot_id = ?", (slot_id,)
+                ).fetchone()
                 if slot is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"槽位 {slot_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"槽位 {slot_id} 不存在。"
+                    )
                 if slot["interviewer_id"] != op.employee_id:
-                    raise RecruitmentError(ErrorCode.PERMISSION_DENIED, "仅可屏蔽本人的时间槽。")
+                    raise RecruitmentError(
+                        ErrorCode.PERMISSION_DENIED, "仅可屏蔽本人的时间槽。"
+                    )
                 if slot["status"] == "BOOKED":
                     raise RecruitmentError(
                         ErrorCode.SLOT_BOOKED_CANNOT_BLOCK,
                         f"槽位 {slot_id} 已预约面试 {slot['booked_interview_id']}，不可屏蔽。",
                     )
-                conn.execute("UPDATE interviewer_slots SET status = 'BLOCKED' WHERE slot_id = ?", (slot_id,))
-                row = dict(conn.execute("SELECT * FROM interviewer_slots WHERE slot_id = ?", (slot_id,)).fetchone())
+                conn.execute(
+                    "UPDATE interviewer_slots SET status = 'BLOCKED' WHERE slot_id = ?",
+                    (slot_id,),
+                )
+                row = dict(
+                    conn.execute(
+                        "SELECT * FROM interviewer_slots WHERE slot_id = ?", (slot_id,)
+                    ).fetchone()
+                )
                 return ({"slot": row}, slot_id, slot["status"], "BLOCKED")
 
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"不支持的 action={action!r}，仅支持 LIST/ADD/BLOCK。")
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER,
+                f"不支持的 action={action!r}，仅支持 LIST/ADD/BLOCK。",
+            )
 
         return execute_write_tool(
             self._db,
             profile="interviewer",
             tool_name="iv_manage_availability_slots",
             operator_id=operator_id,
-            allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+            allowed_roles=(
+                "INTERVIEWER",
+                "HIRING_MANAGER",
+                "DEPT_VP",
+                "HR_RECRUITER",
+                "HR_LEAD",
+            ),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "action": act, "start_at": start_at, "end_at": end_at, "slot_id": slot_id},
+            request_payload={
+                "operator_id": operator_id,
+                "action": act,
+                "start_at": start_at,
+                "end_at": end_at,
+                "slot_id": slot_id,
+            },
             entity_type="interviewer_slot",
             default_entity_id=slot_id or operator_id,
             action_name=act,
@@ -754,17 +984,31 @@ class InterviewService:
     ) -> dict[str, Any]:
         rec_u = require_enum(recommendation, FEEDBACK_RECOMMENDATIONS, "recommendation")
         if not (1.0 <= float(overall_score) <= 5.0):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "overall_score 须在 1.0–5.0 之间。")
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, "overall_score 须在 1.0–5.0 之间。"
+            )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            iv = conn.execute(
+                "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+            ).fetchone()
             if iv is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                )
             assigned = json.loads(iv["interviewer_ids_json"])
             if op.employee_id not in assigned:
-                raise RecruitmentError(ErrorCode.PERMISSION_DENIED, f"员工 {op.employee_id} 非面试 {interview_id} 的指派面试官。")
+                raise RecruitmentError(
+                    ErrorCode.PERMISSION_DENIED,
+                    f"员工 {op.employee_id} 非面试 {interview_id} 的指派面试官。",
+                )
             if iv["status"] in ("CANCELLED", "CANDIDATE_NO_SHOW"):
-                raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"面试 {interview_id} 状态为 {iv['status']}，不可提交面评。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    f"面试 {interview_id} 状态为 {iv['status']}，不可提交面评。",
+                )
 
             dup = conn.execute(
                 "SELECT feedback_id FROM interview_feedbacks WHERE interview_id = ? AND interviewer_id = ?",
@@ -776,7 +1020,9 @@ class InterviewService:
                     f"面试官 {op.employee_id} 已为面试 {interview_id} 提交过面评（{dup['feedback_id']}）。",
                 )
 
-            fb_id = next_entity_id(conn, "interview_feedbacks", "feedback_id", "FB-2026-", width=3)
+            fb_id = next_entity_id(
+                conn, "interview_feedbacks", "feedback_id", "FB-2026-", width=3
+            )
             conn.execute(
                 "INSERT INTO interview_feedbacks "
                 "(feedback_id, interview_id, application_id, interviewer_id, recommendation, overall_score, "
@@ -796,8 +1042,15 @@ class InterviewService:
                 ),
             )
             old_iv_status = str(iv["status"])
-            if old_iv_status in ("SCHEDULED", "CANDIDATE_CONFIRMED", "RESCHEDULE_REQUESTED"):
-                conn.execute("UPDATE interviews SET status = 'COMPLETED' WHERE interview_id = ?", (interview_id,))
+            if old_iv_status in (
+                "SCHEDULED",
+                "CANDIDATE_CONFIRMED",
+                "RESCHEDULE_REQUESTED",
+            ):
+                conn.execute(
+                    "UPDATE interviews SET status = 'COMPLETED' WHERE interview_id = ?",
+                    (interview_id,),
+                )
 
             # 若该场次全部面试官均已交面评，解除 sla_overdue
             submitted_set = {
@@ -808,7 +1061,10 @@ class InterviewService:
                 ).fetchall()
             }
             if set(assigned).issubset(submitted_set):
-                conn.execute("UPDATE interviews SET sla_overdue = 0 WHERE interview_id = ?", (interview_id,))
+                conn.execute(
+                    "UPDATE interviews SET sla_overdue = 0 WHERE interview_id = ?",
+                    (interview_id,),
+                )
 
             # 返回解锁后的全部同行面评
             all_fbs = []
@@ -821,7 +1077,11 @@ class InterviewService:
                 all_fbs.append(fbd)
 
             return (
-                {"feedback_id": fb_id, "blind_unlocked": True, "application_feedbacks": all_fbs},
+                {
+                    "feedback_id": fb_id,
+                    "blind_unlocked": True,
+                    "application_feedbacks": all_fbs,
+                },
                 fb_id,
                 old_iv_status,
                 "COMPLETED",
@@ -832,7 +1092,13 @@ class InterviewService:
             profile="interviewer",
             tool_name="iv_submit_feedback",
             operator_id=operator_id,
-            allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+            allowed_roles=(
+                "INTERVIEWER",
+                "HIRING_MANAGER",
+                "DEPT_VP",
+                "HR_RECRUITER",
+                "HR_LEAD",
+            ),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
             request_payload={
@@ -858,21 +1124,39 @@ class InterviewService:
         note: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            iv = conn.execute(
+                "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+            ).fetchone()
             if iv is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                )
             if op.employee_id not in json.loads(iv["interviewer_ids_json"]):
-                raise RecruitmentError(ErrorCode.PERMISSION_DENIED, "仅指派面试官可上报候选人缺席。")
+                raise RecruitmentError(
+                    ErrorCode.PERMISSION_DENIED, "仅指派面试官可上报候选人缺席。"
+                )
             if iv["status"] in ("COMPLETED", "CANCELLED"):
-                raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"面试 {interview_id} 当前状态不可标记缺席。")
-            conn.execute("UPDATE interviews SET status = 'CANDIDATE_NO_SHOW' WHERE interview_id = ?", (interview_id,))
+                raise RecruitmentError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    f"面试 {interview_id} 当前状态不可标记缺席。",
+                )
+            conn.execute(
+                "UPDATE interviews SET status = 'CANDIDATE_NO_SHOW' WHERE interview_id = ?",
+                (interview_id,),
+            )
             conn.execute(
                 "UPDATE interviewer_slots SET status = 'AVAILABLE', booked_interview_id = NULL WHERE booked_interview_id = ?",
                 (interview_id,),
             )
             return (
-                {"interview_id": interview_id, "status": "CANDIDATE_NO_SHOW", "note": note},
+                {
+                    "interview_id": interview_id,
+                    "status": "CANDIDATE_NO_SHOW",
+                    "note": note,
+                },
                 interview_id,
                 iv["status"],
                 "CANDIDATE_NO_SHOW",
@@ -883,10 +1167,20 @@ class InterviewService:
             profile="interviewer",
             tool_name="iv_report_candidate_no_show",
             operator_id=operator_id,
-            allowed_roles=("INTERVIEWER", "HIRING_MANAGER", "DEPT_VP", "HR_RECRUITER", "HR_LEAD"),
+            allowed_roles=(
+                "INTERVIEWER",
+                "HIRING_MANAGER",
+                "DEPT_VP",
+                "HR_RECRUITER",
+                "HR_LEAD",
+            ),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "interview_id": interview_id, "note": note},
+            request_payload={
+                "operator_id": operator_id,
+                "interview_id": interview_id,
+                "note": note,
+            },
             entity_type="interview",
             default_entity_id=interview_id,
             action_name="REPORT_NO_SHOW",
@@ -895,14 +1189,27 @@ class InterviewService:
 
     # ---------------- Hiring Manager 评估汇总与定级建议 ----------------
 
-    def hm_get_candidate_evaluation_summary(self, *, operator_id: str, application_id: str) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+    def hm_get_candidate_evaluation_summary(
+        self, *, operator_id: str, application_id: str
+    ) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             assert_department_scope(conn, op, req["department_id"])
-            cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
+            cand = conn.execute(
+                "SELECT * FROM candidates WHERE candidate_id = ?",
+                (app["candidate_id"],),
+            ).fetchone()
             assessments = [
                 dict(r)
                 for r in conn.execute(
@@ -922,11 +1229,21 @@ class InterviewService:
                 "SELECT * FROM background_checks WHERE application_id = ? ORDER BY initiated_at DESC LIMIT 1",
                 (application_id,),
             ).fetchone()
-            rounds_ok, rounds_detail = check_interview_rounds_complete(conn, application_id)
-            allow_sal = rounds_ok or app["stage"] in ("OFFER_DRAFT", "OFFER_APPROVAL", "OFFER_EXTENDED", "NEGOTIATING", "OFFER_ACCEPTED")
+            rounds_ok, rounds_detail = check_interview_rounds_complete(
+                conn, application_id
+            )
+            allow_sal = rounds_ok or app["stage"] in (
+                "OFFER_DRAFT",
+                "OFFER_APPROVAL",
+                "OFFER_EXTENDED",
+                "NEGOTIATING",
+                "OFFER_ACCEPTED",
+            )
             return {
                 "application": dict(app),
-                "candidate": project_candidate(cand, viewer_role="hiring_manager", allow_hm_salary=allow_sal),
+                "candidate": project_candidate(
+                    cand, viewer_role="hiring_manager", allow_hm_salary=allow_sal
+                ),
                 "assessments": assessments,
                 "feedbacks": feedbacks,
                 "rounds_complete": rounds_ok,
@@ -958,14 +1275,24 @@ class InterviewService:
     ) -> dict[str, Any]:
         proposed_level = require_enum(proposed_level, LEVELS, "proposed_level")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             assert_department_scope(conn, op, req["department_id"])
 
-            rounds_ok, rounds_detail = check_interview_rounds_complete(conn, application_id)
+            rounds_ok, rounds_detail = check_interview_rounds_complete(
+                conn, application_id
+            )
             if not rounds_ok:
                 raise RecruitmentError(
                     ErrorCode.INTERVIEW_ROUNDS_INCOMPLETE,
@@ -987,7 +1314,12 @@ class InterviewService:
                     application_id,
                 ),
             )
-            updated = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone())
+            updated = dict(
+                conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?",
+                    (application_id,),
+                ).fetchone()
+            )
             return ({"application": updated}, application_id, old_stage, new_stage)
 
         return execute_write_tool(

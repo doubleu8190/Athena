@@ -1,4 +1,6 @@
 import {
+  act,
+  fireEvent,
   screen,
   waitFor,
   within,
@@ -12,12 +14,14 @@ import {
   PROJECT_A,
   TEST_USER,
 } from "../../test/fixtures";
+import { advanceAuthIdentityEpoch } from "../../shared/api/client";
 import {
   makeAdminTool,
   TEST_ADMIN,
 } from "../../test/adminFixtures";
 import { jsonResponse, renderApp } from "../../test/testUtils";
 import { projectKeys } from "../projects/queryKeys";
+import type { AdminTool } from "./model";
 import { adminKeys } from "./queryKeys";
 
 function requestUrl(input: RequestInfo | URL): URL {
@@ -365,7 +369,7 @@ describe("管理工具页", () => {
     expect(screen.getByText(TOOL_A.function_name)).toBeInTheDocument();
   });
 
-  it("支持编辑工具业务展示元信息，一键带入 Schema 参数与占位符", async () => {
+  it("支持编辑工具业务展示元信息，一键带入 Schema 参数与表达式", async () => {
     let tool = makeAdminTool({
       approval_summary_template: null,
       display_name: null,
@@ -442,11 +446,13 @@ describe("管理工具页", () => {
       within(dialog).getByLabelText("中文展示名（可选）"),
       "发起付款",
     );
-    await user.click(within(dialog).getByRole("button", { name: "{payee}" }));
-    await user.click(within(dialog).getByRole("button", { name: "{amount}" }));
+    await user.click(within(dialog).getByRole("button", { name: "payee" }));
+    await user.click(within(dialog).getByRole("button", { name: "amount" }));
     expect(
       within(dialog).getByLabelText("审批摘要模板（可选）"),
-    ).toHaveValue("{payee} {amount}");
+    ).toHaveValue(
+      '[(${fmt(args["payee"])})] [(${fmt(args["amount"])})]',
+    );
 
     await user.click(
       within(dialog).getByRole("button", { name: "一键带入 Schema 参数" }),
@@ -468,7 +474,8 @@ describe("管理工具页", () => {
     expect(patchedBody).toEqual({
       side_effect_level: "READ_ONLY",
       display_name: "发起付款",
-      approval_summary_template: "{payee} {amount}",
+      approval_summary_template:
+        '[(${fmt(args["payee"])})] [(${fmt(args["amount"])})]',
       parameter_labels: {
         payee: "收款人",
         amount: "付款金额",
@@ -672,5 +679,317 @@ describe("管理工具页", () => {
       requires_approval: true,
       tool_ids: [TOOL_A.tool_id, TOOL_B.tool_id],
     });
+  });
+});
+
+function summaryTool(overrides: Partial<AdminTool> = {}): AdminTool {
+  return makeAdminTool({
+    description: "创建报销单",
+    function_name: "mcp__99999999999999999999999999999999",
+    input_schema: {
+      type: "object",
+      properties: {
+        payee: { type: "string" },
+        amount: { type: "number" },
+      },
+    },
+    remote_name: "create_expense_report",
+    tool_id: "tool-summary",
+    ...overrides,
+  });
+}
+
+function stubToolSummaryFetch(
+  tool: AdminTool,
+  respondGenerate: (init?: RequestInit) => Response | Promise<Response> = () =>
+    jsonResponse({ template: "生成的模板" }),
+) {
+  const generationRequests: { url: URL; init?: RequestInit }[] = [];
+  const patchRequests: { url: URL; init?: RequestInit }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? "GET";
+      if (url.pathname.endsWith("/auth/me")) {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+        return jsonResponse(listResponse([tool], 1, 20, 1));
+      }
+      if (
+        url.pathname ===
+          `/api/v1/admin/tools/${tool.tool_id}/generate-approval-summary-template` &&
+        method === "POST"
+      ) {
+        generationRequests.push({ init, url });
+        return respondGenerate(init);
+      }
+      if (
+        url.pathname === `/api/v1/admin/tools/${tool.tool_id}` &&
+        method === "PATCH"
+      ) {
+        patchRequests.push({ init, url });
+        return jsonResponse(tool);
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }),
+  );
+  return { generationRequests, patchRequests };
+}
+
+async function openSummaryDialog(
+  tool: AdminTool,
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  renderApp("/admin/tools");
+  await user.click(
+    await screen.findByRole("button", {
+      name: `编辑业务展示：${tool.function_name}`,
+    }),
+  );
+  return screen.getByRole("dialog", { name: "编辑工具业务展示" });
+}
+
+describe("管理工具页 - 智能生成审批摘要模板", () => {
+  it("缺少工具描述与参数 Schema 时禁用按钮并提示", async () => {
+    const tool = summaryTool({
+      description: "",
+      input_schema: { type: "object" },
+    });
+    stubToolSummaryFetch(tool);
+    const user = userEvent.setup();
+
+    const dialog = await openSummaryDialog(tool, user);
+    const button = within(dialog).getByRole("button", { name: "智能生成" });
+
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute(
+      "title",
+      "缺少工具描述与参数 Schema，无法生成",
+    );
+    expect(
+      within(dialog).getByText(
+        "缺少工具描述与参数 Schema，无法自动生成",
+      ),
+    ).toBeInTheDocument();
+    expect(button.parentElement).toContainElement(
+      within(dialog).getByText("审批摘要模板（可选）"),
+    );
+  });
+
+  it("空模板点击生成直接 POST 并填入 textarea，不自动保存", async () => {
+    const tool = summaryTool({ approval_summary_template: null });
+    const requests = stubToolSummaryFetch(tool, () =>
+      jsonResponse({ template: "生成后的摘要模板" }),
+    );
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+    const textarea = within(dialog).getByLabelText("审批摘要模板（可选）");
+    expect(textarea).toHaveValue("");
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+
+    await waitFor(() => {
+      expect(textarea).toHaveValue("生成后的摘要模板");
+    });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(requests.generationRequests).toHaveLength(1);
+    const request = requests.generationRequests[0];
+    expect(request.url.pathname).toBe(
+      `/api/v1/admin/tools/${tool.tool_id}/generate-approval-summary-template`,
+    );
+    expect(request.init?.method).toBe("POST");
+    expect(request.init?.body ?? null).toBeNull();
+    expect(requests.patchRequests).toHaveLength(0);
+    expect(
+      within(dialog).getByRole("button", { name: "智能生成" }),
+    ).toBeEnabled();
+  });
+
+  it("已有模板经确认覆盖，取消与 Escape 保持原内容", async () => {
+    const tool = summaryTool({ approval_summary_template: "旧模板" });
+    const requests = stubToolSummaryFetch(tool, () =>
+      jsonResponse({ template: "新模板" }),
+    );
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+    const textarea = within(dialog).getByLabelText("审批摘要模板（可选）");
+    expect(textarea).toHaveValue("旧模板");
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    const firstConfirm = await screen.findByRole("alertdialog", {
+      name: "覆盖已有审批摘要模板",
+    });
+    expect(
+      within(firstConfirm).getByText(
+        "当前输入框已有审批摘要模板内容，智能生成后将覆盖现有内容。是否继续？",
+      ),
+    ).toBeInTheDocument();
+    await user.click(
+      within(firstConfirm).getByRole("button", { name: "取消" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+    expect(textarea).toHaveValue("旧模板");
+    expect(requests.generationRequests).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    await screen.findByRole("alertdialog", {
+      name: "覆盖已有审批摘要模板",
+    });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+    expect(dialog).toBeInTheDocument();
+    expect(textarea).toHaveValue("旧模板");
+    expect(requests.generationRequests).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    const thirdConfirm = await screen.findByRole("alertdialog", {
+      name: "覆盖已有审批摘要模板",
+    });
+    await user.click(
+      within(thirdConfirm).getByRole("button", { name: "继续生成" }),
+    );
+    await waitFor(() => {
+      expect(textarea).toHaveValue("新模板");
+    });
+    expect(requests.generationRequests).toHaveLength(1);
+    expect(requests.patchRequests).toHaveLength(0);
+  });
+
+  it("生成中显示生成中状态、禁用保存并防止重复请求，其他字段仍可编辑", async () => {
+    const tool = summaryTool({ approval_summary_template: null });
+    const gate = deferred<Response>();
+    const requests = stubToolSummaryFetch(tool, () => gate.promise);
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+    const textarea = within(dialog).getByLabelText("审批摘要模板（可选）");
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    const generatingButton = await within(dialog).findByRole("button", {
+      name: "生成中…",
+    });
+    expect(generatingButton).toBeDisabled();
+    expect(generatingButton).toHaveAttribute("aria-busy", "true");
+    expect(
+      within(dialog).getByRole("button", { name: "保存业务展示" }),
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "取消" }),
+    ).toBeEnabled();
+    expect(requests.generationRequests).toHaveLength(1);
+    fireEvent.click(generatingButton);
+    expect(requests.generationRequests).toHaveLength(1);
+
+    const displayName = within(dialog).getByLabelText("中文展示名（可选）");
+    expect(displayName).toBeEnabled();
+    await user.type(displayName, "临时名称");
+    expect(displayName).toHaveValue("临时名称");
+
+    gate.resolve(jsonResponse({ template: "生成后的摘要模板" }));
+    await waitFor(() => {
+      expect(textarea).toHaveValue("生成后的摘要模板");
+    });
+    expect(
+      within(dialog).getByRole("button", { name: "保存业务展示" }),
+    ).toBeEnabled();
+    expect(displayName).toHaveValue("临时名称");
+  });
+
+  it("生成失败展示字段内错误、不改动原模板，修改模板后清除错误", async () => {
+    const tool = summaryTool({ approval_summary_template: "旧模板" });
+    const requests = stubToolSummaryFetch(tool, () =>
+      jsonResponse(
+        { detail: "mcp_tool_summary_template_generation_failed" },
+        502,
+      ),
+    );
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+    const textarea = within(dialog).getByLabelText("审批摘要模板（可选）");
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "覆盖已有审批摘要模板",
+    });
+    await user.click(
+      within(confirm).getByRole("button", { name: "继续生成" }),
+    );
+
+    const errorText =
+      "智能生成审批摘要模板失败，请稍后重试或手动编写。";
+    expect(await within(dialog).findByText(errorText)).toBeInTheDocument();
+    expect(textarea).toHaveValue("旧模板");
+    expect(requests.generationRequests).toHaveLength(1);
+    expect(
+      within(dialog).getByRole("button", { name: "保存业务展示" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByText("管理操作未完成，请稍后重试。"),
+    ).not.toBeInTheDocument();
+
+    await user.type(textarea, " 已修改");
+    expect(
+      within(dialog).queryByText(errorText),
+    ).not.toBeInTheDocument();
+  });
+
+  it("身份代次变化后丢弃迟到的生成结果", async () => {
+    const tool = summaryTool({ approval_summary_template: null });
+    const gate = deferred<Response>();
+    const requests = stubToolSummaryFetch(tool, () => gate.promise);
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+    const textarea = within(dialog).getByLabelText("审批摘要模板（可选）");
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    await within(dialog).findByRole("button", { name: "生成中…" });
+    act(() => {
+      advanceAuthIdentityEpoch();
+    });
+    gate.resolve(jsonResponse({ template: "迟到模板" }));
+
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole("button", { name: "智能生成" }),
+      ).toBeEnabled();
+    });
+    expect(requests.generationRequests).toHaveLength(1);
+    expect(textarea).toHaveValue("");
+    expect(
+      within(dialog).queryByText(
+        "智能生成审批摘要模板失败，请稍后重试或手动编写。",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("生成中取消关闭弹窗会中止请求且迟到响应不写回", async () => {
+    const tool = summaryTool({ approval_summary_template: null });
+    const gate = deferred<Response>();
+    let capturedSignal: AbortSignal | null | undefined;
+    stubToolSummaryFetch(tool, (init) => {
+      capturedSignal = init?.signal;
+      return gate.promise;
+    });
+    const user = userEvent.setup();
+    const dialog = await openSummaryDialog(tool, user);
+
+    await user.click(within(dialog).getByRole("button", { name: "智能生成" }));
+    await within(dialog).findByRole("button", { name: "生成中…" });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "编辑工具业务展示" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+
+    gate.resolve(jsonResponse({ template: "迟到模板" }));
   });
 });

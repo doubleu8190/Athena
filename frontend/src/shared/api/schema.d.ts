@@ -740,6 +740,22 @@ export interface paths {
         patch: operations["update_admin_tool_policy_api_v1_admin_tools__tool_id__patch"];
         trace?: never;
     };
+    "/api/v1/admin/tools/{tool_id}/generate-approval-summary-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["generateApprovalSummaryTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/tools/batch-approval": {
         parameters: {
             query?: never;
@@ -4575,6 +4591,11 @@ export interface components {
             /** Tool Ids */
             tool_ids: string[];
         };
+        /** ToolSummaryTemplateGenerateResponse */
+        ToolSummaryTemplateGenerateResponse: {
+            /** Template */
+            template?: string;
+        };
         /**
          * ToolCallPartResponse
          * @description 工具调用内容块。
@@ -6512,6 +6533,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generateApprovalSummaryTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ToolSummaryTemplateGenerateResponse"];
                 };
             };
         };

@@ -370,8 +370,8 @@ class MidRunContextCompactorTest {
                     List<ChatMessage> messages = new ArrayList<>();
                     messages.add(ChatMessage.ofText("system", "sys"));
                     messages.add(ChatMessage.ofText("user", "analyze"));
-                    messages.add(ChatMessage.ofText("user", "<athena_reference_context><run_execution_summary>"
-                            + "L0".repeat(300) + "</run_execution_summary></athena_reference_context>"));
+                    messages.add(ChatMessage.ofText("user", "<reference_context><run_execution_summary>"
+                            + "L0".repeat(300) + "</run_execution_summary></reference_context>"));
                     messages.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
                     appendToolRound(messages, "call_recent", "ok");
 

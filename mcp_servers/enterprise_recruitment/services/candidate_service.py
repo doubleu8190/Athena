@@ -32,7 +32,9 @@ from mcp_servers.enterprise_recruitment.vocab import (
     TALENT_POOL_ACTIONS,
 )
 
-TERMINAL_STAGES = frozenset({"REJECTED", "WITHDRAWN", "NO_SHOW", "TALENT_POOLED", "ONBOARDED"})
+TERMINAL_STAGES = frozenset(
+    {"REJECTED", "WITHDRAWN", "NO_SHOW", "TALENT_POOLED", "ONBOARDED"}
+)
 
 CANDIDATE_PAYLOAD_FIELDS = frozenset(
     {
@@ -59,7 +61,9 @@ CANDIDATE_PAYLOAD_FIELDS = frozenset(
 
 def _validate_candidate_payload(payload: Any) -> None:
     if not isinstance(payload, dict):
-        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload 必须是对象。")
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER, "candidate_payload 必须是对象。"
+        )
     unknown = sorted(set(payload) - CANDIDATE_PAYLOAD_FIELDS)
     if unknown:
         raise RecruitmentError(
@@ -86,24 +90,43 @@ def _validate_candidate_payload(payload: Any) -> None:
         "resume_summary",
     ):
         if payload.get(field) is not None and not isinstance(payload[field], str):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是字符串。")
-    for field in ("years_experience", "current_salary_monthly_cny", "expected_salary_monthly_cny"):
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是字符串。"
+            )
+    for field in (
+        "years_experience",
+        "current_salary_monthly_cny",
+        "expected_salary_monthly_cny",
+    ):
         value = payload.get(field)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是数字。")
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+        ):
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是数字。"
+            )
     graduation_year = payload.get("graduation_year")
     if graduation_year is not None and (
         isinstance(graduation_year, bool) or not isinstance(graduation_year, int)
     ):
-        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload.graduation_year 必须是整数。")
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            "candidate_payload.graduation_year 必须是整数。",
+        )
     for field in ("is_campus_grad", "bgc_consent_signed"):
         if payload.get(field) is not None and not isinstance(payload[field], bool):
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是布尔值。")
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, f"candidate_payload.{field} 必须是布尔值。"
+            )
     skills = payload.get("skills")
     if skills is not None and (
-        not isinstance(skills, list) or any(not isinstance(skill, str) for skill in skills)
+        not isinstance(skills, list)
+        or any(not isinstance(skill, str) for skill in skills)
     ):
-        raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "candidate_payload.skills 必须是字符串数组。")
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER, "candidate_payload.skills 必须是字符串数组。"
+        )
+
 
 REFERRAL_BONUS_BY_LEVEL: dict[str, float] = {
     "P5": 5000.0,
@@ -152,7 +175,10 @@ def _check_duplicate_and_cooldown(
         raise RecruitmentError(
             ErrorCode.DUPLICATE_APPLICATION,
             f"候选人 {candidate_id} 已在岗位 {req_id} 存在进行中的投递 {active_app['application_id']}（阶段 {active_app['stage']}）。",
-            {"application_id": active_app["application_id"], "stage": active_app["stage"]},
+            {
+                "application_id": active_app["application_id"],
+                "stage": active_app["stage"],
+            },
         )
 
     if exempt_cooldown:
@@ -165,7 +191,10 @@ def _check_duplicate_and_cooldown(
         "ORDER BY updated_at DESC LIMIT 1",
         (candidate_id, req_id),
     ).fetchone()
-    if same_req_rejected is not None and parse_iso_datetime(same_req_rejected["cooldown_until"]) > clock_dt:
+    if (
+        same_req_rejected is not None
+        and parse_iso_datetime(same_req_rejected["cooldown_until"]) > clock_dt
+    ):
         raise RecruitmentError(
             ErrorCode.COOLDOWN_ACTIVE,
             f"候选人 {candidate_id} 在岗位 {req_id} 处于 90 天复投冷却期内（截止 {same_req_rejected['cooldown_until']}）。",
@@ -189,7 +218,10 @@ def _check_duplicate_and_cooldown(
             raise RecruitmentError(
                 ErrorCode.COOLDOWN_ACTIVE,
                 f"候选人 {candidate_id} 在部门 {department_id} 处于 30 天复投冷却期内（截止 {dept_cd_until}）。",
-                {"previous_application_id": dept_rejected["application_id"], "cooldown_until": dept_cd_until},
+                {
+                    "previous_application_id": dept_rejected["application_id"],
+                    "cooldown_until": dept_cd_until,
+                },
             )
 
 
@@ -245,7 +277,9 @@ def _upsert_candidate(
             clock_iso,
         ),
     )
-    return conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (cid,)).fetchone()
+    return conn.execute(
+        "SELECT * FROM candidates WHERE candidate_id = ?", (cid,)
+    ).fetchone()
 
 
 def _create_referral_bonus_if_needed(
@@ -268,14 +302,18 @@ def _create_referral_bonus_if_needed(
         )
     ref_roles = set(json.loads(ref_emp["roles_json"]))
     ineligible_reason = None
-    if str(ref_emp["department_id"]).startswith("DEPT_HR") or not ref_roles.isdisjoint({"HR_RECRUITER", "HR_LEAD", "HRD", "COMP_LEAD", "VENDOR_OPS", "CAMPUS_OPS"}):
+    if str(ref_emp["department_id"]).startswith("DEPT_HR") or not ref_roles.isdisjoint(
+        {"HR_RECRUITER", "HR_LEAD", "HRD", "COMP_LEAD", "VENDOR_OPS", "CAMPUS_OPS"}
+    ):
         ineligible_reason = "人力资源部员工推荐不享受内推现金奖励"
     elif referrer_employee_id == req_row["hiring_manager_id"]:
         ineligible_reason = "用人部门主管本人推荐不享受内推现金奖励"
     elif "EXECUTIVE" in ref_roles or "CFO" in ref_roles:
         ineligible_reason = "集团高管推荐不享受内推现金奖励"
 
-    bonus_id = next_entity_id(conn, "referral_bonuses", "bonus_id", "REF-2026-", width=3)
+    bonus_id = next_entity_id(
+        conn, "referral_bonuses", "bonus_id", "REF-2026-", width=3
+    )
     if ineligible_reason:
         status = "INELIGIBLE_POLICY"
         amount = 0.0
@@ -286,7 +324,15 @@ def _create_referral_bonus_if_needed(
         "INSERT INTO referral_bonuses "
         "(bonus_id, application_id, referrer_employee_id, candidate_level, bonus_amount_cny, eligible_date, status, ineligible_reason) "
         "VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
-        (bonus_id, application_id, referrer_employee_id, req_row["level"], amount, status, ineligible_reason),
+        (
+            bonus_id,
+            application_id,
+            referrer_employee_id,
+            req_row["level"],
+            amount,
+            status,
+            ineligible_reason,
+        ),
     )
     return {
         "bonus_id": bonus_id,
@@ -311,7 +357,9 @@ def _ensure_ownership_record(
     ).fetchone()
     if active is not None:
         return dict(active)
-    own_id = next_entity_id(conn, "agency_ownerships", "ownership_id", "OWN-2026-", width=3)
+    own_id = next_entity_id(
+        conn, "agency_ownerships", "ownership_id", "OWN-2026-", width=3
+    )
     expires_at = add_days_iso(clock_iso, window_days)
     conn.execute(
         "INSERT INTO agency_ownerships (ownership_id, candidate_id, owner_type, agency_id, effective_at, expires_at, status) "
@@ -346,12 +394,20 @@ class CandidateService:
         referrer_employee_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        channel = require_enum(source_channel or "DIRECT", SOURCE_CHANNELS, "source_channel")
+        channel = require_enum(
+            source_channel or "DIRECT", SOURCE_CHANNELS, "source_channel"
+        )
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if req is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。"
+                )
             if req["status"] != "OPEN":
                 raise RecruitmentError(
                     ErrorCode.REQ_NOT_OPEN,
@@ -366,13 +422,23 @@ class CandidateService:
                 department_id=req["department_id"],
                 clock_iso=clock,
             )
-            app_id = next_entity_id(conn, "applications", "application_id", "APP-2026-", width=3)
+            app_id = next_entity_id(
+                conn, "applications", "application_id", "APP-2026-", width=3
+            )
             conn.execute(
                 "INSERT INTO applications "
                 "(application_id, candidate_id, req_id, source_channel, referrer_employee_id, agency_id, "
                 "stage, applied_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, NULL, 'APPLIED', ?, ?)",
-                (app_id, cand["candidate_id"], req_id, channel, referrer_employee_id, clock, clock),
+                (
+                    app_id,
+                    cand["candidate_id"],
+                    req_id,
+                    channel,
+                    referrer_employee_id,
+                    clock,
+                    clock,
+                ),
             )
             owner_type = "REFERRAL" if channel == "REFERRAL" else "DIRECT"
             ownership = _ensure_ownership_record(
@@ -391,7 +457,11 @@ class CandidateService:
                     req_row=req,
                     referrer_employee_id=referrer_employee_id,
                 )
-            app_row = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (app_id,)).fetchone())
+            app_row = dict(
+                conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?", (app_id,)
+                ).fetchone()
+            )
             return (
                 {
                     "application": app_row,
@@ -434,21 +504,33 @@ class CandidateService:
         candidate_payload: dict[str, Any],
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            agency = conn.execute("SELECT * FROM agencies WHERE agency_id = ?", (agency_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            agency = conn.execute(
+                "SELECT * FROM agencies WHERE agency_id = ?", (agency_id,)
+            ).fetchone()
             if agency is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"猎头供应商 {agency_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"猎头供应商 {agency_id} 不存在。"
+                )
             if agency["status"] != "ACTIVE":
                 raise RecruitmentError(
                     ErrorCode.AGENCY_SUSPENDED,
                     f"猎头供应商 {agency_id}（{agency['agency_name']}）当前已停用，禁止推荐候选人。",
                     {"agency_id": agency_id, "status": agency["status"]},
                 )
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if req is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。"
+                )
             if req["status"] != "OPEN":
-                raise RecruitmentError(ErrorCode.REQ_NOT_OPEN, f"岗位 {req_id} 非在招状态。")
+                raise RecruitmentError(
+                    ErrorCode.REQ_NOT_OPEN, f"岗位 {req_id} 非在招状态。"
+                )
 
             cand = _upsert_candidate(conn, candidate_payload, clock)
             clock_dt = parse_iso_datetime(clock)
@@ -457,8 +539,14 @@ class CandidateService:
                 "SELECT * FROM agency_ownerships WHERE candidate_id = ? AND status = 'ACTIVE' LIMIT 1",
                 (cand["candidate_id"],),
             ).fetchone()
-            if active_own is not None and parse_iso_datetime(active_own["expires_at"]) > clock_dt:
-                if active_own["owner_type"] != "AGENCY" or active_own["agency_id"] != agency_id:
+            if (
+                active_own is not None
+                and parse_iso_datetime(active_own["expires_at"]) > clock_dt
+            ):
+                if (
+                    active_own["owner_type"] != "AGENCY"
+                    or active_own["agency_id"] != agency_id
+                ):
                     raise RecruitmentError(
                         ErrorCode.AGENCY_OWNERSHIP_CONFLICT,
                         f"候选人 {cand['candidate_id']} 处于归属权保护期内（归属方：{active_own['owner_type']}"
@@ -480,7 +568,9 @@ class CandidateService:
                 clock_iso=clock,
             )
 
-            app_id = next_entity_id(conn, "applications", "application_id", "APP-2026-", width=3)
+            app_id = next_entity_id(
+                conn, "applications", "application_id", "APP-2026-", width=3
+            )
             conn.execute(
                 "INSERT INTO applications "
                 "(application_id, candidate_id, req_id, source_channel, referrer_employee_id, agency_id, "
@@ -496,7 +586,11 @@ class CandidateService:
                 window_days=int(agency["ownership_window_days"]),
                 clock_iso=clock,
             )
-            app_row = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (app_id,)).fetchone())
+            app_row = dict(
+                conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?", (app_id,)
+                ).fetchone()
+            )
             return (
                 {
                     "application": app_row,
@@ -540,9 +634,13 @@ class CandidateService:
         offset: int = 0,
     ) -> dict[str, Any]:
         stage = optional_enum(stage, APPLICATION_STAGES, "stage")
-        source_channel = optional_enum(source_channel, SOURCE_CHANNELS, "source_channel")
+        source_channel = optional_enum(
+            source_channel, SOURCE_CHANNELS, "source_channel"
+        )
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []
             if req_id:
@@ -556,7 +654,9 @@ class CandidateService:
                 params.append(source_channel)
             if keyword:
                 kw = f"%{keyword.strip()}%"
-                where.append("(c.name LIKE ? OR c.skills_json LIKE ? OR r.job_title LIKE ?)")
+                where.append(
+                    "(c.name LIKE ? OR c.skills_json LIKE ? OR r.job_title LIKE ?)"
+                )
                 params.extend([kw, kw, kw])
             clause = f"WHERE {' AND '.join(where)}" if where else ""
             total = int(
@@ -575,27 +675,51 @@ class CandidateService:
                 f"ORDER BY a.application_id ASC LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             ).fetchall()
-            return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+            return {
+                "items": [dict(r) for r in rows],
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            }
 
         return execute_read_tool(
             self._db,
             profile="recruiter",
             tool_name="rec_list_applications",
             operator_id=operator_id,
-            allowed_roles=("HR_RECRUITER", "HR_LEAD", "HRD", "CAMPUS_OPS", "VENDOR_OPS"),
+            allowed_roles=(
+                "HR_RECRUITER",
+                "HR_LEAD",
+                "HRD",
+                "CAMPUS_OPS",
+                "VENDOR_OPS",
+            ),
             bound_operator=self._bound_operator,
             entity_type="application",
             entity_id=req_id or "ALL",
             handler=_run,
         )
 
-    def rec_get_application_detail(self, *, operator_id: str, application_id: str) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+    def rec_get_application_detail(
+        self, *, operator_id: str, application_id: str
+    ) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            cand = conn.execute(
+                "SELECT * FROM candidates WHERE candidate_id = ?",
+                (app["candidate_id"],),
+            ).fetchone()
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             assessments = [
                 dict(r)
                 for r in conn.execute(
@@ -646,7 +770,9 @@ class CandidateService:
                     "level": req["level"],
                     "status": req["status"],
                     "assessment_required": bool(req["assessment_required"]),
-                    "required_interview_rounds": json.loads(req["required_interview_rounds_json"]),
+                    "required_interview_rounds": json.loads(
+                        req["required_interview_rounds_json"]
+                    ),
                 },
                 "assessments": assessments,
                 "interviews": interviews,
@@ -680,14 +806,24 @@ class CandidateService:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         act = require_enum(action, APPLICATION_ADVANCE_ACTIONS, "action")
-        target_stage = optional_enum(target_stage, ADVANCE_TARGET_STAGES, "target_stage")
+        target_stage = optional_enum(
+            target_stage, ADVANCE_TARGET_STAGES, "target_stage"
+        )
         pool_category = require_enum(pool_category, POOL_CATEGORIES, "pool_category")
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             old_stage = str(app["stage"])
 
             if act == "ADVANCE":
@@ -696,7 +832,11 @@ class CandidateService:
                     if old_stage == "APPLIED":
                         next_stage = "SCREENING"
                     elif old_stage == "SCREENING":
-                        next_stage = "ASSESSMENT" if int(req["assessment_required"]) == 1 else "INTERVIEWING"
+                        next_stage = (
+                            "ASSESSMENT"
+                            if int(req["assessment_required"]) == 1
+                            else "INTERVIEWING"
+                        )
                     elif old_stage == "ASSESSMENT":
                         next_stage = "INTERVIEWING"
                     elif old_stage == "INTERVIEWING":
@@ -706,7 +846,10 @@ class CandidateService:
                             ErrorCode.INVALID_STATE_TRANSITION,
                             f"阶段 {old_stage} 无法自动推进，请指定合法操作。",
                         )
-                if next_stage == "INTERVIEWING" and int(req["assessment_required"]) == 1:
+                if (
+                    next_stage == "INTERVIEWING"
+                    and int(req["assessment_required"]) == 1
+                ):
                     passed = conn.execute(
                         "SELECT 1 FROM assessments WHERE application_id = ? AND status = 'PASSED' LIMIT 1",
                         (application_id,),
@@ -722,23 +865,40 @@ class CandidateService:
                     "WHERE application_id = ?",
                     (next_stage, reason, clock, application_id),
                 )
-                updated = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone())
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM applications WHERE application_id = ?",
+                        (application_id,),
+                    ).fetchone()
+                )
                 return ({"application": updated}, application_id, old_stage, next_stage)
 
             if act == "REJECT":
                 if old_stage in ("ONBOARDED",):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, "已入职投递不可淘汰。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION, "已入职投递不可淘汰。"
+                    )
                 cooldown_until = add_days_iso(clock, 90)
                 conn.execute(
                     "UPDATE applications SET stage = 'REJECTED', rejection_reason = ?, cooldown_until = ?, updated_at = ? "
                     "WHERE application_id = ?",
                     (reason or "未通过评估", cooldown_until, clock, application_id),
                 )
-                updated = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone())
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM applications WHERE application_id = ?",
+                        (application_id,),
+                    ).fetchone()
+                )
                 return ({"application": updated}, application_id, old_stage, "REJECTED")
 
             if act == "TALENT_POOL":
-                if old_stage not in ("REJECTED", "WITHDRAWN", "INTERVIEWING", "SCREENING"):
+                if old_stage not in (
+                    "REJECTED",
+                    "WITHDRAWN",
+                    "INTERVIEWING",
+                    "SCREENING",
+                ):
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
                         f"阶段 {old_stage} 不可直接归档入人才库。",
@@ -747,15 +907,38 @@ class CandidateService:
                     "UPDATE applications SET stage = 'TALENT_POOLED', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                cand = conn.execute("SELECT skills_json FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
-                pool_id = next_entity_id(conn, "talent_pool_entries", "pool_id", "POOL-2026-", width=3)
+                cand = conn.execute(
+                    "SELECT skills_json FROM candidates WHERE candidate_id = ?",
+                    (app["candidate_id"],),
+                ).fetchone()
+                pool_id = next_entity_id(
+                    conn, "talent_pool_entries", "pool_id", "POOL-2026-", width=3
+                )
                 conn.execute(
                     "INSERT INTO talent_pool_entries (pool_id, candidate_id, pool_category, tags_json, note, last_contacted_at, status, created_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
-                    (pool_id, app["candidate_id"], pool_category, cand["skills_json"], reason, clock, clock),
+                    (
+                        pool_id,
+                        app["candidate_id"],
+                        pool_category,
+                        cand["skills_json"],
+                        reason,
+                        clock,
+                        clock,
+                    ),
                 )
-                updated = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone())
-                return ({"application": updated, "pool_id": pool_id}, application_id, old_stage, "TALENT_POOLED")
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM applications WHERE application_id = ?",
+                        (application_id,),
+                    ).fetchone()
+                )
+                return (
+                    {"application": updated, "pool_id": pool_id},
+                    application_id,
+                    old_stage,
+                    "TALENT_POOLED",
+                )
 
             raise RecruitmentError(
                 ErrorCode.INVALID_PARAMETER,
@@ -798,7 +981,10 @@ class CandidateService:
         act = require_enum(action, TALENT_POOL_ACTIONS, "action")
         pool_category = optional_enum(pool_category, POOL_CATEGORIES, "pool_category")
         if act == "SEARCH":
-            def _search(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+
+            def _search(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
                 where = ["t.status = 'ACTIVE'"]
                 params: list[Any] = []
                 if pool_category:
@@ -838,22 +1024,35 @@ class CandidateService:
             )
 
         if act == "REACTIVATE":
-            def _reactivate(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+
+            def _reactivate(
+                conn: sqlite3.Connection, _op: OperatorContext, clock: str
+            ) -> tuple[dict[str, Any], str, str | None, str | None]:
                 if not candidate_id or not target_req_id:
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER,
                         "REACTIVATE 必须提供 candidate_id 与 target_req_id。",
                     )
-                cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (candidate_id,)).fetchone()
+                cand = conn.execute(
+                    "SELECT * FROM candidates WHERE candidate_id = ?", (candidate_id,)
+                ).fetchone()
                 if cand is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"候选人 {candidate_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"候选人 {candidate_id} 不存在。"
+                    )
                 _check_blacklist(conn, phone=cand["phone"], email=cand["email"])
 
-                req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (target_req_id,)).fetchone()
+                req = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (target_req_id,)
+                ).fetchone()
                 if req is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"目标岗位 {target_req_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"目标岗位 {target_req_id} 不存在。"
+                    )
                 if req["status"] != "OPEN":
-                    raise RecruitmentError(ErrorCode.REQ_NOT_OPEN, f"目标岗位 {target_req_id} 非在招状态。")
+                    raise RecruitmentError(
+                        ErrorCode.REQ_NOT_OPEN, f"目标岗位 {target_req_id} 非在招状态。"
+                    )
 
                 # 人才库主动捞回豁免普通冷却期，但仍校验同岗位未完结投递
                 _check_duplicate_and_cooldown(
@@ -864,8 +1063,14 @@ class CandidateService:
                     clock_iso=clock,
                     exempt_cooldown=True,
                 )
-                app_id = next_entity_id(conn, "applications", "application_id", "APP-2026-", width=3)
-                next_stage = "INTERVIEWING" if int(req["assessment_required"]) == 0 else "SCREENING"
+                app_id = next_entity_id(
+                    conn, "applications", "application_id", "APP-2026-", width=3
+                )
+                next_stage = (
+                    "INTERVIEWING"
+                    if int(req["assessment_required"]) == 0
+                    else "SCREENING"
+                )
                 conn.execute(
                     "INSERT INTO applications "
                     "(application_id, candidate_id, req_id, source_channel, stage, screening_note, applied_at, updated_at) "
@@ -877,7 +1082,11 @@ class CandidateService:
                     "WHERE candidate_id = ? AND status = 'ACTIVE'",
                     (clock, candidate_id),
                 )
-                app_row = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (app_id,)).fetchone())
+                app_row = dict(
+                    conn.execute(
+                        "SELECT * FROM applications WHERE application_id = ?", (app_id,)
+                    ).fetchone()
+                )
                 return (
                     {"application": app_row, "cooldown_exempted": True},
                     app_id,
@@ -921,16 +1130,28 @@ class CandidateService:
     ) -> dict[str, Any]:
         stage = optional_enum(stage, APPLICATION_STAGES, "stage")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             allowed_depts = get_subtree_department_ids(conn, op.managed_department_ids)
             if req_id:
-                req = conn.execute("SELECT department_id FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+                req = conn.execute(
+                    "SELECT department_id FROM requisitions WHERE req_id = ?", (req_id,)
+                ).fetchone()
                 if req is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"岗位 {req_id} 不存在。"
+                    )
                 assert_department_scope(conn, op, req["department_id"])
 
-            if not allowed_depts and "HR_LEAD" not in op.roles and "HRD" not in op.roles:
-                raise RecruitmentError(ErrorCode.DEPARTMENT_SCOPE_DENIED, "未配置管辖部门。")
+            if (
+                not allowed_depts
+                and "HR_LEAD" not in op.roles
+                and "HRD" not in op.roles
+            ):
+                raise RecruitmentError(
+                    ErrorCode.DEPARTMENT_SCOPE_DENIED, "未配置管辖部门。"
+                )
 
             where: list[str] = []
             params: list[Any] = []
@@ -966,7 +1187,13 @@ class CandidateService:
             items = []
             for r in rows:
                 d = dict(r)
-                allow_sal = d["stage"] in ("OFFER_DRAFT", "OFFER_APPROVAL", "OFFER_EXTENDED", "NEGOTIATING", "OFFER_ACCEPTED")
+                allow_sal = d["stage"] in (
+                    "OFFER_DRAFT",
+                    "OFFER_APPROVAL",
+                    "OFFER_EXTENDED",
+                    "NEGOTIATING",
+                    "OFFER_ACCEPTED",
+                )
                 items.append(
                     {
                         "application_id": d["application_id"],
@@ -976,7 +1203,9 @@ class CandidateService:
                         "stage": d["stage"],
                         "source_channel": d["source_channel"],
                         "applied_at": d["applied_at"],
-                        "candidate": project_candidate(d, viewer_role="hiring_manager", allow_hm_salary=allow_sal),
+                        "candidate": project_candidate(
+                            d, viewer_role="hiring_manager", allow_hm_salary=allow_sal
+                        ),
                     }
                 )
             return {"items": items, "total": total, "limit": limit, "offset": offset}
@@ -1004,11 +1233,19 @@ class CandidateService:
     ) -> dict[str, Any]:
         dec = require_enum(decision, RESUME_SCREENING_DECISIONS, "decision")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
             assert_department_scope(conn, op, req["department_id"])
             if app["stage"] not in ("APPLIED", "SCREENING"):
                 raise RecruitmentError(
@@ -1017,10 +1254,19 @@ class CandidateService:
                 )
             old_stage = str(app["stage"])
             if dec == "PASS":
-                next_stage = "ASSESSMENT" if int(req["assessment_required"]) == 1 else "INTERVIEWING"
+                next_stage = (
+                    "ASSESSMENT"
+                    if int(req["assessment_required"]) == 1
+                    else "INTERVIEWING"
+                )
                 conn.execute(
                     "UPDATE applications SET stage = ?, screening_note = ?, updated_at = ? WHERE application_id = ?",
-                    (next_stage, f"[HM初筛通过] {comment}".strip(), clock, application_id),
+                    (
+                        next_stage,
+                        f"[HM初筛通过] {comment}".strip(),
+                        clock,
+                        application_id,
+                    ),
                 )
             elif dec == "REJECT":
                 next_stage = "REJECTED"
@@ -1041,7 +1287,12 @@ class CandidateService:
                     ErrorCode.INVALID_PARAMETER,
                     f"不支持的 decision={decision!r}，仅支持 PASS/REJECT/TRANSFER_SUGGEST。",
                 )
-            updated = dict(conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone())
+            updated = dict(
+                conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?",
+                    (application_id,),
+                ).fetchone()
+            )
             return ({"application": updated}, application_id, old_stage, next_stage)
 
         return execute_write_tool(

@@ -65,7 +65,7 @@ test("模型创建表单提交真实字段并更新列表", async ({ page }) => 
         "/api/v1/admin/llm/model-profiles",
   );
   await dialog
-    .getByRole("button", { name: "创建不可变版本" })
+    .getByRole("button", { name: "创建模型版本" })
     .click();
   const request = await requestPromise;
   expect(request.postDataJSON()).toMatchObject({
@@ -85,7 +85,8 @@ test("MCP 表单可切换 STDIO 并提交绝对路径", async ({ page }) => {
     name: "新建 MCP Server",
   });
   await dialog.getByLabel("Server 名称").fill("本地工具桥");
-  await dialog.getByRole("radio", { name: "STDIO" }).check();
+  await dialog.getByText("STDIO", { exact: true }).click();
+  await expect(dialog.getByRole("radio", { name: "STDIO" })).toBeChecked();
   await expect(dialog.getByLabel("绝对命令路径")).toBeVisible();
   await dialog.getByLabel("绝对命令路径").fill("/usr/local/bin/mcp");
   await dialog
@@ -128,6 +129,192 @@ test("工具审批开关提交单工具 PATCH", async ({ page }) => {
     requires_approval: true,
   });
   await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
+test("编辑审批摘要模板提交 Thymeleaf 条件与循环表达式", async ({ page }) => {
+  await page.goto("/admin/tools");
+  await page
+    .getByRole("button", { name: /编辑业务展示：/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
+  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  await expect(templateField).toHaveValue(
+    "将检索「[(${fmt(args['query'])})]」对应的企业知识条目",
+  );
+
+  const template =
+    "检索 [(${fmt(args['query'])})]"
+    + "[# th:if=\"${args['urgent'] == true}\"]（加急）[/]"
+    + "[# th:each=\"item : ${args['items']}\"][(${fmt(item)})];[/]";
+  await templateField.fill(template);
+  const requestPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname ===
+        "/api/v1/admin/tools/tool-e2e",
+  );
+  await dialog.getByRole("button", { name: "保存业务展示" }).click();
+  expect((await requestPromise).postDataJSON()).toMatchObject({
+    approval_summary_template: template,
+  });
+  await expect(dialog).toBeHidden();
+});
+
+test("工具业务展示弹窗可智能生成审批摘要模板并随保存提交", async ({
+  page,
+}) => {
+  await page.goto("/admin/tools");
+  await page
+    .getByRole("button", { name: /编辑业务展示：/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
+  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  await templateField.fill("");
+  const generatedTemplate = "查询 [(${fmt(args['query'])})] 的知识条目";
+  let generateCount = 0;
+
+  await page.route(
+    "**/api/v1/admin/tools/tool-e2e/generate-approval-summary-template",
+    async (route) => {
+      generateCount += 1;
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ template: generatedTemplate }),
+        status: 200,
+      });
+    },
+  );
+
+  const generatePromise = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      new URL(request.url()).pathname ===
+        "/api/v1/admin/tools/tool-e2e/generate-approval-summary-template",
+  );
+  await dialog
+    .getByRole("button", { name: "智能生成" })
+    .click();
+  const generateRequest = await generatePromise;
+  expect(generateRequest.postData()).toBeNull();
+  await expect(templateField).toHaveValue(generatedTemplate);
+  expect(generateCount).toBe(1);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+  const patchPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname ===
+        "/api/v1/admin/tools/tool-e2e",
+  );
+  await dialog
+    .getByRole("button", { name: "保存业务展示" })
+    .click();
+  expect((await patchPromise).postDataJSON()).toMatchObject({
+    approval_summary_template: generatedTemplate,
+  });
+  await expect(dialog).toBeHidden();
+});
+
+test("已有模板时智能生成需确认，取消与 Escape 保留原内容", async ({
+  page,
+}) => {
+  await page.goto("/admin/tools");
+  await page
+    .getByRole("button", { name: /编辑业务展示：/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
+  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const originalTemplate = await templateField.inputValue();
+  let generateCount = 0;
+
+  await page.route(
+    "**/api/v1/admin/tools/tool-e2e/generate-approval-summary-template",
+    async (route) => {
+      generateCount += 1;
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ template: "确认后替换的模板" }),
+        status: 200,
+      });
+    },
+  );
+
+  const confirm = page.getByRole("alertdialog", {
+    name: "覆盖已有审批摘要模板",
+  });
+  await dialog
+    .getByRole("button", { name: "智能生成" })
+    .click();
+  await expect(confirm).toBeVisible();
+  await confirm
+    .getByRole("button", { name: "取消" })
+    .click();
+  await expect(confirm).toBeHidden();
+  await expect(templateField).toHaveValue(originalTemplate);
+  expect(generateCount).toBe(0);
+
+  await dialog
+    .getByRole("button", { name: "智能生成" })
+    .click();
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(templateField).toHaveValue(originalTemplate);
+  expect(generateCount).toBe(0);
+
+  await dialog
+    .getByRole("button", { name: "智能生成" })
+    .click();
+  await expect(confirm).toBeVisible();
+  await confirm
+    .getByRole("button", { name: "继续生成" })
+    .click();
+  await expect(templateField).toHaveValue("确认后替换的模板");
+  expect(generateCount).toBe(1);
+});
+
+test("智能生成接口失败时展示错误且不覆盖已有模板", async ({ page }) => {
+  await page.goto("/admin/tools");
+  await page
+    .getByRole("button", { name: /编辑业务展示：/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
+  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const originalTemplate = await templateField.inputValue();
+
+  await page.route(
+    "**/api/v1/admin/tools/tool-e2e/generate-approval-summary-template",
+    async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          detail: "mcp_tool_summary_template_generation_failed",
+        }),
+        status: 502,
+      });
+    },
+  );
+
+  await dialog
+    .getByRole("button", { name: "智能生成" })
+    .click();
+  const confirm = page.getByRole("alertdialog", {
+    name: "覆盖已有审批摘要模板",
+  });
+  await confirm
+    .getByRole("button", { name: "继续生成" })
+    .click();
+  await expect(
+    dialog.getByText(
+      "智能生成审批摘要模板失败，请稍后重试或手动编写。",
+    ),
+  ).toBeVisible();
+  await expect(templateField).toHaveValue(originalTemplate);
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "保存业务展示" }),
+  ).toBeEnabled();
 });
 
 test("920px 与 390px 管理页无水平溢出", async ({ page }) => {
@@ -253,7 +440,7 @@ test("管理端详情列表左对齐、模型表单报错双列对齐与子智�
   // 验证模型创建弹窗触发必填校验错误时，「版本名称」与「模型标识」输入框仍保持同行水平对齐
   await page.getByRole("button", { name: "创建模型版本" }).click();
   const modelDialog = page.getByRole("dialog", { name: "创建模型版本" });
-  await modelDialog.getByRole("button", { name: "创建不可变版本" }).click();
+  await modelDialog.getByRole("button", { name: "创建模型版本" }).click();
   await expect(modelDialog.locator(".field-error").first()).toBeVisible();
   const nameBox = await modelDialog.getByLabel("版本名称").boundingBox();
   const modelBox = await modelDialog.getByLabel("模型标识").boundingBox();

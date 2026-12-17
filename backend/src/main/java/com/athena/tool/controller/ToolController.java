@@ -8,21 +8,25 @@ import com.athena.tool.model.ToolModels.PublicToolListResponse;
 import com.athena.tool.model.ToolModels.PublicToolResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
+import com.athena.tool.model.ToolModels.ToolSummaryTemplateGenerateResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.athena.tool.service.ToolGovernanceService;
 
 /**
- * 普通用户与管理员工具目录 HTTP 控制器（6 个端点）。
+ * 普通用户与管理员工具目录 HTTP 控制器（7 个端点）。
  */
 @RestController
 public class ToolController {
@@ -38,13 +42,15 @@ public class ToolController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        return toolGovernanceService.listPublicTools(AuthPrecheckFilter.requireAuth(request, "authentication_required"), page, pageSize);
+        return toolGovernanceService.listPublicTools(AuthPrecheckFilter.requireAuth(request, "authentication_required"),
+                page, pageSize);
     }
 
     @GetMapping("/api/v1/tools/{tool_id}")
     public PublicToolResponse getPublicTool(
             HttpServletRequest request, @PathVariable("tool_id") String toolId) {
-        return toolGovernanceService.getPublicTool(AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId);
+        return toolGovernanceService.getPublicTool(AuthPrecheckFilter.requireAuth(request, "authentication_required"),
+                toolId);
     }
 
     @GetMapping("/api/v1/admin/tools")
@@ -52,16 +58,16 @@ public class ToolController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        AdminToolListResponse resp =
-                toolGovernanceService.listAdminTools(AuthPrecheckFilter.requireAuth(request, "authentication_required"), page, pageSize);
+        AdminToolListResponse resp = toolGovernanceService
+                .listAdminTools(AuthPrecheckFilter.requireAuth(request, "authentication_required"), page, pageSize);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
     }
 
     @GetMapping("/api/v1/admin/tools/{tool_id}")
     public ResponseEntity<AdminToolResponse> getAdminTool(
             HttpServletRequest request, @PathVariable("tool_id") String toolId) {
-        AdminToolResponse resp =
-                toolGovernanceService.getAdminTool(AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId);
+        AdminToolResponse resp = toolGovernanceService
+                .getAdminTool(AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
     }
 
@@ -71,8 +77,8 @@ public class ToolController {
     @PatchMapping("/api/v1/admin/tools/batch-approval")
     public ResponseEntity<AdminToolBatchApprovalResponse> batchUpdateApproval(
             HttpServletRequest request, @RequestBody ToolBatchApprovalRequest body) {
-        List<AdminToolResponse> items =
-                toolGovernanceService.batchUpdateToolApproval(AuthPrecheckFilter.requireAuth(request, "authentication_required"), body);
+        List<AdminToolResponse> items = toolGovernanceService
+                .batchUpdateToolApproval(AuthPrecheckFilter.requireAuth(request, "authentication_required"), body);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(new AdminToolBatchApprovalResponse(items.size(), items));
@@ -87,9 +93,23 @@ public class ToolController {
             @PathVariable("tool_id") String toolId,
             @RequestBody JsonNode body) {
         ToolMetadataPatch patch = ToolMetadataPatch.fromJsonNode(body);
-        AdminToolResponse resp =
-                toolGovernanceService.updateToolMetadata(AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId, patch);
+        AdminToolResponse resp = toolGovernanceService
+                .updateToolMetadata(AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId, patch);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
+    }
+
+    /**
+     * 调用系统默认模型生成审批摘要模板，仅返回生成结果，不写入数据库。
+     */
+    @PostMapping("/api/v1/admin/tools/{tool_id}/generate-approval-summary-template")
+    public ResponseEntity<ToolSummaryTemplateGenerateResponse> generateApprovalSummaryTemplate(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            @PathVariable("tool_id") String toolId) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
+        ToolSummaryTemplateGenerateResponse resp = toolGovernanceService.generateApprovalSummaryTemplate(
+                AuthPrecheckFilter.requireAuth(request, "authentication_required"), toolId);
+        return ResponseEntity.ok().body(resp);
     }
 
 }

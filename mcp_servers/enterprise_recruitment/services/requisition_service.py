@@ -54,7 +54,9 @@ def create_approval_workflow(
     clock_iso: str,
 ) -> dict[str, Any]:
     """按给定审批角色链创建多级串行审批单及全部节点。"""
-    approval_id = next_entity_id(conn, "approval_workflows", "approval_id", "APR-2026-", width=4)
+    approval_id = next_entity_id(
+        conn, "approval_workflows", "approval_id", "APR-2026-", width=4
+    )
     conn.execute(
         "INSERT INTO approval_workflows "
         "(approval_id, biz_type, biz_id, requester_id, status, current_step_no, total_steps, payload_json, created_at, completed_at) "
@@ -71,8 +73,14 @@ def create_approval_workflow(
     )
     nodes: list[dict[str, Any]] = []
     for idx, role in enumerate(role_chain, start=1):
-        assignee_id = resolve_dept_vp(conn, department_id) if role == "DEPT_VP" else find_employee_by_role(conn, role)
-        node_id = next_entity_id(conn, "approval_nodes", "node_id", "NOD-2026-", width=4)
+        assignee_id = (
+            resolve_dept_vp(conn, department_id)
+            if role == "DEPT_VP"
+            else find_employee_by_role(conn, role)
+        )
+        node_id = next_entity_id(
+            conn, "approval_nodes", "node_id", "NOD-2026-", width=4
+        )
         conn.execute(
             "INSERT INTO approval_nodes "
             "(node_id, approval_id, step_no, approver_role, assignee_id, decision, comment, decided_at, decided_by) "
@@ -116,18 +124,34 @@ def _apply_approval_outcome(
                 "WHERE req_id = ?",
                 (clock_iso, clock_iso, biz_id),
             )
-            return {"entity_type": "requisition", "entity_id": biz_id, "new_status": "OPEN"}
+            return {
+                "entity_type": "requisition",
+                "entity_id": biz_id,
+                "new_status": "OPEN",
+            }
         conn.execute(
             "UPDATE requisitions SET status = 'DRAFT', updated_at = ? WHERE req_id = ?",
             (clock_iso, biz_id),
         )
-        return {"entity_type": "requisition", "entity_id": biz_id, "new_status": "DRAFT"}
+        return {
+            "entity_type": "requisition",
+            "entity_id": biz_id,
+            "new_status": "DRAFT",
+        }
 
     if biz_type == "OFFER_APPROVAL":
-        offer = conn.execute("SELECT application_id FROM offers WHERE offer_id = ?", (biz_id,)).fetchone()
+        offer = conn.execute(
+            "SELECT application_id FROM offers WHERE offer_id = ?", (biz_id,)
+        ).fetchone()
         if approved:
-            conn.execute("UPDATE offers SET status = 'APPROVED' WHERE offer_id = ?", (biz_id,))
-            return {"entity_type": "offer", "entity_id": biz_id, "new_status": "APPROVED"}
+            conn.execute(
+                "UPDATE offers SET status = 'APPROVED' WHERE offer_id = ?", (biz_id,)
+            )
+            return {
+                "entity_type": "offer",
+                "entity_id": biz_id,
+                "new_status": "APPROVED",
+            }
         conn.execute("UPDATE offers SET status = 'DRAFT' WHERE offer_id = ?", (biz_id,))
         if offer is not None:
             conn.execute(
@@ -142,8 +166,16 @@ def _apply_approval_outcome(
                 "UPDATE background_checks SET status = 'YELLOW_WAIVED' WHERE bgc_id = ?",
                 (biz_id,),
             )
-            return {"entity_type": "background_check", "entity_id": biz_id, "new_status": "YELLOW_WAIVED"}
-        return {"entity_type": "background_check", "entity_id": biz_id, "new_status": "YELLOW"}
+            return {
+                "entity_type": "background_check",
+                "entity_id": biz_id,
+                "new_status": "YELLOW_WAIVED",
+            }
+        return {
+            "entity_type": "background_check",
+            "entity_id": biz_id,
+            "new_status": "YELLOW",
+        }
 
     if biz_type == "AGENCY_EXCEPTION":
         new_status = "APPROVED_FOR_PAYMENT" if approved else "LOCKED_IN_GUARANTEE"
@@ -151,14 +183,24 @@ def _apply_approval_outcome(
             "UPDATE agency_settlements SET status = ?, updated_at = ? WHERE settlement_id = ?",
             (new_status, clock_iso, biz_id),
         )
-        return {"entity_type": "agency_settlement", "entity_id": biz_id, "new_status": new_status}
+        return {
+            "entity_type": "agency_settlement",
+            "entity_id": biz_id,
+            "new_status": new_status,
+        }
 
-    return {"entity_type": biz_type, "entity_id": biz_id, "new_status": "APPROVED" if approved else "REJECTED"}
+    return {
+        "entity_type": biz_type,
+        "entity_id": biz_id,
+        "new_status": "APPROVED" if approved else "REJECTED",
+    }
 
 
 def _format_requisition(row: sqlite3.Row) -> dict[str, Any]:
     d = dict(row)
-    d["hc_available"] = max(0, int(d["hc_total"]) - int(d["hc_reserved"]) - int(d["hc_filled"]))
+    d["hc_available"] = max(
+        0, int(d["hc_total"]) - int(d["hc_reserved"]) - int(d["hc_filled"])
+    )
     d["assessment_required"] = bool(d["assessment_required"])
     d["required_interview_rounds"] = json.loads(d.pop("required_interview_rounds_json"))
     d["interviewer_pool"] = json.loads(d.pop("interviewer_pool_json"))
@@ -184,9 +226,13 @@ class RequisitionService:
         offset: int = 0,
     ) -> dict[str, Any]:
         status = optional_enum(status, REQUISITION_STATUSES, "status")
-        recruitment_type = optional_enum(recruitment_type, RECRUITMENT_TYPES, "recruitment_type")
+        recruitment_type = optional_enum(
+            recruitment_type, RECRUITMENT_TYPES, "recruitment_type"
+        )
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             where: list[str] = []
             params: list[Any] = []
             if department_id:
@@ -201,7 +247,11 @@ class RequisitionService:
                 where.append("recruitment_type = ?")
                 params.append(recruitment_type)
             clause = f"WHERE {' AND '.join(where)}" if where else ""
-            total = int(conn.execute(f"SELECT COUNT(*) FROM requisitions {clause}", params).fetchone()[0])
+            total = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM requisitions {clause}", params
+                ).fetchone()[0]
+            )
             rows = conn.execute(
                 f"SELECT * FROM requisitions {clause} ORDER BY req_id ASC LIMIT ? OFFSET ?",
                 [*params, limit, offset],
@@ -234,12 +284,18 @@ class RequisitionService:
     ) -> dict[str, Any]:
         fiscal_quarter = optional_fiscal_quarter(fiscal_quarter)
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             if department_id:
                 assert_department_scope(conn, op, department_id)
-                target_depts = get_subtree_department_ids(conn, frozenset({department_id}))
+                target_depts = get_subtree_department_ids(
+                    conn, frozenset({department_id})
+                )
             else:
-                target_depts = get_subtree_department_ids(conn, op.managed_department_ids)
+                target_depts = get_subtree_department_ids(
+                    conn, op.managed_department_ids
+                )
                 if not target_depts:
                     raise RecruitmentError(
                         ErrorCode.DEPARTMENT_SCOPE_DENIED,
@@ -272,7 +328,9 @@ class RequisitionService:
             for b in budget_rows:
                 bd = dict(b)
                 bd["is_frozen"] = bool(bd["is_frozen"])
-                bd["remaining_budget_hc"] = max(0, int(bd["approved_hc"]) - int(bd["allocated_hc"]))
+                bd["remaining_budget_hc"] = max(
+                    0, int(bd["approved_hc"]) - int(bd["allocated_hc"])
+                )
                 rm = req_map.get(bd["department_id"], {})
                 bd["active_req_reserved_hc"] = int(rm.get("reserved_hc") or 0)
                 bd["active_req_filled_hc"] = int(rm.get("filled_hc") or 0)
@@ -313,10 +371,14 @@ class RequisitionService:
     ) -> dict[str, Any]:
         act = require_enum(action, REQUISITION_ACTIONS, "action")
         required_interview_rounds = optional_enum_list(
-            required_interview_rounds, INTERVIEW_ROUND_TYPES, "required_interview_rounds"
+            required_interview_rounds,
+            INTERVIEW_ROUND_TYPES,
+            "required_interview_rounds",
         )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             nonlocal job_family, level, hc_type, recruitment_type, priority
             if act == "CREATE":
                 if not department_id or not job_title or not job_family or not level:
@@ -332,11 +394,15 @@ class RequisitionService:
                         {"department_id": department_id},
                     )
                 if hc_total < 1:
-                    raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "hc_total 必须大于等于 1。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER, "hc_total 必须大于等于 1。"
+                    )
                 job_family = require_enum(job_family, JOB_FAMILIES, "job_family")
                 level = require_enum(level, LEVELS, "level")
                 hc_type = require_enum(hc_type, HC_TYPES, "hc_type")
-                recruitment_type = require_enum(recruitment_type, RECRUITMENT_TYPES, "recruitment_type")
+                recruitment_type = require_enum(
+                    recruitment_type, RECRUITMENT_TYPES, "recruitment_type"
+                )
                 priority = require_enum(priority, PRIORITIES, "priority")
 
                 budget = conn.execute(
@@ -344,22 +410,36 @@ class RequisitionService:
                     (department_id,),
                 ).fetchone()
                 remaining_budget = (
-                    int(budget["approved_hc"]) - int(budget["allocated_hc"]) if budget is not None else 0
+                    int(budget["approved_hc"]) - int(budget["allocated_hc"])
+                    if budget is not None
+                    else 0
                 )
                 needs_approval = (
                     hc_type == "INCREMENTAL"
                     or level in HIGH_LEVELS
                     or (hc_type == "PLANNED" and hc_total > remaining_budget)
                 )
-                effective_hc_type = "INCREMENTAL" if (hc_type == "PLANNED" and hc_total > remaining_budget) else hc_type
-                new_req_id = next_entity_id(conn, "requisitions", "req_id", "REQ-2026-", width=3)
+                effective_hc_type = (
+                    "INCREMENTAL"
+                    if (hc_type == "PLANNED" and hc_total > remaining_budget)
+                    else hc_type
+                )
+                new_req_id = next_entity_id(
+                    conn, "requisitions", "req_id", "REQ-2026-", width=3
+                )
                 status = "PENDING_APPROVAL" if needs_approval else "OPEN"
                 opened_at = None if needs_approval else clock
                 rounds = required_interview_rounds or (
-                    ["TECH_1", "HM_FINAL", "HR_FINAL"] if job_family in ("TECH", "HARDWARE") else ["HM_FINAL", "HR_FINAL"]
+                    ["TECH_1", "HM_FINAL", "HR_FINAL"]
+                    if job_family in ("TECH", "HARDWARE")
+                    else ["HM_FINAL", "HR_FINAL"]
                 )
                 city_tier = resolve_city_tier(city)
-                pass_score = assessment_pass_score if assessment_pass_score is not None else (75.0 if assessment_required else None)
+                pass_score = (
+                    assessment_pass_score
+                    if assessment_pass_score is not None
+                    else (75.0 if assessment_required else None)
+                )
                 conn.execute(
                     "INSERT INTO requisitions "
                     "(req_id, department_id, job_title, job_family, level, recruitment_type, hc_type, "
@@ -386,13 +466,20 @@ class RequisitionService:
                         pass_score,
                         json.dumps(rounds, ensure_ascii=False),
                         json.dumps([op.employee_id, "QL0604"], ensure_ascii=False),
-                        json.dumps(["DIRECT", "JOB_BOARD", "REFERRAL", "AGENCY"], ensure_ascii=False),
+                        json.dumps(
+                            ["DIRECT", "JOB_BOARD", "REFERRAL", "AGENCY"],
+                            ensure_ascii=False,
+                        ),
                         opened_at,
                         clock,
                         clock,
                     ),
                 )
-                if budget is not None and not needs_approval and effective_hc_type == "PLANNED":
+                if (
+                    budget is not None
+                    and not needs_approval
+                    and effective_hc_type == "PLANNED"
+                ):
                     conn.execute(
                         "UPDATE headcount_budgets SET allocated_hc = allocated_hc + ? WHERE budget_id = ?",
                         (hc_total, budget["budget_id"]),
@@ -419,19 +506,32 @@ class RequisitionService:
                         clock_iso=clock,
                     )
 
-                req_row = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (new_req_id,)).fetchone()
+                req_row = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (new_req_id,)
+                ).fetchone()
                 return (
-                    {"requisition": _format_requisition(req_row), "approval": approval_info},
+                    {
+                        "requisition": _format_requisition(req_row),
+                        "approval": approval_info,
+                    },
                     new_req_id,
                     None,
                     status,
                 )
 
             if not req_id:
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 req_id。")
-            row = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 req_id。"
+                )
+            row = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if row is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。", {"req_id": req_id})
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND,
+                    f"招聘需求 {req_id} 不存在。",
+                    {"req_id": req_id},
+                )
             assert_department_scope(conn, op, row["department_id"])
             old_status = str(row["status"])
 
@@ -461,7 +561,12 @@ class RequisitionService:
                             requester_id=op.employee_id,
                             department_id=row["department_id"],
                             role_chain=["DEPT_VP", "HRD", "CFO"],
-                            payload={"req_id": req_id, "job_title": new_title, "hc_total": new_hc, "resubmitted": True},
+                            payload={
+                                "req_id": req_id,
+                                "job_title": new_title,
+                                "hc_total": new_hc,
+                                "resubmitted": True,
+                            },
                             clock_iso=clock,
                         )
                     else:
@@ -470,11 +575,25 @@ class RequisitionService:
                     "UPDATE requisitions SET job_title = ?, hc_total = ?, required_interview_rounds_json = ?, "
                     "status = ?, opened_at = CASE WHEN ? = 'OPEN' AND opened_at IS NULL THEN ? ELSE opened_at END, "
                     "updated_at = ? WHERE req_id = ?",
-                    (new_title, new_hc, new_rounds, new_status, new_status, clock, clock, req_id),
+                    (
+                        new_title,
+                        new_hc,
+                        new_rounds,
+                        new_status,
+                        new_status,
+                        clock,
+                        clock,
+                        req_id,
+                    ),
                 )
-                updated = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+                updated = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+                ).fetchone()
                 return (
-                    {"requisition": _format_requisition(updated), "approval": approval_info},
+                    {
+                        "requisition": _format_requisition(updated),
+                        "approval": approval_info,
+                    },
                     req_id,
                     old_status,
                     new_status,
@@ -490,8 +609,15 @@ class RequisitionService:
                     "UPDATE requisitions SET status = 'FROZEN', updated_at = ? WHERE req_id = ?",
                     (clock, req_id),
                 )
-                updated = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
-                return ({"requisition": _format_requisition(updated)}, req_id, old_status, "FROZEN")
+                updated = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+                ).fetchone()
+                return (
+                    {"requisition": _format_requisition(updated)},
+                    req_id,
+                    old_status,
+                    "FROZEN",
+                )
 
             if act == "UNFREEZE":
                 if old_status != "FROZEN":
@@ -509,8 +635,15 @@ class RequisitionService:
                     "UPDATE requisitions SET status = 'OPEN', updated_at = ? WHERE req_id = ?",
                     (clock, req_id),
                 )
-                updated = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
-                return ({"requisition": _format_requisition(updated)}, req_id, old_status, "OPEN")
+                updated = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+                ).fetchone()
+                return (
+                    {"requisition": _format_requisition(updated)},
+                    req_id,
+                    old_status,
+                    "OPEN",
+                )
 
             if act == "CLOSE":
                 if old_status not in ("OPEN", "FROZEN", "DRAFT"):
@@ -522,8 +655,15 @@ class RequisitionService:
                     "UPDATE requisitions SET status = 'CLOSED', closed_at = ?, updated_at = ? WHERE req_id = ?",
                     (clock, clock, req_id),
                 )
-                updated = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
-                return ({"requisition": _format_requisition(updated)}, req_id, old_status, "CLOSED")
+                updated = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+                ).fetchone()
+                return (
+                    {"requisition": _format_requisition(updated)},
+                    req_id,
+                    old_status,
+                    "CLOSED",
+                )
 
             raise RecruitmentError(
                 ErrorCode.INVALID_PARAMETER,
@@ -565,16 +705,26 @@ class RequisitionService:
         required_interview_rounds: list[str] | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
             nonlocal required_interview_rounds
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
             if req is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。"
+                )
             assert_department_scope(conn, op, req["department_id"])
             if not interviewer_ids:
-                raise RecruitmentError(ErrorCode.INVALID_PARAMETER, "interviewer_ids 不能为空。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_PARAMETER, "interviewer_ids 不能为空。"
+                )
             required_interview_rounds = optional_enum_list(
-                required_interview_rounds, INTERVIEW_ROUND_TYPES, "required_interview_rounds"
+                required_interview_rounds,
+                INTERVIEW_ROUND_TYPES,
+                "required_interview_rounds",
             )
 
             for emp_id in interviewer_ids:
@@ -603,10 +753,22 @@ class RequisitionService:
             conn.execute(
                 "UPDATE requisitions SET interviewer_pool_json = ?, required_interview_rounds_json = ?, updated_at = ? "
                 "WHERE req_id = ?",
-                (json.dumps(interviewer_ids, ensure_ascii=False), new_rounds, clock, req_id),
+                (
+                    json.dumps(interviewer_ids, ensure_ascii=False),
+                    new_rounds,
+                    clock,
+                    req_id,
+                ),
             )
-            updated = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (req_id,)).fetchone()
-            return ({"requisition": _format_requisition(updated)}, req_id, req["status"], updated["status"])
+            updated = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
+            ).fetchone()
+            return (
+                {"requisition": _format_requisition(updated)},
+                req_id,
+                req["status"],
+                updated["status"],
+            )
 
         return execute_write_tool(
             self._db,
@@ -639,10 +801,14 @@ class RequisitionService:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        filt = require_enum(decision_filter or "PENDING", APPROVAL_DECISION_FILTERS, "decision_filter")
+        filt = require_enum(
+            decision_filter or "PENDING", APPROVAL_DECISION_FILTERS, "decision_filter"
+        )
         biz_type = optional_enum(biz_type, APPROVAL_BIZ_TYPES, "biz_type")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             where = ["n.assignee_id = ?"]
             params: list[Any] = [op.employee_id]
             if filt == "PENDING":
@@ -687,41 +853,61 @@ class RequisitionService:
             handler=_run,
         )
 
-    def apr_get_approval_detail(self, *, operator_id: str, approval_id: str) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, _clock: str) -> dict[str, Any]:
+    def apr_get_approval_detail(
+        self, *, operator_id: str, approval_id: str
+    ) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             wf = conn.execute(
                 "SELECT * FROM approval_workflows WHERE approval_id = ?",
                 (approval_id,),
             ).fetchone()
             if wf is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
+                )
             nodes = conn.execute(
                 "SELECT * FROM approval_nodes WHERE approval_id = ? ORDER BY step_no ASC",
                 (approval_id,),
             ).fetchall()
             assignees = {n["assignee_id"] for n in nodes}
-            if op.employee_id not in assignees and op.employee_id != wf["requester_id"] and "HRD" not in op.roles and "CFO" not in op.roles:
+            if (
+                op.employee_id not in assignees
+                and op.employee_id != wf["requester_id"]
+                and "HRD" not in op.roles
+                and "CFO" not in op.roles
+            ):
                 raise RecruitmentError(
                     ErrorCode.APPROVAL_NOT_ASSIGNEE,
                     f"员工 {op.employee_id} 不在审批单 {approval_id} 的审批链中，无权查看。",
                 )
             context: dict[str, Any] = {}
             if wf["biz_type"] == "OFFER_APPROVAL":
-                ofr = conn.execute("SELECT * FROM offers WHERE offer_id = ?", (wf["biz_id"],)).fetchone()
+                ofr = conn.execute(
+                    "SELECT * FROM offers WHERE offer_id = ?", (wf["biz_id"],)
+                ).fetchone()
                 if ofr:
                     context["offer"] = dict(ofr)
             elif wf["biz_type"] == "REQ_INCREMENTAL":
-                req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (wf["biz_id"],)).fetchone()
+                req = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (wf["biz_id"],)
+                ).fetchone()
                 if req:
                     context["requisition"] = _format_requisition(req)
             elif wf["biz_type"] == "BGC_YELLOW_WAIVER":
-                bgc = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (wf["biz_id"],)).fetchone()
+                bgc = conn.execute(
+                    "SELECT * FROM background_checks WHERE bgc_id = ?", (wf["biz_id"],)
+                ).fetchone()
                 if bgc:
                     bd = dict(bgc)
                     bd["items"] = json.loads(bd.pop("items_json"))
                     context["background_check"] = bd
             elif wf["biz_type"] == "AGENCY_EXCEPTION":
-                stl = conn.execute("SELECT * FROM agency_settlements WHERE settlement_id = ?", (wf["biz_id"],)).fetchone()
+                stl = conn.execute(
+                    "SELECT * FROM agency_settlements WHERE settlement_id = ?",
+                    (wf["biz_id"],),
+                ).fetchone()
                 if stl:
                     context["settlement"] = dict(stl)
 
@@ -753,10 +939,16 @@ class RequisitionService:
         comment: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            wf = conn.execute("SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            wf = conn.execute(
+                "SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
             if wf is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
+                )
             if wf["status"] != "PENDING":
                 raise RecruitmentError(
                     ErrorCode.INVALID_STATE_TRANSITION,
@@ -781,7 +973,10 @@ class RequisitionService:
                 raise RecruitmentError(
                     ErrorCode.APPROVAL_NOT_ASSIGNEE,
                     f"审批单 {approval_id} 第 {wf['current_step_no']} 步当前指派给 {node['assignee_id']}，而非 {op.employee_id}。",
-                    {"expected_assignee": node["assignee_id"], "operator_id": op.employee_id},
+                    {
+                        "expected_assignee": node["assignee_id"],
+                        "operator_id": op.employee_id,
+                    },
                 )
 
             conn.execute(
@@ -795,7 +990,9 @@ class RequisitionService:
                     "UPDATE approval_workflows SET status = 'APPROVED', completed_at = ? WHERE approval_id = ?",
                     (clock, approval_id),
                 )
-                outcome = _apply_approval_outcome(conn, wf=wf, approved=True, clock_iso=clock)
+                outcome = _apply_approval_outcome(
+                    conn, wf=wf, approved=True, clock_iso=clock
+                )
                 new_status = "APPROVED"
             else:
                 next_step = int(wf["current_step_no"]) + 1
@@ -805,7 +1002,12 @@ class RequisitionService:
                 )
                 new_status = "PENDING"
 
-            updated_wf = dict(conn.execute("SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)).fetchone())
+            updated_wf = dict(
+                conn.execute(
+                    "SELECT * FROM approval_workflows WHERE approval_id = ?",
+                    (approval_id,),
+                ).fetchone()
+            )
             updated_wf["payload"] = json.loads(updated_wf.pop("payload_json"))
             nodes = [
                 dict(n)
@@ -829,7 +1031,11 @@ class RequisitionService:
             allowed_roles=("APPROVER", "DEPT_VP", "COMP_LEAD", "HRD", "CFO"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "approval_id": approval_id, "comment": comment},
+            request_payload={
+                "operator_id": operator_id,
+                "approval_id": approval_id,
+                "comment": comment,
+            },
             entity_type="approval_workflow",
             default_entity_id=approval_id,
             action_name="APPROVE",
@@ -844,10 +1050,16 @@ class RequisitionService:
         reason: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            wf = conn.execute("SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            wf = conn.execute(
+                "SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
             if wf is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
+                )
             if wf["status"] != "PENDING":
                 raise RecruitmentError(
                     ErrorCode.INVALID_STATE_TRANSITION,
@@ -881,10 +1093,22 @@ class RequisitionService:
                 "UPDATE approval_workflows SET status = 'REJECTED', completed_at = ? WHERE approval_id = ?",
                 (clock, approval_id),
             )
-            outcome = _apply_approval_outcome(conn, wf=wf, approved=False, clock_iso=clock)
-            updated_wf = dict(conn.execute("SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)).fetchone())
+            outcome = _apply_approval_outcome(
+                conn, wf=wf, approved=False, clock_iso=clock
+            )
+            updated_wf = dict(
+                conn.execute(
+                    "SELECT * FROM approval_workflows WHERE approval_id = ?",
+                    (approval_id,),
+                ).fetchone()
+            )
             updated_wf["payload"] = json.loads(updated_wf.pop("payload_json"))
-            return ({"approval": updated_wf, "outcome": outcome}, approval_id, "PENDING", "REJECTED")
+            return (
+                {"approval": updated_wf, "outcome": outcome},
+                approval_id,
+                "PENDING",
+                "REJECTED",
+            )
 
         return execute_write_tool(
             self._db,
@@ -894,7 +1118,11 @@ class RequisitionService:
             allowed_roles=("APPROVER", "DEPT_VP", "COMP_LEAD", "HRD", "CFO"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "approval_id": approval_id, "reason": reason},
+            request_payload={
+                "operator_id": operator_id,
+                "approval_id": approval_id,
+                "reason": reason,
+            },
             entity_type="approval_workflow",
             default_entity_id=approval_id,
             action_name="REJECT",
@@ -910,27 +1138,43 @@ class RequisitionService:
         reason: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            wf = conn.execute("SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            wf = conn.execute(
+                "SELECT * FROM approval_workflows WHERE approval_id = ?", (approval_id,)
+            ).fetchone()
             if wf is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
+                )
             if wf["status"] != "PENDING":
-                raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, "仅 PENDING 审批单允许转审。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_STATE_TRANSITION, "仅 PENDING 审批单允许转审。"
+                )
             node = conn.execute(
                 "SELECT * FROM approval_nodes WHERE approval_id = ? AND step_no = ?",
                 (approval_id, wf["current_step_no"]),
             ).fetchone()
             if node is None or node["assignee_id"] != op.employee_id:
-                raise RecruitmentError(ErrorCode.APPROVAL_NOT_ASSIGNEE, "仅当前节点审批人可执行转审。")
+                raise RecruitmentError(
+                    ErrorCode.APPROVAL_NOT_ASSIGNEE, "仅当前节点审批人可执行转审。"
+                )
 
             target = conn.execute(
                 "SELECT * FROM employees WHERE employee_id = ? AND employment_status = 'ACTIVE'",
                 (delegate_to_employee_id,),
             ).fetchone()
             if target is None:
-                raise RecruitmentError(ErrorCode.INVALID_DELEGATE, f"代理人 {delegate_to_employee_id} 不存在或非在职。")
+                raise RecruitmentError(
+                    ErrorCode.INVALID_DELEGATE,
+                    f"代理人 {delegate_to_employee_id} 不存在或非在职。",
+                )
             target_roles = set(json.loads(target["roles_json"]))
-            if "APPROVER" not in target_roles and node["approver_role"] not in target_roles:
+            if (
+                "APPROVER" not in target_roles
+                and node["approver_role"] not in target_roles
+            ):
                 raise RecruitmentError(
                     ErrorCode.INVALID_DELEGATE,
                     f"员工 {delegate_to_employee_id} 不具备合法审批代理角色。",
@@ -945,10 +1189,16 @@ class RequisitionService:
                 raise RecruitmentError(ErrorCode.INVALID_DELEGATE, "禁止转签给自己。")
             conn.execute(
                 "UPDATE approval_nodes SET assignee_id = ?, comment = ? WHERE node_id = ?",
-                (delegate_to_employee_id, f"[转审自 {op.employee_id}] {reason}".strip(), node["node_id"]),
+                (
+                    delegate_to_employee_id,
+                    f"[转审自 {op.employee_id}] {reason}".strip(),
+                    node["node_id"],
+                ),
             )
             updated_node = dict(
-                conn.execute("SELECT * FROM approval_nodes WHERE node_id = ?", (node["node_id"],)).fetchone()
+                conn.execute(
+                    "SELECT * FROM approval_nodes WHERE node_id = ?", (node["node_id"],)
+                ).fetchone()
             )
             return (
                 {"approval_id": approval_id, "delegated_node": updated_node},
@@ -988,7 +1238,9 @@ class RequisitionService:
         job_family = optional_enum(job_family, JOB_FAMILIES, "job_family")
         level = optional_enum(level, LEVELS, "level")
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+        ) -> dict[str, Any]:
             b_where: list[str] = []
             b_params: list[Any] = []
             if department_id:

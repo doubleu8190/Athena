@@ -12,6 +12,7 @@ import type {
   AdminToolBatchApprovalInput,
   AdminToolBatchApprovalResponse,
   AdminToolListResponse,
+  AdminToolSummaryTemplateGenerateResponse,
   AdminToolUpdateInput,
   CompressionPolicy,
   CompressionPolicyInput,
@@ -197,6 +198,19 @@ export function updateAdminToolMetadata(
     body: input,
     params: { path: { tool_id: toolId } },
   });
+}
+
+export function generateAdminToolSummaryTemplate(
+  toolId: string,
+  signal?: AbortSignal,
+): Promise<AdminToolSummaryTemplateGenerateResponse> {
+  return apiPost(
+    "/api/v1/admin/tools/{tool_id}/generate-approval-summary-template",
+    {
+      params: { path: { tool_id: toolId } },
+      signal,
+    },
+  );
 }
 
 export function batchUpdateAdminToolApproval(

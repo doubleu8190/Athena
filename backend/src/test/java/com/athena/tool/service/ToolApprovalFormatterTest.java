@@ -20,12 +20,12 @@ class ToolApprovalFormatterTest {
                 "mcp",
                 "mcp__abc",
                 "审批报销单",
-                "为 {employee} 审批 {amount} 元（保留 {missing}）",
+                "为 [(${fmt(args['employee'])})] 审批 [(${fmt(args['amount'])})] 元（原样文本 {missing}）",
                 Map.of("employee", "员工", "amount", "金额"),
                 Map.of("employee", "张三", "amount", 500, "secret_token", "hidden"));
 
         assertThat(card.displayName()).isEqualTo("审批报销单");
-        assertThat(card.approvalSummary()).isEqualTo("为 张三 审批 500 元（保留 {missing}）");
+        assertThat(card.approvalSummary()).isEqualTo("为 张三 审批 500 元（原样文本 {missing}）");
         assertThat(card.formattedArguments()).hasSize(2);
         assertThat(card.hiddenArgumentCount()).isEqualTo(1);
 

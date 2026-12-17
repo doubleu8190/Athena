@@ -20,6 +20,7 @@ import {
   getMcpServer,
   getSystemPrompt,
   getSystemPromptVersion,
+  generateAdminToolSummaryTemplate,
   listAdminTools,
   listMcpServers,
   listModelProfiles,
@@ -214,6 +215,28 @@ describe("管理 API 契约", () => {
     });
   });
 
+  it("生成审批摘要模板使用独立 POST 端点且不发送请求体", async () => {
+    const tool = makeAdminTool({ tool_id: "tool-generate" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ template: "生成后的模板" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    await expect(
+      generateAdminToolSummaryTemplate(tool.tool_id, controller.signal),
+    ).resolves.toEqual({ template: "生成后的模板" });
+
+    expect(getRequestUrl(fetchMock.mock.calls[0][0])).toBe(
+      `/api/v1/admin/tools/${tool.tool_id}/generate-approval-summary-template`,
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      signal: controller.signal,
+    });
+    expect(fetchMock.mock.calls[0][1]?.body ?? null).toBeNull();
+  });
+
   it("系统提示词使用 CAS 基线读取历史并提交保存与恢复", async () => {
     const current = makeSystemPromptVersion({
       content: "当前正文\n第二行",
@@ -319,6 +342,21 @@ describe("管理 API 契约", () => {
     expect(
       adminErrorMessage(new ApiError(504, "mcp_discovery_timeout")),
     ).toContain("超时");
+    expect(
+      adminErrorMessage(
+        new ApiError(422, "mcp_tool_approval_template_invalid"),
+      ),
+    ).toContain("模板语法无效");
+    expect(
+      adminErrorMessage(
+        new ApiError(422, "mcp_tool_summary_template_unavailable"),
+      ),
+    ).toContain("缺少描述和参数 Schema");
+    expect(
+      adminErrorMessage(
+        new ApiError(502, "mcp_tool_summary_template_generation_failed"),
+      ),
+    ).toContain("请稍后重试或手动编写");
     expect(
       adminErrorMessage(new ApiError(422, "raw-secret-value")),
     ).not.toContain("raw-secret-value");

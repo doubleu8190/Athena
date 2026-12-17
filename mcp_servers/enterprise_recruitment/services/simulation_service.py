@@ -78,19 +78,32 @@ class SimulationService:
         rep = require_enum(reply, CANDIDATE_INTERVIEW_REPLIES, "reply")
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
-            iv = conn.execute("SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)).fetchone()
+            iv = conn.execute(
+                "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
+            ).fetchone()
             if iv is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
+                )
             old_status = str(iv["status"])
             if rep == "CONFIRM":
                 new_status = "CANDIDATE_CONFIRMED"
-                conn.execute("UPDATE interviews SET status = ? WHERE interview_id = ?", (new_status, interview_id))
+                conn.execute(
+                    "UPDATE interviews SET status = ? WHERE interview_id = ?",
+                    (new_status, interview_id),
+                )
             elif rep == "REQUEST_RESCHEDULE":
                 new_status = "RESCHEDULE_REQUESTED"
-                conn.execute("UPDATE interviews SET status = ? WHERE interview_id = ?", (new_status, interview_id))
+                conn.execute(
+                    "UPDATE interviews SET status = ? WHERE interview_id = ?",
+                    (new_status, interview_id),
+                )
             elif rep == "WITHDRAW":
                 new_status = "CANCELLED"
-                conn.execute("UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?", (interview_id,))
+                conn.execute(
+                    "UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?",
+                    (interview_id,),
+                )
                 conn.execute(
                     "UPDATE interviewer_slots SET status = 'AVAILABLE', booked_interview_id = NULL WHERE booked_interview_id = ?",
                     (interview_id,),
@@ -129,9 +142,13 @@ class SimulationService:
     ) -> dict[str, Any]:
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
-            asm = conn.execute("SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)).fetchone()
+            asm = conn.execute(
+                "SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)
+            ).fetchone()
             if asm is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"测评记录 {assessment_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"测评记录 {assessment_id} 不存在。"
+                )
             old_status = str(asm["status"])
             if cheating_flagged:
                 new_status = "CHEATING_FLAGGED"
@@ -142,7 +159,13 @@ class SimulationService:
             conn.execute(
                 "UPDATE assessments SET status = ?, score = ?, completed_at = ?, report_summary = ? "
                 "WHERE assessment_id = ?",
-                (new_status, float(score), clock, report_summary or f"测评得分 {score}", assessment_id),
+                (
+                    new_status,
+                    float(score),
+                    clock,
+                    report_summary or f"测评得分 {score}",
+                    assessment_id,
+                ),
             )
             if new_status == "PASSED":
                 conn.execute(
@@ -162,7 +185,12 @@ class SimulationService:
                 after_state=new_status,
                 detail={"score": score, "cheating_flagged": cheating_flagged},
             )
-            updated = dict(conn.execute("SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)).fetchone())
+            updated = dict(
+                conn.execute(
+                    "SELECT * FROM assessments WHERE assessment_id = ?",
+                    (assessment_id,),
+                ).fetchone()
+            )
             return {"ok": True, "virtual_clock": clock, "assessment": updated}
 
     def sim_bgc_callback(
@@ -174,12 +202,20 @@ class SimulationService:
         risk_summary: str = "",
     ) -> dict[str, Any]:
         res_u = require_enum(result, BGC_RESULT_STATUSES, "result")
-        items_str = items_json if isinstance(items_json, str) else json.dumps(items_json, ensure_ascii=False)
+        items_str = (
+            items_json
+            if isinstance(items_json, str)
+            else json.dumps(items_json, ensure_ascii=False)
+        )
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
-            bgc = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
+            bgc = conn.execute(
+                "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+            ).fetchone()
             if bgc is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。"
+                )
             old_status = str(bgc["status"])
             conn.execute(
                 "UPDATE background_checks SET status = ?, items_json = ?, risk_summary = ?, completed_at = ? "
@@ -198,7 +234,11 @@ class SimulationService:
                 after_state=res_u,
                 detail={"risk_summary": risk_summary},
             )
-            updated = dict(conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone())
+            updated = dict(
+                conn.execute(
+                    "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+                ).fetchone()
+            )
             updated["items"] = json.loads(updated.pop("items_json"))
             return {"ok": True, "virtual_clock": clock, "background_check": updated}
 
@@ -213,9 +253,13 @@ class SimulationService:
         rep = require_enum(reply, CANDIDATE_OFFER_REPLIES, "reply")
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
-            ofr = conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
+            ofr = conn.execute(
+                "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+            ).fetchone()
             if ofr is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"Offer {offer_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"Offer {offer_id} 不存在。"
+                )
             if ofr["status"] != "EXTENDED":
                 raise RecruitmentError(
                     ErrorCode.INVALID_STATE_TRANSITION,
@@ -233,7 +277,9 @@ class SimulationService:
                 new_status = "ACCEPTED"
             elif rep == "COUNTER_OFFER":
                 counter_note = note or (
-                    f"候选人期望月薪调整至 {counter_salary_cny} 元" if counter_salary_cny else "候选人发起谈薪"
+                    f"候选人期望月薪调整至 {counter_salary_cny} 元"
+                    if counter_salary_cny
+                    else "候选人发起谈薪"
                 )
                 conn.execute(
                     "UPDATE offers SET status = 'NEGOTIATING', responded_at = ?, candidate_counter_note = ? WHERE offer_id = ?",
@@ -271,7 +317,11 @@ class SimulationService:
                 after_state=new_status,
                 detail={"counter_salary_cny": counter_salary_cny, "note": note},
             )
-            updated = dict(conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone())
+            updated = dict(
+                conn.execute(
+                    "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+                ).fetchone()
+            )
             return {"ok": True, "virtual_clock": clock, "offer": updated}
 
     def sim_onboarding_and_state_control(
@@ -289,14 +339,20 @@ class SimulationService:
             return self._db.dump_snapshot()
 
         if not handoff_id:
-            raise RecruitmentError(ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 handoff_id。")
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, f"action={act} 必须提供 handoff_id。"
+            )
 
         with self._db.write_transaction() as conn:
             clock = get_clock_iso(conn)
             clock_date = get_clock_date(conn)
-            ho = conn.execute("SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (handoff_id,)).fetchone()
+            ho = conn.execute(
+                "SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (handoff_id,)
+            ).fetchone()
             if ho is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"待入职交接单 {handoff_id} 不存在。")
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"待入职交接单 {handoff_id} 不存在。"
+                )
             old_status = str(ho["status"])
 
             if act == "SUBMIT_MEDICAL":
@@ -308,12 +364,24 @@ class SimulationService:
                     "WHERE handoff_id = ?",
                     (med_status, docs, new_status, clock, handoff_id),
                 )
-                updated = dict(conn.execute("SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (handoff_id,)).fetchone())
-                return {"ok": True, "virtual_clock": clock, "onboarding_handoff": updated}
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM onboarding_handoffs WHERE handoff_id = ?",
+                        (handoff_id,),
+                    ).fetchone()
+                )
+                return {
+                    "ok": True,
+                    "virtual_clock": clock,
+                    "onboarding_handoff": updated,
+                }
 
             if act == "REPORT_ONBOARDED":
                 if old_status not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"交接单状态为 {old_status}，不可办理入职。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"交接单状态为 {old_status}，不可办理入职。",
+                    )
                 actual_date_str = clock_date.isoformat()
                 conn.execute(
                     "UPDATE onboarding_handoffs SET actual_start_date = ?, status = 'ONBOARDED', updated_at = ? "
@@ -330,34 +398,68 @@ class SimulationService:
                     "updated_at = ? WHERE req_id = ?",
                     (clock, ho["req_id"]),
                 )
-                req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (ho["req_id"],)).fetchone()
+                req = conn.execute(
+                    "SELECT * FROM requisitions WHERE req_id = ?", (ho["req_id"],)
+                ).fetchone()
                 if int(req["hc_filled"]) >= int(req["hc_total"]):
                     conn.execute(
                         "UPDATE requisitions SET status = 'FILLED', closed_at = ?, updated_at = ? WHERE req_id = ?",
                         (clock, clock, ho["req_id"]),
                     )
 
-                app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (ho["application_id"],)).fetchone()
-                ofr = conn.execute("SELECT * FROM offers WHERE offer_id = ?", (ho["offer_id"],)).fetchone()
+                app = conn.execute(
+                    "SELECT * FROM applications WHERE application_id = ?",
+                    (ho["application_id"],),
+                ).fetchone()
+                ofr = conn.execute(
+                    "SELECT * FROM offers WHERE offer_id = ?", (ho["offer_id"],)
+                ).fetchone()
 
                 # R17：若为猎头渠道，生成 LOCKED_IN_GUARANTEE 结算单
                 settlement_created = None
                 if app["source_channel"] == "AGENCY" and app["agency_id"]:
-                    agy = conn.execute("SELECT * FROM agencies WHERE agency_id = ?", (app["agency_id"],)).fetchone()
+                    agy = conn.execute(
+                        "SELECT * FROM agencies WHERE agency_id = ?",
+                        (app["agency_id"],),
+                    ).fetchone()
                     if agy is not None:
-                        annual_pkg = float(ofr["monthly_salary_cny"]) * int(ofr["salary_months"])
+                        annual_pkg = float(ofr["monthly_salary_cny"]) * int(
+                            ofr["salary_months"]
+                        )
                         fee_rate = float(agy["fee_rate_pct"])
                         fee_amt = round(annual_pkg * fee_rate / 100.0, 2)
-                        guar_end = (clock_date + timedelta(days=int(agy["guarantee_days"]))).isoformat()
-                        stl_id = next_entity_id(conn, "agency_settlements", "settlement_id", "STL-2026-", width=3)
+                        guar_end = (
+                            clock_date + timedelta(days=int(agy["guarantee_days"]))
+                        ).isoformat()
+                        stl_id = next_entity_id(
+                            conn,
+                            "agency_settlements",
+                            "settlement_id",
+                            "STL-2026-",
+                            width=3,
+                        )
                         conn.execute(
                             "INSERT INTO agency_settlements "
                             "(settlement_id, agency_id, application_id, handoff_id, annual_package_cny, fee_rate_pct, "
                             "fee_amount_cny, guarantee_end_date, status, approval_id, updated_at) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'LOCKED_IN_GUARANTEE', NULL, ?)",
-                            (stl_id, agy["agency_id"], app["application_id"], handoff_id, annual_pkg, fee_rate, fee_amt, guar_end, clock),
+                            (
+                                stl_id,
+                                agy["agency_id"],
+                                app["application_id"],
+                                handoff_id,
+                                annual_pkg,
+                                fee_rate,
+                                fee_amt,
+                                guar_end,
+                                clock,
+                            ),
                         )
-                        settlement_created = {"settlement_id": stl_id, "guarantee_end_date": guar_end, "fee_amount_cny": fee_amt}
+                        settlement_created = {
+                            "settlement_id": stl_id,
+                            "guarantee_end_date": guar_end,
+                            "fee_amount_cny": fee_amt,
+                        }
 
                 # R18：若为内推渠道，更新内推奖金进入 90 天过保等待期
                 eligible_dt_str = (clock_date + timedelta(days=90)).isoformat()
@@ -379,9 +481,17 @@ class SimulationService:
                     after_state="ONBOARDED",
                     detail={"actual_start_date": actual_date_str},
                 )
-                updated_ho = dict(conn.execute("SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (handoff_id,)).fetchone())
+                updated_ho = dict(
+                    conn.execute(
+                        "SELECT * FROM onboarding_handoffs WHERE handoff_id = ?",
+                        (handoff_id,),
+                    ).fetchone()
+                )
                 updated_req = dict(
-                    conn.execute("SELECT req_id, hc_total, hc_reserved, hc_filled, status FROM requisitions WHERE req_id = ?", (ho["req_id"],)).fetchone()
+                    conn.execute(
+                        "SELECT req_id, hc_total, hc_reserved, hc_filled, status FROM requisitions WHERE req_id = ?",
+                        (ho["req_id"],),
+                    ).fetchone()
                 )
                 return {
                     "ok": True,
@@ -393,7 +503,10 @@ class SimulationService:
 
             if act == "MARK_NO_SHOW":
                 if old_status not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"交接单状态为 {old_status}，不可标记爽约。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"交接单状态为 {old_status}，不可标记爽约。",
+                    )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'NO_SHOW', updated_at = ? WHERE handoff_id = ?",
                     (clock, handoff_id),
@@ -418,7 +531,10 @@ class SimulationService:
                     after_state="NO_SHOW",
                 )
                 updated_req = dict(
-                    conn.execute("SELECT req_id, hc_total, hc_reserved, hc_filled, status FROM requisitions WHERE req_id = ?", (ho["req_id"],)).fetchone()
+                    conn.execute(
+                        "SELECT req_id, hc_total, hc_reserved, hc_filled, status FROM requisitions WHERE req_id = ?",
+                        (ho["req_id"],),
+                    ).fetchone()
                 )
                 return {
                     "ok": True,
@@ -430,7 +546,10 @@ class SimulationService:
 
             if act == "PROBATION_EXIT":
                 if old_status != "ONBOARDED":
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"仅 ONBOARDED 记录可触发试用期离职，当前为 {old_status}。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"仅 ONBOARDED 记录可触发试用期离职，当前为 {old_status}。",
+                    )
                 ex_date = exit_date or date.isoformat(clock_date)
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'PROBATION_EXITED', probation_exit_date = ?, updated_at = ? "

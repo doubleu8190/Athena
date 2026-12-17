@@ -34,6 +34,8 @@ export type AdminToolBatchApprovalInput =
   ApiSchemas["ToolBatchApprovalRequest"];
 export type AdminToolBatchApprovalResponse =
   ApiSchemas["AdminToolBatchApprovalResponse"];
+export type AdminToolSummaryTemplateGenerateResponse =
+  ApiSchemas["ToolSummaryTemplateGenerateResponse"];
 
 // 判别联合写入类型：基于 UpdateRequest 去除乐观锁版本，确保 secrets 必填以同时满足注册与全量更新契约。
 export type McpHttpWriteInput = Omit<
@@ -593,7 +595,7 @@ function hasDisallowedTemplateControlCharacter(value: string): boolean {
   return false;
 }
 
-/** 从工具 JSON Schema properties 安全提取可选参数名列表，供模板占位符与标签快速带入。 */
+/** 从工具 JSON Schema properties 提取参数名，供模板表达式与标签快速带入。 */
 export function extractToolSchemaParamNames(
   inputSchema: Record<string, unknown> | null | undefined,
 ): string[] {
@@ -609,6 +611,18 @@ export function extractToolSchemaParamNames(
     return [];
   }
   return Object.keys(properties as Record<string, unknown>);
+}
+
+/** 将参数名编码为 ASCII 与 Unicode 转义字面量，避免特殊字符触发内联表达式提前结束。 */
+export function approvalSummaryArgExpression(paramName: string): string {
+  let literal = "";
+  for (let index = 0; index < paramName.length; index += 1) {
+    const char = paramName.charAt(index);
+    literal += /^[A-Za-z0-9_.-]$/u.test(char)
+      ? char
+      : `\\u${paramName.charCodeAt(index).toString(16).padStart(4, "0")}`;
+  }
+  return '[(${fmt(args["' + literal + '"])})]';
 }
 
 function mapToolLabelRows(

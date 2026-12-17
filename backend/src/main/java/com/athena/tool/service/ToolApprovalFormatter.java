@@ -8,8 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
@@ -18,11 +16,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class ToolApprovalFormatter {
 
-    public static final int MAX_FORMATTED_ARGUMENT_VALUE_CHARS = 500;
+    public static final int MAX_FORMATTED_ARGUMENT_VALUE_CHARS = ApprovalSummaryText.MAX_VALUE_CHARS;
     public static final int MAX_APPROVAL_SUMMARY_RENDERED_CHARS = 1000;
 
-    private static final Pattern SUMMARY_PLACEHOLDER_PATTERN = Pattern.compile("\\{([^{}]+)\\}");
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
+    private final ApprovalSummaryRenderer summaryRenderer = new ApprovalSummaryRenderer();
 
     private static final Map<String, String> BUILTIN_DISPLAY_NAMES = Map.ofEntries(
             Map.entry("builtin_knowledge_search", "查阅企业知识库"),
@@ -71,7 +69,7 @@ public class ToolApprovalFormatter {
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
         Map<String, String> safeLabels = parameterLabels != null ? parameterLabels : Map.of();
 
-        String approvalSummary = renderApprovalSummary(approvalSummaryTemplate, safeArgs);
+        String approvalSummary = summaryRenderer.render(approvalSummaryTemplate, safeArgs, toolId);
         WhitelistedFieldsResult projected = projectWhitelistedFields(safeArgs, safeLabels);
         return new ApprovalCardProjection(
                 displayName,
@@ -97,28 +95,10 @@ public class ToolApprovalFormatter {
     }
 
     /**
-     * 使用纯正则 {key} 字典查表安全渲染审批摘要，严禁使用 String.format 防止格式化注入。
+     * 使用受限 Thymeleaf 文本方言渲染审批摘要。
      */
     public String renderApprovalSummary(String template, Map<String, Object> arguments) {
-        if (template == null || template.isBlank()) {
-            return null;
-        }
-        String cleaned = sanitizeDisplayText(template).trim();
-        if (cleaned.isEmpty()) {
-            return null;
-        }
-        Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        Matcher matcher = SUMMARY_PLACEHOLDER_PATTERN.matcher(cleaned);
-        StringBuilder sb = new StringBuilder(cleaned.length());
-        while (matcher.find()) {
-            String key = matcher.group(1);
-            String replacement = safeArgs.containsKey(key)
-                    ? formatArgumentValue(safeArgs.get(key))
-                    : matcher.group(0);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-        }
-        matcher.appendTail(sb);
-        return truncateText(sb.toString(), MAX_APPROVAL_SUMMARY_RENDERED_CHARS);
+        return summaryRenderer.render(template, arguments);
     }
 
     public record WhitelistedFieldsResult(
@@ -188,84 +168,7 @@ public class ToolApprovalFormatter {
      * 将工具原始 JSON 参数值格式化为面向业务用户的安全可读文本。
      */
     public String formatArgumentValue(Object value) {
-        if (value == null) {
-            return "无";
-        }
-        if (value instanceof Boolean b) {
-            return b ? "是" : "否";
-        }
-        if (value instanceof Number) {
-            return String.valueOf(value);
-        }
-        if (value instanceof String s) {
-            return truncateText(sanitizeDisplayText(s), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-        }
-        if (value instanceof List<?> list) {
-            return formatListValue(list);
-        }
-        if (value instanceof Map<?, ?> map) {
-            return map.isEmpty() ? "无" : formatCompactJsonValue(map);
-        }
-        return truncateText(
-                sanitizeDisplayText(String.valueOf(value)), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-    }
-
-    private String formatListValue(List<?> list) {
-        if (list.isEmpty()) {
-            return "无";
-        }
-        if (isAllScalar(list)) {
-            List<String> rendered = new ArrayList<>(list.size());
-            for (Object item : list) {
-                rendered.add(formatArgumentValue(item));
-            }
-            return truncateText(String.join("、", rendered), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-        }
-        return formatCompactJsonValue(list);
-    }
-
-    private static boolean isAllScalar(List<?> list) {
-        for (Object item : list) {
-            if (item != null
-                    && !(item instanceof Boolean)
-                    && !(item instanceof Number)
-                    && !(item instanceof String)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String formatCompactJsonValue(Object value) {
-        try {
-            String compact = JSON_MAPPER.writeValueAsString(value);
-            return truncateText(sanitizeDisplayText(compact), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-        } catch (Exception e) {
-            return truncateText(
-                    sanitizeDisplayText(String.valueOf(value)),
-                    MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-        }
-    }
-
-    private static String sanitizeDisplayText(String text) {
-        if (text == null || text.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (Character.getType(ch) != Character.CONTROL || ch == '\n' || ch == '\t') {
-                sb.append(ch);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String truncateText(String value, int maxLength) {
-        if (value == null || value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength - 1) + "…";
+        return ApprovalSummaryText.format(value);
     }
 
     @SuppressWarnings("unchecked")

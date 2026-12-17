@@ -62,6 +62,9 @@ public final class ToolModels {
             int updatedCount, List<AdminToolResponse> items) {
     }
 
+    public record ToolSummaryTemplateGenerateResponse(String template) {
+    }
+
     public record FormattedToolArgument(String key, String label, String value) {
     }
 
@@ -315,7 +318,6 @@ public final class ToolModels {
         }
         return Collections.unmodifiableMap(normalized);
     }
-
 
     /**
      * 将格式化工具参数/结果条目转换为前端卡片展示结构。

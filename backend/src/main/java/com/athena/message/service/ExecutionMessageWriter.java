@@ -8,6 +8,7 @@ import com.athena.message.model.MessagePart;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,7 +27,8 @@ public class ExecutionMessageWriter {
             ExecutionMessageMapper executionMessageMapper,
             TransactionTemplate transactionTemplate) {
         this.executionMessageMapper = executionMessageMapper;
-        this.transactionTemplate = transactionTemplate;
+        this.transactionTemplate =
+                Objects.requireNonNull(transactionTemplate, "transactionTemplate must not be null");
     }
 
     public record WrittenExecutionMessage(String id, long sequence) {

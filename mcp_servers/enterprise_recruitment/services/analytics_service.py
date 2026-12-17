@@ -6,7 +6,10 @@ import json
 import sqlite3
 from typing import Any
 
-from mcp_servers.enterprise_recruitment.auth import OperatorContext, get_subtree_department_ids
+from mcp_servers.enterprise_recruitment.auth import (
+    OperatorContext,
+    get_subtree_department_ids,
+)
 from mcp_servers.enterprise_recruitment.clock import parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
 from mcp_servers.enterprise_recruitment.services import (
@@ -15,7 +18,11 @@ from mcp_servers.enterprise_recruitment.services import (
     optional_enum,
     optional_fiscal_quarter,
 )
-from mcp_servers.enterprise_recruitment.vocab import AUDIT_RESULT_STATUSES, RECRUITMENT_TYPES, TOOL_NAMES
+from mcp_servers.enterprise_recruitment.vocab import (
+    AUDIT_RESULT_STATUSES,
+    RECRUITMENT_TYPES,
+    TOOL_NAMES,
+)
 
 ANALYTICS_ROLES = ("ANALYST", "HR_LEAD", "HRD", "CFO")
 

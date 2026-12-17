@@ -92,8 +92,8 @@ public class ToolCallProjectionHelper {
         if (mcpTool == null && isSandboxExecuteCall(call)) {
             boolean hasPurpose = arguments.get("purpose") instanceof String p && !p.isBlank();
             summaryTemplate = hasPurpose
-                    ? "在隔离沙盒中运行 {runtime} 脚本：{purpose}"
-                    : "在隔离沙盒中运行 {runtime} 脚本";
+                    ? "在隔离沙盒中运行 [(${fmt(args['runtime'])})] 脚本：[(${fmt(args['purpose'])})]"
+                    : "在隔离沙盒中运行 [(${fmt(args['runtime'])})] 脚本";
             parameterLabels = SANDBOX_PARAMETER_LABELS;
             Map<String, Object> withoutScript = new LinkedHashMap<>(arguments);
             withoutScript.remove("script");

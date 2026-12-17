@@ -5,6 +5,7 @@ import {
   compressionPolicyBudgets,
   defaultModelProfileForm,
   extractToolSchemaParamNames,
+  approvalSummaryArgExpression,
   mcpServerForm,
   modelProfileForm,
   subagentForm,
@@ -525,6 +526,15 @@ describe("管理表单纯校验", () => {
   });
 
   it("工具展示校验支持提取 Schema 参数、出参白名单校验与空值归一化", () => {
+    expect(approvalSummaryArgExpression("payee")).toBe(
+      '[(${fmt(args["payee"])})]',
+    );
+    expect(approvalSummaryArgExpression('a"b\\c)]')).toBe(
+      '[(${fmt(args["a\\u0022b\\u005cc\\u0029\\u005d"])})]',
+    );
+    expect(approvalSummaryArgExpression("审批人")).toBe(
+      '[(${fmt(args["\\u5ba1\\u6279\\u4eba"])})]',
+    );
     expect(
       extractToolSchemaParamNames({
         type: "object",
@@ -534,7 +544,8 @@ describe("管理表单纯校验", () => {
 
     const validated = validateToolMetadataForm({
       display_name: "  ",
-      approval_summary_template: "向 {payee} 付款 {amount}",
+      approval_summary_template:
+        "向 [(${fmt(args['payee'])})] 付款 [(${fmt(args['amount'])})]",
       parameter_labels: [
         { id: "1", key: "payee", label: "收款人" },
         { id: "2", key: "", label: "" },
@@ -547,7 +558,8 @@ describe("管理表单纯校验", () => {
     expect(validated.input).toEqual({
       side_effect_level: "UNKNOWN",
       display_name: null,
-      approval_summary_template: "向 {payee} 付款 {amount}",
+      approval_summary_template:
+        "向 [(${fmt(args['payee'])})] 付款 [(${fmt(args['amount'])})]",
       parameter_labels: { payee: "收款人" },
       result_labels: { order_no: "审批单号" },
     });

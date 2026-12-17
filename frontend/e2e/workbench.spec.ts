@@ -284,10 +284,23 @@ async function installWorkbenchFixtures(
         items: [MOCK_MEMBER, MOCK_SUPER_ADMIN],
       });
     }
+    if (path === "/api/v1/auth/test/accounts" && method === "GET") {
+      return json(route, {
+        items: [MOCK_MEMBER, MOCK_SUPER_ADMIN],
+      });
+    }
     if (path === "/api/v1/auth/mock/login" && method === "POST") {
       const body = request.postDataJSON() as { user_id: string };
       const target =
-        body.user_id === MOCK_SUPER_ADMIN.id ? MOCK_SUPER_ADMIN : MOCK_MEMBER;
+          body.user_id === MOCK_SUPER_ADMIN.id ? MOCK_SUPER_ADMIN : MOCK_MEMBER;
+      state.authenticated = true;
+      state.currentUser = target;
+      return json(route, target);
+    }
+    if (path === "/api/v1/auth/test/login" && method === "POST") {
+      const body = request.postDataJSON() as { user_id: string };
+      const target =
+          body.user_id === MOCK_SUPER_ADMIN.id ? MOCK_SUPER_ADMIN : MOCK_MEMBER;
       state.authenticated = true;
       state.currentUser = target;
       return json(route, target);
@@ -704,7 +717,7 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
 
     await page.goto("/login");
     await expect(
-      page.getByRole("heading", { level: 1, name: "登录工作台" }),
+      page.getByRole("heading", { level: 1, name: "选择用户登录" }),
     ).toBeVisible();
 
     // 点击预置 Mock 员工卡登录并进入 /chat。
@@ -852,8 +865,9 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
       .getByLabel("手动添加显式备忘")
       .fill("差旅预算超过 5,000 元需追加分管副总审批。");
     await page.getByRole("button", { name: "添加备忘" }).click();
+    const memoryList = page.getByRole("list", { name: "显式备忘列表" });
     await expect(
-      page.getByText("差旅预算超过 5,000 元需追加分管副总审批。"),
+      memoryList.getByText("差旅预算超过 5,000 元需追加分管副总审批。"),
     ).toBeVisible();
 
     await page
@@ -863,7 +877,7 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
     await editInput.fill("差旅预算超过 8,000 元需追加分管副总审批。");
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await expect(
-      page.getByText("差旅预算超过 8,000 元需追加分管副总审批。"),
+      memoryList.getByText("差旅预算超过 8,000 元需追加分管副总审批。"),
     ).toBeVisible();
 
     await page
@@ -876,9 +890,7 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
     // 先等待确认弹窗完全关闭，再在显式备忘列表内断言目标条目已移除，避免弹窗预览与列表双匹配触发 strict mode 冲突。
     await expect(deleteDialog).toBeHidden();
     await expect(
-      page
-        .getByRole("list", { name: "显式备忘列表" })
-        .getByText("差旅预算超过 8,000 元需追加分管副总审批。"),
+      memoryList.getByText("差旅预算超过 8,000 元需追加分管副总审批。"),
     ).toBeHidden();
 
     // 切至 /profile 验证企业组织名片且非 local 账号不展示本地改密表单。

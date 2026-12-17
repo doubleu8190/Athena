@@ -180,7 +180,8 @@ export async function installAdminFixtures(
     ],
     tools: [
       {
-        approval_summary_template: "将检索「{query}」对应的企业知识条目",
+        approval_summary_template:
+          "将检索「[(${fmt(args['query'])})]」对应的企业知识条目",
         description: "查询端到端知识索引",
         display_name: "企业知识索引检索",
         input_schema: { type: "object" },
@@ -401,12 +402,10 @@ export async function installAdminFixtures(
       path === "/api/v1/admin/tools/tool-e2e" &&
       method === "PATCH"
     ) {
-      const body = request.postDataJSON() as {
-        requires_approval: boolean;
-      };
+      const body = request.postDataJSON() as Partial<ToolFixture>;
       state.tools = state.tools.map((tool) =>
         tool.tool_id === "tool-e2e"
-          ? { ...tool, requires_approval: body.requires_approval }
+          ? { ...tool, ...body }
           : tool,
       );
       return json(route, state.tools[0]);

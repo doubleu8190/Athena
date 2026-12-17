@@ -51,6 +51,12 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   mcp_tool_policy_invalid: "工具审批策略参数无效。",
   mcp_tool_metadata_invalid:
     "工具展示元信息不符合规范，请检查名称长度、摘要模板或参数标签。",
+  mcp_tool_approval_template_invalid:
+    "审批摘要模板语法无效或包含不支持的表达式。",
+  mcp_tool_summary_template_unavailable:
+    "该工具缺少描述和参数 Schema，无法自动生成审批摘要模板。",
+  mcp_tool_summary_template_generation_failed:
+    "智能生成审批摘要模板失败，请稍后重试或手动编写。",
   system_prompt_invalid:
     "系统提示词不能全部为空白，也不能超过 100,000 个字符。",
   system_prompt_version_conflict:

@@ -29,14 +29,28 @@ if str(_REPO_ROOT) not in sys.path:
 from mcp_servers.common import MCPServer, call_store, configure_stderr_logging
 from mcp_servers.enterprise_recruitment.accounts import provision_role_accounts
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
-from mcp_servers.enterprise_recruitment.services.analytics_service import AnalyticsService
-from mcp_servers.enterprise_recruitment.services.candidate_service import CandidateService
-from mcp_servers.enterprise_recruitment.services.interview_service import InterviewService
-from mcp_servers.enterprise_recruitment.services.offer_bgc_service import OfferBgcService
-from mcp_servers.enterprise_recruitment.services.requisition_service import RequisitionService
-from mcp_servers.enterprise_recruitment.services.simulation_service import SimulationService
+from mcp_servers.enterprise_recruitment.services.analytics_service import (
+    AnalyticsService,
+)
+from mcp_servers.enterprise_recruitment.services.candidate_service import (
+    CandidateService,
+)
+from mcp_servers.enterprise_recruitment.services.interview_service import (
+    InterviewService,
+)
+from mcp_servers.enterprise_recruitment.services.offer_bgc_service import (
+    OfferBgcService,
+)
+from mcp_servers.enterprise_recruitment.services.requisition_service import (
+    RequisitionService,
+)
+from mcp_servers.enterprise_recruitment.services.simulation_service import (
+    SimulationService,
+)
+from mcp_servers.enterprise_recruitment.services.vendor_campus_service import (
+    VendorCampusService,
+)
 from mcp_servers.enterprise_recruitment.tool_parameters import TOOL_PARAMETERS
-from mcp_servers.enterprise_recruitment.services.vendor_campus_service import VendorCampusService
 
 VALID_PROFILES = (
     "recruiter",
@@ -61,7 +75,9 @@ def resolve_db_path(cli_state_file: str | None) -> Path:
     env_value = os.environ.get(ENV_DB_PATH, "").strip()
     if env_value:
         return Path(env_value).expanduser().resolve()
-    return (Path(tempfile.gettempdir()) / DEFAULT_DB_DIR / DEFAULT_DB_FILENAME).resolve()
+    return (
+        Path(tempfile.gettempdir()) / DEFAULT_DB_DIR / DEFAULT_DB_FILENAME
+    ).resolve()
 
 
 def _register_recruiter_tools(
@@ -148,7 +164,9 @@ def _register_recruiter_tools(
         )
 
     @server.tool(parameters=TOOL_PARAMETERS["rec_get_application_detail"])
-    def rec_get_application_detail(operator_id: str, application_id: str) -> dict[str, Any]:
+    def rec_get_application_detail(
+        operator_id: str, application_id: str
+    ) -> dict[str, Any]:
         """查看单个投递的全景详情（含简历、笔试、面试、Offer、背调与入职交接）。
 
         使用场景：HR_RECRUITER / HR_LEAD / HRD 针对具体 application_id 查看投递时间线、候选人资料、测评、面试、Offer、背调与交接信息。
@@ -1275,7 +1293,9 @@ def build_server(
 ) -> MCPServer:
     """按指定 Profile 构建独立 MCPServer 实例并仅注册该 Profile 的工具子集。"""
     if profile not in VALID_PROFILES:
-        raise ValueError(f"Unsupported profile: {profile!r}. Must be one of {VALID_PROFILES}.")
+        raise ValueError(
+            f"Unsupported profile: {profile!r}. Must be one of {VALID_PROFILES}."
+        )
 
     server = MCPServer(f"enterprise_recruitment_{profile}")
     req_svc = RequisitionService(db, bound_operator=bound_operator)
@@ -1382,19 +1402,27 @@ def main(argv: list[str] | None = None) -> int:
         sim_svc = SimulationService(db)
         adv_res = sim_svc.sim_advance_time(delta_hours=args.advance_hours)
         cli_output["advance_time"] = adv_res
-        logger.info("clock_advanced delta_hours=%s new_clock=%s", args.advance_hours, adv_res.get("virtual_clock"))
+        logger.info(
+            "clock_advanced delta_hours=%s new_clock=%s",
+            args.advance_hours,
+            adv_res.get("virtual_clock"),
+        )
 
     if args.dump_json:
         out_path = Path(args.dump_json).expanduser().resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
         snap = db.dump_snapshot()
-        out_path.write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_path.write_text(
+            json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         cli_output["dump_json"] = str(out_path)
         logger.info("snapshot_dumped path=%s", out_path)
 
     if args.profile is None:
         if has_cli_action:
-            sys.stdout.write(json.dumps(cli_output, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.write(
+                json.dumps(cli_output, ensure_ascii=False, indent=2) + "\n"
+            )
             sys.stdout.flush()
             return 0
         sys.stderr.write(

@@ -2,6 +2,7 @@ package com.athena.tool.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -107,12 +110,12 @@ class ToolGovernanceServiceTest {
                         "mcp",
                         "mcp__1",
                         "发起请假审批",
-                        "为 {employee_name} 发起 {days} 天请假申请（未知占位符 {missing}）",
+                        "为 [(${fmt(args['employee_name'])})] 发起 [(${fmt(args['days'])})] 天请假申请（原样文本 {missing}）",
                         paramLabels,
                         args);
 
         assertEquals("发起请假审批", card.displayName());
-        assertEquals("为 张三 发起 3 天请假申请（未知占位符 {missing}）", card.approvalSummary());
+        assertEquals("为 张三 发起 3 天请假申请（原样文本 {missing}）", card.approvalSummary());
         assertEquals(1, card.hiddenArgumentCount());
         assertEquals(
                 List.of(
@@ -226,6 +229,111 @@ class ToolGovernanceServiceTest {
                     assertTrue(persisted.getRequiresApproval());
                     assertNull(persisted.getDisplayName());
                     assertEquals(Map.of("q", "关键词"), persisted.getParameterLabels());
+                });
+    }
+
+    @Test
+    void updateToolMetadataValidatesThymeleafSummaryTemplateSyntax() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPg(
+                "tool_gov_template",
+                ctx -> {
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    ctx.jdbc(),
+                                    "usr_sa",
+                                    "ses_sa",
+                                    UserRole.SUPER_ADMIN,
+                                    "SA001",
+                                    ctx.clock().instant());
+                    seedServer(ctx, "mcp_1", "HR", VisibilityScope.COMPANY, true);
+                    seedTool(ctx, "tool_1", "mcp_1", "r1", "mcp__1", "工具", "desc", false);
+
+                    String validTemplate =
+                            "向 [(${fmt(args['payee'])})] 发起 "
+                                    + "[(${fmt(args['amount'])})] 元付款"
+                                    + "[# th:if=\"${args['urgent'] == true}\"]（加急）[/]";
+                    ToolMetadataPatch validPatch =
+                            ToolMetadataPatch.fromJsonNode(
+                                    MAPPER.valueToTree(
+                                            Map.of(
+                                                    "approval_summary_template",
+                                                    validTemplate)));
+                    AdminToolResponse updated =
+                            ctx.toolGovernanceService()
+                                    .updateToolMetadata(admin, "tool_1", validPatch);
+                    assertEquals(validTemplate, updated.approvalSummaryTemplate());
+
+                    ToolMetadataPatch invalidPatch =
+                            ToolMetadataPatch.fromJsonNode(
+                                    MAPPER.valueToTree(
+                                            Map.of(
+                                                    "approval_summary_template",
+                                                    "[(${T(java.lang.Runtime).getRuntime().exec('id')})]")));
+                    DomainException rejected =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.toolGovernanceService()
+                                                    .updateToolMetadata(
+                                                            admin,
+                                                            "tool_1",
+                                                            invalidPatch));
+                    assertEquals(
+                            "mcp_tool_approval_template_invalid",
+                            rejected.getCode());
+                    assertEquals(
+                            validTemplate,
+                            ctx.mcpToolMapper()
+                                    .selectById("tool_1")
+                                    .getApprovalSummaryTemplate());
+                });
+    }
+
+    @Test
+    void migrationClearsOnlyExistingApprovalSummaryTemplates() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPg(
+                "tool_gov_template_migration",
+                ctx -> {
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            ctx.jdbc(),
+                            "usr_sa",
+                            "ses_sa",
+                            UserRole.SUPER_ADMIN,
+                            "SA001",
+                            ctx.clock().instant());
+                    seedServer(ctx, "mcp_1", "HR", VisibilityScope.COMPANY, true);
+                    McpToolEntity seeded =
+                            seedTool(
+                                    ctx,
+                                    "tool_1",
+                                    "mcp_1",
+                                    "r1",
+                                    "mcp__1",
+                                    "保留名称",
+                                    "保留描述",
+                                    true);
+                    seeded.setApprovalSummaryTemplate("旧模板 {employee}");
+                    seeded.setDisplayName("保留名称");
+                    seeded.setParameterLabels(Map.of("employee", "员工"));
+                    seeded.setResultLabels(Map.of());
+                    ctx.mcpToolMapper().updateById(seeded);
+
+                    String migration;
+                    try (InputStream stream =
+                            getClass()
+                                    .getResourceAsStream(
+                                            "/db/migration/V3__clear_legacy_approval_summary_templates.sql")) {
+                        assertNotNull(stream);
+                        migration = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                    }
+                    ctx.jdbc().execute(migration);
+
+                    McpToolEntity migrated = ctx.mcpToolMapper().selectById("tool_1");
+                    assertNull(migrated.getApprovalSummaryTemplate());
+                    assertEquals("保留名称", migrated.getDisplayName());
+                    assertEquals("保留描述", migrated.getDescription());
+                    assertEquals(Map.of("employee", "员工"), migrated.getParameterLabels());
+                    assertTrue(migrated.getRequiresApproval());
                 });
     }
 

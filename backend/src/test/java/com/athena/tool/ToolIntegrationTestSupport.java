@@ -10,6 +10,7 @@ import com.athena.common.JsonSchemaArgumentsValidator;
 import com.athena.common.TextEmbeddingPort;
 import com.athena.config.TestProperties;
 import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.McpProperties;
@@ -22,6 +23,11 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.service.SessionFileService;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
+import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
+import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
+import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.llm.service.ModelProfileService;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
@@ -79,6 +85,7 @@ import com.athena.tool.runtime.SubagentToolProvider;
 import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolRetryExecutor;
+import com.athena.tool.service.ApprovalSummaryTemplateGenerator;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.tool.service.ToolGovernanceService;
 import com.athena.web.GlobalExceptionHandler;
@@ -223,7 +230,8 @@ public final class ToolIntegrationTestSupport {
             ToolGovernanceService toolGovernanceService,
             ToolApprovalFormatter approvalFormatter,
             McpIdentityArgumentBinder identityBinder,
-            MockMvc mockMvc) {}
+            MockMvc mockMvc,
+            ModelProfileService modelProfileService) {}
 
     public static final class ToolTestPropsBuilder {
         private final TestProperties.McpBuilder mcp =
@@ -387,13 +395,49 @@ public final class ToolIntegrationTestSupport {
                 AuthSessionMapper authSessionMapper,
                 UserMapper userMapper,
                 TransactionTemplate transactionTemplate,
-                Clock clock) {
+                Clock clock,
+                ApprovalSummaryTemplateGenerator approvalSummaryTemplateGenerator) {
             return new ToolGovernanceService(
                     serverMapper,
                     toolMapper,
                     accessPolicyService,
                     new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
-                    transactionTemplate);
+                    transactionTemplate,
+                    approvalSummaryTemplateGenerator);
+        }
+
+        @Bean
+        ModelProfileService modelProfileService(
+                LlmModelProfileVersionMapper profileMapper,
+                LlmDefaultModelProfileMapper defaultMapper,
+                LlmCompressionPolicyVersionMapper policyVersionMapper,
+                LlmCurrentCompressionPolicyMapper currentPolicyMapper,
+                AuthSessionMapper authSessionMapper,
+                UserMapper userMapper,
+                McpProperties mcpProperties,
+                LlmProperties llmProperties,
+                Clock clock) {
+            return new ModelProfileService(
+                    profileMapper,
+                    defaultMapper,
+                    policyVersionMapper,
+                    currentPolicyMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    mcpProperties,
+                    llmProperties,
+                    clock);
+        }
+
+        @Bean
+        OpenAiStreamingClient openAiStreamingClient(
+                OkHttpClient okHttpClient, LlmProperties llmProperties) {
+            return new OpenAiStreamingClient(okHttpClient, llmProperties);
+        }
+
+        @Bean
+        ApprovalSummaryTemplateGenerator approvalSummaryTemplateGenerator(
+                ModelProfileService modelProfileService, OpenAiStreamingClient llmClient) {
+            return new ApprovalSummaryTemplateGenerator(modelProfileService, llmClient);
         }
     }
 
@@ -702,6 +746,7 @@ public final class ToolIntegrationTestSupport {
         JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
         String schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "");
         adminJdbc.execute("CREATE SCHEMA " + schema);
+        OkHttpClient okHttpClient = new OkHttpClient();
         try {
             String sep = db.url().contains("?") ? "&" : "?";
             DriverManagerDataSource ds =
@@ -729,18 +774,27 @@ public final class ToolIntegrationTestSupport {
                                     UserDepartmentMapper.class,
                                     DeptAdminScopeMapper.class,
                                     ResourceVisibilityGrantMapper.class,
-                                    AuthSessionMapper.class));
+                                    AuthSessionMapper.class,
+                                    LlmModelProfileVersionMapper.class,
+                                    LlmDefaultModelProfileMapper.class,
+                                    LlmCompressionPolicyVersionMapper.class,
+                                    LlmCurrentCompressionPolicyMapper.class));
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
             TestProperties.SecurityBuilder securityBuilder = TestProperties.security();
             if (securityCustomizer != null) {
                 securityCustomizer.accept(securityBuilder);
             }
             SecurityProperties securityProperties = securityBuilder.build();
+            McpProperties mcpProperties = new ToolTestPropsBuilder().mcp().build();
+            LlmProperties llmProperties = LlmProperties.defaults();
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
+                appCtx.registerBean(McpProperties.class, () -> mcpProperties);
+                appCtx.registerBean(LlmProperties.class, () -> llmProperties);
+                appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(
                         McpServerMapper.class,
                         () -> sqlSession.getMapper(McpServerMapper.class));
@@ -762,6 +816,18 @@ public final class ToolIntegrationTestSupport {
                 appCtx.registerBean(
                         AuthSessionMapper.class,
                         () -> sqlSession.getMapper(AuthSessionMapper.class));
+                appCtx.registerBean(
+                        LlmModelProfileVersionMapper.class,
+                        () -> sqlSession.getMapper(LlmModelProfileVersionMapper.class));
+                appCtx.registerBean(
+                        LlmDefaultModelProfileMapper.class,
+                        () -> sqlSession.getMapper(LlmDefaultModelProfileMapper.class));
+                appCtx.registerBean(
+                        LlmCompressionPolicyVersionMapper.class,
+                        () -> sqlSession.getMapper(LlmCompressionPolicyVersionMapper.class));
+                appCtx.registerBean(
+                        LlmCurrentCompressionPolicyMapper.class,
+                        () -> sqlSession.getMapper(LlmCurrentCompressionPolicyMapper.class));
                 appCtx.register(GovernanceSpringConfig.class);
                 appCtx.refresh();
 
@@ -782,10 +848,13 @@ public final class ToolIntegrationTestSupport {
                                 governanceService,
                                 new ToolApprovalFormatter(),
                                 new McpIdentityArgumentBinder(userMapper, securityProperties),
-                                buildToolMockMvc(governanceService));
+                                buildToolMockMvc(governanceService),
+                                appCtx.getBean(ModelProfileService.class));
                 action.run(ctx);
             }
         } finally {
+            okHttpClient.dispatcher().executorService().shutdown();
+            okHttpClient.connectionPool().evictAll();
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
     }

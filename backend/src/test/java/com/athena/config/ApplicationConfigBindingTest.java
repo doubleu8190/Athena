@@ -43,7 +43,7 @@ class ApplicationConfigBindingTest {
         assertEquals(
                 "jdbc:postgresql://127.0.0.1:5432/athena",
                 env.getProperty("spring.datasource.url"));
-        assertEquals("athena", env.getProperty("spring.datasource.username"));
+        assertEquals("athena_dev", env.getProperty("spring.datasource.username"));
         String dbPassword = env.getProperty("spring.datasource.password");
         assertTrue(dbPassword != null && !dbPassword.isBlank());
         assertEquals("5", env.getProperty("spring.datasource.hikari.maximum-pool-size"));

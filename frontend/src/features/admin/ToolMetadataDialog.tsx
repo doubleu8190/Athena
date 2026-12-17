@@ -8,8 +8,19 @@ import {
   type ReactNode,
 } from "react";
 
-import { getAuthIdentityEpoch } from "../../shared/api/client";
 import {
+  getAuthIdentityEpoch,
+  isAuthIdentityCurrent,
+} from "../../shared/api/client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   EMPTY_INLINE_CLASS,
   FIELD_CLASS,
@@ -31,10 +42,14 @@ import {
 import { FieldError } from "../../shared/ui/FieldError";
 import { Modal } from "../../shared/ui/Modal";
 import { adminErrorMessage } from "./errorMessages";
-import { useUpdateAdminToolMetadataMutation } from "./hooks";
+import {
+  useGenerateAdminToolSummaryTemplateMutation,
+  useUpdateAdminToolMetadataMutation,
+} from "./hooks";
 import {
   APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH,
   TOOL_DISPLAY_NAME_MAX_LENGTH,
+  approvalSummaryArgExpression,
   extractToolSchemaParamNames,
   toolMetadataForm,
   validateToolMetadataForm,
@@ -228,25 +243,46 @@ export function ToolMetadataDialog({
   );
   const [errors, setErrors] = useState<FieldErrors<ToolMetadataField>>({});
   const [requestError, setRequestError] = useState<string | null>(null);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [confirmGenerateOpen, setConfirmGenerateOpen] = useState(false);
   const submitLock = useRef(false);
+  const generateLock = useRef(false);
+  const generateAbortRef = useRef<AbortController | null>(null);
   const mutation = useUpdateAdminToolMetadataMutation(tool.tool_id);
   const { reset: resetMutation } = mutation;
   const pending = mutation.isPending;
+  const generateMutation = useGenerateAdminToolSummaryTemplateMutation(
+    tool.tool_id,
+  );
+  const { reset: resetGenerateMutation } = generateMutation;
+  const generatePending = generateMutation.isPending;
 
   const schemaParamNames = useMemo(
     () => extractToolSchemaParamNames(tool.input_schema),
     [tool.input_schema],
   );
+  const canGenerateTemplate =
+    Boolean(tool.description.trim()) || schemaParamNames.length > 0;
 
   useEffect(() => {
     if (open) {
       setValues(toolMetadataForm(tool));
       setErrors({});
       setRequestError(null);
+      setGenerateError(null);
+      setConfirmGenerateOpen(false);
       resetMutation();
+      resetGenerateMutation();
       submitLock.current = false;
+      generateLock.current = false;
+      generateAbortRef.current?.abort();
+      generateAbortRef.current = null;
     }
-  }, [open, resetMutation, tool]);
+    return () => {
+      generateAbortRef.current?.abort();
+      generateAbortRef.current = null;
+    };
+  }, [open, resetGenerateMutation, resetMutation, tool]);
 
   const missingSchemaParams = useMemo(() => {
     const existingKeys = new Set(
@@ -257,6 +293,7 @@ export function ToolMetadataDialog({
 
   const close = () => {
     if (!pending) {
+      generateAbortRef.current?.abort();
       onClose();
     }
   };
@@ -316,7 +353,7 @@ export function ToolMetadataDialog({
   };
 
   const handleAppendPlaceholder = (paramName: string) => {
-    const placeholder = `{${paramName}}`;
+    const placeholder = approvalSummaryArgExpression(paramName);
     setValues((current) => {
       const currentText = current.approval_summary_template;
       const separator =
@@ -330,13 +367,15 @@ export function ToolMetadataDialog({
       ...current,
       approval_summary_template: undefined,
     }));
+    setGenerateError(null);
     setRequestError(null);
   };
 
   const handleSubmit = async () => {
-    if (submitLock.current || pending) {
+    if (submitLock.current || pending || generatePending) {
       return;
     }
+    setGenerateError(null);
     const result = validateToolMetadataForm(values);
     setErrors(result.errors);
     if (!result.input) {
@@ -357,6 +396,70 @@ export function ToolMetadataDialog({
     }
   };
 
+  const runGenerate = async () => {
+    if (generateLock.current || pending || generatePending || !canGenerateTemplate) {
+      return;
+    }
+    const identityEpoch = getAuthIdentityEpoch();
+    generateLock.current = true;
+    setGenerateError(null);
+    setRequestError(null);
+    const controller = new AbortController();
+    generateAbortRef.current = controller;
+    try {
+      const result = await generateMutation.mutateAsync({
+        identityEpoch,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || !isAuthIdentityCurrent(identityEpoch)) {
+        return;
+      }
+      if (typeof result.template !== "string") {
+        setGenerateError(
+          "智能生成审批摘要模板失败，请稍后重试或手动编写。",
+        );
+        return;
+      }
+      const template = result.template;
+      setValues((current) => ({
+        ...current,
+        approval_summary_template: template,
+      }));
+      setErrors((current) => ({
+        ...current,
+        approval_summary_template: undefined,
+      }));
+    } catch (failure) {
+      if (
+        controller.signal.aborted ||
+        (failure instanceof Error && failure.name === "AbortError")
+      ) {
+        return;
+      }
+      if (!isAuthIdentityCurrent(identityEpoch)) {
+        return;
+      }
+      setGenerateError(adminErrorMessage(failure));
+    } finally {
+      if (generateAbortRef.current === controller) {
+        generateAbortRef.current = null;
+        generateLock.current = false;
+      }
+    }
+  };
+
+  const handleRequestGenerate = () => {
+    if (pending || generatePending || !canGenerateTemplate) {
+      return;
+    }
+    setGenerateError(null);
+    if (values.approval_summary_template.trim()) {
+      setConfirmGenerateOpen(true);
+      return;
+    }
+    void runGenerate();
+  };
+
   const fieldId = (name: string) => `${formId}-${name}`;
 
   return (
@@ -374,7 +477,7 @@ export function ToolMetadataDialog({
             取消
           </Button>
           <Button
-            disabled={pending}
+            disabled={pending || generatePending}
             form={formId}
             type="submit"
             variant="primary"
@@ -471,9 +574,32 @@ export function ToolMetadataDialog({
           />
 
           <div className={FIELD_CLASS}>
-            <label htmlFor={fieldId("summary-template")}>
-              审批摘要模板（可选）
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={fieldId("summary-template")}>
+                审批摘要模板（可选）
+              </label>
+              <Button
+                aria-busy={generatePending || undefined}
+                disabled={pending || generatePending || !canGenerateTemplate}
+                onClick={handleRequestGenerate}
+                size="sm"
+                title={
+                  canGenerateTemplate
+                    ? undefined
+                    : "缺少工具描述与参数 Schema，无法生成"
+                }
+                type="button"
+                variant="outline"
+              >
+                <Sparkles
+                  aria-hidden="true"
+                  focusable="false"
+                  size={13}
+                  strokeWidth={1.7}
+                />
+                {generatePending ? "生成中…" : "智能生成"}
+              </Button>
+            </div>
             <textarea
               aria-describedby={
                 errors.approval_summary_template
@@ -493,21 +619,39 @@ export function ToolMetadataDialog({
                   ...current,
                   approval_summary_template: undefined,
                 }));
+                setGenerateError(null);
                 setRequestError(null);
               }}
-              placeholder="例如：向 {payee} 发起 {amount} 元付款"
+              placeholder="例如：向 [(${fmt(args['payee'])})] 发起 [(${fmt(args['amount'])})] 元付款"
               rows={3}
               value={values.approval_summary_template}
             />
             <small id={fieldId("summary-template-help")}>
-              支持 <code>{"{参数名}"}</code>{" "}
-              占位符在待审批卡片生成中文摘要；留空保存将清空模板（最多{" "}
+              使用 Thymeleaf 文本表达式：
+              <code>{"[(${fmt(args['参数名'])})]"}</code>{" "}
+              输出格式化后的参数，
+              <code>
+                {"[# th:if=\"${args['参数名'] == true}\"]加急[/]"}
+              </code>{" "}
+              按条件展示，
+              <code>
+                {
+                  "[# th:each=\"item : ${args['列表参数']}\"][(${fmt(item)})][/]"
+                }
+              </code>{" "}
+              循环列表；<code>{"{参数名}"}</code>{" "}
+              简写不再解析，纯文本方括号请使用“【】”。留空保存将清空模板（最多{" "}
               {APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH} 字）。
             </small>
+            {!canGenerateTemplate ? (
+              <p className="text-xs text-text-tertiary" role="status">
+                缺少工具描述与参数 Schema，无法自动生成
+              </p>
+            ) : null}
             {schemaParamNames.length > 0 ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-text-tertiary">
-                  可选参数占位符：
+                  点击插入参数输出表达式：
                 </span>
                 {schemaParamNames.map((paramName) => (
                   <button
@@ -516,7 +660,7 @@ export function ToolMetadataDialog({
                     onClick={() => handleAppendPlaceholder(paramName)}
                     type="button"
                   >
-                    {`{${paramName}}`}
+                    {paramName}
                   </button>
                 ))}
               </div>
@@ -526,6 +670,11 @@ export function ToolMetadataDialog({
             error={errors.approval_summary_template}
             id={fieldId("summary-template-error")}
           />
+          {generateError ? (
+            <InlineAlert size="compact" variant="danger">
+              {generateError}
+            </InlineAlert>
+          ) : null}
 
           <ToolLabelEditorSection
             addLabel="添加参数"
@@ -602,6 +751,37 @@ export function ToolMetadataDialog({
           </InlineAlert>
         ) : null}
       </form>
+      <AlertDialog
+        onOpenChange={setConfirmGenerateOpen}
+        open={confirmGenerateOpen}
+      >
+        <AlertDialogContent
+          data-modal-escape-owner={confirmGenerateOpen ? "self" : undefined}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setConfirmGenerateOpen(false);
+            }
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>覆盖已有审批摘要模板</AlertDialogTitle>
+            <AlertDialogDescription>
+              当前输入框已有审批摘要模板内容，智能生成后将覆盖现有内容。是否继续？
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                void runGenerate();
+              }}
+            >
+              继续生成
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Modal>
   );
 }

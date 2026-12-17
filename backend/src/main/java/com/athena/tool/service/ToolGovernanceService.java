@@ -18,6 +18,7 @@ import com.athena.tool.model.ToolModels.PublicToolListResponse;
 import com.athena.tool.model.ToolModels.PublicToolResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
+import com.athena.tool.model.ToolModels.ToolSummaryTemplateGenerateResponse;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
@@ -42,6 +43,7 @@ public class ToolGovernanceService {
     private final AccessPolicyService accessPolicyService;
     private final SuperAdminSessionVerifier sessionVerifier;
     private final TransactionTemplate transactionTemplate;
+    private final ApprovalSummaryTemplateGenerator approvalSummaryTemplateGenerator;
 
     @Autowired
     public ToolGovernanceService(
@@ -49,12 +51,14 @@ public class ToolGovernanceService {
             McpToolMapper toolMapper,
             AccessPolicyService accessPolicyService,
             SuperAdminSessionVerifier sessionVerifier,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            ApprovalSummaryTemplateGenerator approvalSummaryTemplateGenerator) {
         this.serverMapper = serverMapper;
         this.toolMapper = toolMapper;
         this.accessPolicyService = accessPolicyService;
         this.sessionVerifier = sessionVerifier;
         this.transactionTemplate = transactionTemplate;
+        this.approvalSummaryTemplateGenerator = approvalSummaryTemplateGenerator;
     }
 
     /**
@@ -198,6 +202,34 @@ public class ToolGovernanceService {
                 });
     }
 
+    /**
+     * 管理员：生成审批摘要模板草稿，不修改数据库。
+     */
+    @SuppressWarnings("null")
+    public ToolSummaryTemplateGenerateResponse generateApprovalSummaryTemplate(
+            AuthContext actor, String toolId) {
+        requireSuperAdmin(actor);
+        if (toolId == null || toolId.isBlank() || toolId.length() > 64) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+        McpToolEntity tool = toolMapper.selectById(toolId);
+        if (tool == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+        McpServerEntity server = serverMapper.selectOne(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getId, tool.getServerId())
+                        .isNull(McpServerEntity::getDeletedAt));
+        if (server == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
+        }
+
+        ApprovalSummaryTemplateGenerator.SummaryTemplateContext context = new ApprovalSummaryTemplateGenerator.SummaryTemplateContext(
+                toolId, tool.getDescription(), tool.getInputSchema());
+        return new ToolSummaryTemplateGenerateResponse(
+                approvalSummaryTemplateGenerator.generate(context));
+    }
+
     private record NormalizedMetadataPatch(
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
@@ -230,6 +262,9 @@ public class ToolGovernanceService {
                 ? ToolModels.validateApprovalSummaryTemplate(
                         patch.approvalSummaryTemplate())
                 : null;
+        if (template != null) {
+            validateApprovalTemplateSyntax(template);
+        }
         Map<String, String> paramLabels = patch.parameterLabelsSet()
                 ? ToolModels.validateLabelsMapping(patch.parameterLabels())
                 : null;
@@ -238,6 +273,16 @@ public class ToolGovernanceService {
                 : null;
         return new NormalizedMetadataPatch(
                 sideEffectLevel, displayName, template, paramLabels, resultLabels);
+    }
+
+    private static void validateApprovalTemplateSyntax(String template) {
+        try {
+            ApprovalTemplateValidator.validate(template);
+        } catch (ApprovalTemplateSyntaxException exception) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "mcp_tool_approval_template_invalid");
+        }
     }
 
     private static void applyMetadataPatch(

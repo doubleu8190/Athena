@@ -17,19 +17,19 @@ from mcp_servers.enterprise_recruitment.services import (
     optional_enum,
     require_enum,
 )
-from mcp_servers.enterprise_recruitment.vocab import (
-    BGC_EXCEPTION_ACTIONS,
-    BGC_PACKAGE_LEVELS,
-    LEVELS,
-    OFFER_DRAFT_ACTIONS,
-    OFFER_HANDOFF_ACTIONS,
-)
 from mcp_servers.enterprise_recruitment.services.interview_service import (
     check_interview_rounds_complete,
 )
 from mcp_servers.enterprise_recruitment.services.requisition_service import (
     HIGH_LEVELS,
     create_approval_workflow,
+)
+from mcp_servers.enterprise_recruitment.vocab import (
+    BGC_EXCEPTION_ACTIONS,
+    BGC_PACKAGE_LEVELS,
+    LEVELS,
+    OFFER_DRAFT_ACTIONS,
+    OFFER_HANDOFF_ACTIONS,
 )
 
 
@@ -71,9 +71,15 @@ def evaluate_salary_band(
         over_pct = 0.0
     else:
         over_pct = round((monthly_salary_cny - b_max) / b_max * 100.0, 2)
-        band_status = "ABOVE_BAND_15PCT" if over_pct <= 15.0 else "ABOVE_BAND_OVER_15PCT"
+        band_status = (
+            "ABOVE_BAND_15PCT" if over_pct <= 15.0 else "ABOVE_BAND_OVER_15PCT"
+        )
 
-    if band_status == "ABOVE_BAND_OVER_15PCT" or sign_on_bonus_cny > max_sign_on or level in HIGH_LEVELS:
+    if (
+        band_status == "ABOVE_BAND_OVER_15PCT"
+        or sign_on_bonus_cny > max_sign_on
+        or level in HIGH_LEVELS
+    ):
         role_chain = ["DEPT_VP", "COMP_LEAD", "HRD", "CFO"]
     elif band_status == "ABOVE_BAND_15PCT":
         role_chain = ["DEPT_VP", "COMP_LEAD", "HRD"]
@@ -120,11 +126,19 @@ class OfferBgcService:
         act = require_enum(action, OFFER_DRAFT_ACTIONS, "action")
         level = optional_enum(level, LEVELS, "level")
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
 
             if act == "CREATE":
                 if not level or monthly_salary_cny is None or not planned_start_date:
@@ -144,7 +158,9 @@ class OfferBgcService:
                         {"existing_offer_id": neg["offer_id"]},
                     )
                 if app["stage"] == "INTERVIEWING":
-                    rounds_ok, rounds_detail = check_interview_rounds_complete(conn, application_id)
+                    rounds_ok, rounds_detail = check_interview_rounds_complete(
+                        conn, application_id
+                    )
                     if not rounds_ok:
                         raise RecruitmentError(
                             ErrorCode.INTERVIEW_ROUNDS_INCOMPLETE,
@@ -165,7 +181,9 @@ class OfferBgcService:
                     monthly_salary_cny=float(monthly_salary_cny),
                     sign_on_bonus_cny=float(sign_on_bonus_cny),
                 )
-                new_offer_id = next_entity_id(conn, "offers", "offer_id", "OFR-2026-", width=3)
+                new_offer_id = next_entity_id(
+                    conn, "offers", "offer_id", "OFR-2026-", width=3
+                )
                 conn.execute(
                     "INSERT INTO offers "
                     "(offer_id, application_id, req_id, version_no, is_latest, level, monthly_salary_cny, "
@@ -192,9 +210,17 @@ class OfferBgcService:
                     "UPDATE applications SET stage = 'OFFER_DRAFT', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                ofr_row = dict(conn.execute("SELECT * FROM offers WHERE offer_id = ?", (new_offer_id,)).fetchone())
+                ofr_row = dict(
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (new_offer_id,)
+                    ).fetchone()
+                )
                 return (
-                    {"offer": ofr_row, "band_meta": band_meta, "planned_approval_chain": role_chain},
+                    {
+                        "offer": ofr_row,
+                        "band_meta": band_meta,
+                        "planned_approval_chain": role_chain,
+                    },
                     new_offer_id,
                     app["stage"],
                     "DRAFT",
@@ -202,7 +228,9 @@ class OfferBgcService:
 
             if act == "SUBMIT_APPROVAL":
                 ofr = (
-                    conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+                    ).fetchone()
                     if offer_id
                     else conn.execute(
                         "SELECT * FROM offers WHERE application_id = ? AND is_latest = 1",
@@ -210,7 +238,9 @@ class OfferBgcService:
                     ).fetchone()
                 )
                 if ofr is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, "未找到待提审的 Offer 草案。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, "未找到待提审的 Offer 草案。"
+                    )
                 if ofr["status"] != "DRAFT":
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
@@ -253,7 +283,11 @@ class OfferBgcService:
                     "UPDATE applications SET stage = 'OFFER_APPROVAL', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                updated = dict(conn.execute("SELECT * FROM offers WHERE offer_id = ?", (ofr["offer_id"],)).fetchone())
+                updated = dict(
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (ofr["offer_id"],)
+                    ).fetchone()
+                )
                 return (
                     {"offer": updated, "approval": approval},
                     ofr["offer_id"],
@@ -263,7 +297,9 @@ class OfferBgcService:
 
             if act == "REVISE":
                 old_ofr = (
-                    conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+                    ).fetchone()
                     if offer_id
                     else conn.execute(
                         "SELECT * FROM offers WHERE application_id = ? AND is_latest = 1",
@@ -271,7 +307,9 @@ class OfferBgcService:
                     ).fetchone()
                 )
                 if old_ofr is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, "未找到可修订的既有 Offer。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, "未找到可修订的既有 Offer。"
+                    )
                 if old_ofr["status"] not in ("NEGOTIATING", "DRAFT", "EXTENDED"):
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
@@ -289,11 +327,31 @@ class OfferBgcService:
                 )
 
                 new_level = level or old_ofr["level"]
-                new_salary = float(monthly_salary_cny) if monthly_salary_cny is not None else float(old_ofr["monthly_salary_cny"])
-                new_months = int(salary_months) if salary_months else int(old_ofr["salary_months"])
-                new_sign_on = float(sign_on_bonus_cny) if sign_on_bonus_cny is not None else float(old_ofr["sign_on_bonus_cny"])
-                new_equity = int(equity_shares) if equity_shares is not None else int(old_ofr["equity_shares"])
-                new_prob = int(probation_months) if probation_months else int(old_ofr["probation_months"])
+                new_salary = (
+                    float(monthly_salary_cny)
+                    if monthly_salary_cny is not None
+                    else float(old_ofr["monthly_salary_cny"])
+                )
+                new_months = (
+                    int(salary_months)
+                    if salary_months
+                    else int(old_ofr["salary_months"])
+                )
+                new_sign_on = (
+                    float(sign_on_bonus_cny)
+                    if sign_on_bonus_cny is not None
+                    else float(old_ofr["sign_on_bonus_cny"])
+                )
+                new_equity = (
+                    int(equity_shares)
+                    if equity_shares is not None
+                    else int(old_ofr["equity_shares"])
+                )
+                new_prob = (
+                    int(probation_months)
+                    if probation_months
+                    else int(old_ofr["probation_months"])
+                )
                 new_start = planned_start_date or old_ofr["planned_start_date"]
 
                 band_status, role_chain, band_meta = evaluate_salary_band(
@@ -304,7 +362,9 @@ class OfferBgcService:
                     monthly_salary_cny=new_salary,
                     sign_on_bonus_cny=new_sign_on,
                 )
-                new_offer_id = next_entity_id(conn, "offers", "offer_id", "OFR-2026-", width=3)
+                new_offer_id = next_entity_id(
+                    conn, "offers", "offer_id", "OFR-2026-", width=3
+                )
                 new_ver = int(old_ofr["version_no"]) + 1
                 approval = create_approval_workflow(
                     conn,
@@ -353,7 +413,11 @@ class OfferBgcService:
                     "UPDATE applications SET stage = 'OFFER_APPROVAL', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                new_ofr_row = dict(conn.execute("SELECT * FROM offers WHERE offer_id = ?", (new_offer_id,)).fetchone())
+                new_ofr_row = dict(
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (new_offer_id,)
+                    ).fetchone()
+                )
                 return (
                     {
                         "offer": new_ofr_row,
@@ -367,7 +431,9 @@ class OfferBgcService:
 
             if act == "REVOKE":
                 ofr = (
-                    conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+                    ).fetchone()
                     if offer_id
                     else conn.execute(
                         "SELECT * FROM offers WHERE application_id = ? AND is_latest = 1",
@@ -375,19 +441,29 @@ class OfferBgcService:
                     ).fetchone()
                 )
                 if ofr is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, "未找到可撤回的 Offer。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, "未找到可撤回的 Offer。"
+                    )
                 old_status = str(ofr["status"])
                 if old_status in ("EXTENDED", "NEGOTIATING", "ACCEPTED"):
                     conn.execute(
                         "UPDATE requisitions SET hc_reserved = MAX(0, hc_reserved - 1), updated_at = ? WHERE req_id = ?",
                         (clock, ofr["req_id"]),
                     )
-                conn.execute("UPDATE offers SET status = 'REVOKED' WHERE offer_id = ?", (ofr["offer_id"],))
+                conn.execute(
+                    "UPDATE offers SET status = 'REVOKED' WHERE offer_id = ?",
+                    (ofr["offer_id"],),
+                )
                 conn.execute(
                     "UPDATE applications SET stage = 'WITHDRAWN', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                return ({"offer_id": ofr["offer_id"], "status": "REVOKED"}, ofr["offer_id"], old_status, "REVOKED")
+                return (
+                    {"offer_id": ofr["offer_id"], "status": "REVOKED"},
+                    ofr["offer_id"],
+                    old_status,
+                    "REVOKED",
+                )
 
             raise RecruitmentError(
                 ErrorCode.INVALID_PARAMETER,
@@ -436,15 +512,25 @@ class OfferBgcService:
     ) -> dict[str, Any]:
         act = require_enum(action, OFFER_HANDOFF_ACTIONS, "action")
 
-        def _run(conn: sqlite3.Connection, _op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, _op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            req = conn.execute("SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            req = conn.execute(
+                "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
+            ).fetchone()
 
             if act == "EXTEND_OFFER":
                 ofr = (
-                    conn.execute("SELECT * FROM offers WHERE offer_id = ?", (offer_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
+                    ).fetchone()
                     if offer_id
                     else conn.execute(
                         "SELECT * FROM offers WHERE application_id = ? AND is_latest = 1",
@@ -452,7 +538,9 @@ class OfferBgcService:
                     ).fetchone()
                 )
                 if ofr is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, "未找到待签发的 Offer。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, "未找到待签发的 Offer。"
+                    )
                 if ofr["status"] != "APPROVED":
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
@@ -463,7 +551,10 @@ class OfferBgcService:
                     raise RecruitmentError(
                         ErrorCode.DEPARTMENT_HC_FROZEN,
                         f"部门 {req['department_id']} 预算已冻结，禁止签发新 Offer。",
-                        {"department_id": req["department_id"], "req_id": req["req_id"]},
+                        {
+                            "department_id": req["department_id"],
+                            "req_id": req["req_id"],
+                        },
                     )
                 # R01 编制 HC 原子校验与锁定
                 if req["status"] != "OPEN":
@@ -472,7 +563,11 @@ class OfferBgcService:
                         f"岗位 {req['req_id']} 当前状态为 {req['status']}，禁止签发 Offer。",
                         {"req_id": req["req_id"], "status": req["status"]},
                     )
-                hc_avail = int(req["hc_total"]) - int(req["hc_reserved"]) - int(req["hc_filled"])
+                hc_avail = (
+                    int(req["hc_total"])
+                    - int(req["hc_reserved"])
+                    - int(req["hc_filled"])
+                )
                 if hc_avail < 1:
                     raise RecruitmentError(
                         ErrorCode.HC_EXHAUSTED,
@@ -497,7 +592,11 @@ class OfferBgcService:
                     "UPDATE applications SET stage = 'OFFER_EXTENDED', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
-                updated_ofr = dict(conn.execute("SELECT * FROM offers WHERE offer_id = ?", (ofr["offer_id"],)).fetchone())
+                updated_ofr = dict(
+                    conn.execute(
+                        "SELECT * FROM offers WHERE offer_id = ?", (ofr["offer_id"],)
+                    ).fetchone()
+                )
                 updated_req = conn.execute(
                     "SELECT hc_total, hc_reserved, hc_filled FROM requisitions WHERE req_id = ?",
                     (req["req_id"],),
@@ -535,7 +634,11 @@ class OfferBgcService:
                             f"背调 {bgc['bgc_id']} 处于红灯阻断状态（{bgc['status']}），禁止发起待入职。",
                             {"bgc_id": bgc["bgc_id"], "bgc_status": bgc["status"]},
                         )
-                    if bgc["status"] not in ("GREEN", "YELLOW_WAIVED", "APPEAL_CLEARED"):
+                    if bgc["status"] not in (
+                        "GREEN",
+                        "YELLOW_WAIVED",
+                        "APPEAL_CLEARED",
+                    ):
                         raise RecruitmentError(
                             ErrorCode.BGC_NOT_CLEARED,
                             f"背调 {bgc['bgc_id']} 当前状态为 {bgc['status']}，尚未放行（黄灯须先通过特批）。",
@@ -547,9 +650,13 @@ class OfferBgcService:
                     (application_id,),
                 ).fetchone()
                 if accepted_offer is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, "未找到已接受的 Offer 记录。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, "未找到已接受的 Offer 记录。"
+                    )
 
-                handoff_id = next_entity_id(conn, "onboarding_handoffs", "handoff_id", "ONB-2026-", width=3)
+                handoff_id = next_entity_id(
+                    conn, "onboarding_handoffs", "handoff_id", "ONB-2026-", width=3
+                )
                 start_date = planned_start_date or accepted_offer["planned_start_date"]
                 mentor = mentor_employee_id or req["hiring_manager_id"]
                 conn.execute(
@@ -577,9 +684,17 @@ class OfferBgcService:
                     (clock, application_id),
                 )
                 handoff_row = dict(
-                    conn.execute("SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (handoff_id,)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM onboarding_handoffs WHERE handoff_id = ?",
+                        (handoff_id,),
+                    ).fetchone()
                 )
-                return ({"onboarding_handoff": handoff_row}, handoff_id, "OFFER_ACCEPTED", "PRE_ONBOARDING")
+                return (
+                    {"onboarding_handoff": handoff_row},
+                    handoff_id,
+                    "OFFER_ACCEPTED",
+                    "PRE_ONBOARDING",
+                )
 
             if act == "UPDATE_ONBOARDING":
                 ho = conn.execute(
@@ -587,23 +702,53 @@ class OfferBgcService:
                     (application_id,),
                 ).fetchone()
                 if ho is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递 {application_id} 尚未创建待入职交接单。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND,
+                        f"投递 {application_id} 尚未创建待入职交接单。",
+                    )
                 if ho["status"] not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"交接单状态为 {ho['status']}，不可修改。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"交接单状态为 {ho['status']}，不可修改。",
+                    )
                 new_start = planned_start_date or ho["planned_start_date"]
                 new_mentor = mentor_employee_id or ho["mentor_employee_id"]
                 new_laptop = laptop_spec or ho["laptop_spec"]
-                new_docs = int(documents_verified) if documents_verified is not None else int(ho["documents_verified"])
-                new_status = "READY" if (ho["medical_check_status"] == "PASSED" and new_docs == 1) else "PRE_ONBOARDING"
+                new_docs = (
+                    int(documents_verified)
+                    if documents_verified is not None
+                    else int(ho["documents_verified"])
+                )
+                new_status = (
+                    "READY"
+                    if (ho["medical_check_status"] == "PASSED" and new_docs == 1)
+                    else "PRE_ONBOARDING"
+                )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET planned_start_date = ?, mentor_employee_id = ?, "
                     "laptop_spec = ?, documents_verified = ?, status = ?, updated_at = ? WHERE handoff_id = ?",
-                    (new_start, new_mentor, new_laptop, new_docs, new_status, clock, ho["handoff_id"]),
+                    (
+                        new_start,
+                        new_mentor,
+                        new_laptop,
+                        new_docs,
+                        new_status,
+                        clock,
+                        ho["handoff_id"],
+                    ),
                 )
                 updated = dict(
-                    conn.execute("SELECT * FROM onboarding_handoffs WHERE handoff_id = ?", (ho["handoff_id"],)).fetchone()
+                    conn.execute(
+                        "SELECT * FROM onboarding_handoffs WHERE handoff_id = ?",
+                        (ho["handoff_id"],),
+                    ).fetchone()
                 )
-                return ({"onboarding_handoff": updated}, ho["handoff_id"], ho["status"], new_status)
+                return (
+                    {"onboarding_handoff": updated},
+                    ho["handoff_id"],
+                    ho["status"],
+                    new_status,
+                )
 
             if act == "MARK_NO_SHOW":
                 ho = conn.execute(
@@ -611,9 +756,14 @@ class OfferBgcService:
                     (application_id,),
                 ).fetchone()
                 if ho is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递 {application_id} 无待入职交接单。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"投递 {application_id} 无待入职交接单。"
+                    )
                 if ho["status"] not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(ErrorCode.INVALID_STATE_TRANSITION, f"交接单状态为 {ho['status']}，不可标记爽约。")
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_STATE_TRANSITION,
+                        f"交接单状态为 {ho['status']}，不可标记爽约。",
+                    )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'NO_SHOW', updated_at = ? WHERE handoff_id = ?",
                     (clock, ho["handoff_id"]),
@@ -633,7 +783,11 @@ class OfferBgcService:
                     ).fetchone()
                 )
                 return (
-                    {"handoff_id": ho["handoff_id"], "status": "NO_SHOW", "requisition_hc": updated_req},
+                    {
+                        "handoff_id": ho["handoff_id"],
+                        "status": "NO_SHOW",
+                        "requisition_hc": updated_req,
+                    },
                     ho["handoff_id"],
                     ho["status"],
                     "NO_SHOW",
@@ -679,31 +833,67 @@ class OfferBgcService:
         package_level: str = "STANDARD",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        pkg = require_enum(package_level or "STANDARD", BGC_PACKAGE_LEVELS, "package_level")
+        pkg = require_enum(
+            package_level or "STANDARD", BGC_PACKAGE_LEVELS, "package_level"
+        )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            app = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            app = conn.execute(
+                "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+            ).fetchone()
             if app is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。")
-            cand = conn.execute("SELECT * FROM candidates WHERE candidate_id = ?", (app["candidate_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            cand = conn.execute(
+                "SELECT * FROM candidates WHERE candidate_id = ?",
+                (app["candidate_id"],),
+            ).fetchone()
             # R13 书面授权前置校验
             if int(cand["bgc_consent_signed"]) != 1:
                 raise RecruitmentError(
                     ErrorCode.BGC_CONSENT_MISSING,
                     f"候选人 {cand['candidate_id']} 尚未签署背调书面授权书，禁止发起第三方背调。",
-                    {"candidate_id": cand["candidate_id"], "application_id": application_id},
+                    {
+                        "candidate_id": cand["candidate_id"],
+                        "application_id": application_id,
+                    },
                 )
-            bgc_id = next_entity_id(conn, "background_checks", "bgc_id", "BGC-2026-", width=3)
-            init_items = {"identity": "PENDING", "education": "PENDING", "employment": "PENDING"}
+            bgc_id = next_entity_id(
+                conn, "background_checks", "bgc_id", "BGC-2026-", width=3
+            )
+            init_items = {
+                "identity": "PENDING",
+                "education": "PENDING",
+                "employment": "PENDING",
+            }
             conn.execute(
                 "INSERT INTO background_checks "
                 "(bgc_id, application_id, candidate_id, vendor_name, package_level, status, items_json, "
                 "risk_summary, waiver_approval_id, initiated_by, initiated_at, completed_at) "
                 "VALUES (?, ?, ?, ?, ?, 'INITIATED', ?, '已向第三方背调机构下单', NULL, ?, ?, NULL)",
-                (bgc_id, application_id, cand["candidate_id"], vendor_name, pkg, json.dumps(init_items), op.employee_id, clock),
+                (
+                    bgc_id,
+                    application_id,
+                    cand["candidate_id"],
+                    vendor_name,
+                    pkg,
+                    json.dumps(init_items),
+                    op.employee_id,
+                    clock,
+                ),
             )
-            row = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
-            return ({"background_check": project_bgc(row, viewer_role="vendor_ops")}, bgc_id, None, "INITIATED")
+            row = conn.execute(
+                "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+            ).fetchone()
+            return (
+                {"background_check": project_bgc(row, viewer_role="vendor_ops")},
+                bgc_id,
+                None,
+                "INITIATED",
+            )
 
         return execute_write_tool(
             self._db,
@@ -736,10 +926,17 @@ class OfferBgcService:
     ) -> dict[str, Any]:
         act = require_enum(action, BGC_EXCEPTION_ACTIONS, "action")
         if act == "GET_REPORT":
-            def _get(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
-                row = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
+
+            def _get(
+                conn: sqlite3.Connection, _op: OperatorContext, _clock: str
+            ) -> dict[str, Any]:
+                row = conn.execute(
+                    "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+                ).fetchone()
                 if row is None:
-                    raise RecruitmentError(ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。")
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。"
+                    )
                 return {"background_check": project_bgc(row, viewer_role="vendor_ops")}
 
             return execute_read_tool(
@@ -754,12 +951,24 @@ class OfferBgcService:
                 handler=_get,
             )
 
-        def _run(conn: sqlite3.Connection, op: OperatorContext, clock: str) -> tuple[dict[str, Any], str, str | None, str | None]:
-            bgc = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
+        def _run(
+            conn: sqlite3.Connection, op: OperatorContext, clock: str
+        ) -> tuple[dict[str, Any], str, str | None, str | None]:
+            bgc = conn.execute(
+                "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+            ).fetchone()
             if bgc is None:
-                raise RecruitmentError(ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。")
-            app = conn.execute("SELECT req_id FROM applications WHERE application_id = ?", (bgc["application_id"],)).fetchone()
-            req = conn.execute("SELECT department_id FROM requisitions WHERE req_id = ?", (app["req_id"],)).fetchone()
+                raise RecruitmentError(
+                    ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。"
+                )
+            app = conn.execute(
+                "SELECT req_id FROM applications WHERE application_id = ?",
+                (bgc["application_id"],),
+            ).fetchone()
+            req = conn.execute(
+                "SELECT department_id FROM requisitions WHERE req_id = ?",
+                (app["req_id"],),
+            ).fetchone()
             old_status = str(bgc["status"])
 
             if act == "REQUEST_YELLOW_WAIVER":
@@ -793,9 +1002,16 @@ class OfferBgcService:
                     "UPDATE background_checks SET waiver_approval_id = ? WHERE bgc_id = ?",
                     (approval["approval_id"], bgc_id),
                 )
-                updated = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
+                updated = conn.execute(
+                    "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+                ).fetchone()
                 return (
-                    {"background_check": project_bgc(updated, viewer_role="vendor_ops"), "approval": approval},
+                    {
+                        "background_check": project_bgc(
+                            updated, viewer_role="vendor_ops"
+                        ),
+                        "approval": approval,
+                    },
                     bgc_id,
                     old_status,
                     old_status,
@@ -812,9 +1028,15 @@ class OfferBgcService:
                     "WHERE bgc_id = ?",
                     (f" [申诉说明:{justification}]", bgc_id),
                 )
-                updated = conn.execute("SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)).fetchone()
+                updated = conn.execute(
+                    "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
+                ).fetchone()
                 return (
-                    {"background_check": project_bgc(updated, viewer_role="vendor_ops")},
+                    {
+                        "background_check": project_bgc(
+                            updated, viewer_role="vendor_ops"
+                        )
+                    },
                     bgc_id,
                     old_status,
                     "APPEAL_PENDING",
@@ -833,7 +1055,12 @@ class OfferBgcService:
             allowed_roles=("VENDOR_OPS", "HR_LEAD", "HRD"),
             bound_operator=self._bound_operator,
             idempotency_key=idempotency_key,
-            request_payload={"operator_id": operator_id, "action": act, "bgc_id": bgc_id, "justification": justification},
+            request_payload={
+                "operator_id": operator_id,
+                "action": act,
+                "bgc_id": bgc_id,
+                "justification": justification,
+            },
             entity_type="background_check",
             default_entity_id=bgc_id,
             action_name=act,

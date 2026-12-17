@@ -361,7 +361,7 @@ class McpServiceTest {
                         String originalFunctionName = surviving.getFunctionName();
                         surviving.setRequiresApproval(true);
                         surviving.setDisplayName("审批请假");
-                        surviving.setApprovalSummaryTemplate("批准 {employee} 的请假申请");
+                        surviving.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
                         surviving.setParameterLabels(Map.of("employee", "员工"));
                         surviving.setResultLabels(Map.of("ticket_id", "工单号"));
                         ctx.toolMapper().updateById(surviving);
@@ -394,7 +394,7 @@ class McpServiceTest {
                         assertEquals(originalFunctionName, updated.getFunctionName());
                         assertTrue(updated.getRequiresApproval());
                         assertEquals("审批请假", updated.getDisplayName());
-                        assertEquals("批准 {employee} 的请假申请", updated.getApprovalSummaryTemplate());
+                        assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", updated.getApprovalSummaryTemplate());
                         assertEquals(Map.of("employee", "员工"), updated.getParameterLabels());
                         assertEquals(Map.of("ticket_id", "工单号"), updated.getResultLabels());
                         assertEquals("新描述：审批员工请假", updated.getDescription());
@@ -456,7 +456,7 @@ class McpServiceTest {
                     McpToolEntity adminEdit = ctx.toolMapper().selectById(staleSnapshot.getId());
                     adminEdit.setRequiresApproval(true);
                     adminEdit.setDisplayName("审批请假");
-                    adminEdit.setApprovalSummaryTemplate("批准 {employee} 的请假申请");
+                    adminEdit.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
                     adminEdit.setParameterLabels(Map.of("employee", "员工"));
                     adminEdit.setResultLabels(Map.of("ticket_id", "工单号"));
                     ctx.toolMapper().updateById(adminEdit);
@@ -475,7 +475,7 @@ class McpServiceTest {
                     assertEquals(newSchema, after.getInputSchema());
                     assertTrue(after.getRequiresApproval());
                     assertEquals("审批请假", after.getDisplayName());
-                    assertEquals("批准 {employee} 的请假申请", after.getApprovalSummaryTemplate());
+                    assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", after.getApprovalSummaryTemplate());
                     assertEquals(Map.of("employee", "员工"), after.getParameterLabels());
                     assertEquals(Map.of("ticket_id", "工单号"), after.getResultLabels());
                 });

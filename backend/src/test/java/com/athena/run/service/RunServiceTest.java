@@ -235,7 +235,7 @@ class RunServiceTest {
                                             + " VALUES ('mcptool_1', 'mcpsrv_1', 'restart_service',"
                                             + " 'restart_service', '重启服务', '{}'::jsonb, true,"
                                             + " 'WRITE', '重启微服务',"
-                                            + " '即将重启服务 {service_name}，原因：{reason}',"
+                                            + " '即将重启服务 [(${fmt(args[\"service_name\"])})]，原因：[(${fmt(args[\"reason\"])})]',"
                                             + " '{\"service_name\":\"服务名称\",\"reason\":\"重启原因\"}'::jsonb,"
                                             + " '{\"restarted\":\"重启结果\",\"duration_s\":\"耗时(秒)\"}'::jsonb,"
                                             + " ?)",

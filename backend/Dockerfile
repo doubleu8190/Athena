@@ -16,6 +16,7 @@ RUN --mount=type=cache,target=/root/.m2 \
 
 # 拷贝后端源码与资源文件，编译打包可执行 JAR（跳过测试以加速镜像构建）
 COPY src ./src
+COPY config ./config
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -q package -DskipTests && \
     cp target/athena-backend-*.jar /build/app.jar
@@ -42,7 +43,7 @@ RUN groupadd -r athena && useradd -r -g athena -d /app -s /sbin/nologin athena
 # 拷贝编译产物 Fat JAR 与容器入口脚本，预建运行时可写目录并授权给非 root 用户 athena
 COPY --from=builder /build/app.jar /app/app.jar
 COPY entrypoint.sh /app/entrypoint.sh
-RUN mkdir -p /app/var /app/var/skill-executions && chmod +x /app/entrypoint.sh && chown -R athena:athena /app
+RUN mkdir -p /app/var /app/var/skill-executions /app/recruitment-state && chmod +x /app/entrypoint.sh && chown -R athena:athena /app
 
 # 暴露 Spring Boot HTTP 服务端口
 EXPOSE 8000

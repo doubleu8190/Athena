@@ -357,7 +357,20 @@ public class AuthService implements Authenticator {
         if (!isMockEnabled()) {
             throw new DomainException(HttpStatus.CONFLICT, "auth_mock_not_enabled");
         }
-        List<OrgUserResponse> users = orgService.listActiveMockUsers();
+        return toMockUserList(orgService.listActiveMockUsers());
+    }
+
+    /**
+     * 返回测试环境可选择登录的全部活跃账号。
+     */
+    public MockUserListResponse listTestAccounts() {
+        if (!isMockEnabled()) {
+            throw new DomainException(HttpStatus.CONFLICT, "auth_mock_not_enabled");
+        }
+        return toMockUserList(orgService.listActiveAccounts());
+    }
+
+    private MockUserListResponse toMockUserList(List<OrgUserResponse> users) {
         List<MockUserResponse> items = users.stream()
                 .map(u -> new MockUserResponse(
                         u.id(),
@@ -380,13 +393,27 @@ public class AuthService implements Authenticator {
         if (!isMockEnabled()) {
             throw new DomainException(HttpStatus.CONFLICT, "auth_mock_not_enabled");
         }
+        return issueMockSession(userId, true);
+    }
+
+    /**
+     * 测试环境账号选择登录：允许全部活跃账号直接签发服务端会话。
+     */
+    public IssuedAuthResult testLogin(String userId) {
+        if (!isMockEnabled()) {
+            throw new DomainException(HttpStatus.CONFLICT, "auth_mock_not_enabled");
+        }
+        return issueMockSession(userId, false);
+    }
+
+    private IssuedAuthResult issueMockSession(String userId, boolean mockOnly) {
         String cleanedId = userId != null ? userId.trim() : "";
         if (cleanedId.isEmpty()) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mock_user_not_found");
         }
         UserEntity user = userMapper.selectById(cleanedId);
         if (user == null
-                || user.getAuthProvider() != AuthProvider.MOCK
+                || (mockOnly && user.getAuthProvider() != AuthProvider.MOCK)
                 || user.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mock_user_not_found");
         }
@@ -450,6 +477,7 @@ public class AuthService implements Authenticator {
     }
 
     public UserResponse toUserResponse(AuthUser user, UserOrgMembership membership) {
+        UserEntity currentUser = userMapper.selectById(user.id());
         return new UserResponse(
                 user.id(),
                 user.email(),
@@ -457,7 +485,7 @@ public class AuthService implements Authenticator {
                 user.createdAt(),
                 user.role(),
                 user.authProvider(),
-                null,
+                currentUser != null ? currentUser.getEmployeeNo() : null,
                 user.jobTitle(),
                 user.avatarUrl(),
                 membership.departments(),

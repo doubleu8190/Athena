@@ -222,4 +222,48 @@ class McpIdentityArgumentBinderTest {
                     assertEquals(rawJson, result.effectiveArgumentsJson());
                 });
     }
+
+    @Test
+    void recruitmentOperatorIdIsBoundToCurrentUserEmployeeNo() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPg(
+                "tool_id_recruitment_operator",
+                ctx -> {
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            ctx.jdbc(),
+                            "usr_recruiter",
+                            "ses_1",
+                            UserRole.MEMBER,
+                            "U9001",
+                            ctx.clock().instant());
+
+                    Map<String, Object> schema =
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of("operator_id", Map.of("type", "string")),
+                                    "required",
+                                    List.of("operator_id"));
+
+                    Map<String, Object> projected =
+                            ctx.identityBinder().projectSchemaForModel(schema);
+                    assertFalse(((Map<?, ?>) projected.get("properties")).containsKey("operator_id"));
+                    assertTrue(((List<?>) projected.get("required")).isEmpty());
+
+                    BindResult bound =
+                            ctx.identityBinder()
+                                    .bindArgumentsJson(
+                                            "run_1",
+                                            "usr_recruiter",
+                                            "tool_1",
+                                            schema,
+                                            "{\"operator_id\":\"U9999\"}");
+                    assertTrue(bound.ok());
+                    Map<String, Object> arguments =
+                            JSON_MAPPER.readValue(
+                                    bound.effectiveArgumentsJson(),
+                                    new TypeReference<>() {});
+                    assertEquals("U9001", arguments.get("operator_id"));
+                });
+    }
 }

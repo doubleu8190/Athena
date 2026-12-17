@@ -5,6 +5,7 @@ import {
   login,
   logout,
   mockLogin,
+  testLogin,
   updateCurrentUser,
 } from "./api";
 import { useOptionalAuth } from "./AuthProvider";
@@ -36,6 +37,19 @@ export function useMockLoginMutation() {
     mutationFn: (userId: string) => mockLogin(userId),
     onSuccess: (user) => {
       // 与本地登录复用同一身份切换与缓存清理边界，严格防止非生产切换角色时串号与权限残留。
+      completeAuthenticatedIdentity(queryClient, user);
+      auth?.resetAccessDenied();
+      auth?.clearSessionExpired();
+    },
+  });
+}
+
+export function useTestLoginMutation() {
+  const queryClient = useQueryClient();
+  const auth = useOptionalAuth();
+  return useMutation({
+    mutationFn: (userId: string) => testLogin(userId),
+    onSuccess: (user) => {
       completeAuthenticatedIdentity(queryClient, user);
       auth?.resetAccessDenied();
       auth?.clearSessionExpired();

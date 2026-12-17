@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ChevronDown, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-
-import { ApiError } from "../../shared/api/client";
 import {
-  Badge,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+
+import {
   Brand,
   Button,
   Checkbox,
@@ -17,25 +20,13 @@ import {
   Input,
   Skeleton,
   cn,
-  type BadgeProps,
 } from "../../shared/ui";
-import {
-  buildFeishuAuthorizeUrl,
-  getAuthProviders,
-  listMockUsers,
-} from "./api";
+import { buildFeishuAuthorizeUrl, getAuthProviders } from "./api";
 import { useAuth } from "./AuthProvider";
 import { authErrorCodeMessage, authErrorMessage } from "./errorMessages";
-import {
-  authKeys,
-  getPrimaryDepartment,
-  getUserDisplayName,
-  getUserRoleLabel,
-  type MockUser,
-  type UserRole,
-} from "./model";
+import { authKeys } from "./model";
 import { getSafeReturnTo } from "./returnTo";
-import { useLoginMutation, useMockLoginMutation } from "./useAuthMutations";
+import { useLoginMutation } from "./useAuthMutations";
 import {
   validateEmail,
   validatePassword,
@@ -57,45 +48,28 @@ export interface LoginPageProps {
   onNavigateExternal?: (url: string) => void;
 }
 
-function getRoleBadgeVariant(role: UserRole): BadgeProps["variant"] {
-  if (role === "super_admin") {
-    return "brand";
-  }
-  if (role === "dept_admin") {
-    return "info";
-  }
-  return "neutral";
-}
-
 export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { sessionExpired } = useAuth();
   const loginMutation = useLoginMutation();
-  const mockLoginMutation = useMockLoginMutation();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState<AuthFieldErrors>({});
   const [feishuError, setFeishuError] = useState<string | null>(null);
-  const [mockError, setMockError] = useState<string | null>(null);
-  const [pendingMockUserId, setPendingMockUserId] = useState<string | null>(
-    null,
-  );
   const [feishuRedirecting, setFeishuRedirecting] = useState(false);
   const [localExpanded, setLocalExpanded] = useState(false);
   const [focusFormErrorTick, setFocusFormErrorTick] = useState(0);
   const [focusFeishuErrorTick, setFocusFeishuErrorTick] = useState(0);
-  const [focusMockErrorTick, setFocusMockErrorTick] = useState(0);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const feishuErrorRef = useRef<HTMLDivElement>(null);
-  const mockErrorRef = useRef<HTMLDivElement>(null);
-  // 同步锁用于防高频连点 Mock 卡片在 React 重渲染前触发并发登录竞态。
+  // 同步锁防止高频连点在 React 重渲染前触发并发登录。
   const loginActionLockRef = useRef(false);
 
   const returnTo = getSafeReturnTo(location.state, location.search);
@@ -113,26 +87,16 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
   const feishuEnabled = providersQuery.data?.feishu_enabled === true;
   const mockEnabled = providersQuery.data?.mock_enabled === true;
   const localLoginEnabled = providersQuery.data?.local_login_enabled === true;
+  const forceLocalLogin = searchParams.get("local") === "1";
   const allProvidersDisabled =
     providersQuery.isSuccess &&
     !feishuEnabled &&
-    !mockEnabled &&
-    !localLoginEnabled;
-  const shouldCollapseLocal = feishuEnabled || mockEnabled;
-
-  const mockUsersQuery = useQuery({
-    queryKey: authKeys.mockUsers,
-    queryFn: listMockUsers,
-    enabled: mockEnabled,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
+    !localLoginEnabled &&
+    !(mockEnabled && !forceLocalLogin);
+  const shouldCollapseLocal = feishuEnabled && !forceLocalLogin;
 
   const isAnyLoginPending =
-    feishuRedirecting ||
-    loginMutation.isPending ||
-    mockLoginMutation.isPending ||
-    pendingMockUserId !== null;
+    feishuRedirecting || loginMutation.isPending;
 
   useEffect(() => {
     if (focusFormErrorTick > 0 && errors.form) {
@@ -145,12 +109,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
       feishuErrorRef.current?.focus();
     }
   }, [feishuError, focusFeishuErrorTick]);
-
-  useEffect(() => {
-    if (focusMockErrorTick > 0 && mockError) {
-      mockErrorRef.current?.focus();
-    }
-  }, [mockError, focusMockErrorTick]);
 
   useEffect(() => {
     // 用户点击飞书授权后通过浏览器后退恢复 bfcache 页面快照时，
@@ -174,7 +132,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
     loginActionLockRef.current = true;
     setFeishuRedirecting(true);
     setFeishuError(null);
-    setMockError(null);
     const authorizeUrl = buildFeishuAuthorizeUrl(returnTo);
     const navigateExternal = onNavigateExternal ?? authBrowserNavigation.assign;
     try {
@@ -185,32 +142,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
       setFeishuRedirecting(false);
       setFeishuError("无法跳转至飞书登录页，请检查浏览器设置后重试。");
       setFocusFeishuErrorTick((tick) => tick + 1);
-    }
-  };
-
-  const handleMockLogin = async (mockUser: MockUser) => {
-    if (loginActionLockRef.current || isAnyLoginPending) {
-      return;
-    }
-    loginActionLockRef.current = true;
-    setPendingMockUserId(mockUser.id);
-    setFeishuError(null);
-    setMockError(null);
-    setErrors({});
-    try {
-      await mockLoginMutation.mutateAsync(mockUser.id);
-      navigate(returnTo, { replace: true });
-    } catch (error) {
-      // 后端契约 1.4 节：Mock 体验账号被停用时返回 401 invalid_credentials，给出语义准确的提示。
-      const message =
-        error instanceof ApiError && error.detail === "invalid_credentials"
-          ? "该体验账号已被停用，无法登录。"
-          : authErrorMessage(error);
-      setMockError(message);
-      setFocusMockErrorTick((tick) => tick + 1);
-    } finally {
-      loginActionLockRef.current = false;
-      setPendingMockUserId(null);
     }
   };
 
@@ -276,7 +207,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
     loginActionLockRef.current = true;
     setErrors({});
     setFeishuError(null);
-    setMockError(null);
     try {
       await loginMutation.mutateAsync({
         email: normalizedEmail,
@@ -408,6 +338,16 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
     </form>
   );
 
+  if (mockEnabled && !forceLocalLogin) {
+    return (
+      <Navigate
+        replace
+        state={location.state}
+        to={{ pathname: "/select-account", search: location.search }}
+      />
+    );
+  }
+
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-subtle px-4 py-10">
       <section
@@ -503,122 +443,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
                   <span>使用飞书账号登录</span>
                 </Button>
               </div>
-            ) : null}
-
-            {mockEnabled ? (
-              <section
-                aria-labelledby="mock-login-section-title"
-                className="space-y-3"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="h-px flex-1 bg-border-subtle" />
-                  <h2
-                    className="text-xs font-medium text-text-tertiary"
-                    id="mock-login-section-title"
-                  >
-                    非生产联调 · 快捷切换角色
-                  </h2>
-                  <span className="h-px flex-1 bg-border-subtle" />
-                </div>
-
-                {mockError ? (
-                  <div
-                    className="outline-hidden"
-                    ref={mockErrorRef}
-                    tabIndex={-1}
-                  >
-                    <InlineAlert description={mockError} variant="danger" />
-                  </div>
-                ) : null}
-
-                {mockUsersQuery.isPending ? (
-                  <div
-                    aria-busy="true"
-                    aria-label="正在加载体验账号"
-                    className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-                    role="status"
-                  >
-                    <Skeleton className="h-[74px] w-full rounded-xl" />
-                    <Skeleton className="h-[74px] w-full rounded-xl" />
-                    <Skeleton className="h-[74px] w-full rounded-xl" />
-                    <Skeleton className="h-[74px] w-full rounded-xl" />
-                  </div>
-                ) : mockUsersQuery.isError ? (
-                  <InlineAlert
-                    action={
-                      <Button
-                        onClick={() => void mockUsersQuery.refetch()}
-                        size="xs"
-                        variant="outline"
-                      >
-                        重试
-                      </Button>
-                    }
-                    description={authErrorMessage(mockUsersQuery.error)}
-                    title="体验账号列表加载失败"
-                    variant="danger"
-                  />
-                ) : mockUsersQuery.data.items.length === 0 ? (
-                  <p className="rounded-xl border border-border-subtle bg-subtle px-3 py-4 text-center text-xs text-text-secondary">
-                    当前环境暂无可用的快捷体验账号。
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {mockUsersQuery.data.items.map((mockUser) => {
-                      const displayName = getUserDisplayName(mockUser);
-                      const roleLabel = getUserRoleLabel(mockUser.role);
-                      const department = getPrimaryDepartment(mockUser);
-                      const isCardLoading = pendingMockUserId === mockUser.id;
-                      return (
-                        <button
-                          aria-busy={isCardLoading || undefined}
-                          className={cn(
-                            "group relative flex w-full flex-col gap-1.5 rounded-xl border border-border-default bg-canvas p-3 text-left transition-colors",
-                            "hover:border-brand-border hover:bg-subtle",
-                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
-                            "disabled:cursor-not-allowed disabled:opacity-60",
-                            isCardLoading &&
-                              "border-brand bg-brand-subtle/40 opacity-100",
-                          )}
-                          disabled={isAnyLoginPending}
-                          key={mockUser.id}
-                          onClick={() => void handleMockLogin(mockUser)}
-                          type="button"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-sm font-medium text-text-primary">
-                              {displayName}
-                            </span>
-                            {isCardLoading ? (
-                              <Loader2
-                                aria-hidden="true"
-                                className="h-3.5 w-3.5 shrink-0 animate-spin text-brand motion-reduce:animate-none"
-                              />
-                            ) : (
-                              <Badge
-                                className="shrink-0"
-                                variant={getRoleBadgeVariant(mockUser.role)}
-                              >
-                                {roleLabel}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-                            <span className="truncate">
-                              {department?.name ?? "未分配部门"}
-                            </span>
-                            {mockUser.employee_no ? (
-                              <span className="shrink-0 font-mono text-[11px] text-text-tertiary">
-                                {mockUser.employee_no}
-                              </span>
-                            ) : null}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
             ) : null}
 
             {localLoginEnabled ? (

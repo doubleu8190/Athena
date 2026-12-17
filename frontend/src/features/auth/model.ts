@@ -95,4 +95,5 @@ export const authKeys = {
   currentUser: ["auth", "current-user"] as const,
   providers: ["auth", "providers"] as const,
   mockUsers: ["auth", "mock-users"] as const,
+  testAccounts: ["auth", "test-accounts"] as const,
 };

@@ -276,6 +276,8 @@ describe("认证领域工具与安全路径校验", () => {
     expect(sanitizeReturnTo("/chat\r\nSet-Cookie: bad=1")).toBe("/chat");
     expect(sanitizeReturnTo("/login")).toBe("/chat");
     expect(sanitizeReturnTo("/login?reason=expired")).toBe("/chat");
+    expect(sanitizeReturnTo("/select-account")).toBe("/chat");
+    expect(sanitizeReturnTo("/select-account?local=1")).toBe("/chat");
     expect(sanitizeReturnTo("")).toBe("/chat");
     expect(sanitizeReturnTo(null)).toBe("/chat");
 
@@ -514,10 +516,10 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
             mock_enabled: true,
           });
         }
-        if (url.endsWith("/auth/mock/users")) {
+        if (url.endsWith("/auth/test/accounts")) {
           return jsonResponse({ items: MOCK_USERS_FIXTURE });
         }
-        if (url.endsWith("/auth/mock/login") && init?.method === "POST") {
+        if (url.endsWith("/auth/test/login") && init?.method === "POST") {
           const payload = JSON.parse(String(init.body)) as { user_id: string };
           mockLoginCalls.push(payload.user_id);
           return mockLoginGate.promise;
@@ -536,9 +538,9 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
     const app = renderApp("/projects?view=all");
 
     expect(
-      await screen.findByText("非生产联调 · 快捷切换角色"),
+      await screen.findByRole("heading", { name: "选择用户登录" }),
     ).toBeInTheDocument();
-    // 同步开启 Mock 与本地时，本地表单默认折叠。
+    // 测试环境默认进入账号选择页，邮箱密码登录保留为单独入口。
     expect(screen.queryByLabelText("工作邮箱")).not.toBeInTheDocument();
 
     const finAdminButton = await screen.findByRole("button", {
@@ -691,10 +693,10 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
             mock_enabled: true,
           });
         }
-        if (url.endsWith("/auth/mock/users")) {
+        if (url.endsWith("/auth/test/accounts")) {
           return jsonResponse({ items: [MOCK_USERS_FIXTURE[0]] });
         }
-        if (url.endsWith("/auth/mock/login")) {
+        if (url.endsWith("/auth/test/login")) {
           return jsonResponse({ detail: loginErrorDetail }, loginStatus);
         }
         throw new Error(`Unexpected request: ${url}`);
@@ -716,7 +718,7 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
     loginStatus = 401;
     await user.click(card);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "该体验账号已被停用，无法登录。",
+      "该测试账号已被停用，无法登录。",
     );
     expect(
       screen.queryByText("登录状态已过期或账号权限已变更，请重新登录。"),
@@ -1686,6 +1688,158 @@ describe("认证流程与本地应急登录", () => {
   });
 });
 
+describe("测试环境账号选择登录", () => {
+  it("默认进入账号选择页，按角色列出全部启用账号并可选择任意账号登录", async () => {
+    const loginCalls: string[] = [];
+    const employee = makeUser({
+      id: "mock_rd_member",
+      display_name: "研发员工",
+      email: null,
+      role: "member",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = getRequestUrl(input);
+        if (url.endsWith("/auth/me")) {
+          return jsonResponse({ detail: "not_authenticated" }, 401);
+        }
+        if (url.endsWith("/auth/providers")) {
+          return jsonResponse({
+            feishu_enabled: false,
+            local_login_enabled: true,
+            mock_enabled: true,
+          });
+        }
+        if (url.endsWith("/auth/test/accounts")) {
+          return jsonResponse({ items: MOCK_USERS_FIXTURE });
+        }
+        if (url.endsWith("/auth/test/login") && init?.method === "POST") {
+          const payload = JSON.parse(String(init.body)) as { user_id: string };
+          loginCalls.push(payload.user_id);
+          return jsonResponse(employee);
+        }
+        if (url.includes("/api/v1/projects")) {
+          return jsonResponse({ items: [], page: 1, page_size: 100, total: 0 });
+        }
+        if (url.includes("/api/v1/sessions")) {
+          return jsonResponse({ items: [], page: 1, page_size: 8, total: 0 });
+        }
+        if (url.endsWith("/api/v1/skills")) {
+          return jsonResponse({ items: [] });
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+    const app = renderApp("/login?return_to=%2Fprojects%3Fview%3Dall");
+
+    expect(
+      await screen.findByRole("heading", { name: "选择用户登录" }),
+    ).toBeInTheDocument();
+    expect(app.getLocation().pathname).toBe("/select-account");
+    expect(
+      await screen.findByText("共 3 个启用账号"),
+    ).toBeInTheDocument();
+    for (const heading of ["超级管理员", "部门管理员", "员工"]) {
+      expect(
+        screen.getByRole("heading", { level: 2, name: heading }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      screen.getByRole("button", { name: /超级管理员.*MOCK001/ }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: /财务主管.*MOCK002/ }),
+    ).toBeEnabled();
+    const memberButton = screen.getByRole("button", { name: /MOCK003/ });
+    expect(memberButton).toHaveTextContent("员工");
+
+    await user.click(memberButton);
+    await waitForStableProjectsPage(app);
+    expect(loginCalls).toEqual(["mock_rd_member"]);
+  });
+
+  it("测试环境退出登录后进入账号选择页，可返回邮箱密码登录", async () => {
+    let loggedIn = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = getRequestUrl(input);
+        if (url.endsWith("/auth/me")) {
+          return loggedIn
+            ? jsonResponse(USER)
+            : jsonResponse({ detail: "not_authenticated" }, 401);
+        }
+        if (url.endsWith("/auth/providers")) {
+          return jsonResponse({
+            feishu_enabled: false,
+            local_login_enabled: true,
+            mock_enabled: true,
+          });
+        }
+        if (url.endsWith("/auth/logout") && init?.method === "POST") {
+          loggedIn = false;
+          return new Response(null, { status: 204 });
+        }
+        if (url.endsWith("/auth/test/accounts")) {
+          return jsonResponse({ items: MOCK_USERS_FIXTURE });
+        }
+        if (url.includes("/api/v1/projects")) {
+          return jsonResponse({ items: [], page: 1, page_size: 100, total: 0 });
+        }
+        if (url.includes("/api/v1/sessions")) {
+          return jsonResponse({ items: [], page: 1, page_size: 8, total: 0 });
+        }
+        if (url.endsWith("/api/v1/skills")) {
+          return jsonResponse({ items: [] });
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+    const app = renderApp("/chat");
+
+    await waitForStableChatWorkspace(app);
+    await clickLogout(user);
+    await waitFor(() => {
+      expect(app.getLocation().pathname).toBe("/select-account");
+    });
+    expect(
+      await screen.findByRole("heading", { name: "选择用户登录" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("登录状态已过期或账号权限已变更，请重新登录。"),
+    ).not.toBeInTheDocument();
+    const passwordLink = screen.getByRole("link", {
+      name: "使用邮箱密码登录",
+    });
+    expect(passwordLink).toHaveAttribute("href", "/login?local=1");
+    await user.click(passwordLink);
+    await waitForStableLocalLoginScreen(app);
+    expect(app.getLocation().search).toBe("?local=1");
+  });
+
+  it("未启用测试账号登录时访问选择页回退普通登录页", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = getRequestUrl(input);
+        if (url.endsWith("/auth/me")) {
+          return jsonResponse({ detail: "not_authenticated" }, 401);
+        }
+        if (url.endsWith("/auth/providers")) {
+          return jsonResponse(LOCAL_ONLY_PROVIDERS);
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+    const app = renderApp("/select-account");
+    await waitForStableLocalLoginScreen(app);
+    expect(app.getLocation().pathname).toBe("/login");
+  });
+});
+
 describe("全站三级角色与分级路由守卫", () => {
   it("超级管理员访问 /admin 自动重定向至 /admin/models 并在侧栏展示完整 6 项管理后台入口", async () => {
     vi.stubGlobal(
@@ -2006,10 +2160,10 @@ describe("全站三级角色与分级路由守卫", () => {
             mock_enabled: true,
           });
         }
-        if (url.endsWith("/auth/mock/users")) {
+        if (url.endsWith("/auth/test/accounts")) {
           return jsonResponse({ items: [MOCK_USERS_FIXTURE[0]] });
         }
-        if (url.endsWith("/auth/mock/login")) {
+        if (url.endsWith("/auth/test/login")) {
           identity = SUPER_ADMIN;
           return jsonResponse(SUPER_ADMIN);
         }
@@ -2057,6 +2211,12 @@ describe("全站三级角色与分级路由守卫", () => {
 
     // 登出后用 Mock 登录切换为超级管理员，直接进入 /admin/models 不出现无权限页。
     await clickLogout(user);
+    await waitFor(() => {
+      expect(app.getLocation().pathname).toBe("/select-account");
+    });
+    expect(
+      await screen.findByRole("heading", { name: "选择用户登录" }),
+    ).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /超级管理员/ }));
     await waitForStableChatWorkspace(app);
     await act(async () => {

@@ -8,7 +8,7 @@ import {
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { formatDateTime } from "../../shared/lib/format";
 import {
@@ -40,6 +40,12 @@ import {
   PAGE_LOADING_CLASS,
   PAGE_SHELL_CLASS,
   PAGE_TITLE_CLASS,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
   Textarea,
   cn,
 } from "../../shared/ui";
@@ -1032,7 +1038,10 @@ const comparisonLabels = {
   FAILING: "通过率未变",
 };
 
+const NO_COMPARISON_BASELINE = "none";
+
 function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
+  const baselineSelectId = useId();
   const [selectedBaseline, setSelectedBaseline] = useState<string>();
   const [regressionsOnly, setRegressionsOnly] = useState(false);
   const queryClient = useQueryClient();
@@ -1064,6 +1073,12 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
     run.baseline_run_id ??
     defaultRecommendedId ??
     "";
+  const canSelectBaseline = Boolean(baseline) || candidates.length > 0;
+  const baselinePlaceholder = datasetRunsQuery.isPending
+    ? "正在加载实验…"
+    : datasetRunsQuery.isError
+      ? "实验加载失败"
+      : "暂无可对比实验";
   const baselineMutation = useMutation({
     mutationFn: () => setEvalBaseline(run.id, !run.baseline),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "evals", "runs"] }),
@@ -1093,31 +1108,50 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
       {baselineMutation.isError ? (
         <InlineAlert variant="danger">{adminErrorMessage(baselineMutation.error)}</InlineAlert>
       ) : null}
-      <div className="flex flex-wrap items-center gap-4">
-        <label>
-          对比基线
-          <select
-            className="ml-2 rounded border bg-transparent p-1"
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:w-auto">
+          <label htmlFor={baselineSelectId} className="shrink-0 text-sm font-medium">
+            对比基线
+          </label>
+          <Select
+            disabled={!canSelectBaseline}
             value={baseline}
-            onChange={(event) => setSelectedBaseline(event.target.value)}
+            onValueChange={(value) =>
+              setSelectedBaseline(value === NO_COMPARISON_BASELINE ? "" : value)
+            }
           >
-            <option value="">选择实验</option>
-            {baseline && !candidates.some((candidate) => candidate.id === baseline) && (
-              <option value={baseline}>{baseline}</option>
-            )}
-            {candidates.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
+            <SelectTrigger id={baselineSelectId} className="w-full min-w-0 sm:w-64">
+              <SelectValue placeholder={canSelectBaseline ? "选择实验" : baselinePlaceholder} />
+            </SelectTrigger>
+            <SelectContent align="start" aria-label="基线实验">
+              {baseline && (
+                <>
+                  <SelectItem value={NO_COMPARISON_BASELINE}>不对比</SelectItem>
+                  <SelectSeparator />
+                </>
+              )}
+              {baseline && !candidates.some((candidate) => candidate.id === baseline) && (
+                <SelectItem value={baseline}>{baseline}</SelectItem>
+              )}
+              {candidates.map((candidate) => (
+                <SelectItem
+                  key={candidate.id}
+                  value={candidate.id}
+                  title={candidate.name}
+                  className="[&>span:first-child]:truncate"
+                >
+                  {candidate.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <label className="inline-flex items-center gap-2 text-sm">
           <input
             type="checkbox"
             checked={regressionsOnly}
             onChange={(event) => setRegressionsOnly(event.target.checked)}
-          />{" "}
+          />
           只看回归
         </label>
       </div>

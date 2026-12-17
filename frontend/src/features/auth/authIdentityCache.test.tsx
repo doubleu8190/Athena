@@ -1150,7 +1150,7 @@ describe("认证身份缓存隔离", () => {
             mock_enabled: true,
           });
         }
-        if (url.pathname.endsWith("/auth/mock/users")) {
+        if (url.pathname.endsWith("/auth/test/accounts")) {
           return jsonResponse({
             items: [
               {
@@ -1167,7 +1167,7 @@ describe("认证身份缓存隔离", () => {
             ],
           });
         }
-        if (url.pathname.endsWith("/auth/mock/login")) {
+        if (url.pathname.endsWith("/auth/test/login")) {
           identity = { ...USER_B, auth_provider: "mock" };
           return jsonResponse(identity);
         }

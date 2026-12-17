@@ -68,6 +68,7 @@ OPENAPI_SCHEMA=http://127.0.0.1:8080/openapi.json npm run generate:api
 ## 认证边界
 
 - 登录态只依赖后端签发的 HttpOnly Cookie，名称为 `athena_session`。
+- 测试环境启用后端 `ATHENA_AUTH_MOCK_ENABLED=true` 时，`/login` 默认进入 `/select-account`。该页列出全部启用账号，按 `super_admin`、`dept_admin`、`member` 分组，可直接选择任意账号登录。退出登录后回到该页，“使用邮箱密码登录”链接通过 `/login?local=1` 进入普通表单。未启用测试账号登录时，`/select-account` 回到 `/login`。
 - 所有请求统一经过 `src/shared/api/client.ts`，使用
   `credentials: "same-origin"`。
 - 前端不读取、保存或从 `localStorage` 恢复原始登录 token。

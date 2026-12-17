@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.AthenaProperties;
 import com.athena.org.OrgPostgresTestSupport;
+import com.athena.org.entity.UserEntity;
+import com.athena.security.enums.UserRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
 
@@ -38,7 +40,7 @@ class MockOrgSeederTest {
     }
 
     @Test
-    void run_seedsFiveDepartmentsSixUsersMembershipsAndTwoScopesWhenFresh() throws Exception {
+    void run_seedsFiveDepartmentsTwentyUsersMembershipsAndTwoScopesWhenFresh() throws Exception {
         OrgPostgresTestSupport.withIsolatedSchema(
                 "org_seed_fresh",
                 ctx -> {
@@ -56,9 +58,17 @@ class MockOrgSeederTest {
                     seeder.run(new DefaultApplicationArguments());
 
                     assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
-                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(6L);
-                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(20L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(20L);
                     assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
+                    assertThat(ctx.userMapper().selectList(null))
+                            .extracting(UserEntity::getRole)
+                            .contains(UserRole.values());
+                    assertThat(ctx.userMapper().selectList(null))
+                            .extracting(UserEntity::getEmployeeNo)
+                            .contains(
+                                    "U9001", "U9002", "U9003", "U9004", "U9005", "U9006", "U9007",
+                                    "U9008", "U9009", "U9010", "U9011", "U9012", "U9013", "U9014");
                 });
     }
 
@@ -87,8 +97,8 @@ class MockOrgSeederTest {
                     seeder.seed();
 
                     assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
-                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(6L);
-                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(20L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(20L);
                     assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
                     assertThat(ctx.userMapper().selectById("mock_super_admin").getDisplayName())
                             .isEqualTo("自定义超管");

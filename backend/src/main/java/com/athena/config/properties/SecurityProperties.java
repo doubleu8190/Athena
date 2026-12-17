@@ -22,6 +22,7 @@ public record SecurityProperties(
 
     public static Map<String, String> defaultIdentityBoundParams() {
         Map<String, String> map = new LinkedHashMap<>();
+        map.put("operator_id", "employee_no");
         map.put("operator_no", "employee_no");
         map.put("auditor_no", "employee_no");
         map.put("applicant_no", "employee_no");

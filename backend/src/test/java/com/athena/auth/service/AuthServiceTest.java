@@ -129,6 +129,15 @@ class AuthServiceTest {
         assertThatThrownBy(() -> offlineService.mockLogin("   "))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("mock_user_not_found");
+
+        // 测试账号选择在 Mock 开关关闭时不可用
+        props.setAuthMockEnabled(false);
+        assertThatThrownBy(offlineService::listTestAccounts)
+                .isInstanceOf(DomainException.class)
+                .hasMessage("auth_mock_not_enabled");
+        assertThatThrownBy(() -> offlineService.testLogin("u1"))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("auth_mock_not_enabled");
     }
 
     @Test
@@ -356,6 +365,7 @@ class AuthServiceTest {
                     seedDepartment(ctx.jdbc(), "dept_rd", "ext_rd", "RD", "/dept_rd/", DEFAULT_NOW);
                     seedUserDepartment(ctx.jdbc(), "u_local", "dept_rd", true);
                     seedDeptAdminScope(ctx.jdbc(), "u_local", "dept_rd", "u_local", DEFAULT_NOW);
+                    ctx.jdbc().update("UPDATE users SET employee_no = ? WHERE id = ?", "U9001", "u_local");
 
                     // 双会话登录
                     IssuedAuthResult sess1 = ctx.authService().login("local@corp.com", oldPass, false, "c1");
@@ -367,6 +377,7 @@ class AuthServiceTest {
                     UserResponse me = ctx.authService().getMe(auth1);
                     assertThat(me.departments()).hasSize(1);
                     assertThat(me.managedDepartmentIds()).containsExactly("dept_rd");
+                    assertThat(me.employeeNo()).isEqualTo("U9001");
 
                     UserResponse updatedMe = ctx.authService().updateMe(auth1, "  Renamed User  ");
                     assertThat(updatedMe.displayName()).isEqualTo("Renamed User");
@@ -414,6 +425,20 @@ class AuthServiceTest {
                             .hasMessage("invalid_credentials");
                     IssuedAuthResult mockIssued = ctx.authService().mockLogin(" u_mock_active ");
                     assertThat(mockIssued.user().id()).isEqualTo("u_mock_active");
+
+                    // 测试环境选择账号列出所有活跃账号，不区分认证来源
+                    MockUserListResponse testAccounts = ctx.authService().listTestAccounts();
+                    assertThat(testAccounts.items())
+                            .extracting(i -> i.id())
+                            .containsExactlyInAnyOrder("u_local", "u_feishu", "u_mock_active");
+                    assertThat(ctx.authService().testLogin(" u_local ").user().id()).isEqualTo("u_local");
+                    assertThat(ctx.authService().testLogin("u_feishu").user().id()).isEqualTo("u_feishu");
+                    assertThatThrownBy(() -> ctx.authService().testLogin("u_mock_disabled"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_credentials");
+                    assertThatThrownBy(() -> ctx.authService().testLogin("missing_user"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("mock_user_not_found");
 
                     // bootstrapSuperAdmin 创建、重置及非本地冲突
                     AuthService.BootstrapSuperAdminResult createdAdmin =

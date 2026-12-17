@@ -37,3 +37,23 @@ cd infra && ./scripts/infra.sh up
 ```
 
 随后在 `backend/` 目录执行 `docker compose up -d --build`（默认复用 `application.yml` 中的测试环境配置）。若需在容器内运行 `mcp_servers/` 中的 stdio Server，请在独立部署配置中以只读卷挂载 `./mcp_servers:/app/mcp_servers:ro`，或在企业定制镜像中显式拷贝经审核的 Server 文件；完成后通过管理 API 注册并确认 `tools/list` 发现成功。
+
+## 测试环境招聘 MCP 联动
+
+根目录 `compose.yml` 将 `./mcp_servers` 只读挂载到后端容器的 `/app/mcp_servers`，并创建 `athena-recruitment-state` 命名卷挂载到 `/app/recruitment-state`，保存招聘 SQLite 状态。
+
+`start.sh` 在 `ATHENA_AUTH_MOCK_ENABLED=true` 的非生产环境中完成以下初始化：
+
+1. 在后端容器内执行 `--provision-role-accounts`，为招聘系统 14 个 RBAC 角色补齐 MCP 操作账号。
+2. 执行 `mcp_servers/enterprise_recruitment/athena_integration.py`，以测试超级管理员登录 Athena，并通过管理接口幂等注册 8 个 STDIO MCP Server：`招聘系统-recruiter`、`招聘系统-hiring_manager`、`招聘系统-interviewer`、`招聘系统-approver`、`招聘系统-vendor_ops`、`招聘系统-campus_ops`、`招聘系统-analytics`、`招聘系统-sim_admin`。
+
+注册后可发现 53 个招聘工具。Server 使用全公司可见，不绑定 `operator_id`；Athena 通过 `athena.security.identity-bound-params.operator_id=employee_no` 将当前登录用户的 `employee_no` 自动写入招聘工具的 `operator_id`。MockOrgSeeder 同时预置 `U9001` 至 `U9014` 这 14 个 Athena 登录账号（显示名即招聘角色），在 `/select-account` 选择对应账号登录即可按该角色操作招聘系统。直接调用 MCP 时由调用方显式传入 `operator_id`。
+
+手动重新执行联动脚本：
+
+```bash
+python3 mcp_servers/enterprise_recruitment/athena_integration.py \
+  --athena-url http://127.0.0.1:8000
+```
+
+脚本可重复执行，已存在的同名 Server 会跳过并重新核对各 Profile 的工具数量。需要将每个 Profile 绑定到代表性角色账号时，可追加 `--bind-operator`。

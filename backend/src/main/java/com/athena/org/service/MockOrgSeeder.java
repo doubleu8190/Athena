@@ -26,7 +26,7 @@ import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.mapper.UserMapper;
 
 /**
- * 非生产本地 Mock 组织树（5 部门）与多角色测试账号（6 角色）幂等启动预置器。
+ * 非生产本地 Mock 组织树（5 部门）、6 个平台测试账号与 14 个招聘系统角色测试账号的幂等启动预置器。
  */
 @Component
 public class MockOrgSeeder implements ApplicationRunner {
@@ -79,7 +79,36 @@ public class MockOrgSeeder implements ApplicationRunner {
             new UserSeed("mock_rd_member", "研发员工", "mock_rd_member@mock.athena.local", UserRole.MEMBER, "MOCK005",
                     "平台架构师", MOCK_DEPT_PLATFORM_ID),
             new UserSeed("mock_hr_member", "人事员工", "mock_hr_member@mock.athena.local", UserRole.MEMBER, "MOCK006",
-                    "人力资源专员", MOCK_DEPT_HR_ID));
+                    "人力资源专员", MOCK_DEPT_HR_ID),
+            // 招聘系统角色测试账号：employee_no 与招聘 MCP 的 operator_id 保持一致。
+            new UserSeed("mock_recruit_hr_recruiter", "招聘专员", "u9001@mock.athena.local", UserRole.MEMBER, "U9001",
+                    "招聘系统角色 · HR_RECRUITER", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_hr_lead", "招聘负责人", "u9002@mock.athena.local", UserRole.MEMBER, "U9002",
+                    "招聘系统角色 · HR_LEAD", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_hrd", "人力资源总监", "u9003@mock.athena.local", UserRole.MEMBER, "U9003",
+                    "招聘系统角色 · HRD", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_hiring_manager", "用人主管", "u9004@mock.athena.local", UserRole.MEMBER, "U9004",
+                    "招聘系统角色 · HIRING_MANAGER", MOCK_DEPT_RD_ID),
+            new UserSeed("mock_recruit_interviewer", "面试官", "u9005@mock.athena.local", UserRole.MEMBER, "U9005",
+                    "招聘系统角色 · INTERVIEWER", MOCK_DEPT_RD_ID),
+            new UserSeed("mock_recruit_dept_vp", "部门副总裁", "u9006@mock.athena.local", UserRole.MEMBER, "U9006",
+                    "招聘系统角色 · DEPT_VP", MOCK_DEPT_RD_ID),
+            new UserSeed("mock_recruit_approver", "审批人", "u9007@mock.athena.local", UserRole.MEMBER, "U9007",
+                    "招聘系统角色 · APPROVER", MOCK_DEPT_ROOT_ID),
+            new UserSeed("mock_recruit_comp_lead", "薪酬负责人", "u9008@mock.athena.local", UserRole.MEMBER, "U9008",
+                    "招聘系统角色 · COMP_LEAD", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_cfo", "财务负责人", "u9009@mock.athena.local", UserRole.MEMBER, "U9009",
+                    "招聘系统角色 · CFO", MOCK_DEPT_FIN_ID),
+            new UserSeed("mock_recruit_vendor_ops", "供应商运营", "u9010@mock.athena.local", UserRole.MEMBER, "U9010",
+                    "招聘系统角色 · VENDOR_OPS", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_campus_ops", "校招运营", "u9011@mock.athena.local", UserRole.MEMBER, "U9011",
+                    "招聘系统角色 · CAMPUS_OPS", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_analyst", "招聘数据分析师", "u9012@mock.athena.local", UserRole.MEMBER, "U9012",
+                    "招聘系统角色 · ANALYST", MOCK_DEPT_HR_ID),
+            new UserSeed("mock_recruit_executive", "集团高管", "u9013@mock.athena.local", UserRole.MEMBER, "U9013",
+                    "招聘系统角色 · EXECUTIVE", MOCK_DEPT_ROOT_ID),
+            new UserSeed("mock_recruit_employee", "普通员工", "u9014@mock.athena.local", UserRole.MEMBER, "U9014",
+                    "招聘系统角色 · EMPLOYEE", MOCK_DEPT_PLATFORM_ID));
 
     private static final List<ScopeSeed> MOCK_SCOPES = List.of(
             new ScopeSeed("mock_fin_admin", MOCK_DEPT_FIN_ID, true),
@@ -114,7 +143,7 @@ public class MockOrgSeeder implements ApplicationRunner {
     }
 
     /**
-     * 幂等预置 5 个 Mock 部门与 6 个 Mock 账号，不覆盖已有自定义变更。
+     * 幂等预置 5 个 Mock 部门与 20 个 Mock 账号，不覆盖已有自定义变更。
      */
     @Transactional(rollbackFor = Exception.class)
     public void seed() {

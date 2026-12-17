@@ -568,6 +568,17 @@ class OrgServiceTest {
                             ctx, "mock_fin_admin", "dept_fin", true);
                     OrgPostgresTestSupport.seedDeptAdminScope(
                             ctx, "mock_fin_admin", "dept_fin", true);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_local",
+                            "local@corp.com",
+                            "本地员工",
+                            UserRole.SUPER_ADMIN,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            "LOCAL001",
+                            null,
+                            null);
 
                     UserOrgMembership membership =
                             ctx.orgService().getUserOrgMembership("mock_fin_admin");
@@ -577,6 +588,11 @@ class OrgServiceTest {
                     List<OrgUserResponse> mockUsers = ctx.orgService().listActiveMockUsers();
                     assertThat(mockUsers).hasSize(1);
                     assertThat(mockUsers.get(0).id()).isEqualTo("mock_fin_admin");
+
+                    List<OrgUserResponse> allAccounts = ctx.orgService().listActiveAccounts();
+                    assertThat(allAccounts)
+                            .extracting(OrgUserResponse::id)
+                            .containsExactlyInAnyOrder("mock_fin_admin", "usr_local");
                 });
     }
 

@@ -24,7 +24,11 @@ public class KnowledgeMaintenanceFilter extends OncePerRequestFilter {
         boolean read = Set.of("GET", "HEAD", "OPTIONS").contains(method);
         boolean search = "POST".equals(method) && path.matches("/api/v1/knowledge-bases/[^/]+/search");
         boolean auth = "POST".equals(method)
-                && Set.of("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/mock/login").contains(path);
+                && Set.of(
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/logout",
+                        "/api/v1/auth/mock/login",
+                        "/api/v1/auth/test/login").contains(path);
         if (path.startsWith("/api/") && !read && !search && !auth) {
             response.setStatus(503);
             response.setContentType("application/json;charset=UTF-8");

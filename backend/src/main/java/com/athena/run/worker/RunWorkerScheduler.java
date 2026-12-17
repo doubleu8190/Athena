@@ -338,7 +338,7 @@ public class RunWorkerScheduler {
 
         try {
             // 在执行虚拟线程内注册当前代次的流式推流资格，避免阻塞主抢占循环，并跳过无需直推的子 Run
-            boolean subagentRun = run.getParentRunId() != null && !run.getParentRunId().isBlank();
+            boolean subagentRun = run.isSubagent();
             boolean streamAllowed = false;
             if (!subagentRun) {
                 try {

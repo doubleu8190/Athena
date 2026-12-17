@@ -229,11 +229,18 @@ describe("AdminEvalsPage", () => {
       expect(screen.getByText("100.0%")).toBeInTheDocument();
     });
 
-    await user.selectOptions(screen.getByLabelText("对比基线"), "erun_2");
+    const baselineSelect = screen.getByRole("combobox", { name: "对比基线" });
+    await user.click(baselineSelect);
+    await user.click(screen.getByRole("option", { name: "上次实验" }));
     expect(await screen.findByText("通过率下降")).toBeInTheDocument();
     expect(screen.getByText("稳定用例")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "只看回归" }));
     expect(screen.queryByText("稳定用例")).toBeNull();
+
+    await user.click(baselineSelect);
+    await user.click(screen.getByRole("option", { name: "不对比" }));
+    expect(baselineSelect).toHaveTextContent("选择实验");
+    expect(screen.queryByText("通过率下降")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "设为推荐基线" }));
     expect(await screen.findByRole("button", { name: "取消推荐基线" })).toBeInTheDocument();
@@ -345,11 +352,11 @@ describe("AdminEvalsPage", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "实验运行与报告" }));
 
-    const select = (await screen.findByLabelText("对比基线")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.value).toBe("erun_001");
-    });
+    const select = await screen.findByRole("combobox", { name: "对比基线" });
+    await waitFor(() => expect(select).toHaveTextContent("历史推荐基线 v1"));
+    await user.click(select);
     expect(screen.getByRole("option", { name: "历史推荐基线 v1" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     expect(await screen.findByText("通过率下降")).toBeInTheDocument();
   });
 });

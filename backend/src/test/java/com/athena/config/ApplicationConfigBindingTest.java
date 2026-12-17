@@ -98,6 +98,7 @@ class ApplicationConfigBindingTest {
         assertEquals(60L, httpClient.readTimeoutSeconds());
         assertTrue(httpClient.retryOnConnectionFailure());
         assertEquals(IdentitySpoofingPolicy.OVERRIDE, security.identitySpoofingPolicy());
+        assertEquals("employee_no", security.identityBoundParams().get("operator_id"));
         assertEquals("employee_no", security.identityBoundParams().get("operator_no"));
         assertEquals("INFO", env.getProperty("logging.level.com.athena"));
     }

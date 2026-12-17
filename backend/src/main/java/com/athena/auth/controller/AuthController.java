@@ -139,6 +139,16 @@ public class AuthController {
         return okWithSession(authService.mockLogin(body.userId()));
     }
 
+    @GetMapping("/test/accounts")
+    public ResponseEntity<MockUserListResponse> testAccounts() {
+        return noStoreOk(authService.listTestAccounts());
+    }
+
+    @PostMapping("/test/login")
+    public ResponseEntity<UserResponse> testLogin(@Valid @RequestBody MockLoginRequest body) {
+        return okWithSession(authService.testLogin(body.userId()));
+    }
+
     private static <T> ResponseEntity<T> noStoreOk(T body) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
     }

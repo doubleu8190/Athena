@@ -23,8 +23,20 @@ export function listMockUsers(): Promise<MockUsersResponse> {
   });
 }
 
+export function listTestAccounts(): Promise<MockUsersResponse> {
+  return apiGet("/api/v1/auth/test/accounts", {
+    cache: "no-store",
+  });
+}
+
 export function mockLogin(userId: string): Promise<User> {
   return apiPost("/api/v1/auth/mock/login", {
+    body: { user_id: userId },
+  });
+}
+
+export function testLogin(userId: string): Promise<User> {
+  return apiPost("/api/v1/auth/test/login", {
     body: { user_id: userId },
   });
 }

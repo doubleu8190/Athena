@@ -60,7 +60,9 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
             "GET /api/v1/auth/feishu/authorize",
             "GET /api/v1/auth/feishu/callback",
             "GET /api/v1/auth/mock/users",
-            "POST /api/v1/auth/mock/login");
+            "POST /api/v1/auth/mock/login",
+            "GET /api/v1/auth/test/accounts",
+            "POST /api/v1/auth/test/login");
 
     private final ObjectProvider<Authenticator> authenticatorProvider;
     private final AthenaProperties properties;

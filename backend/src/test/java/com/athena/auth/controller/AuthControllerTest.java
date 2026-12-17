@@ -11,6 +11,7 @@ import static com.athena.auth.AuthPostgresTestSupport.seedUserDepartment;
 import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -95,6 +96,10 @@ class AuthControllerTest {
                 .andExpect(header().string(HttpHeaders.LOCATION, containsString("cli_offline")));
 
         mvc.perform(get("/api/v1/auth/mock/users"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("auth_mock_not_enabled"));
+
+        mvc.perform(get("/api/v1/auth/test/accounts"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("auth_mock_not_enabled"));
     }
@@ -238,7 +243,7 @@ class AuthControllerTest {
 
                         mvc.perform(
                                         post("/api/v1/auth/mock/login")
-                                                .header("Host", "localhost:8000")
+                                                        .header("Host", "localhost:8000")
                                                 .header("Origin", "http://localhost:8000")
                                                 .contentType(MediaType.APPLICATION_JSON)
                                                 .content("{\"user_id\":\"unknown\"}"))
@@ -252,8 +257,24 @@ class AuthControllerTest {
                                                 .contentType(MediaType.APPLICATION_JSON)
                                                 .content("{\"user_id\":\"mock_super_admin\"}"))
                                 .andExpect(status().isOk())
+                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
+                                        .andExpect(jsonPath("$.id").value("mock_super_admin"));
+
+                        mvc.perform(get("/api/v1/auth/test/accounts"))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.items.length()").value(3))
+                                .andExpect(jsonPath("$.items[*].id").value(hasItem("usr_1")))
+                                .andExpect(jsonPath("$.items[*].id").value(hasItem("mock_super_admin")));
+
+                        mvc.perform(
+                                        post("/api/v1/auth/test/login")
+                                                .header("Host", "localhost:8000")
+                                                .header("Origin", "http://localhost:8000")
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content("{\"user_id\":\"usr_1\"}"))
+                                .andExpect(status().isOk())
                                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
-                                .andExpect(jsonPath("$.id").value("mock_super_admin"));
+                                .andExpect(jsonPath("$.id").value("usr_1"));
                 });
     }
 

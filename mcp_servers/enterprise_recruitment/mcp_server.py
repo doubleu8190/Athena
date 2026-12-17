@@ -27,6 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from mcp_servers.common import MCPServer, call_store, configure_stderr_logging
+from mcp_servers.enterprise_recruitment.accounts import provision_role_accounts
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
 from mcp_servers.enterprise_recruitment.services.analytics_service import AnalyticsService
 from mcp_servers.enterprise_recruitment.services.candidate_service import CandidateService
@@ -1196,6 +1197,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="将当前数据库全量快照导出到指定 JSON 文件路径",
     )
+    parser.add_argument(
+        "--provision-role-accounts",
+        action="store_true",
+        help="为每个 RBAC 角色创建或恢复一个独立测试账号",
+    )
     return parser.parse_args(argv)
 
 
@@ -1209,13 +1215,22 @@ def main(argv: list[str] | None = None) -> int:
     db_path = resolve_db_path(args.state_file)
     db = RecruitmentDB(db_path)
 
-    has_cli_action = bool(args.reset_state or args.advance_hours is not None or args.dump_json)
+    has_cli_action = bool(
+        args.reset_state
+        or args.provision_role_accounts
+        or args.advance_hours is not None
+        or args.dump_json
+    )
     cli_output: dict[str, Any] = {"ok": True, "state_file": str(db_path)}
 
     if args.reset_state:
         reset_res = db.reset_to_baseline()
         cli_output["reset"] = reset_res
         logger.info("database_reset state_file=%s", db_path)
+
+    if args.provision_role_accounts:
+        cli_output["role_accounts"] = provision_role_accounts(db)
+        logger.info("role_accounts_provisioned state_file=%s", db_path)
 
     if args.advance_hours is not None:
         sim_svc = SimulationService(db)
@@ -1236,7 +1251,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(json.dumps(cli_output, ensure_ascii=False, indent=2) + "\n")
             sys.stdout.flush()
             return 0
-        sys.stderr.write("error: 必须指定 --profile 启动 MCP 服务，或使用 --reset-state / --advance-hours / --dump-json。\n")
+        sys.stderr.write(
+            "error: 必须指定 --profile 启动 MCP 服务，或使用 --reset-state / --provision-role-accounts / --advance-hours / --dump-json。\n"
+        )
         return 2
 
     server = build_server(args.profile, db, bound_operator=args.bound_operator)

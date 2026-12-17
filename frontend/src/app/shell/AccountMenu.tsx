@@ -7,6 +7,7 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 
 import { authErrorMessage } from "../../features/auth/errorMessages";
+import { getAuthProviders } from "../../features/auth/api";
 import {
   getPrimaryDepartment,
   getUserDisplayName,
@@ -58,9 +59,18 @@ export function AccountMenu({
 
   const handleLogout = async () => {
     onLogoutError(null);
+    let destination = "/login";
+    try {
+      const providers = await getAuthProviders();
+      if (providers.mock_enabled) {
+        destination = "/select-account";
+      }
+    } catch {
+      // 登录方式查询失败不阻断退出，退回普通登录页由服务端状态决定后续入口。
+    }
     try {
       await logoutMutation.mutateAsync();
-      navigate("/login", { replace: true });
+      navigate(destination, { replace: true });
     } catch (error) {
       const message = authErrorMessage(error);
       onLogoutError(message);

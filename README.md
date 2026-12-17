@@ -63,6 +63,14 @@ npm run dev
 - 首次登录前可用下文的 `bootstrap-super-admin` 创建本地管理员。登录后进入“管理 → 模型”，配置并启用一个支持流式输出和工具调用的默认模型，再发起对话。
 - 知识库向量索引需要单独提供 Embedding 服务（`ATHENA_EMBEDDING_*`）。可通过 `ATHENA_RERANK_*` 配置重排服务。
 
+### 测试环境账号选择登录
+
+非生产环境设置 `ATHENA_AUTH_MOCK_ENABLED=true` 后，后端启动时会幂等预置 5 个测试部门、6 个平台测试账号与 14 个招聘系统角色测试账号，覆盖 `super_admin`、`dept_admin`、`member` 三个平台角色以及招聘系统的 14 个 RBAC 角色。招聘角色账号的工号为 `U9001` 至 `U9014`，与招聘 MCP 的 `operator_id` 一致；`athena.security.identity-bound-params.operator_id=employee_no` 会把已登录用户的工号自动绑定到 MCP 的 `operator_id`，模型不会看到该身份参数。登录页会默认跳转到 `/select-account`，按平台角色列出所有启用账号（包括已有账号）；点击任一账号即可建立真实会话。退出登录后也会回到该页面。
+
+账号选择页保留“使用邮箱密码登录”入口，跳转到 `/login?local=1`。`ATHENA_ENV=production` 时测试账号选择接口不可用，即使环境变量设为 `true`；生产环境的普通登录仍使用 `/login`。`ATHENA_AUTH_MOCK_ENABLED` 在根目录 `compose.yml` 中透传给后端。
+
+同一测试环境启动流程会挂载 `mcp_servers/` 并幂等注册 8 个招聘系统 MCP Profile（共 53 个工具），工具目录可在“管理后台 → MCP 服务”和“工具审批策略”查看。详见 [测试环境招聘 MCP 联动](mcp_servers/README.md#测试环境招聘-mcp-联动)。
+
 ## Docker Compose 启动
 
 先按本地开发步骤启动基础设施并导出凭据。后端和前端使用各自的 Compose 项目。默认通过 `host.docker.internal` 访问宿主机映射端口。部署时需确认容器可达各依赖。如果宿主机只向回环地址发布依赖端口，且该地址对容器不可达，可使用宿主机运行后端，或为容器配置共享网络及对应的依赖地址。

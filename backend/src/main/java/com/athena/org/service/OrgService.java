@@ -284,13 +284,29 @@ public class OrgService {
      */
     @SuppressWarnings("null")
     public List<OrgUserResponse> listActiveMockUsers() {
+        return listActiveAccounts(true);
+    }
+
+    /**
+     * 读取测试环境可选择的全部活跃账号及其部门、管辖范围。
+     */
+    @SuppressWarnings("null")
+    public List<OrgUserResponse> listActiveAccounts() {
+        return listActiveAccounts(false);
+    }
+
+    @SuppressWarnings("null")
+    private List<OrgUserResponse> listActiveAccounts(boolean mockOnly) {
+        LambdaQueryWrapper<UserEntity> query = new LambdaQueryWrapper<UserEntity>()
+                .eq(UserEntity::getStatus, UserStatus.ACTIVE)
+                .isNull(UserEntity::getDeletedAt)
+                .orderByAsc(UserEntity::getEmployeeNo)
+                .orderByAsc(UserEntity::getId);
+        if (mockOnly) {
+            query.eq(UserEntity::getAuthProvider, "mock");
+        }
         List<UserEntity> rows = userMapper.selectList(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getAuthProvider, "mock")
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt)
-                        .orderByAsc(UserEntity::getEmployeeNo)
-                        .orderByAsc(UserEntity::getId));
+                query);
         List<String> userIds = rows.stream().map(UserEntity::getId).toList();
         OrgRelations relations = loadOrgRelations(userIds);
         return rows.stream().map(row -> buildOrgUserResponse(row, relations)).toList();

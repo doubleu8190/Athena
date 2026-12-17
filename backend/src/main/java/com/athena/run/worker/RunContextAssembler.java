@@ -1237,7 +1237,7 @@ public class RunContextAssembler {
         appendOptionalUserField(sb, "岗位", user.getJobTitle());
         appendOptionalUserField(sb, "所属部门", resolvePrimaryDepartmentName(ownerId));
         sb.append(
-                "说明：操作人、申请人或稽核人身份参数（如 operator_no、auditor_no）由系统在执行时自动绑定当前登录用户，禁止伪造或代填他人工号。");
+                "说明：操作人、申请人或稽核人身份参数（如 operator_id、operator_no、auditor_no）由系统在执行时自动绑定当前登录用户，禁止伪造或代填他人工号。");
         parts.add(sb.toString());
     }
 

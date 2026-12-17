@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  */
 public final class PromptBoundarySanitizer {
 
-    public static final String REFERENCE_CONTEXT_TAG = "athena_reference_context";
+    public static final String REFERENCE_CONTEXT_TAG = "reference_context";
     public static final String PROJECT_INSTRUCTIONS_TAG = "project_instructions";
     public static final String USER_WORK_PROFILE_TAG = "user_work_profile";
     public static final String USER_EXPLICIT_MEMORIES_TAG = "user_explicit_memories";

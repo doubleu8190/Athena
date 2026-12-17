@@ -173,6 +173,7 @@ athena:
   security:
     identity-spoofing-policy: ${ATHENA_SECURITY_IDENTITY_SPOOFING_POLICY:override}
     identity-bound-params:
+      operator_id: employee_no
       operator_no: employee_no
       auditor_no: employee_no
       applicant_no: employee_no

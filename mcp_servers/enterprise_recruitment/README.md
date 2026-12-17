@@ -10,6 +10,7 @@ mcp_servers/enterprise_recruitment/
 ├── db.py                         # SQLite WAL 连接、28 张表 DDL、幂等与不可变审计日志
 ├── clock.py                      # 确定性虚拟时钟（基线 2026-11-24T09:00:00+08:00）
 ├── auth.py                       # RBAC / 部门 ABAC / SoD / 进程级绑定与字段脱敏
+├── accounts.py                   # 每个 RBAC 角色一个独立测试账号的幂等创建与查询
 ├── errors.py                     # 标准化业务错误码与结构化异常
 ├── seed_data.py                  # Athena 基线快照（24 部门、42 员工、14 需求、54 候选人等）
 ├── services/                     # 7 个领域服务
@@ -23,7 +24,8 @@ mcp_servers/enterprise_recruitment/
 └── tests/                        # 零 Mock 真实 SQLite + stdio 集成测试
     ├── test_e2e_workflows.py
     ├── test_permissions_and_sod.py
-    └── test_stdio_protocol.py
+    ├── test_stdio_protocol.py
+    └── test_role_accounts_and_business_functions.py
 ```
 
 ## 8 个 Profile 与工具数量（合计 53）
@@ -38,6 +40,39 @@ mcp_servers/enterprise_recruitment/
 | `campus_ops` | 校园招聘专员 | 6 |
 | `analytics` | 招聘效能分析与合规审计 | 5 |
 | `sim_admin` | 虚拟时钟、外部回调与状态重置（测试/仿真专用） | 7 |
+
+## 角色测试账号
+
+模拟系统以 `employees` 表中的在职员工作为 `operator_id` 账号，不保存密码。`accounts.py` 为基线中实际使用的 14 个 RBAC 角色各定义一个独立账号；账号工号排在既有 `QLxxxx` 工号之后，不改变既有审批人解析结果。
+
+| 角色 | 账号工号 | 姓名 |
+|---|---|---|
+| `HR_RECRUITER` | `U9001` | 招聘专员角色账号 |
+| `HR_LEAD` | `U9002` | 招聘负责人角色账号 |
+| `HRD` | `U9003` | 人力资源总监角色账号 |
+| `HIRING_MANAGER` | `U9004` | 用人主管角色账号 |
+| `INTERVIEWER` | `U9005` | 面试官角色账号 |
+| `DEPT_VP` | `U9006` | 部门 VP 角色账号 |
+| `APPROVER` | `U9007` | 审批人角色账号 |
+| `COMP_LEAD` | `U9008` | 薪酬负责人角色账号 |
+| `CFO` | `U9009` | 财务负责人角色账号 |
+| `VENDOR_OPS` | `U9010` | 供应商运营角色账号 |
+| `CAMPUS_OPS` | `U9011` | 校招运营角色账号 |
+| `ANALYST` | `U9012` | 数据分析师角色账号 |
+| `EXECUTIVE` | `U9013` | 集团高管角色账号 |
+| `EMPLOYEE` | `U9014` | 普通员工角色账号 |
+
+`EXECUTIVE` 与 `EMPLOYEE` 没有业务工具授权，用于验证未授权访问与内推资格策略。`sim_admin` 是 Profile 名称，其工具不接收 `operator_id`，不设置对应 RBAC 账号。
+
+创建或恢复全部角色账号（幂等）：
+
+```bash
+python3 -m mcp_servers.enterprise_recruitment.mcp_server \
+  --reset-state --provision-role-accounts \
+  --state-file /tmp/athena-enterprise-recruitment/state.db
+```
+
+创建后可使用 `--bound-operator U9001` 等方式将独立进程绑定到对应角色账号。
 
 ## CLI 用法
 

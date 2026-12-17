@@ -4,6 +4,7 @@ import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 
 import { useAuth } from "../features/auth/AuthProvider";
 import { LoginPage } from "../features/auth/LoginPage";
+import { TestAccountSelectPage } from "../features/auth/TestAccountSelectPage";
 import {
   AccessDeniedPage,
   ProtectedRoute,
@@ -134,6 +135,7 @@ export function AppRoutes() {
 
         <Route element={<PublicOnlyRoute />}>
           <Route element={<LoginPage />} path="/login" />
+          <Route element={<TestAccountSelectPage />} path="/select-account" />
         </Route>
 
         <Route element={<ProtectedRoute />}>

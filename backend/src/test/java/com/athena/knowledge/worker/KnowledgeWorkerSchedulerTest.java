@@ -81,6 +81,13 @@ class KnowledgeWorkerSchedulerTest {
                                     "UPDATE knowledge_documents SET pending_version_id = NULL"
                                             + " WHERE id = ?",
                                     imp.documentId());
+                    // 测试 JVM 与 PostgreSQL 时钟可能存在毫秒级偏差，显式把任务置为 DB 时钟已到期。
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_jobs SET next_attempt_at ="
+                                            + " clock_timestamp() - interval '1 second'"
+                                            + " WHERE target_id = ?",
+                                    imp.versionId());
                     assertThat(ctx.workerScheduler().claimNextJob()).isNull();
                     Map<String, Object> dead2 =
                             ctx.jdbc()
@@ -425,7 +432,9 @@ class KnowledgeWorkerSchedulerTest {
                             .enqueueIndexJob("u1", "reindex", "kver_reidx", ctx.clock().instant());
                     ctx.jdbc()
                             .update(
-                                    "UPDATE knowledge_jobs SET attempt_count = 2 WHERE kind ="
+                                    "UPDATE knowledge_jobs SET attempt_count = 2,"
+                                            + " next_attempt_at = clock_timestamp()"
+                                            + " - interval '1 second' WHERE kind ="
                                             + " 'reindex' AND target_id = 'kver_reidx'");
 
                     KnowledgeIndexService renameMidFlightIndex =

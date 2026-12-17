@@ -99,7 +99,9 @@ class RunContextAssemblerTest {
                     assertTrue(systemPrompt.contains("自动绑定当前登录用户，禁止伪造或代填他人工号"));
                     assertTrue(systemPrompt.contains("search_session_history"));
                     assertTrue(systemPrompt.contains("get_tool_call_result"));
-                    assertTrue(systemPrompt.contains("<tool_call_index>"));
+                    assertTrue(systemPrompt.contains("先调用 search_session_history 检索工具调用清单"));
+                    assertTrue(systemPrompt.contains("protocol_tool_call_id"));
+                    assertFalse(systemPrompt.contains("<tool_call_index>"));
                     assertFalse(systemPrompt.contains("秘密项目指令"));
                     assertFalse(systemPrompt.contains("我的偏好"));
                     assertFalse(systemPrompt.contains("user_work_profile"));
@@ -236,7 +238,7 @@ class RunContextAssemblerTest {
     }
 
     @Test
-    void compressionWrapsTranscriptAndAttachesToolCallIndex() throws Exception {
+    void compressionWrapsTranscriptAndKeepsToolCallRecords() throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_asm_comp",
                 ctx -> {
@@ -350,19 +352,19 @@ class RunContextAssemblerTest {
                     RunEntity run = ctx.runMapper().selectById("run_cur");
                     run.setContextCutoffSequence(100L);
 
-                    // 1. 未压缩时 assistant 消息附带 <tool_call_index>
+                    // 1. 未压缩时 assistant 消息仅保留原始文本，不再附带 <tool_call_index>
                     List<ChatMessage> uncompressed =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, null, "system prompt");
-                    assertTrue(
+                    assertFalse(
                             uncompressed.stream()
                                     .anyMatch(
                                             m ->
                                                     "assistant".equals(m.role())
                                                             && String.valueOf(m.content())
                                                                     .contains(
-                                                                            "tc_pay_99 | payroll__calc | failed | error=ERR_BATCH_99")));
+                                                                            "<tool_call_index>")));
 
                     // 2. 配置极低触发阈值的压缩策略并触发真实本地 LLM 压缩
                     ctx.jdbc()
@@ -400,6 +402,8 @@ class RunContextAssemblerTest {
                     String refContent = String.valueOf(compressed.get(1).content());
                     assertTrue(refContent.contains("PAY-202612"));
                     assertTrue(refContent.contains("<context_episodes>"));
+                    assertTrue(refContent.contains("协议工具调用索引"));
+                    assertTrue(refContent.contains("tc_pay_99"));
                 });
     }
 

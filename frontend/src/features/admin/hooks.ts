@@ -12,6 +12,7 @@ import {
 } from "../../shared/api/client";
 import {
   batchUpdateAdminToolApproval,
+  batchUpdateAdminToolMainAgentBinding,
   createMcpServer,
   createModelProfile,
   createSubagent,
@@ -46,13 +47,16 @@ import {
   updateModelProfile,
   updateSubagent,
   updateToolApprovalPolicy,
+  updateToolMainAgentBinding,
 } from "./api";
 import type {
   AdminPageQuery,
   AdminTool,
   AdminToolBatchApprovalInput,
+  AdminToolBatchMainAgentBindingInput,
   AdminToolListResponse,
   AdminToolUpdateInput,
+  AdminToolsQuery,
   CompressionPolicyInput,
   McpServer,
   McpServerEnabledInput,
@@ -327,6 +331,46 @@ export function useMcpServers(query: AdminPageQuery) {
   });
 }
 
+const MCP_SERVER_FILTER_PAGE_SIZE = 100;
+const MCP_SERVER_FILTER_MAX_PAGES = 20;
+
+export function useAllMcpServers() {
+  return useQuery({
+    queryKey: adminKeys.mcpServersAllPages(),
+    queryFn: async () => {
+      const seenIds = new Set<string>();
+      const items: McpServer[] = [];
+      let total = 0;
+
+      for (let page = 1; page <= MCP_SERVER_FILTER_MAX_PAGES; page += 1) {
+        const response = await listMcpServers({
+          page,
+          pageSize: MCP_SERVER_FILTER_PAGE_SIZE,
+        });
+        total = response.total;
+        for (const server of response.items) {
+          if (!seenIds.has(server.id)) {
+            seenIds.add(server.id);
+            items.push(server);
+          }
+        }
+        if (
+          items.length >= total ||
+          response.items.length < MCP_SERVER_FILTER_PAGE_SIZE
+        ) {
+          break;
+        }
+      }
+
+      return {
+        items,
+        total,
+        truncated: items.length < total,
+      };
+    },
+  });
+}
+
 export function useMcpServer(
   serverId: string | undefined,
   enabled: boolean,
@@ -435,14 +479,14 @@ export function useDeleteMcpServerMutation() {
   });
 }
 
-export function useAdminTools(query: AdminPageQuery) {
+export function useAdminTools(query: AdminToolsQuery) {
   return useQuery({
     queryKey: adminKeys.tools(query),
     queryFn: () => listAdminTools(query),
   });
 }
 
-interface ToolApprovalMutationContext {
+interface ToolListMutationContext {
   identityEpoch: number;
   previous: Array<[QueryKey, AdminToolListResponse | undefined]>;
 }
@@ -453,36 +497,42 @@ interface ToolApprovalMutationVariables {
   toolId: string;
 }
 
-export function useUpdateToolApprovalMutation() {
+interface ToolMainAgentBindingMutationVariables {
+  boundToMainAgent: boolean;
+  identityEpoch: number;
+  toolId: string;
+}
+
+function useOptimisticToolToggleMutation<
+  TVariables extends { identityEpoch: number; toolId: string },
+>({
+  applyOptimistic,
+  mutateTool,
+}: {
+  applyOptimistic: (tool: AdminTool, variables: TVariables) => AdminTool;
+  mutateTool: (variables: TVariables) => Promise<AdminTool>;
+}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      identityEpoch,
-      requiresApproval,
-      toolId,
-    }: ToolApprovalMutationVariables) => {
-      if (!isAuthIdentityCurrent(identityEpoch)) {
-        // 即使 onMutate 刚结束，旧页面也不能用新身份 Cookie 发出审批写入。
+    mutationFn: (variables: TVariables) => {
+      if (!isAuthIdentityCurrent(variables.identityEpoch)) {
+        // 即使 onMutate 刚结束，旧页面也不能用新身份 Cookie 发出写入。
         throw authIdentityChangedError();
       }
-      return updateToolApprovalPolicy(toolId, requiresApproval);
+      return mutateTool(variables);
     },
-    onMutate: async ({
-      identityEpoch,
-      requiresApproval,
-      toolId,
-    }): Promise<ToolApprovalMutationContext> => {
+    onMutate: async (variables): Promise<ToolListMutationContext> => {
       // mutation 一旦跨越登录边界，后续成功、失败和失效都不能再碰新用户缓存。
       await queryClient.cancelQueries({
         queryKey: adminKeys.toolsAll(),
       });
-      if (!isAuthIdentityCurrent(identityEpoch)) {
+      if (!isAuthIdentityCurrent(variables.identityEpoch)) {
         // 在 mutationFn 执行前中止，避免旧页面的操作携带新身份 Cookie 发出。
         throw authIdentityChangedError();
       }
-      const previous = queryClient.getQueriesData<AdminToolListResponse>(
-        { queryKey: adminKeys.toolsAll() },
-      );
+      const previous = queryClient.getQueriesData<AdminToolListResponse>({
+        queryKey: adminKeys.toolsAll(),
+      });
       // 先乐观切换当前工具，失败时按 snapshot 回滚，避免界面保留未保存状态。
       queryClient.setQueriesData<AdminToolListResponse>(
         { queryKey: adminKeys.toolsAll() },
@@ -491,23 +541,17 @@ export function useUpdateToolApprovalMutation() {
             ? {
                 ...current,
                 items: current.items.map((tool) =>
-                  tool.tool_id === toolId
-                    ? {
-                        ...tool,
-                        requires_approval: requiresApproval,
-                      }
+                  tool.tool_id === variables.toolId
+                    ? applyOptimistic(tool, variables)
                     : tool,
                 ),
               }
             : current,
       );
-      return { identityEpoch, previous };
+      return { identityEpoch: variables.identityEpoch, previous };
     },
     onError: (error, _variables, context) => {
-      if (
-        !context ||
-        !isAuthIdentityCurrent(context.identityEpoch)
-      ) {
+      if (!context || !isAuthIdentityCurrent(context.identityEpoch)) {
         return;
       }
       if (isAdminForbidden(error)) {
@@ -519,10 +563,7 @@ export function useUpdateToolApprovalMutation() {
       });
     },
     onSuccess: (updated, _variables, context) => {
-      if (
-        !context ||
-        !isAuthIdentityCurrent(context.identityEpoch)
-      ) {
+      if (!context || !isAuthIdentityCurrent(context.identityEpoch)) {
         return;
       }
       queryClient.setQueriesData<AdminToolListResponse>(
@@ -539,10 +580,7 @@ export function useUpdateToolApprovalMutation() {
       );
     },
     onSettled: async (_data, _error, _variables, context) => {
-      if (
-        !context ||
-        !isAuthIdentityCurrent(context.identityEpoch)
-      ) {
+      if (!context || !isAuthIdentityCurrent(context.identityEpoch)) {
         return;
       }
       await queryClient.invalidateQueries({
@@ -552,10 +590,22 @@ export function useUpdateToolApprovalMutation() {
   });
 }
 
+export function useUpdateToolApprovalMutation() {
+  return useOptimisticToolToggleMutation<ToolApprovalMutationVariables>({
+    applyOptimistic: (tool, { requiresApproval }) => ({
+      ...tool,
+      requires_approval: requiresApproval,
+    }),
+    mutateTool: ({ requiresApproval, toolId }) =>
+      updateToolApprovalPolicy(toolId, requiresApproval),
+  });
+}
+
 export function useUpdateToolApprovalForRow(): {
   error: unknown;
   isPending: boolean;
   pendingToolId: string | null;
+  reset: () => void;
   update: (tool: AdminTool) => void;
 } {
   const mutation = useUpdateToolApprovalMutation();
@@ -563,10 +613,47 @@ export function useUpdateToolApprovalForRow(): {
     error: mutation.error,
     isPending: mutation.isPending,
     pendingToolId: mutation.variables?.toolId ?? null,
+    reset: mutation.reset,
     update: (tool) => {
       mutation.mutate({
         identityEpoch: getAuthIdentityEpoch(),
         requiresApproval: !tool.requires_approval,
+        toolId: tool.tool_id,
+      });
+    },
+  };
+}
+
+export function useUpdateToolMainAgentBindingMutation() {
+  return useOptimisticToolToggleMutation<ToolMainAgentBindingMutationVariables>(
+    {
+      applyOptimistic: (tool, { boundToMainAgent }) => ({
+        ...tool,
+        bound_to_main_agent: boundToMainAgent,
+      }),
+      mutateTool: ({ boundToMainAgent, toolId }) =>
+        updateToolMainAgentBinding(toolId, boundToMainAgent),
+    },
+  );
+}
+
+export function useUpdateToolMainAgentBindingForRow(): {
+  error: unknown;
+  isPending: boolean;
+  pendingToolId: string | null;
+  reset: () => void;
+  update: (tool: AdminTool) => void;
+} {
+  const mutation = useUpdateToolMainAgentBindingMutation();
+  return {
+    error: mutation.error,
+    isPending: mutation.isPending,
+    pendingToolId: mutation.variables?.toolId ?? null,
+    reset: mutation.reset,
+    update: (tool) => {
+      mutation.mutate({
+        boundToMainAgent: !tool.bound_to_main_agent,
+        identityEpoch: getAuthIdentityEpoch(),
         toolId: tool.tool_id,
       });
     },
@@ -647,7 +734,10 @@ export function useGenerateAdminToolResultSummaryTemplateMutation(
   });
 }
 
-export function useBatchUpdateToolApprovalMutation() {
+function useBatchToolUpdateMutation<
+  TInput,
+  TResponse extends { items: AdminTool[] },
+>(mutateBatch: (input: TInput) => Promise<TResponse>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -655,12 +745,12 @@ export function useBatchUpdateToolApprovalMutation() {
       input,
     }: {
       identityEpoch: number;
-      input: AdminToolBatchApprovalInput;
+      input: TInput;
     }) => {
       if (!isAuthIdentityCurrent(identityEpoch)) {
         throw authIdentityChangedError();
       }
-      return batchUpdateAdminToolApproval(input);
+      return mutateBatch(input);
     },
     onSuccess: async (result, variables) => {
       if (!isAuthIdentityCurrent(variables.identityEpoch)) {
@@ -686,6 +776,20 @@ export function useBatchUpdateToolApprovalMutation() {
       });
     },
   });
+}
+
+export function useBatchUpdateToolApprovalMutation() {
+  return useBatchToolUpdateMutation<
+    AdminToolBatchApprovalInput,
+    Awaited<ReturnType<typeof batchUpdateAdminToolApproval>>
+  >(batchUpdateAdminToolApproval);
+}
+
+export function useBatchUpdateToolMainAgentBindingMutation() {
+  return useBatchToolUpdateMutation<
+    AdminToolBatchMainAgentBindingInput,
+    Awaited<ReturnType<typeof batchUpdateAdminToolMainAgentBinding>>
+  >(batchUpdateAdminToolMainAgentBinding);
 }
 
 // ---------------- Subagent 管理 Hooks ----------------

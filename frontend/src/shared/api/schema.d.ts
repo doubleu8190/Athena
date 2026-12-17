@@ -792,6 +792,26 @@ export interface paths {
         patch: operations["batch_update_admin_tool_approval_api_v1_admin_tools_batch_approval_patch"];
         trace?: never;
     };
+    "/api/v1/admin/tools/batch-main-agent-binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Batch Update Admin Tool Main Agent Binding
+         * @description 单事务原子批量切换目标 MCP 工具的主 Agent 绑定状态，任一工具不存在则整批回滚。
+         */
+        patch: operations["batch_update_admin_tool_main_agent_binding_api_v1_admin_tools_batch_main_agent_binding_patch"];
+        trace?: never;
+    };
     "/api/v1/auth/feishu/authorize": {
         parameters: {
             query?: never;
@@ -1929,40 +1949,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tools": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Public Tools */
-        get: operations["list_public_tools_api_v1_tools_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tools/{tool_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Public Tool */
-        get: operations["get_public_tool_api_v1_tools__tool_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health": {
         parameters: {
             query?: never;
@@ -2059,6 +2045,16 @@ export interface components {
             updated_count: number;
         };
         /**
+         * AdminToolBatchMainAgentBindingResponse
+         * @description 批量主 Agent 绑定更新结果响应。
+         */
+        AdminToolBatchMainAgentBindingResponse: {
+            /** Items */
+            items: components["schemas"]["AdminToolResponse"][];
+            /** Updated Count */
+            updated_count: number;
+        };
+        /**
          * AdminToolListResponse
          * @description 管理员工具分页响应。
          */
@@ -2079,6 +2075,8 @@ export interface components {
         AdminToolResponse: {
             /** Approval Summary Template */
             approval_summary_template: string | null;
+            /** Bound To Main Agent */
+            bound_to_main_agent: boolean;
             /** Description */
             description: string;
             /** Display Name */
@@ -3289,32 +3287,6 @@ export interface components {
             instructions?: string | null;
             /** Name */
             name?: string | null;
-        };
-        /**
-         * PublicToolListResponse
-         * @description 工具分页响应。
-         */
-        PublicToolListResponse: {
-            /** Items */
-            items: components["schemas"]["PublicToolResponse"][];
-            /** Page */
-            page: number;
-            /** Page Size */
-            page_size: number;
-            /** Total */
-            total: number;
-        };
-        /**
-         * PublicToolResponse
-         * @description 普通用户可见的最小工具投影，彻底收口 function_name 与入参 Schema。
-         */
-        PublicToolResponse: {
-            /** Description */
-            description: string;
-            /** Display Name */
-            display_name: string | null;
-            /** Tool Id */
-            tool_id: string;
         };
         /** RunAnswerRequest */
         RunAnswerRequest: {
@@ -4590,6 +4562,8 @@ export interface components {
         ToolApprovalPolicyRequest: {
             /** Approval Summary Template */
             approval_summary_template?: string | null;
+            /** Bound To Main Agent */
+            bound_to_main_agent?: boolean | null;
             /** Display Name */
             display_name?: string | null;
             /** Parameter Labels */
@@ -4614,6 +4588,16 @@ export interface components {
         ToolBatchApprovalRequest: {
             /** Requires Approval */
             requires_approval: boolean;
+            /** Tool Ids */
+            tool_ids: string[];
+        };
+        /**
+         * ToolBatchMainAgentBindingRequest
+         * @description 原子批量切换工具主 Agent 绑定状态的请求体。
+         */
+        ToolBatchMainAgentBindingRequest: {
+            /** Bound To Main Agent */
+            bound_to_main_agent: boolean;
             /** Tool Ids */
             tool_ids: string[];
         };
@@ -6468,8 +6452,10 @@ export interface operations {
     list_admin_tools_api_v1_admin_tools_get: {
         parameters: {
             query?: {
+                bound_to_main_agent?: boolean | null;
                 page?: number;
                 page_size?: number;
+                server_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -6627,6 +6613,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminToolBatchApprovalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_update_admin_tool_main_agent_binding_api_v1_admin_tools_batch_main_agent_binding_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolBatchMainAgentBindingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminToolBatchMainAgentBindingResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9063,69 +9082,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkillDirectoryResponse"];
-                };
-            };
-        };
-    };
-    list_public_tools_api_v1_tools_get: {
-        parameters: {
-            query?: {
-                page?: number;
-                page_size?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicToolListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_public_tool_api_v1_tools__tool_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tool_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicToolResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

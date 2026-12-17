@@ -97,6 +97,7 @@ export function makeAdminTool(
   const { tool_id, ...rest } = overrides;
   return {
     approval_summary_template: null,
+    bound_to_main_agent: false,
     description: "查询内部知识索引",
     display_name: null,
     input_schema: { type: "object" },

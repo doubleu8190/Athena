@@ -391,7 +391,6 @@ public final class ToolIntegrationTestSupport {
         ToolGovernanceService toolGovernanceService(
                 McpServerMapper serverMapper,
                 McpToolMapper toolMapper,
-                AccessPolicyService accessPolicyService,
                 AuthSessionMapper authSessionMapper,
                 UserMapper userMapper,
                 TransactionTemplate transactionTemplate,
@@ -400,7 +399,6 @@ public final class ToolIntegrationTestSupport {
             return new ToolGovernanceService(
                     serverMapper,
                     toolMapper,
-                    accessPolicyService,
                     new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                     transactionTemplate,
                     approvalSummaryTemplateGenerator);

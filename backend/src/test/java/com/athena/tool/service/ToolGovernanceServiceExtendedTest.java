@@ -15,7 +15,6 @@ import com.athena.tool.ToolIntegrationTestSupport;
 import com.athena.tool.ToolIntegrationTestSupport.PgToolGovernanceContext;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
-import com.athena.tool.model.ToolModels.PublicToolListResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
@@ -79,17 +78,8 @@ class ToolGovernanceServiceExtendedTest {
                                     "M001",
                                     ctx.clock().instant());
 
-                    assertThat(ctx.toolGovernanceService().listPublicTools(memberActor, 1, 10).items())
-                            .isEmpty();
-
                     seedServer(ctx, "srv_1", "u_admin");
                     seedTool(ctx, "tool_1", "srv_1");
-
-                    PublicToolListResponse pubList =
-                            ctx.toolGovernanceService().listPublicTools(memberActor, 1, 10);
-                    assertThat(pubList.total()).isEqualTo(1L);
-                    assertThat(ctx.toolGovernanceService().getPublicTool(memberActor, "tool_1").toolId())
-                            .isEqualTo("tool_1");
 
                     AdminToolListResponse adminList =
                             ctx.toolGovernanceService().listAdminTools(adminActor, 1, 10);

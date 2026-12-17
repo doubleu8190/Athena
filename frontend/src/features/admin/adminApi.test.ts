@@ -14,6 +14,7 @@ import {
 } from "../../test/adminFixtures";
 import { jsonResponse } from "../../test/testUtils";
 import {
+  batchUpdateAdminToolMainAgentBinding,
   createMcpServer,
   createModelProfile,
   getCompressionPolicy,
@@ -33,6 +34,7 @@ import {
   updateCompressionPolicy,
   updateMcpServer,
   updateToolApprovalPolicy,
+  updateToolMainAgentBinding,
 } from "./api";
 import { adminErrorMessage, isMcpConflict } from "./errorMessages";
 import type {
@@ -192,7 +194,7 @@ describe("管理 API 契约", () => {
     });
   });
 
-  it("工具目录使用真实分页并只 PATCH 审批字段", async () => {
+  it("工具目录使用真实分页并支持 server_id / bound_to_main_agent 筛选与主 Agent 绑定更新", async () => {
     const tool = makeAdminTool({ tool_id: "tool-1" });
     const fetchMock = vi
       .fn()
@@ -201,17 +203,47 @@ describe("管理 API 契约", () => {
       )
       .mockResolvedValueOnce(
         jsonResponse({ ...tool, requires_approval: true }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ ...tool, bound_to_main_agent: true }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [{ ...tool, bound_to_main_agent: true }], updated_count: 1 }),
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    await listAdminTools({ page: 1, pageSize: 20 });
+    await listAdminTools({
+      boundToMainAgent: false,
+      page: 1,
+      pageSize: 20,
+      serverId: "mcp-1",
+    });
     await updateToolApprovalPolicy(tool.tool_id, true);
+    await updateToolMainAgentBinding(tool.tool_id, true);
+    await batchUpdateAdminToolMainAgentBinding({
+      bound_to_main_agent: true,
+      tool_ids: [tool.tool_id],
+    });
 
     expect(getRequestUrl(fetchMock.mock.calls[0][0])).toBe(
-      "/api/v1/admin/tools?page=1&page_size=20",
+      "/api/v1/admin/tools?page=1&page_size=20&server_id=mcp-1&bound_to_main_agent=false",
     );
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       body: JSON.stringify({ requires_approval: true }),
+      method: "PATCH",
+    });
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      body: JSON.stringify({ bound_to_main_agent: true }),
+      method: "PATCH",
+    });
+    expect(getRequestUrl(fetchMock.mock.calls[3][0])).toBe(
+      "/api/v1/admin/tools/batch-main-agent-binding",
+    );
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({
+      body: JSON.stringify({
+        bound_to_main_agent: true,
+        tool_ids: [tool.tool_id],
+      }),
       method: "PATCH",
     });
   });

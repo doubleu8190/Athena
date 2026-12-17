@@ -11,9 +11,12 @@ import type {
   AdminTool,
   AdminToolBatchApprovalInput,
   AdminToolBatchApprovalResponse,
+  AdminToolBatchMainAgentBindingInput,
+  AdminToolBatchMainAgentBindingResponse,
   AdminToolListResponse,
   AdminToolSummaryTemplateGenerateResponse,
   AdminToolUpdateInput,
+  AdminToolsQuery,
   CompressionPolicy,
   CompressionPolicyInput,
   McpServer,
@@ -173,10 +176,19 @@ export function deleteMcpServer(serverId: string): Promise<void> {
 }
 
 export function listAdminTools(
-  query: AdminPageQuery,
+  query: AdminToolsQuery,
 ): Promise<AdminToolListResponse> {
   return apiGet("/api/v1/admin/tools", {
-    params: { query: { page: query.page, page_size: query.pageSize } },
+    params: {
+      query: {
+        page: query.page,
+        page_size: query.pageSize,
+        ...(query.serverId ? { server_id: query.serverId } : {}),
+        ...(query.boundToMainAgent !== undefined
+          ? { bound_to_main_agent: query.boundToMainAgent }
+          : {}),
+      },
+    },
   });
 }
 
@@ -186,6 +198,16 @@ export function updateToolApprovalPolicy(
 ): Promise<AdminTool> {
   return apiPatch("/api/v1/admin/tools/{tool_id}", {
     body: { requires_approval: requiresApproval },
+    params: { path: { tool_id: toolId } },
+  });
+}
+
+export function updateToolMainAgentBinding(
+  toolId: string,
+  boundToMainAgent: boolean,
+): Promise<AdminTool> {
+  return apiPatch("/api/v1/admin/tools/{tool_id}", {
+    body: { bound_to_main_agent: boundToMainAgent },
     params: { path: { tool_id: toolId } },
   });
 }
@@ -230,6 +252,14 @@ export function batchUpdateAdminToolApproval(
   input: AdminToolBatchApprovalInput,
 ): Promise<AdminToolBatchApprovalResponse> {
   return apiPatch("/api/v1/admin/tools/batch-approval", {
+    body: input,
+  });
+}
+
+export function batchUpdateAdminToolMainAgentBinding(
+  input: AdminToolBatchMainAgentBindingInput,
+): Promise<AdminToolBatchMainAgentBindingResponse> {
+  return apiPatch("/api/v1/admin/tools/batch-main-agent-binding", {
     body: input,
   });
 }

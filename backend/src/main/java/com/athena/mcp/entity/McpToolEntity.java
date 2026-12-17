@@ -31,6 +31,7 @@ public class McpToolEntity {
     private Map<String, Object> outputSchema;
 
     private Boolean requiresApproval;
+    private Boolean boundToMainAgent;
     private ToolSideEffectLevel sideEffectLevel;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -112,6 +113,14 @@ public class McpToolEntity {
 
     public void setRequiresApproval(Boolean requiresApproval) {
         this.requiresApproval = requiresApproval;
+    }
+
+    public Boolean getBoundToMainAgent() {
+        return boundToMainAgent;
+    }
+
+    public void setBoundToMainAgent(Boolean boundToMainAgent) {
+        this.boundToMainAgent = boundToMainAgent;
     }
 
     public ToolSideEffectLevel getSideEffectLevel() {

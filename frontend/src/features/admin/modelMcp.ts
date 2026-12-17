@@ -8,6 +8,7 @@ import {
   CONTROL_CHARACTER_PATTERN,
   unicodeLength,
   validateHttpsUrl,
+  type AdminPageQuery,
   type FieldErrors,
 } from "./modelShared";
 
@@ -35,8 +36,17 @@ export type AdminToolBatchApprovalInput =
   ApiSchemas["ToolBatchApprovalRequest"];
 export type AdminToolBatchApprovalResponse =
   ApiSchemas["AdminToolBatchApprovalResponse"];
+export type AdminToolBatchMainAgentBindingInput =
+  ApiSchemas["ToolBatchMainAgentBindingRequest"];
+export type AdminToolBatchMainAgentBindingResponse =
+  ApiSchemas["AdminToolBatchMainAgentBindingResponse"];
 export type AdminToolSummaryTemplateGenerateResponse =
   ApiSchemas["ToolSummaryTemplateGenerateResponse"];
+
+export interface AdminToolsQuery extends AdminPageQuery {
+  boundToMainAgent?: boolean;
+  serverId?: string;
+}
 
 // 判别联合写入类型：基于 UpdateRequest 去除乐观锁版本，确保 secrets 必填以同时满足注册与全量更新契约。
 export type McpHttpWriteInput = Omit<

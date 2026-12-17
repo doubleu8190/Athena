@@ -1894,7 +1894,7 @@ describe("全站三级角色与分级路由守卫", () => {
       within(adminGroup).getByRole("link", { name: "MCP 服务" }),
     ).toHaveAttribute("href", "/admin/mcp");
     expect(
-      within(adminGroup).getByRole("link", { name: "工具审批策略" }),
+      within(adminGroup).getByRole("link", { name: "工具管理" }),
     ).toHaveAttribute("href", "/admin/tools");
     expect(
       within(adminGroup).getByRole("link", { name: "企业与部门技能" }),

@@ -40,7 +40,7 @@ export const SUPER_ADMIN_NAVIGATION: ShellAdminNavItem[] = [
   { icon: "models", label: "模型与压缩策略", to: "/admin/models" },
   { icon: "prompts", label: "系统提示词", to: "/admin/system-prompts" },
   { icon: "mcp", label: "MCP 服务", to: "/admin/mcp" },
-  { icon: "tools", label: "工具审批策略", to: "/admin/tools" },
+  { icon: "tools", label: "工具管理", to: "/admin/tools" },
   { icon: "skills", label: "企业与部门技能", to: "/admin/skills" },
   { icon: "subagents", label: "子智能体", to: "/admin/subagents" },
   { icon: "evals", label: "评测系统", to: "/admin/evals" },

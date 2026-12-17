@@ -33,6 +33,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -40,6 +42,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class McpToolProvider implements ToolProvider {
+
+    private static final Logger log = LoggerFactory.getLogger(McpToolProvider.class);
 
     private static final int MAX_OUTPUT_SCHEMA_HINT_CHARS = 2048;
     private static final int MAX_OUTPUT_PROP_DESC_CHARS = 80;
@@ -87,7 +91,7 @@ public class McpToolProvider implements ToolProvider {
 
     @Override
     public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
-        List<McpToolEntity> mcpTools = listReadableEnabledMcpTools(run.ownerId());
+        List<McpToolEntity> mcpTools = listReadableEnabledMcpTools(run.ownerId(), !run.isSubagentRun());
         List<ToolDescriptor> descriptors = new ArrayList<>();
         for (McpToolEntity mcpTool : mcpTools) {
             if (!options.allowsMcpServer(mcpTool.getServerId())) {
@@ -131,7 +135,19 @@ public class McpToolProvider implements ToolProvider {
                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, mcpToolId, name)) {
             return ToolProvider.subagentForbidden(mcpToolId, toolKind, mcpApproval, name);
         }
-        if (mcpTool == null || !context.options().allowsMcpServer(mcpTool.getServerId())) {
+        boolean unboundForMainAgent =
+                mcpTool != null && !isSubagentRun && !Boolean.TRUE.equals(mcpTool.getBoundToMainAgent());
+        if (mcpTool == null
+                || !context.options().allowsMcpServer(mcpTool.getServerId())
+                || unboundForMainAgent) {
+            if (unboundForMainAgent) {
+                log.warn(
+                        "mcp_tool_unbound_main_agent_blocked run_id={} owner_id={} tool_id={} function_name={}",
+                        context.runId(),
+                        context.ownerId(),
+                        mcpToolId,
+                        name);
+            }
             return PreparedToolCall.failed(
                     null,
                     "builtin",
@@ -363,7 +379,7 @@ public class McpToolProvider implements ToolProvider {
     }
 
     @SuppressWarnings("null")
-    private List<McpToolEntity> listReadableEnabledMcpTools(String userId) {
+    private List<McpToolEntity> listReadableEnabledMcpTools(String userId, boolean requireMainAgentBound) {
         List<McpServerEntity> servers = mcpServerMapper.selectList(
                 new LambdaQueryWrapper<McpServerEntity>()
                         .eq(McpServerEntity::getEnabled, true)
@@ -378,10 +394,13 @@ public class McpToolProvider implements ToolProvider {
             return List.of();
         }
         List<String> serverIds = readable.stream().map(ResourceAccessTarget::resourceId).toList();
-        return mcpToolMapper.selectList(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .in(McpToolEntity::getServerId, serverIds)
-                        .orderByAsc(McpToolEntity::getFunctionName));
+        LambdaQueryWrapper<McpToolEntity> query = new LambdaQueryWrapper<McpToolEntity>()
+                .in(McpToolEntity::getServerId, serverIds)
+                .orderByAsc(McpToolEntity::getFunctionName);
+        if (requireMainAgentBound) {
+            query.eq(McpToolEntity::getBoundToMainAgent, true);
+        }
+        return mcpToolMapper.selectList(query);
     }
 
     private McpToolEntity findReadableEnabledMcpToolByFunctionName(

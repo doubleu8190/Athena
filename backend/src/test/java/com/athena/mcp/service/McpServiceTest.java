@@ -367,6 +367,7 @@ class McpServiceTest {
                         String originalId = surviving.getId();
                         String originalFunctionName = surviving.getFunctionName();
                         surviving.setRequiresApproval(true);
+                        surviving.setBoundToMainAgent(true);
                         surviving.setDisplayName("审批请假");
                         surviving.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
                         surviving.setParameterLabels(Map.of("employee", "员工"));
@@ -400,6 +401,7 @@ class McpServiceTest {
                         assertEquals(originalId, updated.getId());
                         assertEquals(originalFunctionName, updated.getFunctionName());
                         assertTrue(updated.getRequiresApproval());
+                        assertTrue(updated.getBoundToMainAgent());
                         assertEquals("审批请假", updated.getDisplayName());
                         assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", updated.getApprovalSummaryTemplate());
                         assertEquals(Map.of("employee", "员工"), updated.getParameterLabels());
@@ -412,6 +414,7 @@ class McpServiceTest {
                                         .findFirst()
                                         .orElseThrow();
                         assertFalse(added.getRequiresApproval());
+                        assertFalse(added.getBoundToMainAgent());
                     });
         } finally {
             Files.deleteIfExists(toolsFile);

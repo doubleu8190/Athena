@@ -17,6 +17,7 @@ import {
 import { advanceAuthIdentityEpoch } from "../../shared/api/client";
 import {
   makeAdminTool,
+  makeMcpServer,
   TEST_ADMIN,
 } from "../../test/adminFixtures";
 import { jsonResponse, renderApp } from "../../test/testUtils";
@@ -87,7 +88,7 @@ describe("管理工具页", () => {
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "工具审批策略",
+        name: "工具管理",
       }),
     ).toBeInTheDocument();
     expect(await screen.findByText("后端返回 21 个工具")).toBeInTheDocument();
@@ -217,7 +218,7 @@ describe("管理工具页", () => {
     await user.click(switchB);
     expect(patchCalls).toBe(1);
     expect(
-      screen.getByText(/正在逐项保存工具审批策略/),
+      screen.getByText(/正在逐项保存工具配置/),
     ).toBeInTheDocument();
 
     patchGate.resolve(
@@ -715,7 +716,7 @@ describe("管理工具页", () => {
     await user.click(batchEnableBtn);
 
     expect(
-      await screen.findByText(/正在批量保存工具审批策略/),
+      await screen.findByText(/正在批量保存工具配置/),
     ).toBeInTheDocument();
     expect(batchEnableBtn).toBeDisabled();
     expect(
@@ -1155,5 +1156,366 @@ describe("管理工具页 - 智能生成审批摘要模板", () => {
     expect(
       await screen.findByText("报销单号：[(${fmt(result['order_no'])})]"),
     ).toBeInTheDocument();
+  });
+
+  it("单条切换绑定主 Agent 开关失败时回滚，批量绑定/解绑调用 batch-main-agent-binding", async () => {
+    let toolsList = [
+      makeAdminTool({ ...TOOL_A, bound_to_main_agent: false }),
+      makeAdminTool({ ...TOOL_B, bound_to_main_agent: false }),
+    ];
+    const patchGate = deferred<Response>();
+    let batchBindingBody: Record<string, unknown> | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          return jsonResponse(listResponse([makeMcpServer({ id: "mcp-1", name: "HR 服务" })], 1, 100, 1));
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          return jsonResponse(listResponse(toolsList, 1, 20, 2));
+        }
+        if (
+          url.pathname === `/api/v1/admin/tools/${TOOL_A.tool_id}` &&
+          method === "PATCH"
+        ) {
+          return await patchGate.promise;
+        }
+        if (
+          url.pathname === "/api/v1/admin/tools/batch-main-agent-binding" &&
+          method === "PATCH"
+        ) {
+          batchBindingBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >;
+          const nextBound = Boolean(batchBindingBody.bound_to_main_agent);
+          toolsList = toolsList.map((item) => ({
+            ...item,
+            bound_to_main_agent: nextBound,
+          }));
+          return jsonResponse({
+            items: toolsList,
+            updated_count: toolsList.length,
+          });
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools");
+
+    const bindSwitchA = await screen.findByRole("switch", {
+      name: `${TOOL_A.function_name} 绑定主 Agent`,
+    });
+    expect(bindSwitchA).toHaveAttribute("aria-checked", "false");
+
+    await user.click(bindSwitchA);
+    await waitFor(() => {
+      expect(bindSwitchA).toHaveAttribute("aria-checked", "true");
+    });
+
+    patchGate.resolve(
+      jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422),
+    );
+    expect(
+      await screen.findByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(bindSwitchA).toHaveAttribute("aria-checked", "false");
+    });
+
+    await user.click(screen.getByRole("checkbox", { name: "全选当前页工具" }));
+    await user.click(screen.getByRole("button", { name: "批量绑定主 Agent" }));
+
+    await waitFor(() => {
+      expect(bindSwitchA).toHaveAttribute("aria-checked", "true");
+    });
+    expect(batchBindingBody).toEqual({
+      bound_to_main_agent: true,
+      tool_ids: [TOOL_A.tool_id, TOOL_B.tool_id],
+    });
+  });
+
+  it("支持按 MCP 服务筛选工具列表", async () => {
+    const requestedServerIds: Array<string | null> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          return jsonResponse(
+            listResponse(
+              [
+                makeMcpServer({ id: "mcp-1", name: "HR 服务" }),
+                makeMcpServer({ id: "mcp-2", name: "CRM 服务" }),
+              ],
+              1,
+              100,
+              2,
+            ),
+          );
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          const sid = url.searchParams.get("server_id");
+          requestedServerIds.push(sid);
+          const all = [TOOL_A, TOOL_B];
+          const filtered = sid ? all.filter((item) => item.server_id === sid) : all;
+          return jsonResponse(listResponse(filtered, 1, 20, filtered.length));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools");
+
+    await screen.findByText(TOOL_A.function_name);
+    expect(screen.getByText(TOOL_B.function_name)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "按 MCP 服务筛选" }));
+    await user.click(await screen.findByRole("option", { name: "CRM 服务" }));
+
+    await waitFor(() => {
+      expect(requestedServerIds).toContain("mcp-2");
+    });
+    expect(screen.queryByText(TOOL_A.function_name)).not.toBeInTheDocument();
+    expect(screen.getByText(TOOL_B.function_name)).toBeInTheDocument();
+  });
+
+  it("不同写入操作失败时会互清旧错误提示，避免旧错误遮蔽新错误", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          return jsonResponse(
+            listResponse([makeMcpServer({ id: "mcp-1", name: "HR 服务" })], 1, 100, 1),
+          );
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          return jsonResponse(listResponse([TOOL_A, TOOL_B], 1, 20, 2));
+        }
+        if (
+          url.pathname === `/api/v1/admin/tools/${TOOL_A.tool_id}` &&
+          method === "PATCH"
+        ) {
+          return jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422);
+        }
+        if (
+          url.pathname === "/api/v1/admin/tools/batch-main-agent-binding" &&
+          method === "PATCH"
+        ) {
+          return jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools");
+
+    const approvalSwitchA = await screen.findByRole("switch", {
+      name: `${TOOL_A.function_name} 需要审批`,
+    });
+    const bindSwitchA = screen.getByRole("switch", {
+      name: `${TOOL_A.function_name} 绑定主 Agent`,
+    });
+
+    // 1. 切换审批开关失败，显示审批策略错误
+    await user.click(approvalSwitchA);
+    expect(
+      await screen.findByText(/审批策略保存失败，界面已恢复服务端原状态/),
+    ).toBeInTheDocument();
+
+    // 2. 切换主 Agent 绑定开关失败，旧审批错误被清除并展示绑定错误
+    await user.click(bindSwitchA);
+    expect(
+      await screen.findByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/审批策略保存失败，界面已恢复服务端原状态/),
+    ).not.toBeInTheDocument();
+
+    // 3. 批量操作失败，旧绑定错误被清除并展示批量错误
+    await user.click(screen.getByRole("checkbox", { name: "全选当前页工具" }));
+    await user.click(screen.getByRole("button", { name: "批量绑定主 Agent" }));
+    expect(await screen.findByText(/批量操作保存失败/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("超过 100 个 MCP 服务时自动翻页拉取全部服务", async () => {
+    const requestedServerPages: string[] = [];
+    const requestedToolServerIds: Array<string | null> = [];
+    const firstPageServers = Array.from({ length: 100 }, (_, index) =>
+      makeMcpServer({
+        id: `mcp-${index + 1}`,
+        name: `服务 ${index + 1}`,
+      }),
+    );
+    const secondPageServer = makeMcpServer({
+      id: "mcp-101",
+      name: "第 101 个服务",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          const page = url.searchParams.get("page") ?? "1";
+          const pageSize = url.searchParams.get("page_size") ?? "100";
+          requestedServerPages.push(`${page}:${pageSize}`);
+          if (page === "1") {
+            return jsonResponse(listResponse(firstPageServers, 1, 100, 101));
+          }
+          return jsonResponse(listResponse([secondPageServer], 2, 100, 101));
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          const sid = url.searchParams.get("server_id");
+          requestedToolServerIds.push(sid);
+          return jsonResponse(listResponse([TOOL_A], 1, 20, 1));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools");
+
+    await screen.findByText(TOOL_A.function_name);
+    await waitFor(() => {
+      expect(requestedServerPages).toEqual(["1:100", "2:100"]);
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "按 MCP 服务筛选" }));
+    await user.click(
+      await screen.findByRole("option", { name: "第 101 个服务" }),
+    );
+
+    await waitFor(() => {
+      expect(requestedToolServerIds).toContain("mcp-101");
+    });
+  });
+
+  it("MCP 服务筛选列表加载失败时显示提示并支持重试恢复", async () => {
+    let serverCallCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          serverCallCount += 1;
+          if (serverCallCount === 1) {
+            return jsonResponse({ detail: "server_list_unavailable" }, 500);
+          }
+          return jsonResponse(
+            listResponse(
+              [makeMcpServer({ id: "mcp-2", name: "CRM 服务" })],
+              1,
+              100,
+              1,
+            ),
+          );
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          return jsonResponse(listResponse([TOOL_A], 1, 20, 1));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools");
+
+    expect(
+      await screen.findByText(/MCP 服务筛选列表加载失败/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "重试" }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/MCP 服务筛选列表加载失败/),
+      ).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "按 MCP 服务筛选" }));
+    expect(
+      await screen.findByRole("option", { name: "CRM 服务" }),
+    ).toBeInTheDocument();
+  });
+
+  it("URL 携带未知或已删除 server_id 时下拉框展示兜底项", async () => {
+    const requestedToolServerIds: Array<string | null> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.pathname === "/api/v1/auth/me") {
+          return jsonResponse(TEST_ADMIN);
+        }
+        if (url.pathname === "/api/v1/admin/mcp/servers") {
+          return jsonResponse(
+            listResponse(
+              [makeMcpServer({ id: "mcp-1", name: "HR 服务" })],
+              1,
+              100,
+              1,
+            ),
+          );
+        }
+        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
+          const sid = url.searchParams.get("server_id");
+          requestedToolServerIds.push(sid);
+          return jsonResponse(listResponse([], 1, 20, 0));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/tools?server_id=mcp-deleted");
+
+    const filterTrigger = await screen.findByRole("combobox", {
+      name: "按 MCP 服务筛选",
+    });
+    await waitFor(() => {
+      expect(filterTrigger).toHaveTextContent("未匹配服务（mcp-deleted）");
+    });
+
+    await user.click(filterTrigger);
+    await user.click(
+      await screen.findByRole("option", { name: "全部 MCP 服务" }),
+    );
+
+    await waitFor(() => {
+      expect(requestedToolServerIds).toContain(null);
+    });
   });
 });

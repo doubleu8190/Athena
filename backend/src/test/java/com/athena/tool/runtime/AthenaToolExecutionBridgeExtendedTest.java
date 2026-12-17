@@ -318,6 +318,7 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolOk.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolOk.setOutputSchema(Map.of("type", "object", "properties", Map.of("k", Map.of("type", "integer"))));
                     mcpToolOk.setRequiresApproval(false);
+                    mcpToolOk.setBoundToMainAgent(true);
                     mcpToolOk.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                     mcpToolOk.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolOk);
@@ -356,6 +357,7 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolErr.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setRequiresApproval(false);
+                    mcpToolErr.setBoundToMainAgent(true);
                     mcpToolErr.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolErr.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolErr);
@@ -390,6 +392,7 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolBroken.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setRequiresApproval(false);
+                    mcpToolBroken.setBoundToMainAgent(true);
                     mcpToolBroken.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolBroken.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolBroken);

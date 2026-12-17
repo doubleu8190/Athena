@@ -1,4 +1,4 @@
-import type { AdminPageQuery, SystemPromptKind } from "./model";
+import type { AdminPageQuery, AdminToolsQuery, SystemPromptKind } from "./model";
 import { ADMIN_QUERY_ROOT } from "../../app/queryClient";
 
 export const adminKeys = {
@@ -17,6 +17,7 @@ export const adminKeys = {
       query.pageSize,
     ] as const,
   mcpServersAll: () => ["admin", "mcp", "servers"] as const,
+  mcpServersAllPages: () => ["admin", "mcp", "servers", "all"] as const,
   modelProfiles: () =>
     ["admin", "llm", "model-profiles"] as const,
   skill: (skillId: string) =>
@@ -82,13 +83,15 @@ export const adminKeys = {
       kind,
       "versions",
     ] as const,
-  tools: (query: AdminPageQuery) =>
+  tools: (query: AdminToolsQuery) =>
     [
       "admin",
       "tools",
       "list",
       query.page,
       query.pageSize,
+      query.serverId ?? null,
+      query.boundToMainAgent ?? null,
     ] as const,
   toolsAll: () => ["admin", "tools"] as const,
   subagents: (query: AdminPageQuery) =>

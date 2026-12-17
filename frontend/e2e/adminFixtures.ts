@@ -68,6 +68,7 @@ interface McpFixture {
 
 interface ToolFixture {
   approval_summary_template: string | null;
+  bound_to_main_agent: boolean;
   description: string;
   display_name: string | null;
   input_schema: Record<string, unknown>;
@@ -191,6 +192,7 @@ export async function installAdminFixtures(
         parameter_labels: { query: "检索关键词" },
         remote_name: "knowledge_search",
         requires_approval: false,
+        bound_to_main_agent: false,
         result_labels: {},
         server_id: "mcp-e2e",
         tool_id: "tool-e2e",
@@ -352,11 +354,25 @@ export async function installAdminFixtures(
       path === "/api/v1/admin/tools" &&
       method === "GET"
     ) {
+      const serverId = url.searchParams.get("server_id")?.trim() || null;
+      const boundParam = url.searchParams.get("bound_to_main_agent");
+      const filtered = state.tools.filter((tool) => {
+        if (serverId && tool.server_id !== serverId) {
+          return false;
+        }
+        if (boundParam === "true" && !tool.bound_to_main_agent) {
+          return false;
+        }
+        if (boundParam === "false" && tool.bound_to_main_agent) {
+          return false;
+        }
+        return true;
+      });
       return json(route, {
-        items: state.tools,
+        items: filtered,
         page: Number(url.searchParams.get("page") ?? 1),
         page_size: Number(url.searchParams.get("page_size") ?? 20),
-        total: state.tools.length,
+        total: filtered.length,
       });
     }
     if (
@@ -401,16 +417,45 @@ export async function installAdminFixtures(
       return json(route, { items: [] });
     }
     if (
-      path === "/api/v1/admin/tools/tool-e2e" &&
+      path === "/api/v1/admin/tools/batch-main-agent-binding" &&
       method === "PATCH"
     ) {
-      const body = request.postDataJSON() as Partial<ToolFixture>;
+      const body = request.postDataJSON() as {
+        bound_to_main_agent: boolean;
+        tool_ids: string[];
+      };
+      const idSet = new Set(body.tool_ids);
       state.tools = state.tools.map((tool) =>
-        tool.tool_id === "tool-e2e"
-          ? { ...tool, ...body }
+        idSet.has(tool.tool_id)
+          ? { ...tool, bound_to_main_agent: body.bound_to_main_agent }
           : tool,
       );
-      return json(route, state.tools[0]);
+      const updated = body.tool_ids
+        .map((id) => state.tools.find((tool) => tool.tool_id === id))
+        .filter((tool): tool is ToolFixture => Boolean(tool));
+      return json(route, {
+        items: updated,
+        updated_count: updated.length,
+      });
+    }
+    if (
+      path.startsWith("/api/v1/admin/tools/") &&
+      method === "PATCH"
+    ) {
+      const toolId = path.slice("/api/v1/admin/tools/".length);
+      const body = request.postDataJSON() as Partial<ToolFixture>;
+      let updatedTool: ToolFixture | null = null;
+      state.tools = state.tools.map((tool) => {
+        if (tool.tool_id === toolId) {
+          updatedTool = { ...tool, ...body };
+          return updatedTool;
+        }
+        return tool;
+      });
+      if (!updatedTool) {
+        return json(route, { detail: "mcp_tool_not_found" }, 404);
+      }
+      return json(route, updatedTool);
     }
     return json(route, { detail: "e2e_fixture_not_found" }, 404);
   });

@@ -2,8 +2,10 @@ import { expect, test } from "@playwright/test";
 
 import { installAdminFixtures } from "./adminFixtures";
 
+let fixtures: Awaited<ReturnType<typeof installAdminFixtures>>;
+
 test.beforeEach(async ({ page }) => {
-  await installAdminFixtures(page);
+  fixtures = await installAdminFixtures(page);
 });
 
 test("管理导航在单层侧栏的真实页面间切换", async ({ page }) => {
@@ -25,11 +27,11 @@ test("管理导航在单层侧栏的真实页面间切换", async ({ page }) => 
     page.getByRole("heading", { level: 1, name: "MCP Server" }),
   ).toBeVisible();
 
-  await adminGroup.getByRole("link", { name: "工具审批策略" }).click();
+  await adminGroup.getByRole("link", { name: "工具管理" }).click();
   await expect(
     page.getByRole("heading", {
       level: 1,
-      name: "工具审批策略",
+      name: "工具管理",
     }),
   ).toBeVisible();
   await expect(page.getByText("后端返回 1 个工具")).toBeVisible();
@@ -129,6 +131,173 @@ test("工具审批开关提交单工具 PATCH", async ({ page }) => {
     requires_approval: true,
   });
   await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
+test("工具管理页支持按 MCP 服务筛选并更新列表与查询参数", async ({ page }) => {
+  fixtures.mcpServers.push(
+    {
+      config: { url: "https://mcp.example/knowledge" },
+      config_version: 1,
+      created_at: "2026-11-10T08:00:00Z",
+      created_by: "admin-e2e",
+      enabled: true,
+      id: "mcp-e2e",
+      name: "知识服务",
+      owner_department_id: null,
+      secrets: [],
+      tools_discovered_at: "2026-11-10T08:00:00Z",
+      transport: "streamable_http",
+      updated_at: "2026-11-10T08:00:00Z",
+      visibility_grants: [],
+      visibility_scope: "company",
+    },
+    {
+      config: { url: "https://mcp.example/crm" },
+      config_version: 1,
+      created_at: "2026-11-10T08:00:00Z",
+      created_by: "admin-e2e",
+      enabled: true,
+      id: "mcp-crm",
+      name: "CRM 服务",
+      owner_department_id: null,
+      secrets: [],
+      tools_discovered_at: "2026-11-10T08:00:00Z",
+      transport: "streamable_http",
+      updated_at: "2026-11-10T08:00:00Z",
+      visibility_grants: [],
+      visibility_scope: "company",
+    },
+  );
+  fixtures.tools.push({
+    approval_summary_template: null,
+    bound_to_main_agent: false,
+    description: "查询客户档案信息",
+    display_name: "客户档案查询",
+    function_name: "mcp__cccccccccccccccccccccccccccccccc",
+    input_schema: { type: "object" },
+    output_schema: { type: "object" },
+    parameter_labels: {},
+    remote_name: "crm_customer_query",
+    requires_approval: false,
+    result_labels: {},
+    server_id: "mcp-crm",
+    tool_id: "tool-crm",
+  });
+
+  await page.goto("/admin/tools");
+  await expect(page.getByText("后端返回 2 个工具")).toBeVisible();
+  await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeVisible();
+  await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
+
+  const filterSelect = page.getByRole("combobox", { name: "按 MCP 服务筛选" });
+  const filteredRequestPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/v1/admin/tools" &&
+      new URL(request.url()).searchParams.get("server_id") === "mcp-crm",
+  );
+  await filterSelect.click();
+  await page.getByRole("option", { name: "CRM 服务" }).click();
+  await filteredRequestPromise;
+
+  await expect(page).toHaveURL(/server_id=mcp-crm/);
+  await expect(page.getByText("后端返回 1 个工具")).toBeVisible();
+  await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
+  await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeHidden();
+
+  const allRequestPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/v1/admin/tools" &&
+      new URL(request.url()).searchParams.get("server_id") === null,
+  );
+  await filterSelect.click();
+  await page.getByRole("option", { name: "全部 MCP 服务" }).click();
+  await allRequestPromise;
+
+  await expect(page.getByText("后端返回 2 个工具")).toBeVisible();
+  await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeVisible();
+  await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
+});
+
+test("工具管理页支持单条与批量切换主 Agent 绑定", async ({ page }) => {
+  fixtures.tools.push({
+    approval_summary_template: null,
+    bound_to_main_agent: false,
+    description: "查询客户档案信息",
+    display_name: "客户档案查询",
+    function_name: "mcp__cccccccccccccccccccccccccccccccc",
+    input_schema: { type: "object" },
+    output_schema: { type: "object" },
+    parameter_labels: {},
+    remote_name: "crm_customer_query",
+    requires_approval: false,
+    result_labels: {},
+    server_id: "mcp-crm",
+    tool_id: "tool-crm",
+  });
+
+  await page.goto("/admin/tools");
+  const switchE2e = page.getByRole("switch", {
+    name: /mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee 绑定主 Agent/,
+  });
+  const switchCrm = page.getByRole("switch", {
+    name: /mcp__cccccccccccccccccccccccccccccccc 绑定主 Agent/,
+  });
+  await expect(switchE2e).toHaveAttribute("aria-checked", "false");
+  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
+
+  // 1. 单条开关切换主 Agent 绑定
+  const singlePatchPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === "/api/v1/admin/tools/tool-e2e",
+  );
+  await switchE2e.click();
+  expect((await singlePatchPromise).postDataJSON()).toEqual({
+    bound_to_main_agent: true,
+  });
+  await expect(switchE2e).toHaveAttribute("aria-checked", "true");
+  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
+
+  // 2. 全选当前页并批量绑定主 Agent
+  const selectAll = page.getByRole("checkbox", { name: "全选当前页工具" });
+  await selectAll.click();
+  await expect(page.getByText("已选 2 项")).toBeVisible();
+
+  const batchBindPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname ===
+        "/api/v1/admin/tools/batch-main-agent-binding",
+  );
+  await page.getByRole("button", { name: "批量绑定主 Agent" }).click();
+  expect((await batchBindPromise).postDataJSON()).toEqual({
+    bound_to_main_agent: true,
+    tool_ids: ["tool-e2e", "tool-crm"],
+  });
+  await expect(switchE2e).toHaveAttribute("aria-checked", "true");
+  await expect(switchCrm).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("已选 0 项")).toBeVisible();
+
+  // 3. 全选当前页并批量解绑主 Agent
+  await selectAll.click();
+  await expect(page.getByText("已选 2 项")).toBeVisible();
+
+  const batchUnbindPromise = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname ===
+        "/api/v1/admin/tools/batch-main-agent-binding",
+  );
+  await page.getByRole("button", { name: "批量解绑主 Agent" }).click();
+  expect((await batchUnbindPromise).postDataJSON()).toEqual({
+    bound_to_main_agent: false,
+    tool_ids: ["tool-e2e", "tool-crm"],
+  });
+  await expect(switchE2e).toHaveAttribute("aria-checked", "false");
+  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("已选 0 项")).toBeVisible();
 });
 
 test("编辑审批摘要模板提交 Thymeleaf 条件与循环表达式", async ({ page }) => {
@@ -324,7 +493,7 @@ test("920px 与 390px 管理页无水平溢出", async ({ page }) => {
       path: "/admin/models",
     },
     { heading: "MCP Server", path: "/admin/mcp" },
-    { heading: "工具审批策略", path: "/admin/tools" },
+    { heading: "工具管理", path: "/admin/tools" },
     { heading: "公共技能", path: "/admin/skills" },
     { heading: "子智能体管理", path: "/admin/subagents" },
   ];

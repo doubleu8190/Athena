@@ -616,6 +616,7 @@ public class McpService {
                 entity.setInputSchema(tool.inputSchema());
                 entity.setOutputSchema(tool.outputSchema());
                 entity.setRequiresApproval(false);
+                entity.setBoundToMainAgent(false);
                 entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
                 entity.setDisplayName(null);
                 entity.setApprovalSummaryTemplate(null);

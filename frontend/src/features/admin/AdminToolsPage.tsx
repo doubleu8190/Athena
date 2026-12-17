@@ -25,6 +25,11 @@ import {
   PAGE_LOADING_CLASS,
   PAGE_SHELL_CLASS,
   PAGE_TITLE_CLASS,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Switch,
   TEXT_BUTTON_CLASS,
   cn,
@@ -35,19 +40,27 @@ import { ToolMetadataDialog } from "./ToolMetadataDialog";
 import { adminErrorMessage } from "./errorMessages";
 import {
   useAdminTools,
+  useAllMcpServers,
   useBatchUpdateToolApprovalMutation,
+  useBatchUpdateToolMainAgentBindingMutation,
   useUpdateToolApprovalForRow,
+  useUpdateToolMainAgentBindingForRow,
 } from "./hooks";
 import type { AdminTool } from "./model";
 
 const PAGE_SIZE = 20;
+const ALL_SERVERS_VALUE = "__all__";
 
 export function AdminToolsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
-  const tools = useAdminTools({ page, pageSize: PAGE_SIZE });
+  const serverId = searchParams.get("server_id")?.trim() || undefined;
+  const tools = useAdminTools({ page, pageSize: PAGE_SIZE, serverId });
+  const mcpServers = useAllMcpServers();
   const policy = useUpdateToolApprovalForRow();
+  const mainAgentBinding = useUpdateToolMainAgentBindingForRow();
   const batchMutation = useBatchUpdateToolApprovalMutation();
+  const batchMainAgentMutation = useBatchUpdateToolMainAgentBindingMutation();
   const [selectedToolIds, setSelectedToolIds] = useState<string[]>([]);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [editingToolId, setEditingToolId] = useState<string | null>(null);
@@ -58,12 +71,16 @@ export function AdminToolsPage() {
 
   useEffect(() => {
     if (tools.isSuccess && page > lastPage) {
-      setSearchParams(
-        lastPage > 1 ? { page: String(lastPage) } : {},
-        { replace: true },
-      );
+      const next: Record<string, string> = {};
+      if (lastPage > 1) {
+        next.page = String(lastPage);
+      }
+      if (serverId) {
+        next.server_id = serverId;
+      }
+      setSearchParams(next, { replace: true });
     }
-  }, [lastPage, page, setSearchParams, tools.isSuccess]);
+  }, [lastPage, page, serverId, setSearchParams, tools.isSuccess]);
 
   // 翻页或列表刷新后仅保留当前页仍存在的 tool_id，避免跨页或已删除项误入批量提交。
   const currentPageIds = useMemo(
@@ -85,15 +102,37 @@ export function AdminToolsPage() {
   const editingTool: AdminTool | null =
     tools.data?.items.find((item) => item.tool_id === editingToolId) ?? null;
 
-  const controlsLocked = policy.isPending || batchMutation.isPending;
+  const controlsLocked =
+    policy.isPending ||
+    mainAgentBinding.isPending ||
+    batchMutation.isPending ||
+    batchMainAgentMutation.isPending;
 
   const goToPage = (nextPage: number) => {
     setSelectedToolIds([]);
+    policy.reset();
+    mainAgentBinding.reset();
     setBatchError(null);
-    setSearchParams(
-      nextPage > 1 ? { page: String(nextPage) } : {},
-      { replace: true },
-    );
+    const next: Record<string, string> = {};
+    if (nextPage > 1) {
+      next.page = String(nextPage);
+    }
+    if (serverId) {
+      next.server_id = serverId;
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleServerFilterChange = (nextValue: string) => {
+    setSelectedToolIds([]);
+    policy.reset();
+    mainAgentBinding.reset();
+    setBatchError(null);
+    if (nextValue === ALL_SERVERS_VALUE) {
+      setSearchParams({}, { replace: true });
+    } else {
+      setSearchParams({ server_id: nextValue }, { replace: true });
+    }
   };
 
   const toggleSelectAll = () => {
@@ -114,10 +153,24 @@ export function AdminToolsPage() {
     );
   };
 
+  const handleToggleApproval = (tool: AdminTool) => {
+    mainAgentBinding.reset();
+    setBatchError(null);
+    policy.update(tool);
+  };
+
+  const handleToggleMainAgentBinding = (tool: AdminTool) => {
+    policy.reset();
+    setBatchError(null);
+    mainAgentBinding.update(tool);
+  };
+
   const handleBatchApproval = async (requiresApproval: boolean) => {
     if (visibleSelectedIds.length === 0 || controlsLocked) {
       return;
     }
+    policy.reset();
+    mainAgentBinding.reset();
     setBatchError(null);
     try {
       await batchMutation.mutateAsync({
@@ -133,13 +186,39 @@ export function AdminToolsPage() {
     }
   };
 
+  const handleBatchMainAgentBinding = async (boundToMainAgent: boolean) => {
+    if (visibleSelectedIds.length === 0 || controlsLocked) {
+      return;
+    }
+    policy.reset();
+    mainAgentBinding.reset();
+    setBatchError(null);
+    try {
+      await batchMainAgentMutation.mutateAsync({
+        identityEpoch: getAuthIdentityEpoch(),
+        input: {
+          bound_to_main_agent: boundToMainAgent,
+          tool_ids: visibleSelectedIds,
+        },
+      });
+      setSelectedToolIds([]);
+    } catch (error) {
+      setBatchError(adminErrorMessage(error));
+    }
+  };
+
+  const availableServers = mcpServers.data?.items ?? [];
+  const hasUnknownSelectedServer = Boolean(
+    serverId && !availableServers.some((server) => server.id === serverId),
+  );
+
   return (
     <div className={cn(PAGE_SHELL_CLASS, "min-w-0")}>
       <header className={PAGE_HEADING_CLASS}>
         <div className={PAGE_HEADING_COPY_CLASS}>
-          <h1 className={PAGE_TITLE_CLASS}>工具审批策略</h1>
+          <h1 className={PAGE_TITLE_CLASS}>工具管理</h1>
           <p className={PAGE_DESC_CLASS}>
-            管理后端已注册 MCP 工具的审批开关、批量策略与业务展示信息。
+            管理后端已注册 MCP 工具的主 Agent 绑定关系、审批开关、批量策略与业务展示信息。
           </p>
         </div>
       </header>
@@ -164,7 +243,7 @@ export function AdminToolsPage() {
         >
           {adminErrorMessage(tools.error)}
         </InlineAlert>
-      ) : tools.data.items.length === 0 && page === 1 ? (
+      ) : tools.data.items.length === 0 && page === 1 && !serverId ? (
         <EmptyState
           description="工具只会由后端在 MCP Server 创建或完整替换并成功发现后注册。当前没有可管理的工具。"
           icon="tools"
@@ -179,12 +258,57 @@ export function AdminToolsPage() {
             <div>
               <h2 id="admin-tool-list-title">工具目录</h2>
             </div>
-            <span className={ADMIN_DATA_COUNT_CLASS}>
-              后端返回 {tools.data.total} 个工具
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="w-56 max-w-full">
+                <Select
+                  onValueChange={handleServerFilterChange}
+                  value={serverId ?? ALL_SERVERS_VALUE}
+                >
+                  <SelectTrigger aria-label="按 MCP 服务筛选" className="h-8 text-xs">
+                    <SelectValue placeholder="全部 MCP 服务" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_SERVERS_VALUE}>全部 MCP 服务</SelectItem>
+                    {hasUnknownSelectedServer && serverId ? (
+                      <SelectItem value={serverId}>
+                        {`未匹配服务（${serverId}）`}
+                      </SelectItem>
+                    ) : null}
+                    {availableServers.map((server) => (
+                      <SelectItem key={server.id} value={server.id}>
+                        {server.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <span className={ADMIN_DATA_COUNT_CLASS}>
+                后端返回 {tools.data.total} 个工具
+              </span>
+            </div>
           </header>
 
-          {/* 批量选择与原子审批开关工具栏 */}
+          {mcpServers.isError ? (
+            <div className="mb-3">
+              <InlineAlert
+                action={
+                  <button
+                    className={TEXT_BUTTON_CLASS}
+                    onClick={() => void mcpServers.refetch()}
+                    type="button"
+                  >
+                    重试
+                  </button>
+                }
+                size="compact"
+                variant="warning"
+              >
+                {`MCP 服务筛选列表加载失败，当前仅支持查看全部服务或按 URL 条件筛选。${adminErrorMessage(mcpServers.error)}`}
+              </InlineAlert>
+            </div>
+          ) : null}
+
+          {/* 批量选择与原子治理工具栏 */}
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-border-default bg-subtle px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-text-primary">
@@ -203,6 +327,24 @@ export function AdminToolsPage() {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={visibleSelectedIds.length === 0 || controlsLocked}
+                onClick={() => void handleBatchMainAgentBinding(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                批量绑定主 Agent
+              </Button>
+              <Button
+                disabled={visibleSelectedIds.length === 0 || controlsLocked}
+                onClick={() => void handleBatchMainAgentBinding(false)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                批量解绑主 Agent
+              </Button>
               <Button
                 disabled={visibleSelectedIds.length === 0 || controlsLocked}
                 onClick={() => void handleBatchApproval(true)}
@@ -230,23 +372,46 @@ export function AdminToolsPage() {
                 {`审批策略保存失败，界面已恢复服务端原状态。${adminErrorMessage(policy.error)}`}
               </InlineAlert>
             </div>
+          ) : mainAgentBinding.error ? (
+            <div className="mb-4">
+              <InlineAlert size="compact" variant="danger">
+                {`主 Agent 绑定保存失败，界面已恢复服务端原状态。${adminErrorMessage(mainAgentBinding.error)}`}
+              </InlineAlert>
+            </div>
           ) : batchError ? (
             <div className="mb-4">
               <InlineAlert size="compact" variant="danger">
-                {`批量审批策略保存失败。${batchError}`}
+                {`批量操作保存失败。${batchError}`}
               </InlineAlert>
             </div>
-          ) : policy.isPending ? (
+          ) : policy.isPending || mainAgentBinding.isPending ? (
             <p className={cn(NOTICE_BRAND_CLASS, "mb-3")} role="status">
-              正在逐项保存工具审批策略，其他开关暂时锁定…
+              正在逐项保存工具配置，其他开关暂时锁定…
             </p>
-          ) : batchMutation.isPending ? (
+          ) : batchMutation.isPending || batchMainAgentMutation.isPending ? (
             <p className={cn(NOTICE_BRAND_CLASS, "mb-3")} role="status">
-              正在批量保存工具审批策略，控件暂时锁定…
+              正在批量保存工具配置，控件暂时锁定…
             </p>
           ) : null}
 
-          <ul className={ADMIN_CARD_LIST_CLASS}>
+          {tools.data.items.length === 0 ? (
+            <EmptyState
+              action={
+                <Button
+                  onClick={() => handleServerFilterChange(ALL_SERVERS_VALUE)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  查看全部服务
+                </Button>
+              }
+              description="当前筛选的 MCP 服务下没有已注册工具。"
+              icon="tools"
+              title="没有匹配的工具"
+            />
+          ) : (
+            <ul className={ADMIN_CARD_LIST_CLASS}>
             {tools.data.items.map((tool) => {
               const selected = visibleSelectedIds.includes(tool.tool_id);
               const paramLabelEntries = Object.entries(
@@ -282,6 +447,14 @@ export function AdminToolsPage() {
                             {tool.display_name.trim()}
                           </Badge>
                         ) : null}
+                        <Badge
+                          className="rounded-full"
+                          variant={tool.bound_to_main_agent ? "brand" : "neutral"}
+                        >
+                          {tool.bound_to_main_agent
+                            ? "已绑定主 Agent"
+                            : "未绑定主 Agent"}
+                        </Badge>
                         <Badge
                           className="rounded-full"
                           variant={tool.requires_approval ? "warning" : "success"}
@@ -375,10 +548,24 @@ export function AdminToolsPage() {
                   <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-border-subtle pt-2.5 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0.5">
                     <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
                       <Switch
+                        aria-label={`${tool.function_name} 绑定主 Agent`}
+                        checked={tool.bound_to_main_agent}
+                        disabled={controlsLocked}
+                        onCheckedChange={() => handleToggleMainAgentBinding(tool)}
+                      />
+                      <small className="text-xs text-text-tertiary">
+                        {mainAgentBinding.isPending &&
+                        mainAgentBinding.pendingToolId === tool.tool_id
+                          ? "正在保存"
+                          : "绑定主 Agent"}
+                      </small>
+                    </div>
+                    <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
+                      <Switch
                         aria-label={`${tool.function_name} 需要审批`}
                         checked={tool.requires_approval}
                         disabled={controlsLocked}
-                        onCheckedChange={() => policy.update(tool)}
+                        onCheckedChange={() => handleToggleApproval(tool)}
                       />
                       <small className="text-xs text-text-tertiary">
                         {policy.isPending &&
@@ -408,6 +595,7 @@ export function AdminToolsPage() {
               );
             })}
           </ul>
+          )}
 
           <AdminPagination
             label="MCP 工具分页"

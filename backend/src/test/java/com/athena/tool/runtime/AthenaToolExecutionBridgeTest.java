@@ -93,6 +93,7 @@ class AthenaToolExecutionBridgeTest {
         tool.setFunctionName(functionName);
         tool.setDescription(description);
         tool.setRequiresApproval(requiresApproval);
+        tool.setBoundToMainAgent(true);
         tool.setSideEffectLevel(sideEffectLevel);
         tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
         tool.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
@@ -2095,6 +2096,7 @@ class AthenaToolExecutionBridgeTest {
                     badScTool.setFunctionName("mcp__bad_sc");
                     badScTool.setDescription("Bad Structured");
                     badScTool.setRequiresApproval(false);
+                    badScTool.setBoundToMainAgent(true);
                     badScTool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                     badScTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     badScTool.setOutputSchema(Map.of(
@@ -2110,6 +2112,94 @@ class AthenaToolExecutionBridgeTest {
                                     "r_2", "s_2", "usr_1", "c2", "mcp__bad_sc", "{}", null, ToolOptions.DEFAULT));
                     assertFalse(badSc.success());
                     assertEquals("mcp_tool_output_invalid", badSc.errorCode());
+                });
+    }
+
+    @Test
+    void unboundMainAgentMcpToolBlockedForMainAgentButAllowedForSubagentAndEvalRespectsBinding()
+            throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "bridge_main_agent_binding",
+                props -> props.security().identityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    seedStdioServer(
+                            env,
+                            "srv_bind",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"ok\":true}}"));
+                    McpToolEntity boundTool = seedMcpTool(
+                            env,
+                            "mt_bound",
+                            "srv_bind",
+                            "bound_op",
+                            "mcp__bound_op",
+                            "Bound Op",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+                    McpToolEntity unboundTool = seedMcpTool(
+                            env,
+                            "mt_unbound",
+                            "srv_bind",
+                            "unbound_op",
+                            "mcp__unbound_op",
+                            "Unbound Op",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+                    unboundTool.setBoundToMainAgent(false);
+                    unboundTool.setParameterLabels(Map.of());
+                    unboundTool.setResultLabels(Map.of());
+                    env.mcpToolMapper().updateById(unboundTool);
+
+                    ToolRunView mainRun = new ToolRunView(
+                            "usr_1", "s_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<String> mainToolNames = env.bridge().listToolsForRun(mainRun, ToolOptions.DEFAULT)
+                            .stream()
+                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .toList();
+                    assertTrue(mainToolNames.contains(boundTool.getFunctionName()));
+                    assertFalse(mainToolNames.contains(unboundTool.getFunctionName()));
+
+                    ToolOptions evalOptions = new ToolOptions(
+                            null, Set.of("srv_bind"), null, RetrievalOptions.DEFAULT, null);
+                    List<String> evalToolNames = env.bridge().listToolsForRun(mainRun, evalOptions)
+                            .stream()
+                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .toList();
+                    assertTrue(evalToolNames.contains(boundTool.getFunctionName()));
+                    assertFalse(evalToolNames.contains(unboundTool.getFunctionName()));
+
+                    PreparedToolCall mainUnboundCall = env.bridge().prepareToolCall(
+                            mainRun,
+                            new ToolExecutionContext(
+                                    "r_main", "s_1", "usr_1", "c_main", "mcp__unbound_op", "{}", null,
+                                    ToolOptions.DEFAULT));
+                    assertFalse(mainUnboundCall.isValid());
+                    assertEquals("tool_unavailable", mainUnboundCall.validationError().errorCode());
+
+                    ToolRunView subagentRun = new ToolRunView(
+                            "usr_1", "s_1", 1, Set.of("mt_unbound"), Set.of(), List.of(), null, null);
+                    List<String> subagentToolNames = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
+                            .stream()
+                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .toList();
+                    assertTrue(subagentToolNames.contains(unboundTool.getFunctionName()));
+
+                    ToolExecutionResult subagentResult = env.bridge().executeToolCall(
+                            subagentRun,
+                            new ToolExecutionContext(
+                                    "r_sub", "s_1", "usr_1", "c_sub", "mcp__unbound_op", "{}", null,
+                                    ToolOptions.DEFAULT));
+                    assertTrue(subagentResult.success());
                 });
     }
 }

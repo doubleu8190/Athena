@@ -1,14 +1,12 @@
 package com.athena.auth.service;
 
-import com.athena.auth.entity.AuthSessionEntity;
+import com.athena.auth.entity.AuthSessionUserEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
@@ -21,13 +19,11 @@ import org.springframework.stereotype.Component;
 public class SuperAdminSessionVerifier {
 
     private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
     private final Clock clock;
 
     public SuperAdminSessionVerifier(
             AuthSessionMapper authSessionMapper, UserMapper userMapper, Clock clock) {
         this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
         this.clock = clock;
     }
 
@@ -99,27 +95,21 @@ public class SuperAdminSessionVerifier {
             throw new DomainException(sessionInvalidStatus, sessionInvalidCode);
         }
         Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
+        AuthSessionUserEntity sessionUser =
+                authSessionMapper.findActiveSessionWithUser(
+                        actor.user().id(), actor.sessionId(), now);
+        if (sessionUser == null) {
             throw new DomainException(sessionInvalidStatus, sessionInvalidCode);
         }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null) {
+        if (sessionUser.getUserId() == null
+                || sessionUser.getStatus() != UserStatus.ACTIVE
+                || sessionUser.getDeletedAt() != null) {
             if (inactiveUserAsSessionInvalid) {
                 throw new DomainException(sessionInvalidStatus, sessionInvalidCode);
             }
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }
-        if (requireSuperAdmin && user.getRole() != UserRole.SUPER_ADMIN) {
+        if (requireSuperAdmin && sessionUser.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }
     }

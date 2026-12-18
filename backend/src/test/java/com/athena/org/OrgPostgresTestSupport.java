@@ -44,10 +44,22 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Plugin;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
@@ -99,7 +111,8 @@ public final class OrgPostgresTestSupport {
             FeishuProperties feishuProperties,
             FeishuClient feishuClient,
             MockRestServiceServer feishuServer,
-            OrgService orgService) {}
+            OrgService orgService,
+            StatementCounter statementCounter) {}
 
     @FunctionalInterface
     public interface PgOrgAction {
@@ -195,11 +208,12 @@ public final class OrgPostgresTestSupport {
 
             MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
             interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
+            StatementCounter statementCounter = new StatementCounter();
 
             MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();
             factoryBean.setDataSource(ds);
             factoryBean.setConfiguration(configuration);
-            factoryBean.setPlugins(interceptor);
+            factoryBean.setPlugins(interceptor, statementCounter);
 
             GlobalConfig globalConfig = new GlobalConfig();
             GlobalConfig.DbConfig dbConfig = new GlobalConfig.DbConfig();
@@ -222,7 +236,8 @@ public final class OrgPostgresTestSupport {
                             .build();
 
             RestClient.Builder restBuilder = RestClient.builder().baseUrl(FEISHU_TEST_BASE_URL);
-            MockRestServiceServer feishuServer = MockRestServiceServer.bindTo(restBuilder).build();
+            MockRestServiceServer feishuServer =
+                    MockRestServiceServer.bindTo(restBuilder).ignoreExpectOrder(true).build();
             FeishuClient feishuClient =
                     FeishuClientTestFactory.create(
                             feishuProps, restBuilder.build(), FEISHU_TEST_BASE_URL, clock);
@@ -262,7 +277,8 @@ public final class OrgPostgresTestSupport {
                                 feishuProps,
                                 feishuClient,
                                 feishuServer,
-                                appCtx.getBean(OrgService.class));
+                                appCtx.getBean(OrgService.class),
+                                statementCounter);
                 action.run(ctx);
             }
         } finally {
@@ -481,5 +497,61 @@ public final class OrgPostgresTestSupport {
         return Boolean.parseBoolean(System.getProperty(REQUIRE_POSTGRES_PROPERTY))
                 || "true".equalsIgnoreCase(System.getenv(REQUIRE_POSTGRES_ENV))
                 || "true".equalsIgnoreCase(System.getenv("CI"));
+    }
+
+    @Intercepts({
+            @Signature(
+                    type = Executor.class,
+                    method = "query",
+                    args = {
+                        MappedStatement.class,
+                        Object.class,
+                        RowBounds.class,
+                        ResultHandler.class
+                    }),
+            @Signature(
+                    type = Executor.class,
+                    method = "update",
+                    args = {MappedStatement.class, Object.class})
+    })
+    public static final class StatementCounter implements Interceptor {
+
+        private final AtomicLong count = new AtomicLong();
+        private final Map<String, AtomicLong> byStatement = new ConcurrentHashMap<>();
+
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            Object[] args = invocation.getArgs();
+            if (args.length > 0 && args[0] instanceof MappedStatement statement) {
+                count.incrementAndGet();
+                byStatement
+                        .computeIfAbsent(statement.getId(), ignored -> new AtomicLong())
+                        .incrementAndGet();
+            }
+            return invocation.proceed();
+        }
+
+        @Override
+        public Object plugin(Object target) {
+            return Plugin.wrap(target, this);
+        }
+
+        @Override
+        public void setProperties(Properties properties) {
+        }
+
+        public void reset() {
+            count.set(0L);
+            byStatement.clear();
+        }
+
+        public long count() {
+            return count.get();
+        }
+
+        public long count(String statementId) {
+            AtomicLong statements = byStatement.get(statementId);
+            return statements != null ? statements.get() : 0L;
+        }
     }
 }

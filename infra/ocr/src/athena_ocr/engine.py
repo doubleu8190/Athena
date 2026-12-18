@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
+from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -33,6 +36,15 @@ def _normalize_bbox(raw_poly: Any) -> list[list[float]]:
         if len(pt) >= 2:
             points.append([float(pt[0]), float(pt[1])])
     return points
+
+
+def _request_timeout_error() -> OcrApiError:
+    return OcrApiError(504, "ocr_timeout", "OCR 推理超时，请减少单次页数后重试")
+
+
+def _consume_future_exception(future: asyncio.Future[Any]) -> None:
+    if not future.cancelled():
+        future.exception()
 
 
 def _parse_paddle_predict_result(raw_result: Any) -> list[OcrTextLine]:
@@ -100,6 +112,110 @@ class _PaddleOcrBackend:
         return _parse_paddle_predict_result(raw)
 
 
+class _SemaphoreLease:
+    def __init__(self, semaphore: asyncio.Semaphore) -> None:
+        self._semaphore = semaphore
+        self._released = False
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._semaphore.release()
+
+
+def _close_image(image: Image.Image | None) -> None:
+    if image is not None:
+        image.close()
+
+
+class OcrSession:
+    """持有单个并发许可的逐页推理会话，请求超时从获取许可后开始计时。"""
+
+    def __init__(
+        self,
+        engine: OcrEngine,
+        backend: OcrBackend,
+        lease: _SemaphoreLease,
+    ) -> None:
+        self._engine = engine
+        self._backend = backend
+        self._lease = lease
+        self._deadline = time.monotonic() + engine._settings.request_timeout_seconds
+        self._pending: asyncio.Future[list[OcrTextLine]] | None = None
+        self._pending_image: Image.Image | None = None
+        self._closed = False
+
+    async def _recognize(self, image: Image.Image) -> list[OcrTextLine]:
+        if self._closed or self._pending is not None or self._pending_image is not None:
+            raise RuntimeError("OCR session is not available")
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise _request_timeout_error()
+
+        loop = asyncio.get_running_loop()
+        try:
+            pending = loop.run_in_executor(
+                self._engine._executor, self._backend.recognize_image, image
+            )
+        except Exception as exc:
+            raise OcrApiError(500, "ocr_internal_error", f"OCR 推理执行失败: {exc}") from exc
+        pending.add_done_callback(_consume_future_exception)
+        self._pending = pending
+        try:
+            return await asyncio.wait_for(asyncio.shield(pending), timeout=remaining)
+        except TimeoutError as exc:
+            raise _request_timeout_error() from exc
+        except OcrApiError:
+            raise
+        except Exception as exc:
+            raise OcrApiError(500, "ocr_internal_error", f"OCR 推理执行失败: {exc}") from exc
+        finally:
+            if pending.done():
+                self._pending = None
+
+    async def recognize_image(self, image: Image.Image) -> list[OcrTextLine]:
+        """识别单页，位图由调用方管理生命周期。"""
+        return await self._recognize(image)
+
+    async def recognize_page(self, image: Image.Image) -> list[OcrTextLine]:
+        """识别单页并接管位图释放，超时或取消时等待后台推理结束后再关闭。"""
+        try:
+            lines = await self._recognize(image)
+        except BaseException:
+            if self._pending is None:
+                image.close()
+            else:
+                self._pending_image = image
+            raise
+        image.close()
+        return lines
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        pending = self._pending
+        self._pending = None
+        image = self._pending_image
+        self._pending_image = None
+
+        if pending is None or pending.done():
+            try:
+                _close_image(image)
+            finally:
+                self._lease.release()
+            return
+
+        def _finish(_: asyncio.Future[list[OcrTextLine]]) -> None:
+            try:
+                _close_image(image)
+            finally:
+                self._lease.release()
+
+        pending.add_done_callback(_finish)
+
+
 class OcrEngine:
     """线程隔离 + 异步信号量限流保护的 OCR 引擎管理器。"""
 
@@ -127,11 +243,10 @@ class OcrEngine:
         self._ready = False
         self._executor.shutdown(wait=False)
 
-    async def recognize_images(self, images: list[Image.Image]) -> list[list[OcrTextLine]]:
-        """在并发信号量保护下，将一组图片提交到独立线程池执行推理并接管其释放。"""
-        backend = self._backend
-        if not self.is_ready or backend is None:
-            _close_images(images)
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[OcrSession]:
+        """获取并发许可并返回共享请求超时预算的逐页推理会话。"""
+        if not self.is_ready or self._backend is None:
             raise OcrApiError(503, "ocr_engine_not_ready", "OCR 引擎尚未就绪")
 
         try:
@@ -140,40 +255,34 @@ class OcrEngine:
                 timeout=self._settings.queue_timeout_seconds,
             )
         except TimeoutError as exc:
-            _close_images(images)
             raise OcrApiError(503, "ocr_busy", "OCR 服务并发队列已满，请稍后重试") from exc
-        except BaseException:
-            _close_images(images)
-            raise
 
-        submitted = False
-        released_via_callback = False
+        backend = self._backend
+        session = OcrSession(self, backend, _SemaphoreLease(self._semaphore))
         try:
-            loop = asyncio.get_running_loop()
-
-            def _run_batch() -> list[list[OcrTextLine]]:
-                try:
-                    return [backend.recognize_image(img) for img in images]
-                finally:
-                    _close_images(images)
-
-            fut = loop.run_in_executor(self._executor, _run_batch)
-            submitted = True
-            # 绑定线程池任务完成后再释放信号量，避免超时后信号量计数与线程池真实负载脱节
-            fut.add_done_callback(lambda _: self._semaphore.release())
-            released_via_callback = True
-            return await asyncio.wait_for(
-                asyncio.shield(fut),
-                timeout=self._settings.request_timeout_seconds,
-            )
-        except TimeoutError as exc:
-            raise OcrApiError(504, "ocr_timeout", "OCR 推理超时，请减少单次页数后重试") from exc
-        except OcrApiError:
-            raise
-        except Exception as exc:
-            raise OcrApiError(500, "ocr_internal_error", f"OCR 推理执行失败: {exc}") from exc
+            yield session
         finally:
-            if not submitted:
+            session.close()
+
+    async def recognize_images(self, images: list[Image.Image]) -> list[list[OcrTextLine]]:
+        """在并发信号量保护下按顺序识别一组图片并接管其释放。"""
+        if not self.is_ready or self._backend is None:
+            _close_images(images)
+            raise OcrApiError(503, "ocr_engine_not_ready", "OCR 引擎尚未就绪")
+
+        session_entered = False
+        next_index = 0
+        try:
+            async with self.session() as session:
+                session_entered = True
+                results: list[list[OcrTextLine]] = []
+                while next_index < len(images):
+                    results.append(await session.recognize_page(images[next_index]))
+                    next_index += 1
+                return results
+        except BaseException:
+            if not session_entered:
                 _close_images(images)
-            if not released_via_callback:
-                self._semaphore.release()
+            else:
+                _close_images(images[next_index + 1 :])
+            raise

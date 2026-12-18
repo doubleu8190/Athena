@@ -16,16 +16,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +76,7 @@ public class MemoryIndexService {
     private final AtomicLong projectEpoch = new AtomicLong();
     private final AtomicLong writeDroppedTotal = new AtomicLong();
     private final AtomicLong pendingOverflowDroppedTotal = new AtomicLong();
+    private final AtomicLong searchSubmittedTotal = new AtomicLong();
 
     public MemoryIndexService(
             MemoryQdrantClient qdrantClient,
@@ -196,6 +201,14 @@ public class MemoryIndexService {
         return pendingOverflowDroppedTotal.get();
     }
 
+    long getSearchSubmittedTotal() {
+        return searchSubmittedTotal.get();
+    }
+
+    int getAvailableSearchAdmissionPermits() {
+        return searchAdmissionLimiter.availablePermits();
+    }
+
     public int getWriteQueueDepth() {
         return writeExecutor.getQueue().size();
     }
@@ -254,7 +267,7 @@ public class MemoryIndexService {
         } catch (RejectedExecutionException e) {
             releaseMemoryEpoch(memoryId, expectedEpoch);
             if (!writeExecutor.isShutdown()) {
-                pendingReindexIds.remove(memoryId);
+                recordPendingReindex(memoryId);
             }
             handleWriteRejection("deleteMemoryAsync memoryId=" + memoryId, e);
         }
@@ -463,12 +476,23 @@ public class MemoryIndexService {
     }
 
     void awaitPendingWritesForTest() throws Exception {
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (writeExecutor.getActiveCount() > 0 || !writeExecutor.getQueue().isEmpty()) {
-            if (System.nanoTime() >= deadlineNanos) {
-                throw new TimeoutException("Timed out waiting for memory index write executor to drain");
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        CountDownLatch barrier = new CountDownLatch(1);
+        while (true) {
+            try {
+                writeExecutor.execute(barrier::countDown);
+                break;
+            } catch (RejectedExecutionException e) {
+                if (writeExecutor.isShutdown() || System.nanoTime() >= deadlineNanos) {
+                    throw new TimeoutException(
+                            "Timed out waiting for memory index write executor to drain");
+                }
+                Thread.sleep(10L);
             }
-            Thread.sleep(10L);
+        }
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L || !barrier.await(remainingNanos, TimeUnit.NANOSECONDS)) {
+            throw new TimeoutException("Timed out waiting for memory index write executor to drain");
         }
     }
 
@@ -555,17 +579,28 @@ public class MemoryIndexService {
         if (remainingMs <= 100L) {
             return new EmbeddingAttempt(null, true);
         }
-        Future<EmbeddingAttempt> future;
-        try {
-            future = searchExecutor.submit(() -> embedQueryTask(query, deadlineNanos));
-        } catch (RejectedExecutionException e) {
-            log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
+        // 先取得准入许可再提交，避免许可耗尽时仍创建虚拟线程任务
+        if (!searchAdmissionLimiter.tryAcquire()) {
+            log.debug("记忆检索 Embedding 降级: 检索准入已达上限");
             return new EmbeddingAttempt(null, true);
+        }
+        AdmissionFuture future = new AdmissionFuture(
+                new AdmissionContext(searchAdmissionLimiter), this, query, deadlineNanos);
+        try {
+            searchExecutor.execute(future);
+            searchSubmittedTotal.incrementAndGet();
+        } catch (RuntimeException e) {
+            future.releaseAdmissionPermit();
+            if (e instanceof RejectedExecutionException) {
+                log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
+                return new EmbeddingAttempt(null, true);
+            }
+            throw e;
         }
         try {
             return future.get(remainingMs, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
-            // 超时后中断在途 Embedding，避免慢下游长期占用检索并发配额
+            // 超时或调用方被中断后取消在途 Embedding，促使其释放 HTTP 连接与检索并发配额
             future.cancel(true);
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -575,10 +610,110 @@ public class MemoryIndexService {
         }
     }
 
-    private EmbeddingAttempt embedQueryTask(String query, long deadlineNanos) {
-        if (!searchAdmissionLimiter.tryAcquire()) {
-            return new EmbeddingAttempt(null, true);
+    private static final class AdmissionContext {
+        private static final int PENDING = 0;
+        private static final int RUNNING = 1;
+        private static final int RELEASED = 2;
+
+        private final AtomicInteger state = new AtomicInteger(PENDING);
+        private final AtomicBoolean entered = new AtomicBoolean();
+        private final Semaphore limiter;
+
+        AdmissionContext(Semaphore limiter) {
+            this.limiter = limiter;
         }
+
+        boolean markRunning() {
+            return state.compareAndSet(PENDING, RUNNING);
+        }
+
+        void markEntered() {
+            entered.set(true);
+        }
+
+        boolean entered() {
+            return entered.get();
+        }
+
+        void release() {
+            if (state.getAndSet(RELEASED) != RELEASED) {
+                limiter.release();
+            }
+        }
+
+        void releaseIfPending() {
+            if (state.compareAndSet(PENDING, RELEASED)) {
+                limiter.release();
+            }
+        }
+    }
+
+    private static final class EmbeddingTask implements Callable<EmbeddingAttempt> {
+        private final AdmissionContext context;
+        private final MemoryIndexService service;
+        private final String query;
+        private final long deadlineNanos;
+
+        EmbeddingTask(
+                AdmissionContext context,
+                MemoryIndexService service,
+                String query,
+                long deadlineNanos) {
+            this.context = context;
+            this.service = service;
+            this.query = query;
+            this.deadlineNanos = deadlineNanos;
+        }
+
+        @Override
+        public EmbeddingAttempt call() {
+            context.markEntered();
+            try {
+                return service.embedQueryTask(query, deadlineNanos);
+            } finally {
+                context.release();
+            }
+        }
+    }
+
+    private static final class AdmissionFuture extends FutureTask<EmbeddingAttempt> {
+        private final AdmissionContext context;
+
+        AdmissionFuture(
+                AdmissionContext context,
+                MemoryIndexService service,
+                String query,
+                long deadlineNanos) {
+            super(new EmbeddingTask(context, service, query, deadlineNanos));
+            this.context = context;
+        }
+
+        @Override
+        public void run() {
+            if (!context.markRunning()) {
+                return;
+            }
+            try {
+                super.run();
+            } finally {
+                if (!context.entered()) {
+                    context.release();
+                }
+            }
+        }
+
+        @Override
+        protected void done() {
+            context.releaseIfPending();
+        }
+
+        // 进入执行体的任务由执行体 finally 释放；未进入执行体即被取消或提交失败时由 done()/失败路径释放
+        void releaseAdmissionPermit() {
+            context.release();
+        }
+    }
+
+    private EmbeddingAttempt embedQueryTask(String query, long deadlineNanos) {
         try {
             searchConcurrencyLimiter.acquire();
             try {
@@ -593,8 +728,6 @@ public class MemoryIndexService {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new EmbeddingAttempt(null, true);
-        } finally {
-            searchAdmissionLimiter.release();
         }
     }
 

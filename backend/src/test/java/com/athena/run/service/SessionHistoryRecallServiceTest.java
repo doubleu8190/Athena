@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.ToolProperties;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.RunIntegrationTestSupport;
@@ -455,6 +456,7 @@ class SessionHistoryRecallServiceTest {
                                         }
                                     });
 
+                    ctx.resetQueryCounts();
                     Map<String, Object> result =
                             ctx.historyRecallService()
                                     .search("ses_1", "usr_1", "EARLY_TOKEN_EMP_249", "all", 10);
@@ -463,9 +465,251 @@ class SessionHistoryRecallServiceTest {
 
                     assertThat(result.get("total_matched")).isEqualTo(2);
                     assertThat(result.get("truncated")).isEqualTo(false);
+                    assertThat(result.containsKey("scan_truncated")).isFalse();
                     assertThat(items).hasSize(2);
                     assertThat(items.get(0).get("protocol_tool_call_id")).isEqualTo("tc_249");
                     assertThat(items.get(1).get("message_id")).isEqualTo("cmsg_249");
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectById"))
+                            .isZero();
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectByIds"))
+                            .isEqualTo(3L);
+                    assertThat(ctx.queryCount(
+                                    "com.athena.run.mapper.RunToolCallMapper.listSessionCallsForRecall"))
+                            .isEqualTo(3L);
+                });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void keywordSearchBatchLoadsCallAndResultMessagesPerPage() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_recall_batch_ids",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            now);
+
+                    String sharedCallParts = RunIntegrationTestSupport.toPartsJson(List.of(
+                            MessagePart.toolCalls(List.of(
+                                    OpenAiToolCall.function(
+                                            "tc_batch_1", "payroll__calc", "{\"token\":\"ARGS_TOKEN\"}"),
+                                    OpenAiToolCall.function(
+                                            "tc_batch_2", "payroll__calc", "{\"token\":\"ARGS_TOKEN\"}")))));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_shared_call",
+                            "ses_1",
+                            "run_1",
+                            1L,
+                            "assistant",
+                            sharedCallParts,
+                            now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_shared_result",
+                            "ses_1",
+                            "run_1",
+                            2L,
+                            "tool",
+                            "tc_batch_1",
+                            RunIntegrationTestSupport.toPartsJson(
+                                    MessagePart.textParts("普通工具结果")),
+                            now);
+                    String otherCallParts = RunIntegrationTestSupport.toPartsJson(List.of(
+                            MessagePart.toolCalls(List.of(
+                                    OpenAiToolCall.function(
+                                            "tc_batch_3", "payroll__calc", "{\"token\":\"OTHER\"}")))));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_other_call",
+                            "ses_1",
+                            "run_1",
+                            3L,
+                            "assistant",
+                            otherCallParts,
+                            now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_other_result",
+                            "ses_1",
+                            "run_1",
+                            4L,
+                            "tool",
+                            "tc_batch_3",
+                            RunIntegrationTestSupport.toPartsJson(
+                                    MessagePart.textParts("普通工具结果")),
+                            now);
+
+                    seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_batch_1",
+                            "run_1",
+                            "ses_1",
+                            "tc_batch_1",
+                            4L,
+                            "payroll__calc",
+                            RunToolCallStatus.COMPLETED,
+                            null,
+                            "emsg_shared_call",
+                            "emsg_shared_result",
+                            now);
+                    seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_batch_2",
+                            "run_1",
+                            "ses_1",
+                            "tc_batch_2",
+                            3L,
+                            "payroll__calc",
+                            RunToolCallStatus.COMPLETED,
+                            null,
+                            "emsg_shared_call",
+                            null,
+                            now);
+                    seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_batch_3",
+                            "run_1",
+                            "ses_1",
+                            "tc_batch_3",
+                            2L,
+                            "payroll__calc",
+                            RunToolCallStatus.COMPLETED,
+                            null,
+                            "emsg_other_call",
+                            "emsg_other_result",
+                            now);
+                    seedToolCall(
+                            ctx.jdbc(),
+                            "rtc_batch_4",
+                            "run_1",
+                            "ses_1",
+                            "tc_batch_4",
+                            1L,
+                            "payroll__calc",
+                            RunToolCallStatus.COMPLETED,
+                            null,
+                            "emsg_shared_call",
+                            null,
+                            now);
+
+                    ctx.resetQueryCounts();
+                    Map<String, Object> result = ctx.historyRecallService()
+                            .search("ses_1", "usr_1", "ARGS_TOKEN", "tool_calls", 10);
+                    List<Map<String, Object>> items =
+                            (List<Map<String, Object>>) result.get("items");
+
+                    assertThat(result.get("total_matched")).isEqualTo(2);
+                    assertThat(result.get("truncated")).isEqualTo(false);
+                    assertThat(result.containsKey("scan_truncated")).isFalse();
+                    assertThat(items).hasSize(2);
+                    assertThat(items.get(0).get("protocol_tool_call_id")).isEqualTo("tc_batch_1");
+                    assertThat(items.get(0).get("matched_in")).isEqualTo("arguments");
+                    assertThat(items.get(1).get("protocol_tool_call_id")).isEqualTo("tc_batch_2");
+                    assertThat(items.get(1).get("matched_in")).isEqualTo("arguments");
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectById"))
+                            .isZero();
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectByIds"))
+                            .isEqualTo(1L);
+                    assertThat(ctx.queryCount(
+                                    "com.athena.run.mapper.RunToolCallMapper.listSessionCallsForRecall"))
+                            .isEqualTo(1L);
+                });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void keywordSearchStopsAtConfiguredMaxScanPagesAndMarksScanTruncated() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_recall_scan_cap",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(), "emsg_cap_call", "ses_1", "run_1", 1L, "assistant", "[]", now);
+
+                    for (int i = 0; i < 250; i++) {
+                        ctx.jdbc()
+                                .update(
+                                        "INSERT INTO run_tool_calls (id, run_id, session_id,"
+                                                + " protocol_tool_call_id, ordinal, tool_id,"
+                                                + " tool_kind, function_name, execution_epoch,"
+                                                + " status, call_message_id, result_message_id,"
+                                                + " requires_approval, approval_requested_at,"
+                                                + " round_no)"
+                                                + " VALUES (?, 'run_1', 'ses_1', ?, ?, 'tool_q',"
+                                                + " 'builtin', 'query_history', 1, 'completed',"
+                                                + " 'emsg_cap_call', NULL, false, NULL, 0)",
+                                        "rtc_cap_" + i,
+                                        "tc_cap_" + i,
+                                        (long) (i + 1));
+                        ctx.jdbc()
+                                .update(
+                                        "INSERT INTO conversation_messages (id, session_id, run_id,"
+                                                + " sequence, role, status, context_turn_id, parts,"
+                                                + " created_at, metadata)"
+                                                + " VALUES (?, 'ses_1', 'run_1', ?, 'assistant',"
+                                                + " 'completed', ?, ('[{\"type\":\"text\",\"text\":\"普通记录 '"
+                                                + " || ? || '\"}]')::jsonb, ?, '{}'::jsonb)",
+                                        "cmsg_cap_" + i,
+                                        (long) (i + 2),
+                                        "turn_cap_" + i,
+                                        String.valueOf(i),
+                                        Timestamp.from(now.minusSeconds(i)));
+                    }
+
+                    SessionHistoryRecallService limitedService = new SessionHistoryRecallService(
+                            ctx.sessionMapper(),
+                            ctx.runMapper(),
+                            ctx.conversationMessageMapper(),
+                            ctx.executionMessageMapper(),
+                            ctx.runToolCallMapper(),
+                            ctx.sessionContextEpisodeMapper(),
+                            ToolProperties.defaults(),
+                            2);
+                    ctx.resetQueryCounts();
+                    Map<String, Object> result = limitedService.search(
+                            "ses_1", "usr_1", "NO_SUCH_TOKEN", "all", 10);
+                    List<Map<String, Object>> items =
+                            (List<Map<String, Object>>) result.get("items");
+
+                    assertThat(items).isEmpty();
+                    assertThat(result.get("total_matched")).isEqualTo(0);
+                    assertThat(result.get("truncated")).isEqualTo(true);
+                    assertThat(result.get("scan_truncated")).isEqualTo(true);
+                    assertThat(ctx.queryCount(
+                                    "com.athena.run.mapper.RunToolCallMapper.listSessionCallsForRecall"))
+                            .isEqualTo(2L);
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ConversationMessageMapper.listCompletedDesc"))
+                            .isEqualTo(2L);
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectById"))
+                            .isZero();
+                    assertThat(ctx.queryCount(
+                                    "com.athena.message.mapper.ExecutionMessageMapper.selectByIds"))
+                            .isEqualTo(2L);
                 });
     }
 
@@ -747,7 +991,7 @@ class SessionHistoryRecallServiceTest {
                                                 + " 'completed', ?, ('[{\"type\":\"text\",\"text\":\""
                                                 + "消息 " + i + "\"}]')::jsonb, ?, '{}'::jsonb)",
                                         "cmsg_" + i,
-                                        (long) i,
+                                        (long) (i + 1),
                                         "turn_" + i,
                                         Timestamp.from(now.plusSeconds(i)));
                     }
@@ -766,10 +1010,10 @@ class SessionHistoryRecallServiceTest {
                             ctx.historyRecallService().search("ses_1", "usr_1", null, "messages", 2);
                     List<Map<String, Object>> items = (List<Map<String, Object>>) result.get("items");
                     assertThat(items).hasSize(2);
-                    assertThat(items.get(0).get("sequence")).isEqualTo(5L);
-                    assertThat(items.get(1).get("sequence")).isEqualTo(4L);
+                    assertThat(items.get(0).get("sequence")).isEqualTo(6L);
+                    assertThat(items.get(1).get("sequence")).isEqualTo(5L);
                     assertThat(result.get("truncated")).isEqualTo(true);
-                    assertThat(result.get("total_matched")).isEqualTo(5);
+                    assertThat(result.get("total_matched")).isEqualTo(6);
                 });
     }
 

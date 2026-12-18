@@ -1132,7 +1132,9 @@ export function useSessionChatController({
     streamNotice,
     subagentTasks,
     terminalMessageFailure,
-    liveReasoning: stream.reasoning,
+    get liveReasoning() {
+      return stream.reasoning;
+    },
     transientText,
     transientUnfinished,
   };

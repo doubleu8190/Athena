@@ -138,7 +138,8 @@ public class McpService {
 
                 String serverId = idFactory.apply("mcp");
                 // 事务外执行远端工具发现，避免长耗时 I/O 持有数据库连接与行锁
-                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools =
+                        prepareTools(transportClient.discover(serverId, config, secrets));
 
                 return executeAdminTx(
                                 actor,
@@ -259,7 +260,8 @@ public class McpService {
                                 existing.toAccessTarget(),
                                 false);
 
-                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools =
+                        prepareTools(transportClient.discover(serverId, config, secrets));
 
                 return executeAdminTx(
                                 actor,
@@ -350,7 +352,8 @@ public class McpService {
                                 accessPolicyService, actor, existing, patch);
                 List<PreparedTool> preparedTools = null;
                 if (patch.rediscover()) {
-                        List<DiscoveredMcpTool> discovered = transportClient.discover(finalConfig, validatedSecrets);
+                        List<DiscoveredMcpTool> discovered =
+                                transportClient.discover(existing.getId(), finalConfig, validatedSecrets);
                         preparedTools = prepareTools(discovered);
                 }
                 boolean finalEnabled = patch.enabled() != null
@@ -429,7 +432,8 @@ public class McpService {
                 Map<String, String> secrets = decryptSecrets(existing);
 
                 // 事务外远端发现，避免占用 DB 连接与行锁
-                List<PreparedTool> preparedTools = prepareTools(transportClient.discover(config, secrets));
+                List<PreparedTool> preparedTools =
+                        prepareTools(transportClient.discover(serverId, config, secrets));
 
                 return executeAdminTx(
                                 actor,

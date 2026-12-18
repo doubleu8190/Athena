@@ -21,6 +21,7 @@ from mcp_servers.enterprise_recruitment.db import (
     BASELINE_CLOCK_ISO,
     BASELINE_VERSION,
     COMPANY_NAME,
+    sync_all_interview_interviewers,
 )
 
 
@@ -40,6 +41,7 @@ def seed_baseline_database(conn: sqlite3.Connection) -> None:
     _seed_requisitions_and_req_approvals(conn)
     _seed_interviewer_slots(conn)
     _seed_candidates_and_scenarios(conn)
+    sync_all_interview_interviewers(conn)
 
 
 def _seed_system_meta(conn: sqlite3.Connection) -> None:

@@ -2,6 +2,7 @@ package com.athena.auth.service;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.entity.AuthSessionEntity;
+import com.athena.auth.entity.AuthSessionUserEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.model.AuthModels;
 import com.athena.auth.model.AuthModels.AuthProvidersResponse;
@@ -34,6 +35,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Predicate;
@@ -147,6 +149,11 @@ public class AuthService implements Authenticator {
             public int revokeAllByUserId(String userId, Instant now) {
                 return authSessionMapper.revokeAllByUserId(userId, now);
             }
+
+            @Override
+            public int revokeAllByUserIds(Collection<String> userIds, Instant now) {
+                return authSessionMapper.revokeAllByUserIds(userIds, now);
+            }
         };
     }
 
@@ -173,27 +180,20 @@ public class AuthService implements Authenticator {
         }
         Instant now = clock.instant();
         String tokenHash = AuthModels.sha256Hex(token);
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getTokenSha256, tokenHash)
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            return null;
-        }
-        UserEntity user = findActiveUser(session.getUserId());
-        if (user == null) {
+        AuthSessionUserEntity sessionUser =
+                authSessionMapper.findActiveSessionUserByTokenHash(tokenHash, now);
+        if (sessionUser == null) {
             return null;
         }
 
         // 滑动续期：剩余有效期不足默认有效期一半时自动向后顺延
         int sessionTtlSeconds = Math.toIntExact(properties.getSessionTtlSeconds());
         Instant halfThreshold = now.plusSeconds(sessionTtlSeconds / 2L);
-        if (session.getExpiresAt().isBefore(halfThreshold)) {
-            authSessionMapper.extendExpiry(session.getId(), now.plusSeconds(sessionTtlSeconds));
+        if (sessionUser.getExpiresAt().isBefore(halfThreshold)) {
+            authSessionMapper.extendExpiry(sessionUser.getSessionId(), now.plusSeconds(sessionTtlSeconds));
         }
 
-        return new AuthContext(toAuthUser(user), session.getId());
+        return new AuthContext(toAuthUser(sessionUser), sessionUser.getSessionId());
     }
 
     /**
@@ -203,11 +203,10 @@ public class AuthService implements Authenticator {
         if (userId == null || sessionId == null) {
             return null;
         }
-        if (authSessionMapper.findActiveSession(userId, sessionId, clock.instant()) == null) {
-            return null;
-        }
-        UserEntity user = findActiveUser(userId);
-        return user != null ? toAuthUser(user) : null;
+        AuthSessionUserEntity sessionUser =
+                authSessionMapper.findActiveSessionUserByUserIdAndSessionId(
+                        userId, sessionId, clock.instant());
+        return sessionUser != null ? toAuthUser(sessionUser) : null;
     }
 
     /**
@@ -542,6 +541,20 @@ public class AuthService implements Authenticator {
                 user.getUpdatedAt());
     }
 
+    private static AuthUser toAuthUser(AuthSessionUserEntity sessionUser) {
+        return new AuthUser(
+                sessionUser.getUserId(),
+                sessionUser.getEmail(),
+                sessionUser.getDisplayName(),
+                sessionUser.getStatus(),
+                sessionUser.getRole(),
+                sessionUser.getAuthProvider(),
+                sessionUser.getAvatarUrl(),
+                sessionUser.getJobTitle(),
+                sessionUser.getCreatedAt(),
+                sessionUser.getUpdatedAt());
+    }
+
     private static String normalizeEmail(String email) {
         String candidate = CommonUtils.normalizeOptionalEmail(email);
         if (candidate == null) {
@@ -656,14 +669,6 @@ public class AuthService implements Authenticator {
         created.setCreatedAt(now);
         applyFeishuProfileUpdates(created, identity, emailAvailable, now);
         return created;
-    }
-
-    private UserEntity findActiveUser(String userId) {
-        return userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, userId)
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
     }
 
     private String parseLoginEmailOrDummyVerify(String email, String password) {

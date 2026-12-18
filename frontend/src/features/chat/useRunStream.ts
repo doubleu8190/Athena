@@ -18,6 +18,12 @@ import {
 } from "../../shared/api/sse";
 import { runStreamUrl } from "./api";
 import {
+  appendLiveReasoningDeltas,
+  clearLiveReasoning,
+  filterSavedLiveReasoning,
+  getLiveReasoningRounds,
+} from "./liveReasoningStore";
+import {
   isTerminalRunStatus,
   type ReasoningRound,
   type RunEvent,
@@ -85,7 +91,6 @@ const SUPPORTED_RUN_STREAM_EVENTS = new Set([
   "stream_interrupted",
 ]);
 
-const EMPTY_REASONING: readonly ReasoningRound[] = [];
 export const REASONING_FLUSH_INTERVAL_MS = 80;
 
 type WireEventOutcome =
@@ -227,12 +232,6 @@ export function useRunStream({
     runStreamReducer,
     INITIAL_RUN_STREAM_STATE,
   );
-  const [liveReasoning, setLiveReasoning] = useState<{
-    epoch: number;
-    rounds: ReasoningRound[];
-    runId: string;
-    sessionId: string;
-  } | null>(null);
   const reasoningChangedRef = useRef(onReasoningChanged);
   useEffect(() => {
     reasoningChangedRef.current = onReasoningChanged;
@@ -294,6 +293,15 @@ export function useRunStream({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(
+    () => () => {
+      if (runId) {
+        clearLiveReasoning(sessionId, runId);
+      }
+    },
+    [runId, sessionId],
+  );
 
   useEffect(() => {
     reconcileRef.current = onReconcile;
@@ -469,13 +477,14 @@ export function useRunStream({
         connectionRef.current.close();
         connectionRef.current = null;
       }
+      clearLiveReasoning(sessionId, targetRunId);
       dispatch({
         runId: targetRunId,
         status: nextStatus,
         type: "query_terminal",
       });
     },
-    [discardPendingText, flushPendingText],
+    [discardPendingText, flushPendingText, sessionId],
   );
 
   const settleTerminal = useCallback(
@@ -484,13 +493,14 @@ export function useRunStream({
       if (activeRunIdRef.current === targetRunId) {
         discardPendingText();
       }
+      clearLiveReasoning(sessionId, targetRunId);
       dispatch({
         runId: targetRunId,
         status: nextStatus,
         type: "settle_terminal",
       });
     },
-    [discardPendingText],
+    [discardPendingText, sessionId],
   );
 
   useEffect(() => {
@@ -512,7 +522,7 @@ export function useRunStream({
     }
     if (executionEpochRef.current.runId !== runId) {
       executionEpochRef.current = { runId, epoch: null };
-      setLiveReasoning(null);
+      clearLiveReasoning(sessionId, runId);
     }
     activeRunIdRef.current = runId;
     dispatch({ runId, status: statusRef.current, type: "start" });
@@ -530,29 +540,26 @@ export function useRunStream({
       reasoningTimer = undefined;
       const epoch = reasoningEpoch;
       if (epoch === null || pendingReasoning.size === 0) return;
-      const batch = Array.from(pendingReasoning);
+      const batch = new Map(pendingReasoning);
       pendingReasoning.clear();
-      if (executionEpochRef.current.epoch !== epoch) return;
-      setLiveReasoning((previous) => {
-        if (executionEpochRef.current.epoch !== epoch) return previous;
-        const rounds = new Map<number, string>();
-        if (previous?.runId === runId && previous.sessionId === sessionId && previous.epoch === epoch) {
-          for (const round of previous.rounds) rounds.set(round.round_no, round.text);
-        }
-        for (const [round, text] of batch) rounds.set(round, (rounds.get(round) ?? "") + text);
-        return {
-          epoch,
-          rounds: Array.from(rounds, ([round_no, text]) => ({ round_no, text })),
-          runId,
-          sessionId,
-        };
-      });
+      if (
+        executionEpochRef.current.runId !== runId ||
+        executionEpochRef.current.epoch !== epoch
+      ) {
+        return;
+      }
+      appendLiveReasoningDeltas(sessionId, runId, epoch, batch);
+    };
+
+    const clearPendingReasoning = () => {
+      clearTimeout(reasoningTimer);
+      reasoningTimer = undefined;
+      pendingReasoning.clear();
     };
 
     const closeConnection = () => {
       acceptEvents = false;
-      clearTimeout(reasoningTimer);
-      pendingReasoning.clear();
+      clearPendingReasoning();
       cancelScheduledTextFlush();
       connection?.close();
       if (connection && connectionRef.current === connection) {
@@ -686,27 +693,13 @@ export function useRunStream({
             pendingReasoning.clear();
             reasoningEpoch = snapshotEpoch;
             executionEpochRef.current.epoch = snapshotEpoch;
-            setLiveReasoning((previous) =>
-              previous?.runId === runId && previous.sessionId === sessionId
-                ? null
-                : previous,
-            );
+            clearLiveReasoning(sessionId, runId);
           } else if (savedReasoningRoundsRef.current.size > 0) {
-            setLiveReasoning((previous) => {
-              if (
-                !previous ||
-                previous.runId !== runId ||
-                previous.sessionId !== sessionId
-              ) {
-                return previous;
-              }
-              const filtered = previous.rounds.filter(
-                (r) => !savedReasoningRoundsRef.current.has(r.round_no),
-              );
-              return filtered.length === previous.rounds.length
-                ? previous
-                : { ...previous, rounds: filtered };
-            });
+            filterSavedLiveReasoning(
+              sessionId,
+              runId,
+              savedReasoningRoundsRef.current,
+            );
           }
           return true;
         },
@@ -738,6 +731,8 @@ export function useRunStream({
             outcome.eventType === "cancelled")
         ) {
           terminalEventSeen = true;
+          clearPendingReasoning();
+          clearLiveReasoning(sessionId, runId);
         }
         reconcileRef.current?.({ eventType: outcome.eventType });
       }
@@ -745,6 +740,9 @@ export function useRunStream({
         outcome.kind === "snapshot_terminal" ||
         outcome.kind === "snapshot_waiting"
       ) {
+        if (outcome.kind === "snapshot_terminal") {
+          clearLiveReasoning(sessionId, runId);
+        }
         // 服务端在终态/等待态会主动结束流；本地立刻关流阻止退避重连，并触发强制消息对账。
         closeConnection();
         dispatch({ type: "closed" });
@@ -834,9 +832,9 @@ export function useRunStream({
     closeTerminal,
     connection: connectionRef.current,
     lastHeartbeatAtRef,
-    reasoning: liveReasoning?.runId === runId && liveReasoning.sessionId === sessionId
-      ? liveReasoning.rounds
-      : EMPTY_REASONING,
+    get reasoning() {
+      return getLiveReasoningRounds(sessionId, runId);
+    },
     settleTerminal,
     state,
     syncStatus,

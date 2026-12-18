@@ -3,8 +3,12 @@ package com.athena.org.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
+import com.athena.config.TestProperties;
 import com.athena.org.OrgPostgresTestSupport;
+import com.athena.org.client.FeishuClient;
 import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.enums.DepartmentStatus;
@@ -14,6 +18,7 @@ import com.athena.org.model.OrgModels.ManagedDepartmentInput;
 import com.athena.org.model.OrgModels.OrgUserListResponse;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.model.OrgModels.RemoteDepartment;
+import com.athena.org.model.OrgModels.RemoteEmployee;
 import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
@@ -26,7 +31,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 
 class OrgServiceTest {
@@ -1277,6 +1286,8 @@ class OrgServiceTest {
                                 "OLD" + suffix,
                                 "u_old_" + suffix,
                                 "o_old_" + suffix);
+                        OrgPostgresTestSupport.seedActiveSession(
+                                ctx, "ses_old_" + suffix, "usr_old_" + suffix);
                     }
 
                     StringBuilder activeUsersJson = new StringBuilder("[");
@@ -1314,6 +1325,7 @@ class OrgServiceTest {
                     assertThat(resp.departmentsArchived()).isEqualTo(batchCount);
                     assertThat(resp.usersUpserted()).isEqualTo(batchCount);
                     assertThat(resp.usersDisabled()).isEqualTo(batchCount);
+                    assertThat(resp.sessionsRevoked()).isEqualTo(batchCount);
 
                     Integer archivedCount =
                             ctx.jdbc()
@@ -1330,6 +1342,14 @@ class OrgServiceTest {
                                                     + " WHERE id LIKE 'usr_old_%' AND status = 'disabled'",
                                             Integer.class);
                     assertThat(disabledCount).isEqualTo(batchCount);
+
+                    Integer revokedSessionCount =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM auth_sessions"
+                                                    + " WHERE id LIKE 'ses_old_%' AND revoked_at IS NOT NULL",
+                                            Integer.class);
+                    assertThat(revokedSessionCount).isEqualTo(batchCount);
 
                     Integer membershipCount =
                             ctx.jdbc()
@@ -1383,6 +1403,189 @@ class OrgServiceTest {
                     assertThat(persistedScopes).isEqualTo(batchCount);
 
                     ctx.feishuServer().verify();
+                });
+    }
+
+    @Test
+    void requireActiveSuperAdmin_usesSingleJoinQueryAndRejectsInactiveUserOrSession()
+            throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_svc_admin_join",
+                ctx -> {
+                    AuthContext actor =
+                            OrgPostgresTestSupport.seedActiveSuperAdmin(
+                                    ctx, "usr_super", "ses_super");
+                    ctx.statementCounter().reset();
+
+                    assertThat(ctx.orgService().listDepartments(actor, false)).isNotNull();
+                    assertThat(
+                                    ctx.statementCounter()
+                                            .count(
+                                                    "com.athena.org.mapper.UserMapper"
+                                                            + ".selectActiveUserBySession"))
+                            .isEqualTo(1L);
+                    assertThat(
+                                    ctx.statementCounter()
+                                            .count("com.athena.org.mapper.UserMapper.selectOne"))
+                            .isZero();
+                    assertThat(
+                                    ctx.statementCounter()
+                                            .count(
+                                                    "com.athena.auth.mapper.AuthSessionMapper.selectOne"))
+                            .isZero();
+
+                    ctx.jdbc().update("UPDATE users SET status = 'disabled' WHERE id = ?", "usr_super");
+                    assertThatThrownBy(() -> ctx.orgService().listDepartments(actor, false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.FORBIDDEN);
+
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET status = 'active', deleted_at = ? WHERE id = ?",
+                                    Timestamp.from(NOW),
+                                    "usr_super");
+                    assertThatThrownBy(() -> ctx.orgService().listDepartments(actor, false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
+
+                    ctx.jdbc().update("UPDATE users SET deleted_at = NULL WHERE id = ?", "usr_super");
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE auth_sessions SET revoked_at = ? WHERE id = ?",
+                                    Timestamp.from(NOW),
+                                    "ses_super");
+                    assertThatThrownBy(() -> ctx.orgService().listDepartments(actor, false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
+
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE auth_sessions SET revoked_at = NULL, expires_at = ?"
+                                            + " WHERE id = ?",
+                                    Timestamp.from(NOW),
+                                    "ses_super");
+                    assertThatThrownBy(() -> ctx.orgService().listDepartments(actor, false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required");
+                });
+    }
+
+    @Test
+    void syncFromFeishuSystem_parallelFetchIsBoundedAndPropagatesMdc() throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_svc_parallel_fetch",
+                ctx -> {
+                    int departmentCount = 12;
+                    List<RemoteDepartment> remoteDepartments = new ArrayList<>();
+                    for (int i = 0; i < departmentCount; i++) {
+                        remoteDepartments.add(
+                                new RemoteDepartment("ext_" + i, "0", "部门" + i, i, false));
+                    }
+                    AtomicInteger active = new AtomicInteger();
+                    AtomicInteger maxActive = new AtomicInteger();
+                    Set<String> observedMdc = ConcurrentHashMap.newKeySet();
+                    FeishuClient fakeClient =
+                            new FeishuClient(
+                                    TestProperties.feishu()
+                                            .enabled(true)
+                                            .appId("cli_fake")
+                                            .appSecret("sec_fake")
+                                            .redirectUri("http://localhost:8000/callback")
+                                            .build(),
+                                    ctx.clock()) {
+                                @Override
+                                public boolean isEnabled() {
+                                    return true;
+                                }
+
+                                @Override
+                                public List<RemoteDepartment> listDepartments() {
+                                    return remoteDepartments;
+                                }
+
+                                @Override
+                                public List<RemoteEmployee> listDepartmentUsers(
+                                        String departmentExternalId) {
+                                    int current = active.incrementAndGet();
+                                    maxActive.accumulateAndGet(current, Math::max);
+                                    observedMdc.add(String.valueOf(MDC.get("sync_trace_id")));
+                                    try {
+                                        Thread.sleep(40);
+                                    } catch (InterruptedException e) {
+                                        Thread.currentThread().interrupt();
+                                        throw new DomainException(
+                                                HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
+                                    } finally {
+                                        active.decrementAndGet();
+                                    }
+                                    return List.of();
+                                }
+                            };
+                    OrgService service =
+                            new OrgService(
+                                    ctx.userMapper(),
+                                    ctx.departmentMapper(),
+                                    ctx.userDepartmentMapper(),
+                                    ctx.deptAdminScopeMapper(),
+                                    ctx.authSessionPort(),
+                                    fakeClient,
+                                    ctx.transactionTemplate(),
+                                    ctx.clock());
+                    MDC.put("sync_trace_id", "trace-sync-1");
+                    try {
+                        FeishuSyncResponse response = service.syncFromFeishuSystem();
+                        assertThat(response.departmentsUpserted()).isEqualTo(departmentCount);
+                    } finally {
+                        MDC.remove("sync_trace_id");
+                        service.shutdownFeishuFetchExecutor();
+                    }
+                    assertThat(maxActive.get())
+                            .isBetween(2, OrgService.FEISHU_FETCH_CONCURRENCY);
+                    assertThat(observedMdc)
+                            .isNotEmpty()
+                            .containsOnly("trace-sync-1");
+                    assertThat(ctx.departmentMapper().selectCount(null))
+                            .isEqualTo((long) departmentCount);
+                });
+    }
+
+    @Test
+    void syncFromFeishuSystem_propagatesParallelDepartmentFetchFailureWithoutWrites()
+            throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_svc_parallel_fail",
+                NOW,
+                true,
+                ctx -> {
+                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
+                    OrgPostgresTestSupport.expectFeishuDepartments(
+                            ctx.feishuServer(),
+                            "["
+                                    + "{\"open_department_id\":\"ext_ok\",\"parent_department_id\":\"0\",\"name\":\"正常部门\",\"order\":1},"
+                                    + "{\"open_department_id\":\"ext_fail\",\"parent_department_id\":\"0\",\"name\":\"故障部门\",\"order\":2}"
+                                    + "]");
+                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
+                            ctx.feishuServer(), "0", "[]");
+                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
+                            ctx.feishuServer(), "ext_ok", "[]");
+                    ctx.feishuServer()
+                            .expect(
+                                    requestTo(
+                                            OrgPostgresTestSupport.FEISHU_TEST_BASE_URL
+                                                    + "/open-apis/contact/v3/users/find_by_department"
+                                                    + "?department_id=ext_fail"
+                                                    + "&department_id_type=open_department_id"
+                                                    + "&user_id_type=open_id&page_size=50"))
+                            .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishuSystem())
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("feishu_upstream_error")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(ctx.departmentMapper().selectCount(null)).isZero();
                 });
     }
 }

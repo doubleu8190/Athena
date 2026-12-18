@@ -26,10 +26,7 @@ import { ChatMessageList } from "./ChatMessageList";
 import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { useRunToolCalls } from "./hooks";
-import {
-  LiveReasoningContext,
-  useLiveReasoning,
-} from "./LiveReasoningContext";
+import { useLiveReasoning } from "./LiveReasoningContext";
 import { messageText, type PendingSubagentInput } from "./model";
 import {
   SessionComposer,
@@ -54,7 +51,10 @@ type ExecutionProgressSlotProps = Omit<
 const ExecutionProgressSlot = memo(function ExecutionProgressSlot(
   props: ExecutionProgressSlotProps,
 ) {
-  const liveReasoningRounds = useLiveReasoning();
+  const liveReasoningRounds = useLiveReasoning(
+    props.sessionId,
+    props.run?.id ?? null,
+  );
   return (
     <ExecutionProgressAccordion
       {...props}
@@ -183,7 +183,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     knowledgeBaseIds,
     latestRunsIsError,
     liveAnnouncement,
-    liveReasoning,
     messages,
     messagesQuery,
     modelProfileId,
@@ -529,39 +528,37 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       />
 
       {/* 中间唯一纵向滚动区：消除嵌套滚动条，消息居中 max-w-[780px]。 */}
-      <LiveReasoningContext.Provider value={liveReasoning}>
-        <ChatMessageList
-          autoScrollRequest={autoScrollRequest}
-          beforeLatestAssistantSlot={progressSlot}
-          currentReasoningDisclosure={reasoningDisclosure}
-          currentRunId={currentRunId}
-          currentRunModelLabel={currentRunModelLabel}
-          currentRunStatus={status}
-          error={messagesQuery.isError ? messagesQuery.error : null}
-          footerSlot={footerSlot}
-          hasMore={Boolean(messagesQuery.hasNextPage)}
-          isLatestRun={isLatestRun}
-          isLoading={messagesQuery.isPending}
-          isLoadingMore={messagesQuery.isFetchingNextPage}
-          key={sessionId}
-          messages={messages}
-          onEditResend={handleEditResend}
-          onLoadMore={handleLoadMoreMessages}
-          onPreviewFile={handlePreviewFile}
-          onRetry={handleRetryMessages}
-          onRetryRun={
-            canRetryFromAssistantMessage
-              ? handleRetryFromAssistantMessage
-              : undefined
-          }
-          sessionFilesById={sessionFilesById}
-          sessionId={sessionId}
-          suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
-          topAlertSlot={topAlertSlot}
-          transientText={transientText}
-          transientUnfinished={transientUnfinished}
-        />
-      </LiveReasoningContext.Provider>
+      <ChatMessageList
+        autoScrollRequest={autoScrollRequest}
+        beforeLatestAssistantSlot={progressSlot}
+        currentReasoningDisclosure={reasoningDisclosure}
+        currentRunId={currentRunId}
+        currentRunModelLabel={currentRunModelLabel}
+        currentRunStatus={status}
+        error={messagesQuery.isError ? messagesQuery.error : null}
+        footerSlot={footerSlot}
+        hasMore={Boolean(messagesQuery.hasNextPage)}
+        isLatestRun={isLatestRun}
+        isLoading={messagesQuery.isPending}
+        isLoadingMore={messagesQuery.isFetchingNextPage}
+        key={sessionId}
+        messages={messages}
+        onEditResend={handleEditResend}
+        onLoadMore={handleLoadMoreMessages}
+        onPreviewFile={handlePreviewFile}
+        onRetry={handleRetryMessages}
+        onRetryRun={
+          canRetryFromAssistantMessage
+            ? handleRetryFromAssistantMessage
+            : undefined
+        }
+        sessionFilesById={sessionFilesById}
+        sessionId={sessionId}
+        suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
+        topAlertSlot={topAlertSlot}
+        transientText={transientText}
+        transientUnfinished={transientUnfinished}
+      />
 
       {/* 底部固定吸底区：澄清问答引导条 + 命令反馈 + 一体化输入器。 */}
       <div className="shrink-0 bg-canvas">

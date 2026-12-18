@@ -33,6 +33,23 @@ class RenderedPdfPage:
     image: Image.Image | None
 
 
+@dataclass(frozen=True, slots=True)
+class PdfPagePlan:
+    """PDF 单页文本检测结果与是否进入 OCR 的判定。"""
+
+    page_number: int
+    extracted_text: str
+    needs_ocr: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PdfInspection:
+    """不含位图的 PDF 页面检查结果。"""
+
+    total_pages: int
+    pages: tuple[PdfPagePlan, ...]
+
+
 def detect_file_type(filename: str, content: bytes) -> str:
     """根据后缀与文件头魔数判定文件类型（'image' 或 'pdf'），非法则抛出对应异常。"""
     if not content:
@@ -161,25 +178,21 @@ def parse_page_spec(pages_spec: str | None, total_pages: int, max_pages: int) ->
     return selected
 
 
-def inspect_and_render_pdf(
+def inspect_pdf(
     content: bytes,
     *,
     pages_spec: str | None,
     max_pages: int,
     skip_text_pages: bool,
     min_text_chars: int,
-    dpi: int,
-    max_pixels: int,
-) -> tuple[int, list[RenderedPdfPage]]:
-    """读取 PDF 总页数，按需跳过已有文本页，仅对需要 OCR 的页面执行渲染。"""
+) -> PdfInspection:
+    """读取 PDF 总页数并检测文本层，不生成位图。"""
     pdf: pdfium.PdfDocument | None = None
-    rendered: list[RenderedPdfPage] = []
     try:
         pdf = pdfium.PdfDocument(content)
         total_pages = len(pdf)
         target_pages = parse_page_spec(pages_spec, total_pages, max_pages)
-        scale = dpi / 72.0
-
+        pages: list[PdfPagePlan] = []
         for page_no in target_pages:
             page = pdf[page_no - 1]
             extracted_text = ""
@@ -190,49 +203,136 @@ def inspect_and_render_pdf(
                         extracted_text = (textpage.get_text_range() or "").strip()
                     finally:
                         textpage.close()
-
-                if skip_text_pages and len(extracted_text) >= min_text_chars:
-                    rendered.append(
-                        RenderedPdfPage(
-                            page_number=page_no,
-                            extracted_text=extracted_text,
-                            image=None,
-                        )
-                    )
-                    continue
-
-                bitmap = page.render(scale=scale)
-                try:
-                    pil_image = bitmap.to_pil().convert("RGB")
-                finally:
-                    bitmap.close()
-
-                w, h = pil_image.size
-                if w * h > max_pixels:
-                    pil_image.close()
-                    raise OcrApiError(422, "ocr_invalid_file", f"PDF 第 {page_no} 页渲染尺寸超限")
-
-                rendered.append(
-                    RenderedPdfPage(
+                needs_ocr = not (
+                    skip_text_pages and len(extracted_text) >= min_text_chars
+                )
+                pages.append(
+                    PdfPagePlan(
                         page_number=page_no,
                         extracted_text=extracted_text,
-                        image=pil_image,
+                        needs_ocr=needs_ocr,
                     )
                 )
             finally:
                 page.close()
-
-        return total_pages, rendered
+        return PdfInspection(total_pages=total_pages, pages=tuple(pages))
     except OcrApiError:
-        for item in rendered:
-            if item.image is not None:
-                item.image.close()
         raise
     except Exception as exc:
-        for item in rendered:
-            if item.image is not None:
-                item.image.close()
         raise OcrApiError(422, "ocr_invalid_file", "PDF 解析或渲染失败") from exc
     finally:
         if pdf is not None:
             pdf.close()
+
+
+class PdfPageRenderer:
+    """在单个 pypdfium2 文档句柄上按需渲染需要 OCR 的页面。"""
+
+    def __init__(self, content: bytes, *, dpi: int, max_pixels: int) -> None:
+        self._content = content
+        self._scale = dpi / 72.0
+        self._max_pixels = max_pixels
+        self._pdf: pdfium.PdfDocument | None = None
+
+    def __enter__(self) -> PdfPageRenderer:
+        try:
+            self._pdf = pdfium.PdfDocument(self._content)
+        except Exception as exc:
+            raise OcrApiError(422, "ocr_invalid_file", "PDF 解析或渲染失败") from exc
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        pdf = self._pdf
+        self._pdf = None
+        if pdf is not None:
+            pdf.close()
+
+    def render_page(self, plan: PdfPagePlan) -> RenderedPdfPage:
+        if not plan.needs_ocr:
+            return RenderedPdfPage(
+                page_number=plan.page_number,
+                extracted_text=plan.extracted_text,
+                image=None,
+            )
+        if self._pdf is None:
+            raise RuntimeError("PDF renderer is not open")
+
+        page = None
+        bitmap = None
+        pil_image: Image.Image | None = None
+        try:
+            page = self._pdf[plan.page_number - 1]
+            bitmap = page.render(scale=self._scale)
+            rendered_bitmap = bitmap.to_pil()
+            try:
+                pil_image = rendered_bitmap.convert("RGB")
+            finally:
+                rendered_bitmap.close()
+            width, height = pil_image.size
+            if width * height > self._max_pixels:
+                pil_image.close()
+                pil_image = None
+                raise OcrApiError(
+                    422,
+                    "ocr_invalid_file",
+                    f"PDF 第 {plan.page_number} 页渲染尺寸超限",
+                )
+            rendered = RenderedPdfPage(
+                page_number=plan.page_number,
+                extracted_text=plan.extracted_text,
+                image=pil_image,
+            )
+            pil_image = None
+            return rendered
+        except OcrApiError:
+            raise
+        except Exception as exc:
+            raise OcrApiError(422, "ocr_invalid_file", "PDF 解析或渲染失败") from exc
+        finally:
+            if pil_image is not None:
+                pil_image.close()
+            if bitmap is not None:
+                bitmap.close()
+            if page is not None:
+                page.close()
+
+
+def inspect_and_render_pdf(
+    content: bytes,
+    *,
+    pages_spec: str | None,
+    max_pages: int,
+    skip_text_pages: bool,
+    min_text_chars: int,
+    dpi: int,
+    max_pixels: int,
+) -> tuple[int, list[RenderedPdfPage]]:
+    """兼容入口：检查 PDF 并一次性返回所有需要 OCR 的页面位图。"""
+    inspection = inspect_pdf(
+        content,
+        pages_spec=pages_spec,
+        max_pages=max_pages,
+        skip_text_pages=skip_text_pages,
+        min_text_chars=min_text_chars,
+    )
+    rendered: list[RenderedPdfPage] = []
+    try:
+        with PdfPageRenderer(content, dpi=dpi, max_pixels=max_pixels) as renderer:
+            for plan in inspection.pages:
+                rendered.append(renderer.render_page(plan))
+        return inspection.total_pages, rendered
+    except OcrApiError:
+        _close_rendered_pages(rendered)
+        raise
+    except Exception as exc:
+        _close_rendered_pages(rendered)
+        raise OcrApiError(422, "ocr_invalid_file", "PDF 解析或渲染失败") from exc
+    except BaseException:
+        _close_rendered_pages(rendered)
+        raise
+
+
+def _close_rendered_pages(rendered: list[RenderedPdfPage]) -> None:
+    for item in rendered:
+        if item.image is not None:
+            item.image.close()

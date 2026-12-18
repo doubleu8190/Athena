@@ -32,10 +32,12 @@ import com.athena.security.model.AuthSessionPort;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +46,17 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -56,8 +69,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class OrgService {
 
+    private static final Logger log = LoggerFactory.getLogger(OrgService.class);
+
     public static final int MAX_DEPARTMENT_DEPTH = 64;
     static final int MAX_DEPARTMENT_PATH_LENGTH = 2048;
+    static final int FEISHU_FETCH_CONCURRENCY = 4;
+    private static final int FEISHU_FETCH_KEEP_ALIVE_SECONDS = 30;
     private static final int WRITE_BATCH_SIZE = 200;
     private static final String MOCK_DEPT_EXTERNAL_PREFIX = "mock_dept_";
 
@@ -70,6 +87,7 @@ public class OrgService {
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final AccessPolicyService accessPolicyService;
+    private final ThreadPoolExecutor feishuFetchExecutor;
 
     private record OrgRelations(
             Map<String, List<UserDepartmentItem>> departments,
@@ -123,6 +141,32 @@ public class OrgService {
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
         this.accessPolicyService = accessPolicyService;
+        this.feishuFetchExecutor = createFeishuFetchExecutor();
+    }
+
+    private static ThreadPoolExecutor createFeishuFetchExecutor() {
+        AtomicInteger threadNumber = new AtomicInteger();
+        ThreadPoolExecutor executor =
+                new ThreadPoolExecutor(
+                        FEISHU_FETCH_CONCURRENCY,
+                        FEISHU_FETCH_CONCURRENCY,
+                        FEISHU_FETCH_KEEP_ALIVE_SECONDS,
+                        TimeUnit.SECONDS,
+                        new ArrayBlockingQueue<>(FEISHU_FETCH_CONCURRENCY),
+                        runnable -> {
+                            Thread thread = new Thread(
+                                    runnable,
+                                    "feishu-org-fetch-" + threadNumber.incrementAndGet());
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    @PreDestroy
+    public void shutdownFeishuFetchExecutor() {
+        feishuFetchExecutor.shutdownNow();
     }
 
     /**
@@ -366,14 +410,105 @@ public class OrgService {
         for (RemoteDepartment department : departments) {
             departmentIds.add(department.externalId());
         }
-        List<RemoteEmployee> employees = new ArrayList<>();
-        for (String departmentId : departmentIds) {
-            employees.addAll(feishuClient.listDepartmentUsers(departmentId));
-        }
+        List<RemoteEmployee> employees = fetchDepartmentEmployees(departmentIds);
 
         MergedEmployees merged = mergeRemoteEmployees(employees);
         return transactionTemplate.execute(
                 status -> applyFeishuDirectory(preApplyGuard, departments, merged));
+    }
+
+    private List<RemoteEmployee> fetchDepartmentEmployees(Collection<String> departmentIds) {
+        List<String> ids = new ArrayList<>(departmentIds);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        if (ids.size() == 1) {
+            return feishuClient.listDepartmentUsers(ids.get(0));
+        }
+        Map<String, String> mdcContext = MDC.getCopyOfContextMap();
+        ExecutorCompletionService<List<RemoteEmployee>> completion =
+                new ExecutorCompletionService<>(feishuFetchExecutor);
+        Map<Future<List<RemoteEmployee>>, Integer> inFlight = new LinkedHashMap<>();
+        List<List<RemoteEmployee>> results = new ArrayList<>(Collections.nCopies(ids.size(), null));
+        int nextIndex = 0;
+        boolean completed = false;
+        try {
+            int window = Math.min(FEISHU_FETCH_CONCURRENCY, ids.size());
+            while (nextIndex < window) {
+                inFlight.put(
+                        submitDepartmentUsersFetch(completion, ids.get(nextIndex), mdcContext),
+                        nextIndex);
+                nextIndex++;
+            }
+            while (!inFlight.isEmpty()) {
+                Future<List<RemoteEmployee>> future = completion.take();
+                Integer index = inFlight.remove(future);
+                results.set(index, future.get());
+                if (nextIndex < ids.size()) {
+                    inFlight.put(
+                            submitDepartmentUsersFetch(completion, ids.get(nextIndex), mdcContext),
+                            nextIndex);
+                    nextIndex++;
+                }
+            }
+            List<RemoteEmployee> employees = new ArrayList<>();
+            for (List<RemoteEmployee> batch : results) {
+                employees.addAll(batch);
+            }
+            completed = true;
+            return employees;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "feishu_sync_interrupted");
+        } catch (ExecutionException e) {
+            throw fetchFailureException(e.getCause());
+        } finally {
+            if (!completed) {
+                for (Future<List<RemoteEmployee>> future : inFlight.keySet()) {
+                    future.cancel(true);
+                }
+            }
+        }
+    }
+
+    private Future<List<RemoteEmployee>> submitDepartmentUsersFetch(
+            ExecutorCompletionService<List<RemoteEmployee>> completion,
+            String departmentId,
+            Map<String, String> mdcContext) {
+        try {
+            return completion.submit(() -> {
+                applyMdcContext(mdcContext);
+                try {
+                    return feishuClient.listDepartmentUsers(departmentId);
+                } finally {
+                    MDC.clear();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "feishu_sync_unavailable");
+        }
+    }
+
+    private static void applyMdcContext(Map<String, String> mdcContext) {
+        if (mdcContext == null || mdcContext.isEmpty()) {
+            MDC.clear();
+            return;
+        }
+        MDC.setContextMap(mdcContext);
+    }
+
+    private static DomainException fetchFailureException(Throwable cause) {
+        if (cause instanceof DomainException domainException) {
+            return domainException;
+        }
+        if (cause instanceof Error error) {
+            throw error;
+        }
+        log.warn(
+                "feishu_department_users_fetch_failed type={}",
+                cause != null ? cause.getClass().getSimpleName() : "null",
+                cause);
+        return new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
     }
 
     private OrgUserResponse buildSingleUserResponse(UserEntity row) {
@@ -640,8 +775,9 @@ public class OrgService {
         enforceEmptyDirectoryCircuitBreakers(
                 orderedDepartments, merged, existingDepartments, nonDeletedUsers);
 
-        Map<String, DepartmentEntity> syncedDepartments = upsertFeishuDepartments(orderedDepartments,
-                existingDepartments, now);
+        Map<String, DepartmentEntity> syncedDepartments = prepareFeishuDepartments(
+                orderedDepartments, existingDepartments, now);
+        upsertDepartmentsBatch(new ArrayList<>(syncedDepartments.values()));
         int archived = archiveMissingDepartments(existingDepartments, syncedDepartments.keySet(), now);
         EmployeeSyncResult users = syncFeishuEmployees(merged, nonDeletedUsers, syncedDepartments, now);
         evictAllUserSnapshotsAfterCommit();
@@ -678,13 +814,13 @@ public class OrgService {
         }
     }
 
-    private Map<String, DepartmentEntity> upsertFeishuDepartments(
+    private Map<String, DepartmentEntity> prepareFeishuDepartments(
             List<RemoteDepartment> ordered, List<DepartmentEntity> existing, Instant now) {
         Map<String, DepartmentEntity> existingById = new HashMap<>();
         for (DepartmentEntity department : existing) {
             existingById.put(department.getExternalId(), department);
         }
-        Map<String, DepartmentEntity> synced = new HashMap<>();
+        Map<String, DepartmentEntity> synced = new LinkedHashMap<>();
         for (RemoteDepartment remote : ordered) {
             DepartmentEntity department = existingById.get(remote.externalId());
             boolean isNew = department == null;
@@ -708,14 +844,16 @@ public class OrgService {
             department.setStatus(DepartmentStatus.ACTIVE);
             department.setLastSyncedAt(now);
             department.setUpdatedAt(now);
-            if (isNew) {
-                departmentMapper.insert(department);
-            } else {
-                departmentMapper.updateById(department);
-            }
             synced.put(remote.externalId(), department);
         }
         return synced;
+    }
+
+    private void upsertDepartmentsBatch(List<DepartmentEntity> departments) {
+        for (int start = 0; start < departments.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, departments.size());
+            departmentMapper.upsertBatch(departments.subList(start, end));
+        }
     }
 
     @SuppressWarnings("null")
@@ -767,13 +905,15 @@ public class OrgService {
 
         Set<String> activeIds = new HashSet<>();
         Map<String, List<UserDepartmentEntity>> membershipsByUserId = new LinkedHashMap<>();
+        Map<String, UserEntity> upsertedUsers = new LinkedHashMap<>();
         int upserted = 0;
         for (RemoteEmployee employee : employees.active()) {
             UserEntity matched = matchEmployee(employee, byUnionId, byOpenId);
             if (matched != null && matched.getAuthProvider() != AuthProvider.FEISHU) {
                 continue;
             }
-            UserEntity user = upsertFeishuEmployee(employee, matched, emailOwners, now);
+            UserEntity user = prepareFeishuEmployee(employee, matched, emailOwners, now);
+            upsertedUsers.put(user.getId(), user);
             indexFeishuIds(user, byUnionId, byOpenId);
             List<UserDepartmentEntity> userMemberships = new ArrayList<>();
             collectEmployeeMemberships(
@@ -783,6 +923,7 @@ public class OrgService {
             departed.remove(user.getId());
             upserted++;
         }
+        upsertUsersBatch(new ArrayList<>(upsertedUsers.values()));
         replaceEmployeeDepartmentsBatch(membershipsByUserId);
 
         for (RemoteEmployee employee : employees.inactive()) {
@@ -794,7 +935,6 @@ public class OrgService {
             }
         }
         List<String> toDisableIds = new ArrayList<>();
-        int sessionsRevoked = 0;
         for (UserEntity user : departed.values()) {
             if (user.getStatus() != UserStatus.DISABLED) {
                 user.setStatus(UserStatus.DISABLED);
@@ -802,7 +942,6 @@ public class OrgService {
                 user.setUpdatedAt(now);
                 toDisableIds.add(user.getId());
             }
-            sessionsRevoked += authSessionPort.revokeAllByUserId(user.getId(), now);
         }
         for (int start = 0; start < toDisableIds.size(); start += WRITE_BATCH_SIZE) {
             int end = Math.min(start + WRITE_BATCH_SIZE, toDisableIds.size());
@@ -814,7 +953,26 @@ public class OrgService {
                             .set(UserEntity::getUpdatedAt, now)
                             .in(UserEntity::getId, toDisableIds.subList(start, end)));
         }
+        int sessionsRevoked = revokeDepartedSessions(departed.keySet(), now);
         return new EmployeeSyncResult(upserted, toDisableIds.size(), sessionsRevoked);
+    }
+
+    private void upsertUsersBatch(List<UserEntity> users) {
+        for (int start = 0; start < users.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, users.size());
+            userMapper.upsertBatch(users.subList(start, end));
+        }
+    }
+
+    private int revokeDepartedSessions(Collection<String> departedUserIds, Instant now) {
+        List<String> userIds = new ArrayList<>(departedUserIds);
+        int sessionsRevoked = 0;
+        for (int start = 0; start < userIds.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, userIds.size());
+            sessionsRevoked +=
+                    authSessionPort.revokeAllByUserIds(userIds.subList(start, end), now);
+        }
+        return sessionsRevoked;
     }
 
     private static void indexFeishuIds(
@@ -827,7 +985,7 @@ public class OrgService {
         }
     }
 
-    private UserEntity upsertFeishuEmployee(
+    private UserEntity prepareFeishuEmployee(
             RemoteEmployee employee,
             UserEntity matched,
             Map<String, String> emailOwners,
@@ -856,11 +1014,6 @@ public class OrgService {
         user.setStatus(UserStatus.ACTIVE);
         user.setLastSyncedAt(now);
         user.setUpdatedAt(now);
-        if (matched == null) {
-            userMapper.insert(user);
-        } else {
-            userMapper.updateById(user);
-        }
         return user;
     }
 
@@ -1050,14 +1203,8 @@ public class OrgService {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
         Instant now = clock.instant();
-        if (!authSessionPort.isSessionActive(actor.user().id(), actor.sessionId(), now)) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
+        UserEntity user =
+                userMapper.selectActiveUserBySession(actor.user().id(), actor.sessionId(), now);
         if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }

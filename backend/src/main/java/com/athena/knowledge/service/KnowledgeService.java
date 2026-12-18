@@ -1,6 +1,7 @@
 package com.athena.knowledge.service;
 
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
+import com.athena.access.model.AccessModels.ReadableResourceCriteria;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
@@ -133,22 +134,21 @@ public class KnowledgeService {
         if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
         }
-        LambdaQueryWrapper<KnowledgeBaseEntity> qw = new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                .isNull(KnowledgeBaseEntity::getDeletedAt);
+        String scopeFilter = null;
         if (visibilityScope != null && !visibilityScope.isBlank()) {
-            qw.eq(KnowledgeBaseEntity::getVisibilityScope, VisibilityScope.fromValue(visibilityScope));
+            scopeFilter = VisibilityScope.fromValue(visibilityScope).value();
         }
-        if (ownerDepartmentId != null && !ownerDepartmentId.isBlank()) {
-            qw.eq(KnowledgeBaseEntity::getOwnerDepartmentId, ownerDepartmentId.trim());
+        String departmentFilter = ownerDepartmentId != null && !ownerDepartmentId.isBlank()
+                ? ownerDepartmentId.trim()
+                : null;
+
+        ReadableResourceCriteria criteria = accessPolicyService.readableResourceCriteria(owner);
+        if (criteria == null) {
+            return new KnowledgeBaseListResponse(List.of(), page, pageSize);
         }
-        qw.orderByDesc(KnowledgeBaseEntity::getUpdatedAt).orderByDesc(KnowledgeBaseEntity::getId);
-
-        List<KnowledgeBaseEntity> allCandidates = baseMapper.selectList(qw);
-        List<KnowledgeBaseEntity> readable = filterReadableBases(owner, allCandidates);
-
-        int fromIndex = Math.min((page - 1) * pageSize, readable.size());
-        int toIndex = Math.min(fromIndex + pageSize, readable.size());
-        List<KnowledgeBaseEntity> paged = readable.subList(fromIndex, toIndex);
+        long offset = (long) (page - 1) * pageSize;
+        List<KnowledgeBaseEntity> paged = baseMapper.selectReadablePage(
+                criteria, scopeFilter, departmentFilter, pageSize, offset);
         List<String> ids = paged.stream().map(KnowledgeBaseEntity::getId).toList();
         Map<String, List<VisibilityGrant>> grantsMap = ids.isEmpty()
                 ? Map.of()

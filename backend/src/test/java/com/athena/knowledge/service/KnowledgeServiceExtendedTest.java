@@ -18,6 +18,9 @@ import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -243,5 +246,251 @@ class KnowledgeServiceExtendedTest {
                             .isInstanceOf(DomainException.class)
                             .hasMessage("visibility_scope_invalid");
                 });
+    }
+
+    @Test
+    void listBasesAppliesReadableScopePredicateAndDatabasePagination() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_svc_ext_visibility",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_super", UserRole.SUPER_ADMIN, now);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_deptadmin", UserRole.DEPT_ADMIN, now);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_member", UserRole.MEMBER, now);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_other", UserRole.MEMBER, now);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_disabled", UserRole.MEMBER, now);
+                    ctx.jdbc().update(
+                            "UPDATE users SET status = 'disabled' WHERE id = 'u_disabled'");
+
+                    KnowledgeIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_a", "Department A", now);
+                    KnowledgeIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_child", "Department A Child", now);
+                    ctx.jdbc().update(
+                            "UPDATE departments SET parent_id = 'dept_a', path = ? WHERE id = ?",
+                            "/dept_a/dept_child/",
+                            "dept_child");
+                    KnowledgeIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_b", "Department B", now);
+                    KnowledgeIntegrationTestSupport.seedUserDepartment(
+                            ctx.jdbc(), "u_member", "dept_child", true);
+                    KnowledgeIntegrationTestSupport.seedDeptAdminScope(
+                            ctx.jdbc(), "u_deptadmin", "dept_a", now);
+
+                    String company =
+                            createBase(ctx, "u_super", "company", VisibilityScope.COMPANY, null, null)
+                                    .id();
+                    createBase(
+                            ctx,
+                            "u_member",
+                            "personal_member",
+                            VisibilityScope.PERSONAL,
+                            null,
+                            null);
+                    createBase(
+                            ctx,
+                            "u_other",
+                            "personal_other",
+                            VisibilityScope.PERSONAL,
+                            null,
+                            null);
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_child_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_child",
+                            List.of(
+                                    new VisibilityGrantRequest(
+                                            GrantTargetType.DEPARTMENT, "dept_child", true)));
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_child_direct_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_child",
+                            List.of(
+                                    new VisibilityGrantRequest(
+                                            GrantTargetType.DEPARTMENT, "dept_child", false)));
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_a_sub_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of(
+                                    new VisibilityGrantRequest(
+                                            GrantTargetType.DEPARTMENT, "dept_a", true)));
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_a_direct_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of(
+                                    new VisibilityGrantRequest(
+                                            GrantTargetType.DEPARTMENT, "dept_a", false)));
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_a_no_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of());
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_b_role_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_b",
+                            List.of(
+                                    new VisibilityGrantRequest(
+                                            GrantTargetType.ROLE,
+                                            UserRole.MEMBER.value(),
+                                            false)));
+                    createBase(
+                            ctx,
+                            "u_super",
+                            "dept_b_no_grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_b",
+                            List.of());
+
+                    record OrderedBase(String name, int ageSeconds) {
+                    }
+                    List<OrderedBase> orderedBases =
+                            List.of(
+                                    new OrderedBase("dept_b_no_grant", 90),
+                                    new OrderedBase("dept_b_role_grant", 80),
+                                    new OrderedBase("dept_a_no_grant", 70),
+                                    new OrderedBase("dept_a_direct_grant", 60),
+                                    new OrderedBase("dept_a_sub_grant", 50),
+                                    new OrderedBase("dept_child_direct_grant", 45),
+                                    new OrderedBase("dept_child_grant", 40),
+                                    new OrderedBase("personal_other", 30),
+                                    new OrderedBase("personal_member", 20),
+                                    new OrderedBase("company", 10));
+                    for (OrderedBase base : orderedBases) {
+                        ctx.jdbc().update(
+                                "UPDATE knowledge_bases SET updated_at = ? WHERE name = ?",
+                                Timestamp.from(now.minusSeconds(base.ageSeconds())),
+                                base.name());
+                    }
+                    assertThat(company).isNotBlank();
+
+                    List<String> memberNames = new ArrayList<>();
+                    String[][] memberPages = {
+                        {"company", "personal_member"},
+                        {"dept_child_grant", "dept_child_direct_grant"},
+                        {"dept_a_sub_grant", "dept_b_role_grant"},
+                        {}
+                    };
+                    for (int page = 1; page <= memberPages.length; page++) {
+                        List<String> pageNames =
+                                ctx.knowledgeService()
+                                        .listBases("u_member", page, 2, null, null)
+                                        .items()
+                                        .stream()
+                                        .map(KnowledgeBaseResponse::name)
+                                        .toList();
+                        assertThat(pageNames).containsExactly(memberPages[page - 1]);
+                        memberNames.addAll(pageNames);
+                    }
+                    assertThat(memberNames)
+                            .containsExactly(
+                                    "company",
+                                    "personal_member",
+                                    "dept_child_grant",
+                                    "dept_child_direct_grant",
+                                    "dept_a_sub_grant",
+                                    "dept_b_role_grant");
+
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_member", 1, 20, "department", null)
+                                            .items()
+                                            .stream()
+                                            .map(KnowledgeBaseResponse::name)
+                                            .toList())
+                            .containsExactly(
+                                    "dept_child_grant",
+                                    "dept_child_direct_grant",
+                                    "dept_a_sub_grant",
+                                    "dept_b_role_grant");
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_member", 1, 20, null, "dept_a")
+                                            .items()
+                                            .stream()
+                                            .map(KnowledgeBaseResponse::name)
+                                            .toList())
+                            .containsExactly("dept_a_sub_grant");
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_deptadmin", 1, 20, null, null)
+                                            .items()
+                                            .stream()
+                                            .map(KnowledgeBaseResponse::name)
+                                            .toList())
+                            .containsExactly(
+                                    "company",
+                                    "dept_child_grant",
+                                    "dept_child_direct_grant",
+                                    "dept_a_sub_grant",
+                                    "dept_a_direct_grant",
+                                    "dept_a_no_grant");
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_other", 1, 20, null, null)
+                                            .items()
+                                            .stream()
+                                            .map(KnowledgeBaseResponse::name)
+                                            .toList())
+                            .containsExactly("company", "personal_other", "dept_b_role_grant");
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_super", 1, 20, null, null)
+                                            .items())
+                            .hasSize(8)
+                            .extracting(KnowledgeBaseResponse::name)
+                            .containsExactly(
+                                    "company",
+                                    "dept_child_grant",
+                                    "dept_child_direct_grant",
+                                    "dept_a_sub_grant",
+                                    "dept_a_direct_grant",
+                                    "dept_a_no_grant",
+                                    "dept_b_role_grant",
+                                    "dept_b_no_grant");
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_disabled", 1, 20, null, null)
+                                            .items())
+                            .isEmpty();
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_missing", 1, 20, null, null)
+                                            .items())
+                            .isEmpty();
+                });
+    }
+
+    private static KnowledgeBaseResponse createBase(
+            KnowledgeIntegrationTestSupport.KnowledgeContext ctx,
+            String ownerId,
+            String name,
+            VisibilityScope scope,
+            String ownerDepartmentId,
+            List<VisibilityGrantRequest> grants) {
+        return ctx.knowledgeService()
+                .createBase(
+                        ownerId,
+                        new KnowledgeBaseRequest(
+                                name, null, scope, ownerDepartmentId, grants));
     }
 }

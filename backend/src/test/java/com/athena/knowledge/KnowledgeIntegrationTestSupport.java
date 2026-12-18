@@ -875,10 +875,9 @@ public final class KnowledgeIntegrationTestSupport {
     public static void seedDeptAdminScope(
             JdbcTemplate jdbc, String userId, String deptId, Instant now) {
         jdbc.update(
-                "INSERT INTO dept_admin_scopes (id, user_id, department_id, include_subdepartments,"
-                        + " created_at) VALUES (?, ?, ?, true, ?)"
+                "INSERT INTO dept_admin_scopes (user_id, department_id, include_subdepartments,"
+                        + " created_at) VALUES (?, ?, true, ?)"
                         + " ON CONFLICT DO NOTHING",
-                "das_" + userId + "_" + deptId,
                 userId,
                 deptId,
                 Timestamp.from(now));

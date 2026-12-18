@@ -27,6 +27,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,240 @@ import org.junit.jupiter.api.io.TempDir;
 class SkillServiceExtendedTest {
 
     @TempDir Path tempDir;
+
+    @Test
+    void listEnabledSkillsForUserAppliesReadableScopePredicate() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_ext_visibility",
+                props -> props.tempRoot(tempDir.toString()),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext superAdmin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_super", UserRole.SUPER_ADMIN, now);
+                    AuthContext deptAdmin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_deptadmin", UserRole.DEPT_ADMIN, now);
+                    AuthContext member =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_member", UserRole.MEMBER, now);
+                    AuthContext other =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_other", UserRole.MEMBER, now);
+                    SkillIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_disabled", UserRole.MEMBER, now);
+                    ctx.jdbc().update(
+                            "UPDATE users SET status = 'disabled' WHERE id = 'u_disabled'");
+
+                    SkillIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_a", "Department A", null, now);
+                    SkillIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_child", "Department A Child", "dept_a", now);
+                    SkillIntegrationTestSupport.seedDepartment(
+                            ctx.jdbc(), "dept_b", "Department B", null, now);
+                    SkillIntegrationTestSupport.seedUserDepartment(
+                            ctx.jdbc(), "u_member", "dept_child", true, now);
+                    SkillIntegrationTestSupport.seedDeptAdminScope(
+                            ctx.jdbc(), "u_deptadmin", "dept_a", true, now);
+
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "company-skill",
+                            VisibilityScope.COMPANY,
+                            null,
+                            null,
+                            true,
+                            "vis_company");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "company-disabled",
+                            VisibilityScope.COMPANY,
+                            null,
+                            null,
+                            false,
+                            "vis_company_disabled");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-child-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_child",
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.DEPARTMENT, "dept_child", true)),
+                            true,
+                            "vis_dept_child_grant");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-child-direct-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_child",
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.DEPARTMENT, "dept_child", false)),
+                            true,
+                            "vis_dept_child_direct");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-a-sub-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.DEPARTMENT, "dept_a", true)),
+                            true,
+                            "vis_dept_a_sub");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-a-direct-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.DEPARTMENT, "dept_a", false)),
+                            true,
+                            "vis_dept_a_direct");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-a-no-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_a",
+                            List.of(),
+                            true,
+                            "vis_dept_a_none");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-b-role-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_b",
+                            List.of(
+                                    new VisibilityGrantRequestDto(
+                                            GrantTargetType.ROLE, UserRole.MEMBER.value(), false)),
+                            true,
+                            "vis_dept_b_role");
+                    createMarkdownSkill(
+                            ctx,
+                            superAdmin,
+                            "dept-b-no-grant",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_b",
+                            List.of(),
+                            true,
+                            "vis_dept_b_none");
+                    SkillAdminDetailsResponse deleted =
+                            createMarkdownSkill(
+                                    ctx,
+                                    superAdmin,
+                                    "dept-b-deleted",
+                                    VisibilityScope.DEPARTMENT,
+                                    "dept_b",
+                                    List.of(
+                                            new VisibilityGrantRequestDto(
+                                                    GrantTargetType.DEPARTMENT, "dept_b", true)),
+                                    true,
+                                    "vis_dept_b_deleted");
+                    ctx.skillService().deleteAdminSkill(superAdmin, deleted.id(), 1);
+
+                    SkillAdminDetailsResponse memberPersonal =
+                            ctx.personalSkillService()
+                                    .createPersonal(
+                                            member,
+                                            new SkillPersonalCreateRequest(
+                                                    "Member Personal", "Desc", "Guide"),
+                                            "vis_personal_member");
+                    SkillAdminDetailsResponse otherPersonal =
+                            ctx.personalSkillService()
+                                    .createPersonal(
+                                            other,
+                                            new SkillPersonalCreateRequest(
+                                                    "Other Personal", "Desc", "Guide"),
+                                            "vis_personal_other");
+
+                    assertThat(slugs(ctx, "u_member"))
+                            .containsExactlyElementsOf(
+                                    sorted(
+                                            "company-skill",
+                                            "dept-a-sub-grant",
+                                            "dept-b-role-grant",
+                                            "dept-child-direct-grant",
+                                            "dept-child-grant",
+                                            memberPersonal.slug()));
+                    assertThat(slugs(ctx, "u_other"))
+                            .containsExactlyElementsOf(
+                                    sorted(
+                                            "company-skill",
+                                            "dept-b-role-grant",
+                                            otherPersonal.slug()));
+                    assertThat(slugs(ctx, "u_deptadmin"))
+                            .containsExactlyElementsOf(
+                                    sorted(
+                                            "company-skill",
+                                            "dept-a-sub-grant",
+                                            "dept-a-direct-grant",
+                                            "dept-a-no-grant",
+                                            "dept-child-direct-grant",
+                                            "dept-child-grant"));
+                    assertThat(slugs(ctx, "u_super"))
+                            .containsExactlyElementsOf(
+                                    sorted(
+                                            "company-skill",
+                                            "dept-a-sub-grant",
+                                            "dept-a-direct-grant",
+                                            "dept-a-no-grant",
+                                            "dept-b-role-grant",
+                                            "dept-b-no-grant",
+                                            "dept-child-direct-grant",
+                                            "dept-child-grant"));
+                    assertThat(slugs(ctx, "u_disabled")).isEmpty();
+                    assertThat(slugs(ctx, "u_missing")).isEmpty();
+                });
+    }
+
+    private static SkillAdminDetailsResponse createMarkdownSkill(
+            SkillIntegrationTestSupport.SkillTestContext ctx,
+            AuthContext admin,
+            String slug,
+            VisibilityScope scope,
+            String ownerDepartmentId,
+            List<VisibilityGrantRequestDto> grants,
+            boolean enabled,
+            String idempotencyKey) {
+        return ctx.skillService()
+                .createAdminMarkdown(
+                        admin,
+                        new AdminSkillMarkdownCreateRequest(
+                                slug,
+                                "Desc",
+                                "Guide",
+                                scope,
+                                ownerDepartmentId,
+                                grants,
+                                slug,
+                                enabled,
+                                false,
+                                null),
+                        idempotencyKey);
+    }
+
+    private static List<String> slugs(
+            SkillIntegrationTestSupport.SkillTestContext ctx, String userId) {
+        return ctx.skillService().listEnabledSkillsForUser(userId).stream()
+                .map(SkillEntity::getSlug)
+                .toList();
+    }
+
+    private static List<String> sorted(String... slugs) {
+        List<String> values = new ArrayList<>(List.of(slugs));
+        values.sort(Comparator.naturalOrder());
+        return values;
+    }
 
     @Test
     void fullAdminPackageMarkdownPersonalAndExecutionLifecycleWithRealPgAndMinio() throws Exception {

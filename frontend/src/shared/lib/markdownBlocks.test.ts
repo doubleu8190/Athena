@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+
+import { splitMarkdownBlocks } from "./markdownBlocks";
+
+describe("流式 Markdown 分块", () => {
+  it("按空行切分段落，已闭合块的文本在后续追加时保持不变", () => {
+    const first = splitMarkdownBlocks("第一段\n\n第二段");
+    expect(first).toEqual(["第一段\n\n", "第二段"]);
+
+    const grown = splitMarkdownBlocks("第一段\n\n第二段继续");
+    expect(grown[0]).toBe(first[0]);
+    expect(grown[1]).toBe("第二段继续");
+
+    const extended = splitMarkdownBlocks("第一段\n\n第二段继续\n\n第三段");
+    expect(extended[0]).toBe(first[0]);
+    expect(extended[1]).toBe("第二段继续\n\n");
+    expect(extended[2]).toBe("第三段");
+  });
+
+  it("围栏代码块内的空行不切分，闭合后的后续段落才形成新块", () => {
+    const document =
+      "前\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n后";
+    expect(splitMarkdownBlocks(document)).toEqual([
+      "前\n\n",
+      "```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n",
+      "后",
+    ]);
+
+    const partial = "前\n\n```ts\nconst a = 1;\n\nconst b";
+    expect(splitMarkdownBlocks(partial)).toEqual([
+      "前\n\n",
+      "```ts\nconst a = 1;\n\nconst b",
+    ]);
+
+    const tildeFence = "前\n\n~~~\n甲\n\n乙\n~~~\n\n后";
+    expect(splitMarkdownBlocks(tildeFence)).toEqual([
+      "前\n\n",
+      "~~~\n甲\n\n乙\n~~~\n\n",
+      "后",
+    ]);
+  });
+
+  it("列表跨空行延续时不切分，列表结束后恢复切分", () => {
+    expect(splitMarkdownBlocks("- 甲\n\n- 乙\n\n段落\n")).toEqual([
+      "- 甲\n\n- 乙\n\n",
+      "段落\n",
+    ]);
+    expect(splitMarkdownBlocks("1. 甲\n\n2. 乙\n\n段落")).toEqual([
+      "1. 甲\n\n2. 乙\n\n",
+      "段落",
+    ]);
+    expect(splitMarkdownBlocks("- 甲\n\n  延续段落\n\n段落")).toEqual([
+      "- 甲\n\n  延续段落\n\n",
+      "段落",
+    ]);
+  });
+
+  it("引用、表格、缩进代码与 Setext 标题维持完整块边界", () => {
+    expect(splitMarkdownBlocks("> 甲\n>\n> 乙\n\n段落")).toEqual([
+      "> 甲\n>\n> 乙\n\n",
+      "段落",
+    ]);
+    expect(
+      splitMarkdownBlocks("| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n段落"),
+    ).toEqual([
+      "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n",
+      "段落",
+    ]);
+    expect(
+      splitMarkdownBlocks("    code a\n\n    code b\n\n段落\n\n后续"),
+    ).toEqual(["    code a\n\n    code b\n\n段落\n\n", "后续"]);
+    expect(splitMarkdownBlocks("标题\n===\n\n段落")).toEqual([
+      "标题\n===\n\n",
+      "段落",
+    ]);
+  });
+
+  it("列表项内的围栏按内容缩进识别闭合，未闭合时随容器结束退化整块", () => {
+    expect(splitMarkdownBlocks("- ```\n  code\n  ```\n\n段落")).toEqual([
+      "- ```\n  code\n  ```\n\n",
+      "段落",
+    ]);
+    expect(splitMarkdownBlocks("- ```\n   \n\ntext")).toEqual([
+      "- ```\n   \n\ntext",
+    ]);
+  });
+
+  it("无空行文本不切分，开头的空行归入首个块", () => {
+    expect(splitMarkdownBlocks("单行段落")).toEqual(["单行段落"]);
+    expect(splitMarkdownBlocks("\n\n段落\n\n第二段")).toEqual([
+      "\n\n段落\n\n",
+      "第二段",
+    ]);
+    expect(splitMarkdownBlocks("")).toEqual([""]);
+  });
+
+  it("原始 HTML 块与引用式链接定义退化为整篇解析", () => {
+    const html = "<div>\n\n内容\n</div>";
+    expect(splitMarkdownBlocks(html)).toEqual([html]);
+
+    const reference = "[参考]: https://example.com\n\n[参考]";
+    expect(splitMarkdownBlocks(reference)).toEqual([reference]);
+
+    const htmlAfterParagraph = "前\n\n<div>\n\n后";
+    expect(splitMarkdownBlocks(htmlAfterParagraph)).toEqual([
+      htmlAfterParagraph,
+    ]);
+
+    const htmlInFence = "前\n\n```html\n<div>\n\n代码\n```\n\n后";
+    expect(splitMarkdownBlocks(htmlInFence)).toHaveLength(3);
+  });
+});

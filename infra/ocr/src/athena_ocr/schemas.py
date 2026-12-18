@@ -6,6 +6,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from athena_ocr.config import DEFAULT_MAX_FILE_BYTES
+
+
+def base64_char_limit(max_file_bytes: int) -> int:
+    return 4 * ((max_file_bytes + 2) // 3)
+
+
+# Base64 请求体的协议层硬上限：默认文件上限的 4 倍解码空间
+# 实际文件上限由 settings.max_file_bytes 在端点内校验
+MAX_BASE64_CHARS = base64_char_limit(DEFAULT_MAX_FILE_BYTES * 4)
+
 
 class OcrApiError(Exception):
     """统一业务异常，由 FastAPI 全局异常处理器转换为标准 JSON 错误体。"""
@@ -52,7 +63,7 @@ class OcrBase64Request(BaseModel):
     """Base64 JSON 识别请求体。"""
 
     filename: str = Field(..., min_length=1, max_length=255)
-    content_base64: str = Field(..., min_length=1)
+    content_base64: str = Field(..., min_length=1, max_length=MAX_BASE64_CHARS)
     pages: str | None = None
     skip_text_pages: bool = True
     min_text_chars: int | None = Field(default=None, ge=0)

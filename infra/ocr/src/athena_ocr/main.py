@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import uuid
@@ -14,8 +15,35 @@ from fastapi.responses import JSONResponse
 from athena_ocr.auth import SlidingWindowRateLimiter, verify_api_key_and_rate_limit
 from athena_ocr.config import OcrSettings
 from athena_ocr.engine import OcrBackend, OcrEngine
-from athena_ocr.schemas import OcrApiError, OcrBase64Request, OcrRecognizeResponse
+from athena_ocr.schemas import (
+    OcrApiError,
+    OcrBase64Request,
+    OcrRecognizeResponse,
+    base64_char_limit,
+)
 from athena_ocr.service import recognize_bytes
+
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """分块读取上传体，累计字节数超限时立即中断，避免一次性将超大文件读入内存。"""
+    if file.size is not None and file.size > max_bytes:
+        raise OcrApiError(
+            413, "ocr_file_too_large", f"文件大小超过上限 ({max_bytes} 字节)"
+        )
+
+    buffer = bytearray()
+    while True:
+        remaining = max_bytes + 1 - len(buffer)
+        chunk = await file.read(min(_UPLOAD_CHUNK_BYTES, remaining))
+        if not chunk:
+            return bytes(buffer)
+        buffer.extend(chunk)
+        if len(buffer) > max_bytes:
+            raise OcrApiError(
+                413, "ocr_file_too_large", f"文件大小超过上限 ({max_bytes} 字节)"
+            )
 
 
 def create_app(
@@ -92,7 +120,7 @@ def create_app(
         request.state.request_id = req_id
         verify_api_key_and_rate_limit(request, resolved_settings, limiter)
 
-        content = await file.read()
+        content = await _read_upload_limited(file, resolved_settings.max_file_bytes)
         filename = file.filename or "upload.bin"
         return await recognize_bytes(
             engine=engine,
@@ -120,8 +148,17 @@ def create_app(
         request.state.request_id = req_id
         verify_api_key_and_rate_limit(request, resolved_settings, limiter)
 
+        if len(payload.content_base64) > base64_char_limit(resolved_settings.max_file_bytes):
+            raise OcrApiError(
+                413,
+                "ocr_file_too_large",
+                f"文件大小超过上限 ({resolved_settings.max_file_bytes} 字节)",
+            )
+
         try:
-            content = base64.b64decode(payload.content_base64, validate=True)
+            content = await asyncio.to_thread(
+                base64.b64decode, payload.content_base64, validate=True
+            )
         except (binascii.Error, ValueError) as exc:
             raise OcrApiError(
                 422, "ocr_invalid_file", "content_base64 不是有效的 Base64 编码"

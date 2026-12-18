@@ -17,6 +17,9 @@ export interface DeleteProjectOptions {
   detachSessions?: boolean;
 }
 
+const DIRECTORY_PAGE_SIZE = 100;
+export const MAX_PROJECT_DIRECTORY_PAGES = 10;
+
 export function listProjects(
   query: ProjectListQuery = {},
 ): Promise<ProjectListResponse> {
@@ -33,20 +36,17 @@ export function listProjects(
 }
 
 export async function listAllProjects(): Promise<Project[]> {
-  const pageSize = 100;
   const projects: Project[] = [];
-  let page = 1;
-  let total = 0;
-
-  do {
-    const result = await listProjects({ page, pageSize });
+  for (let page = 1; page <= MAX_PROJECT_DIRECTORY_PAGES; page += 1) {
+    const result = await listProjects({
+      page,
+      pageSize: DIRECTORY_PAGE_SIZE,
+    });
     projects.push(...result.items);
-    total = result.total;
-    if (result.items.length === 0) {
+    if (result.items.length < DIRECTORY_PAGE_SIZE || projects.length >= result.total) {
       break;
     }
-    page += 1;
-  } while (projects.length < total);
+  }
 
   return projects;
 }

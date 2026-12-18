@@ -86,6 +86,7 @@ const SUPPORTED_RUN_STREAM_EVENTS = new Set([
 ]);
 
 const EMPTY_REASONING: readonly ReasoningRound[] = [];
+export const REASONING_FLUSH_INTERVAL_MS = 80;
 
 type WireEventOutcome =
   | { kind: "snapshot_waiting" }
@@ -643,7 +644,10 @@ export function useRunStream({
           ) {
             reasoningEpoch = epoch;
             pendingReasoning.set(round, (pendingReasoning.get(round) ?? "") + text);
-            reasoningTimer ??= setTimeout(flushReasoning, 16);
+            reasoningTimer ??= setTimeout(
+              flushReasoning,
+              REASONING_FLUSH_INTERVAL_MS,
+            );
           }
           if (!inBootstrapRef.current && message.id) {
             connection?.confirmEventId(message.id);

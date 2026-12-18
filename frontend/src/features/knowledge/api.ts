@@ -35,6 +35,9 @@ function idempotencyHeaders(key: string): HeadersInit {
   return { "Idempotency-Key": key };
 }
 
+const DIRECTORY_PAGE_SIZE = 100;
+export const MAX_KNOWLEDGE_DIRECTORY_PAGES = 10;
+
 export function listKnowledgeBases(
   query: KnowledgeListQuery = {},
 ): Promise<KnowledgeBaseListResponse> {
@@ -62,16 +65,16 @@ export function listKnowledgeBases(
 }
 
 export async function listAllKnowledgeBases(): Promise<KnowledgeBase[]> {
-  const pageSize = 100;
   const bases: KnowledgeBase[] = [];
-  let page = 1;
-  while (true) {
-    const result = await listKnowledgeBases({ page, pageSize });
+  for (let page = 1; page <= MAX_KNOWLEDGE_DIRECTORY_PAGES; page += 1) {
+    const result = await listKnowledgeBases({
+      page,
+      pageSize: DIRECTORY_PAGE_SIZE,
+    });
     bases.push(...result.items);
-    if (result.items.length < pageSize) {
+    if (result.items.length < DIRECTORY_PAGE_SIZE) {
       break;
     }
-    page += 1;
   }
   return bases;
 }

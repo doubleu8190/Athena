@@ -21,6 +21,9 @@ import * as modelHooks from "../models";
 import * as projectHooks from "../projects/hooks";
 import * as skillHooks from "../skills/hooks";
 import { ChatHeader } from "./ChatHeader";
+import * as chatVirtualizer from "./chatMessageVirtualizer";
+import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
+import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { SessionComposer } from "./SessionComposer";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
 import { WaitingInputBanner } from "./WaitingInputBanner";
@@ -49,6 +52,9 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     expect(isMemoComponent(SessionComposer)).toBe(true);
     expect(isMemoComponent(SessionFilesDrawer)).toBe(true);
     expect(isMemoComponent(FilePreviewDialog)).toBe(true);
+    expect(isMemoComponent(ExecutionProgressAccordion)).toBe(true);
+    expect(isMemoComponent(FailedRunCard)).toBe(true);
+    expect(isMemoComponent(RetryRunAlertDialog)).toBe(true);
   });
 
   it("多帧高频 text_delta 流式更新期间，ChatHeader / SessionComposer / SessionFilesDrawer 零重渲染", async () => {
@@ -135,6 +141,10 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     const publicSkillsSpy = vi.spyOn(skillHooks, "usePublicSkills");
     const userModelsSpy = vi.spyOn(modelHooks, "useUserModels");
     const sessionFilesSpy = vi.spyOn(fileHooks, "useSessionFiles");
+    const virtualizerSpy = vi.spyOn(
+      chatVirtualizer,
+      "useChatMessageVirtualizer",
+    );
 
     renderApp(`/chat/${session.id}`);
 
@@ -174,6 +184,22 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     projectDirectorySpy.mockClear();
     publicSkillsSpy.mockClear();
     userModelsSpy.mockClear();
+    sessionFilesSpy.mockClear();
+    virtualizerSpy.mockClear();
+
+    // 推理增量由独立的 LiveReasoningContext 驱动进度条，每 80ms 合批后也不重渲染虚拟消息列表。
+    act(() => {
+      source.emit("reasoning_delta", {
+        payload: { delta_sequence: 1, round_no: 1, text: "先分析约束" },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText("思考过程")).toBeInTheDocument();
+    });
+    expect(virtualizerSpy).not.toHaveBeenCalled();
+    expect(projectDirectorySpy).not.toHaveBeenCalled();
+    expect(publicSkillsSpy).not.toHaveBeenCalled();
+    expect(userModelsSpy).not.toHaveBeenCalled();
     sessionFilesSpy.mockClear();
 
     // 连续推送 3 个独立动画帧的 text_delta，验证每次 transientText 更新都不会击穿兄弟组件 memo。

@@ -1,4 +1,5 @@
 import { AlertCircle, RotateCcw } from "lucide-react";
+import { memo } from "react";
 
 import {
   AlertDialog,
@@ -47,7 +48,7 @@ interface FailedRunCardProps {
 }
 
 /** 失败态柔和红框卡片：展示业务化失败原因并提供「重新执行」入口。 */
-export function FailedRunCard({
+export const FailedRunCard = memo(function FailedRunCard({
   canRetry,
   commandPending,
   onOpenRetry,
@@ -101,7 +102,7 @@ export function FailedRunCard({
       ) : null}
     </section>
   );
-}
+});
 
 interface RetryRunAlertDialogProps {
   commandPending: boolean;
@@ -118,7 +119,7 @@ interface RetryRunAlertDialogProps {
  * 用清晰的业务中文说明重复执行可能带来的外部操作副作用，
  * 彻底隐藏 confirm_unknown=true、execution_epoch 等工程字段，确认后照常向后端透传 confirm_unknown: true。
  */
-export function RetryRunAlertDialog({
+export const RetryRunAlertDialog = memo(function RetryRunAlertDialog({
   commandPending,
   onClose,
   onConfirmRetry,
@@ -206,4 +207,4 @@ export function RetryRunAlertDialog({
       </AlertDialogContent>
     </AlertDialog>
   );
-}
+});

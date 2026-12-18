@@ -18,10 +18,12 @@ import {
   downloadKnowledgeSource,
   getKnowledgeChunk,
   importKnowledgeText,
+  listAllKnowledgeBases,
   listKnowledgeBases,
   listKnowledgeDocuments,
   replaceKnowledgeFile,
   replaceKnowledgeText,
+  MAX_KNOWLEDGE_DIRECTORY_PAGES,
   searchKnowledgeBase,
   unbindProjectKnowledgeBase,
   updateKnowledgeBase,
@@ -46,6 +48,25 @@ describe("知识库 API 契约", () => {
       knowledgeListResponse([KNOWLEDGE_BASE_A], 2, 12),
     );
     expect("total" in result).toBe(false);
+  });
+
+  it("知识库选择器目录全量翻页最多请求十个分页", async () => {
+    const items = Array.from({ length: 100 }, (_, index) => ({
+      ...KNOWLEDGE_BASE_A,
+      id: `knowledge-directory-${index}`,
+    }));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse(knowledgeListResponse(items, 1, 100)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const bases = await listAllKnowledgeBases();
+
+    expect(bases).toHaveLength(100 * MAX_KNOWLEDGE_DIRECTORY_PAGES);
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_KNOWLEDGE_DIRECTORY_PAGES);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      "/api/v1/knowledge-bases?page=10&page_size=100",
+    );
   });
 
   it("覆盖知识库 CRUD 和文档分页路径", async () => {

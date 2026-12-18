@@ -1,6 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, RotateCcw, XCircle } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { Button, EmptyState, InlineAlert, toast } from "../../shared/ui";
@@ -19,6 +26,10 @@ import { ChatMessageList } from "./ChatMessageList";
 import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { useRunToolCalls } from "./hooks";
+import {
+  LiveReasoningContext,
+  useLiveReasoning,
+} from "./LiveReasoningContext";
 import { messageText, type PendingSubagentInput } from "./model";
 import {
   SessionComposer,
@@ -34,6 +45,23 @@ interface SessionWorkbenchProps {
   session: Session | null;
   sessionId: string;
 }
+
+type ExecutionProgressSlotProps = Omit<
+  ComponentProps<typeof ExecutionProgressAccordion>,
+  "liveReasoningRounds"
+>;
+
+const ExecutionProgressSlot = memo(function ExecutionProgressSlot(
+  props: ExecutionProgressSlotProps,
+) {
+  const liveReasoningRounds = useLiveReasoning();
+  return (
+    <ExecutionProgressAccordion
+      {...props}
+      liveReasoningRounds={liveReasoningRounds}
+    />
+  );
+});
 
 function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   const queryClient = useQueryClient();
@@ -257,11 +285,10 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       return null;
     }
     return (
-      <ExecutionProgressAccordion
+      <ExecutionProgressSlot
         disclosure={reasoningDisclosure}
         hasAnswerText={hasAnswerText}
         hasReasoning={run.has_reasoning}
-        liveReasoningRounds={liveReasoning}
         onPreviewFile={handlePreviewFile}
         run={run}
         runEvents={streamEvents}
@@ -273,7 +300,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   }, [
     handlePreviewFile,
     hasAnswerText,
-    liveReasoning,
     reasoningDisclosure,
     run,
     sessionId,
@@ -503,37 +529,39 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       />
 
       {/* 中间唯一纵向滚动区：消除嵌套滚动条，消息居中 max-w-[780px]。 */}
-      <ChatMessageList
-        autoScrollRequest={autoScrollRequest}
-        beforeLatestAssistantSlot={progressSlot}
-        currentReasoningDisclosure={reasoningDisclosure}
-        currentRunId={currentRunId}
-        currentRunModelLabel={currentRunModelLabel}
-        currentRunStatus={status}
-        error={messagesQuery.isError ? messagesQuery.error : null}
-        footerSlot={footerSlot}
-        hasMore={Boolean(messagesQuery.hasNextPage)}
-        isLatestRun={isLatestRun}
-        isLoading={messagesQuery.isPending}
-        isLoadingMore={messagesQuery.isFetchingNextPage}
-        key={sessionId}
-        messages={messages}
-        onEditResend={handleEditResend}
-        onLoadMore={handleLoadMoreMessages}
-        onPreviewFile={handlePreviewFile}
-        onRetry={handleRetryMessages}
-        onRetryRun={
-          canRetryFromAssistantMessage
-            ? handleRetryFromAssistantMessage
-            : undefined
-        }
-        sessionFilesById={sessionFilesById}
-        sessionId={sessionId}
-        suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
-        topAlertSlot={topAlertSlot}
-        transientText={transientText}
-        transientUnfinished={transientUnfinished}
-      />
+      <LiveReasoningContext.Provider value={liveReasoning}>
+        <ChatMessageList
+          autoScrollRequest={autoScrollRequest}
+          beforeLatestAssistantSlot={progressSlot}
+          currentReasoningDisclosure={reasoningDisclosure}
+          currentRunId={currentRunId}
+          currentRunModelLabel={currentRunModelLabel}
+          currentRunStatus={status}
+          error={messagesQuery.isError ? messagesQuery.error : null}
+          footerSlot={footerSlot}
+          hasMore={Boolean(messagesQuery.hasNextPage)}
+          isLatestRun={isLatestRun}
+          isLoading={messagesQuery.isPending}
+          isLoadingMore={messagesQuery.isFetchingNextPage}
+          key={sessionId}
+          messages={messages}
+          onEditResend={handleEditResend}
+          onLoadMore={handleLoadMoreMessages}
+          onPreviewFile={handlePreviewFile}
+          onRetry={handleRetryMessages}
+          onRetryRun={
+            canRetryFromAssistantMessage
+              ? handleRetryFromAssistantMessage
+              : undefined
+          }
+          sessionFilesById={sessionFilesById}
+          sessionId={sessionId}
+          suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
+          topAlertSlot={topAlertSlot}
+          transientText={transientText}
+          transientUnfinished={transientUnfinished}
+        />
+      </LiveReasoningContext.Provider>
 
       {/* 底部固定吸底区：澄清问答引导条 + 命令反馈 + 一体化输入器。 */}
       <div className="shrink-0 bg-canvas">

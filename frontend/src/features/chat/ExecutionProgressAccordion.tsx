@@ -11,7 +11,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApiSchemas } from "../../shared/api/client";
 import { formatBytes, formatDateTime } from "../../shared/lib/format";
@@ -703,7 +703,7 @@ const EMPTY_RUN_EVENTS: readonly RunEvent[] = [];
  * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开按轮次交错的时间线；
  * - 所有步骤详情、思考轮次与子智能体详情均按需懒加载，技能工具严格坚守 SafeSkillProjection 安全门禁。
  */
-export function ExecutionProgressAccordion({
+export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordion({
   disclosure,
   hasAnswerText = false,
   hasReasoning = false,
@@ -1081,4 +1081,4 @@ export function ExecutionProgressAccordion({
       </Collapsible>
     </section>
   );
-}
+});

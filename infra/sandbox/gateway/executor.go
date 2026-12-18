@@ -178,29 +178,19 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		return ExecuteResponse{}, err
 	}
 
-	norm, err := e.validateAndNormalize(req)
+	plan, err := e.planRequest(req)
 	if err != nil {
 		outcome = "invalid"
 		return ExecuteResponse{}, err
 	}
-	execIDForLog = norm.executionID
+	execIDForLog = plan.executionID
+	req = ExecuteRequest{}
 
-	tarBytes, effectiveEntrypoint, err := buildWorkspaceTar(norm)
-	if err != nil {
-		outcome = "invalid"
-		return ExecuteResponse{}, err
-	}
-	timings.tarBytes = len(tarBytes)
-	if int64(len(tarBytes)) > e.cfg.MaxStagingBytes {
-		outcome = "invalid"
-		return ExecuteResponse{}, fmt.Errorf("%w: staging archive exceeds %d bytes", ErrInvalidRequest, e.cfg.MaxStagingBytes)
-	}
-
-	overallDeadline := time.Now().Add(norm.timeout + e.cfg.LifecycleOverhead)
+	overallDeadline := time.Now().Add(plan.timeout + e.cfg.LifecycleOverhead)
 	execCtx, cancelExec := context.WithDeadline(ctx, overallDeadline)
 	defer cancelExec()
 
-	// Acquire bounded concurrency slot
+	// Acquire a concurrency slot before decoding payloads and building the staging archive.
 	queueStart := time.Now()
 	acquireTimer := time.NewTimer(e.cfg.ConcurrencyWait)
 	select {
@@ -226,8 +216,29 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		return ExecuteResponse{}, execCtx.Err()
 	}
 
-	containerName := buildContainerName(norm.executionID)
+	norm, err := e.decodeRequest(plan)
+	plan = requestPlan{}
+	if err != nil {
+		outcome = "invalid"
+		return ExecuteResponse{}, err
+	}
+
+	tarBytes, effectiveEntrypoint, err := buildWorkspaceTar(norm)
+	if err != nil {
+		outcome = "invalid"
+		return ExecuteResponse{}, err
+	}
+	timings.tarBytes = len(tarBytes)
+	if int64(len(tarBytes)) > e.cfg.MaxStagingBytes {
+		outcome = "invalid"
+		return ExecuteResponse{}, fmt.Errorf("%w: staging archive exceeds %d bytes", ErrInvalidRequest, e.cfg.MaxStagingBytes)
+	}
+
+	execID := norm.executionID
+	timeout := norm.timeout
+	containerName := buildContainerName(execID)
 	spec := e.buildContainerSpec(norm, effectiveEntrypoint)
+	norm = normalizedRequest{}
 
 	createStart := time.Now()
 	createCtx, cancelCreate := stageCtx(execCtx, 15*time.Second)
@@ -258,6 +269,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	err = e.docker.PutArchive(putCtx, containerID, "/sandbox-in", bytes.NewReader(tarBytes))
 	cancelPut()
 	timings.putMs = time.Since(putStart).Milliseconds()
+	tarBytes = nil
 	if err != nil {
 		return ExecuteResponse{}, err
 	}
@@ -285,7 +297,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	maxStdoutTarBytes := e.cfg.MaxArtifactsTotalByte + 2*1024*1024
 	onLogLimit := func() {
 		e.metrics.logLimitKills.Add(1)
-		log.Printf("sandbox_log_limit_exceeded execution_id=%s container_id=%s limit=%d", norm.executionID, containerID, e.cfg.MaxLogStreamBytes)
+		log.Printf("sandbox_log_limit_exceeded execution_id=%s container_id=%s limit=%d", execID, containerID, e.cfg.MaxLogStreamBytes)
 		go e.killContainerIndependent(containerID)
 	}
 	go func() {
@@ -320,7 +332,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	}
 
 	runStart := time.Now()
-	waitCtx, cancelWait := stageCtx(execCtx, norm.timeout)
+	waitCtx, cancelWait := stageCtx(execCtx, timeout)
 	statusCode, waitErr := e.docker.WaitContainer(waitCtx, containerID)
 	cancelWait()
 	timings.runMs = time.Since(runStart).Milliseconds()
@@ -359,7 +371,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		fallbackOut, fallbackTrunc, logErr := e.docker.GetLogs(logCtx, containerID, e.cfg.MaxOutputBytes)
 		cancelLog()
 		if logErr != nil {
-			log.Printf("sandbox_logs_failed execution_id=%s container_id=%s err=%v", norm.executionID, containerID, logErr)
+			log.Printf("sandbox_logs_failed execution_id=%s container_id=%s err=%v", execID, containerID, logErr)
 		} else {
 			output = fallbackOut
 			logTruncated = fallbackTrunc
@@ -403,7 +415,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 			e.cfg.MaxArtifactsTotalByte,
 		)
 		if artErr != nil {
-			log.Printf("sandbox_artifacts_parse_failed execution_id=%s err=%v", norm.executionID, artErr)
+			log.Printf("sandbox_artifacts_parse_failed execution_id=%s err=%v", execID, artErr)
 			warnings = append(warnings, "artifacts_parse_failed")
 		}
 		if attached.stdoutOverflow {
@@ -433,7 +445,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	}
 
 	return ExecuteResponse{
-		ExecutionID:        norm.executionID,
+		ExecutionID:        execID,
 		ExitCode:           statusCode,
 		TimedOut:           timedOut,
 		OOMKilled:          oomKilled,
@@ -558,13 +570,30 @@ type decodedInputFile struct {
 	content  []byte
 }
 
-func (e *SandboxExecutor) validateAndNormalize(req ExecuteRequest) (normalizedRequest, error) {
+type requestPlan struct {
+	executionID      string
+	runtime          string
+	entrypoint       string
+	packageZipBase64 string
+	hasPackage       bool
+	inlineScript     string
+	parametersJSON   string
+	timeout          time.Duration
+	inputFiles       []encodedInputFile
+}
+
+type encodedInputFile struct {
+	filename      string
+	contentBase64 string
+}
+
+func (e *SandboxExecutor) planRequest(req ExecuteRequest) (requestPlan, error) {
 	execID := strings.TrimSpace(req.ExecutionID)
 	if execID == "" {
 		execID = "sbxexec_" + randomHex(8)
 	}
 	if !isSafeIdentifier(execID) {
-		return normalizedRequest{}, fmt.Errorf("%w: invalid execution_id", ErrInvalidRequest)
+		return requestPlan{}, fmt.Errorf("%w: invalid execution_id", ErrInvalidRequest)
 	}
 
 	rt := strings.ToLower(strings.TrimSpace(req.Runtime))
@@ -574,40 +603,32 @@ func (e *SandboxExecutor) validateAndNormalize(req ExecuteRequest) (normalizedRe
 	switch rt {
 	case "python", "bash", "sh", "node", "auto":
 	default:
-		return normalizedRequest{}, fmt.Errorf("%w: unsupported runtime %q", ErrInvalidRequest, rt)
+		return requestPlan{}, fmt.Errorf("%w: unsupported runtime %q", ErrInvalidRequest, rt)
 	}
 
 	hasPackage := strings.TrimSpace(req.PackageZipBase64) != ""
 	hasInline := req.InlineScript != ""
 	if hasPackage == hasInline {
-		return normalizedRequest{}, fmt.Errorf("%w: specify exactly one of package_zip_base64 or inline_script", ErrInvalidRequest)
+		return requestPlan{}, fmt.Errorf("%w: specify exactly one of package_zip_base64 or inline_script", ErrInvalidRequest)
 	}
 
-	var packageBytes []byte
 	entrypoint := ""
 	if hasPackage {
 		rawEntrypoint := strings.TrimSpace(req.Entrypoint)
 		cleanEntrypoint, err := validateRelativePath(rawEntrypoint)
 		if err != nil {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid entrypoint", ErrInvalidRequest)
+			return requestPlan{}, fmt.Errorf("%w: invalid entrypoint", ErrInvalidRequest)
 		}
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PackageZipBase64))
-		if err != nil || len(decoded) == 0 {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid package_zip_base64", ErrInvalidRequest)
-		}
-		packageBytes = decoded
 		entrypoint = cleanEntrypoint
-	} else {
-		if len(req.InlineScript) > maxInlineScriptBytes {
-			return normalizedRequest{}, fmt.Errorf("%w: inline_script exceeds %d bytes", ErrInvalidRequest, maxInlineScriptBytes)
-		}
+	} else if len(req.InlineScript) > maxInlineScriptBytes {
+		return requestPlan{}, fmt.Errorf("%w: inline_script exceeds %d bytes", ErrInvalidRequest, maxInlineScriptBytes)
 	}
 
 	paramsJSON := strings.TrimSpace(req.ParametersJSON)
 	if paramsJSON == "" {
 		paramsJSON = "{}"
 	} else if !json.Valid([]byte(paramsJSON)) {
-		return normalizedRequest{}, fmt.Errorf("%w: parameters_json must be valid JSON", ErrInvalidRequest)
+		return requestPlan{}, fmt.Errorf("%w: parameters_json must be valid JSON", ErrInvalidRequest)
 	}
 
 	timeout := e.cfg.DefaultTimeout
@@ -618,39 +639,78 @@ func (e *SandboxExecutor) validateAndNormalize(req ExecuteRequest) (normalizedRe
 		}
 	}
 
-	decodedInputs := make([]decodedInputFile, 0, len(req.InputFiles))
+	encodedInputs := make([]encodedInputFile, 0, len(req.InputFiles))
 	inputDeduper := newFilenameDeduper(len(req.InputFiles))
-	var totalInputBytes int64
 	for _, f := range req.InputFiles {
 		safeName, err := sanitizeFlatFilename(f.Filename)
 		if err != nil {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid input filename %q", ErrInvalidRequest, f.Filename)
+			return requestPlan{}, fmt.Errorf("%w: invalid input filename %q", ErrInvalidRequest, f.Filename)
 		}
 		safeName = inputDeduper.dedupe(safeName)
-		content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(f.ContentBase64))
+		encodedInputs = append(encodedInputs, encodedInputFile{
+			filename:      safeName,
+			contentBase64: f.ContentBase64,
+		})
+	}
+
+	return requestPlan{
+		executionID:      execID,
+		runtime:          rt,
+		entrypoint:       entrypoint,
+		packageZipBase64: req.PackageZipBase64,
+		hasPackage:       hasPackage,
+		inlineScript:     req.InlineScript,
+		parametersJSON:   paramsJSON,
+		timeout:          timeout,
+		inputFiles:       encodedInputs,
+	}, nil
+}
+
+func (e *SandboxExecutor) decodeRequest(plan requestPlan) (normalizedRequest, error) {
+	var packageBytes []byte
+	if plan.hasPackage {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(plan.packageZipBase64))
+		if err != nil || len(decoded) == 0 {
+			return normalizedRequest{}, fmt.Errorf("%w: invalid package_zip_base64", ErrInvalidRequest)
+		}
+		packageBytes = decoded
+	}
+
+	decodedInputs := make([]decodedInputFile, 0, len(plan.inputFiles))
+	var totalInputBytes int64
+	for _, f := range plan.inputFiles {
+		content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(f.contentBase64))
 		if err != nil {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid base64 for input file %q", ErrInvalidRequest, f.Filename)
+			return normalizedRequest{}, fmt.Errorf("%w: invalid base64 for input file %q", ErrInvalidRequest, f.filename)
 		}
 		totalInputBytes += int64(len(content))
 		if totalInputBytes > maxInputTotalBytes {
 			return normalizedRequest{}, fmt.Errorf("%w: input files exceed limit", ErrInvalidRequest)
 		}
 		decodedInputs = append(decodedInputs, decodedInputFile{
-			filename: safeName,
+			filename: f.filename,
 			content:  content,
 		})
 	}
 
 	return normalizedRequest{
-		executionID:    execID,
-		runtime:        rt,
-		entrypoint:     entrypoint,
+		executionID:    plan.executionID,
+		runtime:        plan.runtime,
+		entrypoint:     plan.entrypoint,
 		packageZip:     packageBytes,
-		inlineScript:   req.InlineScript,
-		parametersJSON: paramsJSON,
-		timeout:        timeout,
+		inlineScript:   plan.inlineScript,
+		parametersJSON: plan.parametersJSON,
+		timeout:        plan.timeout,
 		inputFiles:     decodedInputs,
 	}, nil
+}
+
+func (e *SandboxExecutor) validateAndNormalize(req ExecuteRequest) (normalizedRequest, error) {
+	plan, err := e.planRequest(req)
+	if err != nil {
+		return normalizedRequest{}, err
+	}
+	return e.decodeRequest(plan)
 }
 
 func (e *SandboxExecutor) buildContainerSpec(norm normalizedRequest, effectiveEntrypoint string) ContainerCreateRequest {

@@ -280,6 +280,14 @@ func (c *HTTPDDockerClient) AttachContainer(ctx context.Context, containerID str
 		resp, doErr := c.httpClient.Do(req)
 		ch <- doResult{resp: resp, err: doErr}
 	}()
+	discardPendingResponse := func() {
+		go func() {
+			pending := <-ch
+			if pending.resp != nil && pending.resp.Body != nil {
+				_ = pending.resp.Body.Close()
+			}
+		}()
+	}
 
 	var timer *time.Timer
 	var timerCh <-chan time.Time
@@ -294,13 +302,18 @@ func (c *HTTPDDockerClient) AttachContainer(ctx context.Context, containerID str
 	case res = <-ch:
 	case <-timerCh:
 		cancelStream()
+		discardPendingResponse()
 		return nil, fmt.Errorf("%w: attach handshake timeout after %s", ErrDockerUnavailable, handshakeTimeout)
 	case <-ctx.Done():
 		cancelStream()
+		discardPendingResponse()
 		return nil, fmt.Errorf("%w: attach canceled: %v", ErrDockerUnavailable, ctx.Err())
 	}
 
 	if res.err != nil {
+		if res.resp != nil && res.resp.Body != nil {
+			_ = res.resp.Body.Close()
+		}
 		cancelStream()
 		return nil, fmt.Errorf("%w: %v", ErrDockerUnavailable, res.err)
 	}

@@ -979,3 +979,48 @@ func TestExecuteDetectsOOMKilledAndStagingFailed(t *testing.T) {
 		t.Fatalf("expected termination_reason=staging_failed exit=125, got %+v", respStage)
 	}
 }
+
+func TestExecuteAcquiresConcurrencySlotBeforeDecodingAndBuildingArchive(t *testing.T) {
+	cases := []struct {
+		name string
+		req  ExecuteRequest
+	}{
+		{
+			name: "invalid base64",
+			req: ExecuteRequest{
+				Runtime:          "python",
+				Entrypoint:       "scripts/run.py",
+				PackageZipBase64: "not-base64!!",
+			},
+		},
+		{
+			name: "invalid zip archive",
+			req: ExecuteRequest{
+				Runtime:          "python",
+				Entrypoint:       "scripts/run.py",
+				PackageZipBase64: base64.StdEncoding.EncodeToString([]byte("not-a-zip")),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baseTestConfig("http://docker.mock")
+			cfg.MaxConcurrency = 1
+			cfg.ConcurrencyWait = 40 * time.Millisecond
+			exec := NewSandboxExecutor(cfg, newMockDockerClient(&mockDockerState{}))
+			exec.sem <- struct{}{}
+
+			_, err := exec.Execute(context.Background(), tc.req)
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("expected ErrBusy while concurrency slot is held, got %v", err)
+			}
+
+			<-exec.sem
+			_, err = exec.Execute(context.Background(), tc.req)
+			if !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("expected ErrInvalidRequest after slot is released, got %v", err)
+			}
+		})
+	}
+}

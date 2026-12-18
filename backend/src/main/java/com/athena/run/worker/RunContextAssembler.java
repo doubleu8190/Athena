@@ -356,32 +356,33 @@ public class RunContextAssembler {
             List<Map<String, Object>> tools,
             CompressionEventListener eventListener) {
         String runId = run.getId();
-        boolean subagentRun = run.isSubagent();
-        String systemPrompt = subagentRun
-                ? (run.getSubagentSystemPrompt() != null ? run.getSubagentSystemPrompt().strip() : "")
-                : buildSystemPrompt(run, session, options);
-        if (subagentRun) {
+        if (run.isSubagent()) {
+            String systemPrompt = run.getSubagentSystemPrompt() != null
+                    ? run.getSubagentSystemPrompt().strip()
+                    : "";
             return buildSubagentMessages(runId, systemPrompt);
         }
+        PromptSources sources = loadPromptSources(run, session);
+        String systemPrompt = buildSystemPrompt(run, options, sources.activeProject());
         List<ChatMessage> messages = buildContextMessagesWithCompression(
-                run, runtime, session, systemPrompt, options, tools, eventListener);
+                run, runtime, session, systemPrompt, options, tools, eventListener, sources);
         appendPersistedExecutionMessagesAfter(runId, messages, false, 0L, Set.of(), true);
         return messages;
     }
 
     public String buildSystemPrompt(RunEntity run, SessionEntity session) {
-        return buildSystemPrompt(run, session, PromptOptions.DEFAULT);
+        return buildSystemPrompt(run, PromptOptions.DEFAULT, resolveActiveProject(session));
     }
 
-    private String buildSystemPrompt(RunEntity run, SessionEntity session, PromptOptions options) {
+    private String buildSystemPrompt(
+            RunEntity run, PromptOptions options, ProjectEntity activeProject) {
         List<String> parts = new ArrayList<>();
         // 全局静态规则连续前置，避免动态用户信息与技能目录打断跨用户 Prompt Caching 前缀。
         appendMainPromptText(parts, run, options);
         parts.add(MEMORY_TOOL_GUIDANCE);
         parts.add(SYSTEM_BOUNDARY_NOTICE);
         appendCurrentUserContext(parts, run.getOwnerId());
-        ProjectEntity project = resolveActiveProject(session);
-        appendSkillCatalogContext(parts, run, project, options);
+        appendSkillCatalogContext(parts, run, activeProject, options);
         return String.join("\n\n", parts);
     }
 
@@ -391,13 +392,14 @@ public class RunContextAssembler {
             WorkingStateLedger ledger,
             List<SessionContextEpisodeEntity> activeEpisodes) {
         return buildReferenceContextMessageText(
-                run, session, ledger, activeEpisodes, null, PromptOptions.DEFAULT, null);
+                ledger, activeEpisodes, null, PromptOptions.DEFAULT, null, loadPromptSources(run, session));
     }
 
     public List<ChatMessage> buildContextMessagesWithCompression(
             RunEntity run, RuntimeModelProfile runtime, SessionEntity session, String systemPrompt) {
         return buildContextMessagesWithCompression(
-                run, runtime, session, systemPrompt, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP);
+                run, runtime, session, systemPrompt, PromptOptions.DEFAULT, List.of(),
+                CompressionEventListener.NOOP, loadPromptSources(run, session));
     }
 
     private List<ChatMessage> buildContextMessagesWithCompression(
@@ -407,7 +409,8 @@ public class RunContextAssembler {
             String systemPrompt,
             PromptOptions options,
             List<Map<String, Object>> tools,
-            CompressionEventListener eventListener) {
+            CompressionEventListener eventListener,
+            PromptSources sources) {
         String sessionId = run.getSessionId();
         SessionContextLedgerEntity latestLedgerEntity = ledgerMapper.selectLatestBySessionId(sessionId);
         WorkingStateLedger ledger = latestLedgerEntity != null
@@ -419,9 +422,8 @@ public class RunContextAssembler {
                 : 0L;
 
         List<ConversationMessageEntity> history = loadMainHistory(sessionId, afterSeq, run.getContextCutoffSequence());
-        ProjectEntity activeProject = resolveActiveProject(session);
+        ProjectEntity activeProject = sources.activeProject();
         String pinnedMemoryContext = loadPinnedMemorySection(run, activeProject);
-        Map<String, List<RunToolCallEntity>> callsByRunId = loadToolCallsByRunId(history);
 
         String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
         int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
@@ -433,19 +435,20 @@ public class RunContextAssembler {
         WorkingState working = new WorkingState(
                 latestLedgerEntity, ledger, new ArrayList<>(activeEpisodes),
                 partitionIntoTurns(history), new HashMap<>(), null);
-        working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+        working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
         int totalTokens = countContextTokens(systemPrompt, working, toolsTokens, encoding);
 
         if (policy != null && working.turns.size() > 1 && totalTokens > budget.effectiveTriggerTokens()) {
+            Map<String, List<RunToolCallEntity>> callsByRunId = loadToolCallsByRunId(history);
             totalTokens = compressToTargetLevel(
                     run, session, systemPrompt, options, pinnedMemoryContext, callsByRunId,
-                    toolsTokens, encoding, policy, budget, listener, working, totalTokens);
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources);
         }
 
         if (totalTokens > budget.hardInputLimitTokens()) {
             applyHardLimitGuard(
-                    run, session, systemPrompt, options, pinnedMemoryContext, callsByRunId,
-                    toolsTokens, encoding, policy, budget, listener, working, totalTokens);
+                    run, session, systemPrompt, options, pinnedMemoryContext,
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources);
         }
 
         return assembleAppendOnlyMessages(systemPrompt, working);
@@ -622,7 +625,8 @@ public class RunContextAssembler {
             BudgetSpec budget,
             CompressionEventListener listener,
             WorkingState working,
-            int tokensBefore) {
+            int tokensBefore,
+            PromptSources sources) {
         long startMs = System.currentTimeMillis();
         listener.onCompressionStarted("cross_turn", "episode_v2", tokensBefore, budget.effectiveTriggerTokens());
 
@@ -666,7 +670,7 @@ public class RunContextAssembler {
                 stats = stats.merge(foldOpt.get().stats());
             }
 
-            working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+            working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
             currentTokens = countContextTokens(systemPrompt, working, toolsTokens, encoding);
         }
 
@@ -688,14 +692,14 @@ public class RunContextAssembler {
             String systemPrompt,
             PromptOptions options,
             String pinnedMemoryContext,
-            Map<String, List<RunToolCallEntity>> callsByRunId,
             int toolsTokens,
             String encoding,
             LlmCompressionPolicyVersionEntity policy,
             BudgetSpec budget,
             CompressionEventListener listener,
             WorkingState working,
-            int tokensBefore) {
+            int tokensBefore,
+            PromptSources sources) {
         long startMs = System.currentTimeMillis();
         RuntimeModelProfile compProfile = policy != null
                 ? modelProfileService.resolveRuntimeCredentials(policy.getCompressionModelProfileId())
@@ -723,7 +727,7 @@ public class RunContextAssembler {
                     working.latestLedgerEntity = commitCompressionTransaction(
                             run, policy, working, created, foldedIds, foldedMap, encoding, clock.instant());
                     guardStats[0] = guardStats[0].merge(fold.get().stats());
-                    working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+                    working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
                     return true;
                 },
                 () -> {
@@ -732,10 +736,10 @@ public class RunContextAssembler {
                     }
                     working.turns.remove(0);
                     working.omissionNotice = HISTORY_FALLBACK_OMISSION_NOTICE;
-                    working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+                    working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
                     return true;
                 },
-                () -> offloadOldestEpisodeBody(run, session, pinnedMemoryContext, options, working),
+                () -> offloadOldestEpisodeBody(pinnedMemoryContext, options, working, sources),
                 () -> truncateLargestKeptMessage(working));
 
         int tokensAfter = countContextTokens(systemPrompt, working, toolsTokens, encoding);
@@ -745,7 +749,7 @@ public class RunContextAssembler {
     }
 
     private boolean offloadOldestEpisodeBody(
-            RunEntity run, SessionEntity session, String pinnedMemory, PromptOptions options, WorkingState working) {
+            String pinnedMemory, PromptOptions options, WorkingState working, PromptSources sources) {
         for (int i = 0; i < working.activeEpisodes.size(); i++) {
             SessionContextEpisodeEntity ep = working.activeEpisodes.get(i);
             EpisodePayload payload = CompressionModels.fromEpisodePayloadJson(ep.getPayloadJson());
@@ -765,7 +769,7 @@ public class RunContextAssembler {
                 stub.setChildEpisodeIds(ep.getChildEpisodeIds());
                 stub.setPayloadJson(CompressionModels.toJsonNode(payload.withOffloadedSummary(stubSummary)));
                 working.activeEpisodes.set(i, stub);
-                working.referenceText = renderRef(run, session, working, pinnedMemory, options);
+                working.referenceText = renderRef(working, pinnedMemory, options, sources);
                 return true;
             }
         }
@@ -911,9 +915,12 @@ public class RunContextAssembler {
     }
 
     private String renderRef(
-            RunEntity run, SessionEntity session, WorkingState working, String pinnedMemory, PromptOptions options) {
+            WorkingState working,
+            String pinnedMemory,
+            PromptOptions options,
+            PromptSources sources) {
         return buildReferenceContextMessageText(
-                run, session, working.ledger, working.activeEpisodes, pinnedMemory, options, working.omissionNotice);
+                working.ledger, working.activeEpisodes, pinnedMemory, options, working.omissionNotice, sources);
     }
 
     /**
@@ -1148,16 +1155,15 @@ public class RunContextAssembler {
      * `<working_state_ledger>` 与 `<context_episodes>`。
      */
     private String buildReferenceContextMessageText(
-            RunEntity run,
-            SessionEntity session,
             WorkingStateLedger ledger,
             List<SessionContextEpisodeEntity> activeEpisodes,
             String pinnedMemoryContext,
             PromptOptions options,
-            String omissionNotice) {
+            String omissionNotice,
+            PromptSources sources) {
         List<String> blocks = new ArrayList<>();
-        appendProjectInstructionsBlock(blocks, session, options);
-        appendPreferenceBlock(blocks, run.getOwnerId());
+        appendProjectInstructionsBlock(blocks, options, sources.activeProject());
+        appendPreferenceBlock(blocks, sources.preferenceContext());
         if (pinnedMemoryContext != null && !pinnedMemoryContext.isBlank()) {
             blocks.add(pinnedMemoryContext.strip());
         }
@@ -1178,8 +1184,7 @@ public class RunContextAssembler {
     }
 
     private void appendProjectInstructionsBlock(
-            List<String> blocks, SessionEntity session, PromptOptions options) {
-        ProjectEntity project = resolveActiveProject(session);
+            List<String> blocks, PromptOptions options, ProjectEntity project) {
         String instructions = options.projectInstructions() != null
                 ? options.projectInstructions()
                 : (project == null ? null : project.getInstructions());
@@ -1193,14 +1198,19 @@ public class RunContextAssembler {
         }
     }
 
-    private void appendPreferenceBlock(List<String> blocks, String ownerId) {
-        if (ownerId == null) {
+    private void appendPreferenceBlock(List<String> blocks, String preferenceContext) {
+        if (preferenceContext == null || preferenceContext.isBlank()) {
             return;
         }
-        String customInstructions = preferenceService.buildCustomInstructionsPromptContext(ownerId);
-        if (customInstructions != null && !customInstructions.isBlank()) {
-            blocks.add(customInstructions.strip());
-        }
+        blocks.add(preferenceContext.strip());
+    }
+
+    private PromptSources loadPromptSources(RunEntity run, SessionEntity session) {
+        ProjectEntity activeProject = resolveActiveProject(session);
+        String preferenceContext = run.getOwnerId() != null
+                ? preferenceService.buildCustomInstructionsPromptContext(run.getOwnerId())
+                : null;
+        return new PromptSources(activeProject, preferenceContext);
     }
 
     private ProjectEntity resolveActiveProject(SessionEntity session) {
@@ -1501,5 +1511,8 @@ public class RunContextAssembler {
             this.truncatedOverrides = truncatedOverrides;
             this.omissionNotice = omissionNotice;
         }
+    }
+
+    private record PromptSources(ProjectEntity activeProject, String preferenceContext) {
     }
 }

@@ -120,6 +120,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -139,6 +140,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 import okhttp3.OkHttpClient;
+import org.apache.ibatis.executor.Executor;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Plugin;
+import org.apache.ibatis.plugin.Signature;
+import org.apache.ibatis.session.ResultHandler;
+import org.apache.ibatis.session.RowBounds;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
@@ -224,6 +234,21 @@ public final class RunIntegrationTestSupport {
                         compTokens,
                         promptTokens + compTokens,
                         0L);
+            }
+
+            public static ResponseSpec textChunks(
+                    List<String> chunks, int promptTokens, int compTokens, long chunkDelayMs) {
+                return new ResponseSpec(
+                        200,
+                        null,
+                        List.of(),
+                        chunks != null ? chunks : List.of(),
+                        List.of(),
+                        "stop",
+                        promptTokens,
+                        compTokens,
+                        promptTokens + compTokens,
+                        chunkDelayMs);
             }
 
             public static ResponseSpec reasoningAndText(
@@ -614,13 +639,68 @@ public final class RunIntegrationTestSupport {
             UserMapper userMapper,
             ProjectMapper projectMapper,
             SystemPromptSettingMapper systemPromptSettingMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper) {
+            SystemPromptVersionMapper systemPromptVersionMapper,
+            StatusQueryCounter statusQueryCounter) {
+
+        public long statusQueryCount() {
+            return statusQueryCounter.count();
+        }
+
+        public void resetStatusQueryCount() {
+            statusQueryCounter.reset();
+        }
 
         public void trackRunRedisKeys(String runId) {
             trackedRedisKeys.add(RunStreamProtocol.epochKey(runId));
             trackedRedisKeys.add(RunStreamProtocol.metaKey(runId));
             trackedRedisKeys.add(RunStreamProtocol.streamKey(runId));
             trackedRedisKeys.add(RunContextSnapshotStore.snapshotKey(runId));
+        }
+    }
+
+    @Intercepts(
+            @Signature(
+                    type = Executor.class,
+                    method = "query",
+                    args = {
+                        MappedStatement.class,
+                        Object.class,
+                        RowBounds.class,
+                        ResultHandler.class
+                    }))
+    public static final class StatusQueryCounter implements Interceptor {
+
+        private static final String SELECT_STATUS_BY_ID =
+                "com.athena.run.mapper.RunMapper.selectStatusById";
+
+        private final AtomicLong count = new AtomicLong();
+
+        @Override
+        public Object intercept(Invocation invocation) throws Throwable {
+            Object[] args = invocation.getArgs();
+            if (args.length > 0
+                    && args[0] instanceof MappedStatement statement
+                    && SELECT_STATUS_BY_ID.equals(statement.getId())) {
+                count.incrementAndGet();
+            }
+            return invocation.proceed();
+        }
+
+        @Override
+        public Object plugin(Object target) {
+            return Plugin.wrap(target, this);
+        }
+
+        @Override
+        public void setProperties(Properties properties) {
+        }
+
+        void reset() {
+            count.set(0L);
+        }
+
+        long count() {
+            return count.get();
         }
     }
 
@@ -1161,7 +1241,8 @@ public final class RunIntegrationTestSupport {
                     .load()
                     .migrate();
 
-            SqlSessionTemplate sqlSession = createSqlSession(ds);
+            StatusQueryCounter statusQueryCounter = new StatusQueryCounter();
+            SqlSessionTemplate sqlSession = createSqlSession(ds, statusQueryCounter);
             RunPropsHolder holder = new RunPropsHolder();
             holder.mcp.secretKey(TEST_MASTER_KEY_B64).secretKeyVersion(1);
             if (customizer != null) {
@@ -1258,7 +1339,8 @@ public final class RunIntegrationTestSupport {
                                 appCtx.getBean(UserMapper.class),
                                 appCtx.getBean(ProjectMapper.class),
                                 appCtx.getBean(SystemPromptSettingMapper.class),
-                                appCtx.getBean(SystemPromptVersionMapper.class));
+                                appCtx.getBean(SystemPromptVersionMapper.class),
+                                statusQueryCounter);
                 action.run(ctx);
             }
         } finally {
@@ -1628,7 +1710,8 @@ public final class RunIntegrationTestSupport {
                 SkillExecutionMapper.class);
     }
 
-    private static SqlSessionTemplate createSqlSession(DataSource ds) throws Exception {
+    private static SqlSessionTemplate createSqlSession(
+            DataSource ds, StatusQueryCounter statusQueryCounter) throws Exception {
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);
@@ -1642,7 +1725,7 @@ public final class RunIntegrationTestSupport {
         MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();
         factoryBean.setDataSource(ds);
         factoryBean.setConfiguration(configuration);
-        factoryBean.setPlugins(interceptor);
+        factoryBean.setPlugins(interceptor, statusQueryCounter);
 
         GlobalConfig globalConfig = new GlobalConfig();
         GlobalConfig.DbConfig dbConfig = new GlobalConfig.DbConfig();

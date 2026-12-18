@@ -422,6 +422,117 @@ class OpenAiStreamingClientTest {
     }
 
     @Test
+    void chunkLoopReadsAtomicFlagsWithoutCallingCancellationCheck() {
+        AtomicInteger cancellationChecks = new AtomicInteger();
+
+        assertEquals("x".repeat(50), streamRepeatedChunks(50, cancellationChecks));
+        int firstCheckCount = cancellationChecks.get();
+        assertEquals("x".repeat(200), streamRepeatedChunks(200, cancellationChecks));
+        int secondCheckCount = cancellationChecks.get() - firstCheckCount;
+
+        assertEquals(1, firstCheckCount);
+        assertEquals(1, secondCheckCount);
+    }
+
+    @Test
+    void cancellationDuringRateLimitWaitAbortsFromAtomicFlag() throws Exception {
+        LlmProperties props =
+                TestProperties.llm()
+                        .maxConcurrentPerModel(1)
+                        .maxConcurrentBackground(1)
+                        .rateLimitAcquireTimeoutMillis(5_000L)
+                        .build();
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        OpenAiStreamingClient limitedClient =
+                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+        RuntimeModelProfile profile =
+                new RuntimeModelProfile(
+                        "llmprof_cancel_wait",
+                        "CancelWaitModel",
+                        baseUrl(),
+                        "gpt-4o",
+                        "sk-test-secret",
+                        128_000,
+                        TokenizerEncoding.O200K_BASE,
+                        true,
+                        true,
+                        false,
+                        4096,
+                        30,
+                        120,
+                        1,
+                        0.2,
+                        false,
+                        1);
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        try (LlmRateLimiter.Permit ignored =
+                sharedLimiter.acquire(
+                        new LlmRateLimiter.AcquireRequest(profile.id(), 1, 0, false, null))) {
+            Thread trigger =
+                    new Thread(
+                            () -> {
+                                sleepQuietly(100);
+                                cancelled.set(true);
+                            });
+            trigger.start();
+            long startNanos = System.nanoTime();
+            LlmClientException ex =
+                    assertThrows(
+                            LlmClientException.class,
+                            () ->
+                                    limitedClient.stream(
+                                            profile,
+                                            new ChatCompletionRequest(
+                                                    List.of(ChatMessage.ofText("user", "wait")),
+                                                    null,
+                                                    null,
+                                                    512,
+                                                    null,
+                                                    10,
+                                                    30),
+                                            null,
+                                            cancelled::get,
+                                            Duration.ofMillis(25)));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            trigger.join(1_000);
+
+            assertEquals("llm_cancelled", ex.getErrorCode());
+            assertTrue(
+                    elapsedMs < 2_000L,
+                    "cancellation should abort the rate-limit wait, elapsedMs=" + elapsedMs);
+            assertEquals(0, requestCount.get());
+        }
+    }
+
+    private String streamRepeatedChunks(int chunkCount, AtomicInteger cancellationChecks) {
+        StringBuilder sseBody = new StringBuilder();
+        for (int i = 0; i < chunkCount; i++) {
+            sseBody.append("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n");
+        }
+        sseBody.append("data: [DONE]\n\n");
+        enqueueText(200, "text/event-stream", sseBody.toString());
+        StreamResult result =
+                client.stream(
+                        runtimeProfile(),
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "chunk-loop")),
+                                null,
+                                null,
+                                512,
+                                null,
+                                10,
+                                null),
+                        null,
+                        () -> {
+                            cancellationChecks.incrementAndGet();
+                            return false;
+                        },
+                        Duration.ofSeconds(60));
+        return result.content();
+    }
+
+    @Test
     void mapsHttpStatus401_429_500Correctly() {
         int[] statuses = {401, 429, 500};
         String[] expectedCodes = {"llm_auth_failed", "llm_rate_limited", "llm_provider_error"};

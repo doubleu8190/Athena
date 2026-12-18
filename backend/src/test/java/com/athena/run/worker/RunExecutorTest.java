@@ -40,6 +40,7 @@ import com.athena.tool.runtime.ToolRunView;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -183,6 +184,49 @@ class RunExecutorTest {
         ctx.jdbc()
                 .update(
                         "UPDATE sessions SET last_message_sequence = 1 WHERE id = ?", sessionId);
+        RunEntity run = ctx.runMapper().selectById(runId);
+        ctx.snapshotService().hydrate(run);
+        return run;
+    }
+
+    private static RunEntity seedRunningSubagentRun(
+            RunContext ctx,
+            String runId,
+            String parentRunId,
+            String sessionId,
+            String ownerId,
+            String modelProfileId,
+            long epoch) {
+        RunIntegrationTestSupport.seedRun(
+                ctx.transactionTemplate(),
+                ctx.jdbc(),
+                runId,
+                sessionId,
+                ownerId,
+                RunStatus.RUNNING,
+                1,
+                parentRunId,
+                "wrk_1",
+                epoch,
+                NOW.plusSeconds(120),
+                NOW);
+        ctx.jdbc()
+                .update(
+                        "UPDATE runs SET model_profile_id = ?, subagent_slug = ?, subagent_name = ?"
+                                + " WHERE id = ?",
+                        modelProfileId,
+                        "research_helper",
+                        "研究助手",
+                        runId);
+        RunIntegrationTestSupport.seedExecutionMessage(
+                ctx.jdbc(),
+                "emsg_user_" + runId,
+                sessionId,
+                runId,
+                1L,
+                "user",
+                "[{\"type\":\"text\",\"text\":\"执行研究任务\"}]",
+                NOW);
         RunEntity run = ctx.runMapper().selectById(runId);
         ctx.snapshotService().hydrate(run);
         return run;
@@ -995,6 +1039,185 @@ class RunExecutorTest {
                     assertFalse(worker.isAlive(), "取消后 RunExecutor 应迅速退出");
                     assertEquals(2, interruptedCount.get(), "所有在途并行工具线程应被中断");
                     assertEquals(RunStatus.CANCELLED, ctx.runMapper().selectById("run_1").getStatus());
+                });
+    }
+
+    @Test
+    void cancelsStreamingRunWhenMarkedCancelling() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_stream_cancel",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    RunEntity run =
+                            seedRunningRun(ctx, "run_1", "ses_1", "usr_1", profile.id(), 2L);
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.textChunks(
+                                            Collections.nCopies(20, "x"), 12, 8, 100L));
+
+                    RunExecutor exec = buildExecutor(ctx, new TestToolExecutionBridge(), 1);
+                    Thread worker = Thread.ofVirtual().start(() -> exec.execute(run, false));
+                    try {
+                        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                        while (ctx.openAiServer().requestCount() == 0
+                                && System.nanoTime() < deadlineNanos) {
+                            Thread.sleep(10);
+                        }
+                        assertTrue(
+                                ctx.openAiServer().requestCount() > 0,
+                                "stream request should start before cancellation");
+                        Thread.sleep(150);
+
+                        ctx.runService().cancelRun("ses_1", "usr_1", "run_1");
+                        worker.join(3_000);
+
+                        assertFalse(worker.isAlive(), "worker should exit after stream cancellation");
+                        assertEquals(
+                                RunStatus.CANCELLED,
+                                ctx.runMapper().selectById("run_1").getStatus());
+                        List<RunEventEntity> events =
+                                ctx.runEventMapper().listAfterSequence("run_1", "ses_1", 0L, 50);
+                        assertFalse(
+                                events.stream()
+                                        .anyMatch(e -> e.getType() == RunEventType.RUN_COMPLETED),
+                                "cancelled streaming run must not publish RUN_COMPLETED");
+                    } finally {
+                        if (worker.isAlive()) {
+                            worker.interrupt();
+                            worker.join(2_000);
+                        }
+                    }
+                });
+    }
+
+    @Test
+    void cancellationStatusQueriesDoNotScaleWithChunkCount() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_cancel_chunks",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_small", "usr_1", "小流", NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_large", "usr_1", "大流", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.textChunks(
+                                            Collections.nCopies(50, "x"), 12, 8, 10L));
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.textChunks(
+                                            Collections.nCopies(500, "x"), 12, 8, 1L));
+
+                    RunExecutor exec = buildExecutor(ctx, new TestToolExecutionBridge(), 1);
+                    RunEntity smallRun =
+                            seedRunningRun(
+                                    ctx, "run_small", "ses_small", "usr_1", profile.id(), 1L);
+                    ctx.resetStatusQueryCount();
+                    exec.execute(smallRun, false);
+                    Thread.sleep(150);
+                    long smallQueryCount = ctx.statusQueryCount();
+                    assertEquals(
+                            RunStatus.COMPLETED,
+                            ctx.runMapper().selectById("run_small").getStatus());
+
+                    RunEntity largeRun =
+                            seedRunningRun(
+                                    ctx, "run_large", "ses_large", "usr_1", profile.id(), 1L);
+                    ctx.resetStatusQueryCount();
+                    exec.execute(largeRun, false);
+                    Thread.sleep(150);
+                    long largeQueryCount = ctx.statusQueryCount();
+                    assertEquals(
+                            RunStatus.COMPLETED,
+                            ctx.runMapper().selectById("run_large").getStatus());
+
+                    assertTrue(
+                            smallQueryCount > 0,
+                            "status query counter should observe RunMapper.selectStatusById");
+                    assertTrue(
+                            largeQueryCount < 100L,
+                            "cancellation status queries must not scale with chunk count, actual="
+                                    + largeQueryCount);
+                    assertTrue(
+                            largeQueryCount - smallQueryCount <= 10L,
+                            "50 and 500 chunk streams should issue comparable status query counts, small="
+                                    + smallQueryCount
+                                    + ", large="
+                                    + largeQueryCount);
+                });
+    }
+
+    @Test
+    void cancelsSubagentStreamWhenParentRunIsMarkedCancelling() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_subagent_cancel",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    seedRunningRun(ctx, "run_parent", "ses_1", "usr_1", profile.id(), 2L);
+                    RunEntity child =
+                            seedRunningSubagentRun(
+                                    ctx,
+                                    "run_child",
+                                    "run_parent",
+                                    "ses_1",
+                                    "usr_1",
+                                    profile.id(),
+                                    2L);
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.textChunks(
+                                            Collections.nCopies(20, "x"), 12, 8, 100L));
+
+                    RunExecutor exec = buildExecutor(ctx, new TestToolExecutionBridge(), 1);
+                    Thread worker = Thread.ofVirtual().start(() -> exec.execute(child, false));
+                    try {
+                        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                        while (ctx.openAiServer().requestCount() == 0
+                                && System.nanoTime() < deadlineNanos) {
+                            Thread.sleep(10);
+                        }
+                        assertTrue(
+                                ctx.openAiServer().requestCount() > 0,
+                                "subagent stream request should start before cancellation");
+                        Thread.sleep(150);
+
+                        ctx.jdbc()
+                                .update(
+                                        "UPDATE runs SET status = 'cancelling' WHERE id = 'run_parent'");
+                        worker.join(3_000);
+
+                        assertFalse(
+                                worker.isAlive(),
+                                "subagent worker should exit after parent cancellation");
+                        assertEquals(
+                                RunStatus.CANCELLED,
+                                ctx.runMapper().selectById("run_child").getStatus());
+                    } finally {
+                        if (worker.isAlive()) {
+                            worker.interrupt();
+                            worker.join(2_000);
+                        }
+                    }
                 });
     }
 

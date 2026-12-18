@@ -93,4 +93,33 @@ class OpenAiStreamingClientWatchdogTest {
             }
         }
     }
+
+    @Test
+    void retriesCancellationCheckAfterTransientFailure() throws Exception {
+        AtomicInteger checks = new AtomicInteger(0);
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        ScheduledFuture<?> watch =
+                OpenAiStreamingClient.scheduleCancellationWatch(
+                        () -> {
+                            if (checks.incrementAndGet() == 1) {
+                                throw new IllegalStateException("transient status query failure");
+                            }
+                            return true;
+                        },
+                        Duration.ofMillis(20),
+                        Duration.ofMillis(20),
+                        cancelled,
+                        new AtomicReference<>(),
+                        new AtomicReference<>());
+        try {
+            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!cancelled.get() && System.nanoTime() < deadlineNanos) {
+                Thread.sleep(10);
+            }
+            assertTrue(cancelled.get(), "watchdog should retry after a failed check");
+            assertTrue(checks.get() >= 2);
+        } finally {
+            watch.cancel(false);
+        }
+    }
 }

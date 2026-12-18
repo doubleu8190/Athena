@@ -305,15 +305,15 @@ public class OpenAiStreamingClient {
                 cancelled,
                 activeCallRef,
                 activeStreamRef);
+        BooleanSupplier rateLimitCancellation = cancellationCheck != null ? cancelled::get : null;
         try (LlmRateLimiter.Permit ignored = rateLimiter.acquire(
-                buildAcquireRequest(modelProfile, false, cancellationCheck))) {
+                buildAcquireRequest(modelProfile, false, rateLimitCancellation))) {
             totalTimeoutFuture = scheduleTotalTimeout(totalTimeoutSec, totalTimedOut, activeCallRef,
                     activeStreamRef);
             return consumeStream(
                     sdkClient,
                     params,
                     listener,
-                    cancellationCheck,
                     cancelled,
                     totalTimedOut,
                     activeStreamRef);
@@ -433,7 +433,6 @@ public class OpenAiStreamingClient {
             OpenAIClient sdkClient,
             ChatCompletionCreateParams params,
             StreamListener listener,
-            BooleanSupplier cancellationCheck,
             AtomicBoolean cancelled,
             AtomicBoolean totalTimedOut,
             AtomicReference<StreamResponse<ChatCompletionChunk>> activeStreamRef) {
@@ -441,23 +440,20 @@ public class OpenAiStreamingClient {
         try (StreamResponse<ChatCompletionChunk> streamResponse = sdkClient.chat().completions()
                 .createStreaming(params)) {
             activeStreamRef.set(streamResponse);
-            checkAbortState(cancellationCheck, cancelled, totalTimedOut);
+            checkAbortState(cancelled, totalTimedOut);
             Iterator<ChatCompletionChunk> it = streamResponse.stream().iterator();
             while (it.hasNext()) {
-                checkAbortState(cancellationCheck, cancelled, totalTimedOut);
+                // 逐块热路径只读本流原子标志，取消检测由 Watchdog 单点轮询
+                checkAbortState(cancelled, totalTimedOut);
                 accumulator.acceptChunk(it.next());
             }
-            checkAbortState(null, cancelled, totalTimedOut);
+            checkAbortState(cancelled, totalTimedOut);
             return accumulator.toResult();
         }
     }
 
-    private static void checkAbortState(
-            BooleanSupplier cancellationCheck,
-            AtomicBoolean cancelled,
-            AtomicBoolean totalTimedOut) {
-        if (cancelled.get() || (cancellationCheck != null && cancellationCheck.getAsBoolean())) {
-            cancelled.set(true);
+    private static void checkAbortState(AtomicBoolean cancelled, AtomicBoolean totalTimedOut) {
+        if (cancelled.get()) {
             throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
         }
         if (totalTimedOut.get()) {

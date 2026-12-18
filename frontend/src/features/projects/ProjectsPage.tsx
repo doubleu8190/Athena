@@ -1,4 +1,6 @@
 import {
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Folder,
   MoreHorizontal,
@@ -7,10 +9,11 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { formatDateTime } from "../../shared/lib/format";
+import { parsePage } from "../../shared/lib/pagination";
 import {
   Badge,
   Button,
@@ -25,16 +28,38 @@ import {
 } from "../../shared/ui";
 import { DeleteProjectDialog } from "./DeleteProjectDialog";
 import { projectErrorMessage } from "./errorMessages";
-import { useProjectDirectory } from "./hooks";
+import { useProjectList } from "./hooks";
 import type { Project } from "./model";
 import { NewProjectDialog, RenameProjectDialog } from "./ProjectNameDialogs";
 
+const PROJECT_PAGE_SIZE = 12;
+
 /** 个人项目工作文件夹目录页（/projects）：响应式 3 列卡片网格与快捷操作菜单。 */
 export function ProjectsPage() {
-  const projects = useProjectDirectory();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = parsePage(searchParams.get("page"));
+  const projects = useProjectList({ page, pageSize: PROJECT_PAGE_SIZE });
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Project | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const total = projects.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PROJECT_PAGE_SIZE));
+
+  useEffect(() => {
+    if (projects.data && page > totalPages) {
+      setSearchParams(
+        totalPages > 1 ? { page: String(totalPages) } : {},
+        { replace: true },
+      );
+    }
+  }, [page, projects.data, setSearchParams, totalPages]);
+
+  const goToPage = (nextPage: number) => {
+    setSearchParams(
+      nextPage > 1 ? { page: String(nextPage) } : {},
+      { replace: true },
+    );
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
@@ -84,7 +109,7 @@ export function ProjectsPage() {
           title="项目列表加载失败"
           variant="danger"
         />
-      ) : projects.data.length === 0 ? (
+      ) : total === 0 && page === 1 ? (
         <EmptyState
           action={
             <Button
@@ -108,13 +133,13 @@ export function ProjectsPage() {
               className="text-sm font-medium text-text-secondary"
               id="project-list-title"
             >
-              全部项目（{projects.data.length}）
+              全部项目（{total}）
             </h2>
             <span>按最近更新时间排列</span>
           </div>
 
           <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {projects.data.map((project) => {
+            {projects.data.items.map((project) => {
               const hasInstructions = Boolean(project.instructions?.trim());
               const defaultSkillsCount = project.default_skill_ids.length;
               return (
@@ -219,6 +244,35 @@ export function ProjectsPage() {
               );
             })}
           </ul>
+
+          <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-text-tertiary">
+            <span>共 {total} 个项目</span>
+            <nav aria-label="项目分页" className="flex items-center gap-1.5">
+              <Button
+                aria-label="上一页"
+                disabled={page <= 1}
+                onClick={() => goToPage(page - 1)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
+              </Button>
+              <span className="px-2 font-medium text-text-secondary">
+                第 {page} / {totalPages} 页
+              </span>
+              <Button
+                aria-label="下一页"
+                disabled={page >= totalPages}
+                onClick={() => goToPage(page + 1)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </Button>
+            </nav>
+          </footer>
         </section>
       )}
 

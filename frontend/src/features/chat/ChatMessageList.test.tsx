@@ -105,6 +105,47 @@ describe("会话消息滚动", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it("长历史仅挂载视口附近消息，滚动后切换为最新消息窗口", async () => {
+    const messages = Array.from({ length: 200 }, (_, index) => {
+      const sequence = index + 1;
+      return makeMessage({
+        id: `virtual-message-${sequence}`,
+        parts: [{ text: `历史消息 ${sequence}`, type: "text" }],
+        role: sequence % 2 === 0 ? "assistant" : "user",
+        sequence,
+        session_id: SESSION_ID,
+      });
+    });
+
+    render(makeMessageList({ messages }));
+    const list = screen.getByRole("region", { name: "消息历史" });
+    const virtualList = list.querySelector<HTMLElement>("[data-index]")
+      ?.parentElement;
+
+    expect(screen.getAllByRole("article").length).toBeLessThan(30);
+    expect(screen.queryByText("历史消息 200")).not.toBeInTheDocument();
+    expect(virtualList).not.toBeNull();
+    const totalHeight = Number.parseFloat(virtualList?.style.height ?? "0");
+    expect(totalHeight).toBeGreaterThan(30_000);
+
+    Object.defineProperties(list, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => totalHeight },
+      scrollTop: {
+        configurable: true,
+        value: 0,
+        writable: true,
+      },
+    });
+    list.scrollTop = totalHeight;
+    fireEvent.scroll(list);
+
+    await waitFor(() => {
+      expect(screen.getByText("历史消息 200")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("历史消息 1")).not.toBeInTheDocument();
+  });
+
   it("主动上滑后停止跟随，并可通过回到底部恢复", () => {
     const scrollHeightSpy = vi
       .spyOn(HTMLElement.prototype, "scrollHeight", "get")

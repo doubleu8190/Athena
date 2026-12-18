@@ -1,6 +1,10 @@
+import {
+  measureElement,
+  observeElementRect,
+  type Rect,
+} from "@tanstack/react-virtual";
 import { ArrowDown, RefreshCw } from "lucide-react";
 import {
-  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -21,6 +25,7 @@ import {
 } from "../../shared/ui";
 import type { FilePreviewTarget, SessionFile } from "../files/model";
 import { ChatMessageRow, TransientMessageRow } from "./ChatMessageRow";
+import { useChatMessageVirtualizer } from "./chatMessageVirtualizer";
 import type { ReasoningDisclosure } from "./ReasoningAccordion";
 import {
   isSkillTool,
@@ -30,6 +35,38 @@ import {
 } from "./model";
 
 const FOLLOW_LATEST_THRESHOLD_PX = 48;
+const MESSAGE_ESTIMATE_PX = 160;
+const VIRTUAL_ROW_GAP_PX = 24;
+const VIRTUALIZER_FALLBACK_RECT: Rect = { height: 600, width: 780 };
+
+type ChatVirtualRow =
+  | { kind: "message"; message: ConversationMessage }
+  | { kind: "progress" };
+
+function messageHasRenderableParts(message: ConversationMessage): boolean {
+  return (
+    message.parts.length === 0 ||
+    message.parts.some((part) => part.type !== "tool_call")
+  );
+}
+
+const observeVirtualizerRect: typeof observeElementRect = (
+  instance,
+  callback,
+) => {
+  return observeElementRect(instance, (rect) => {
+    callback(
+      rect.height > 0
+        ? rect
+        : { ...rect, height: VIRTUALIZER_FALLBACK_RECT.height },
+    );
+  });
+};
+
+const measureVirtualRow: typeof measureElement = (element, entry, instance) => {
+  const measured = measureElement(element, entry, instance);
+  return measured > 0 ? measured : MESSAGE_ESTIMATE_PX;
+};
 
 export interface ChatAutoScrollRequest {
   afterSequence?: number;
@@ -170,6 +207,7 @@ export const ChatMessageList = memo(function ChatMessageList({
 }: ChatMessageListProps) {
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const contentWrapperRef = useRef<HTMLDivElement | null>(null);
+  const virtualListRef = useRef<HTMLDivElement | null>(null);
   // 按消息 ID 登记已挂载 DOM 节点，避免为每条历史消息创建内联 ref 回调破坏 React.memo。
   const rowNodesRef = useRef(new Map<string, HTMLElement>());
   const transientNodeRef = useRef<HTMLElement | null>(null);
@@ -178,10 +216,17 @@ export const ChatMessageList = memo(function ChatMessageList({
   const handledAutoScrollRequestRef = useRef<string | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const [followingLatest, setFollowingLatest] = useState(true);
+  const [scrollMargin, setScrollMargin] = useState(0);
   const showingSkeleton = isLoading && !transientText;
   const autoScrollTargetMessage = autoScrollRequest
     ? findAutoScrollTargetMessage(messages, autoScrollRequest)
     : null;
+  const isEmptyConversation =
+    !error &&
+    messages.length === 0 &&
+    !transientText &&
+    !beforeLatestAssistantSlot &&
+    !footerSlot;
 
   const cancelScheduledScroll = useCallback(() => {
     if (
@@ -299,6 +344,96 @@ export const ChatMessageList = memo(function ChatMessageList({
     return null;
   }, [currentRunId, currentRunStatus, isLatestRun, messages]);
 
+  const virtualRows = useMemo<ChatVirtualRow[]>(() => {
+    const rows: ChatVirtualRow[] = [];
+    messages.forEach((message, messageIndex) => {
+      if (messageIndex === progressAnchorIndex) {
+        rows.push({ kind: "progress" });
+      }
+      if (messageHasRenderableParts(message)) {
+        rows.push({ kind: "message", message });
+      }
+    });
+    if (beforeLatestAssistantSlot && progressAnchorIndex === -1) {
+      rows.push({ kind: "progress" });
+    }
+    return rows;
+  }, [beforeLatestAssistantSlot, messages, progressAnchorIndex]);
+
+  const virtualRowIndexByMessageId = useMemo(() => {
+    const indexes = new Map<string, number>();
+    virtualRows.forEach((row, index) => {
+      if (row.kind === "message") {
+        indexes.set(row.message.id, index);
+      }
+    });
+    return indexes;
+  }, [virtualRows]);
+
+  const getVirtualRowKey = useCallback(
+    (index: number): string => {
+      const row = virtualRows[index];
+      return row?.kind === "message" ? row.message.id : "progress";
+    },
+    [virtualRows],
+  );
+
+  const getScrollElement = useCallback(
+    () => scrollContainerRef.current,
+    [],
+  );
+
+  const rowVirtualizer = useChatMessageVirtualizer({
+    count: showingSkeleton ? 0 : virtualRows.length,
+    estimateSize: () => MESSAGE_ESTIMATE_PX,
+    gap: VIRTUAL_ROW_GAP_PX,
+    getItemKey: getVirtualRowKey,
+    getScrollElement,
+    initialRect: VIRTUALIZER_FALLBACK_RECT,
+    measureElement: measureVirtualRow,
+    observeElementRect: observeVirtualizerRect,
+    overscan: 4,
+    scrollMargin,
+  });
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const virtualTotalHeight = Math.max(
+    0,
+    rowVirtualizer.getTotalSize() - scrollMargin,
+  );
+
+  const updateScrollMargin = useCallback(() => {
+    const scrollNode = scrollContainerRef.current;
+    const listNode = virtualListRef.current;
+    if (!scrollNode || !listNode) {
+      return;
+    }
+    const scrollRect = scrollNode.getBoundingClientRect();
+    if (scrollRect.width === 0 && scrollRect.height === 0) {
+      return;
+    }
+    const listRect = listNode.getBoundingClientRect();
+    const nextMargin = Math.max(
+      0,
+      listRect.top - scrollRect.top + scrollNode.scrollTop,
+    );
+    setScrollMargin((current) =>
+      Math.abs(current - nextMargin) < 1 ? current : nextMargin,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    updateScrollMargin();
+  }, [
+    error,
+    hasMore,
+    isEmptyConversation,
+    showingSkeleton,
+    topAlertSlot,
+    updateScrollMargin,
+    virtualRows.length,
+  ]);
+
   useLayoutEffect(() => {
     const node = scrollContainerRef.current;
     if (!node || showingSkeleton || hasInitializedScrollRef.current) {
@@ -328,11 +463,25 @@ export const ChatMessageList = memo(function ChatMessageList({
     followingLatestRef.current = true;
     setFollowingLatest(true);
     scrollNodeToLatest(node);
-    revealElementIfNeeded(
-      rowNodesRef.current.get(autoScrollTargetMessage.id) ?? null,
-      node,
-    );
-  }, [autoScrollRequest, autoScrollTargetMessage, cancelScheduledScroll]);
+    const targetNode =
+      rowNodesRef.current.get(autoScrollTargetMessage.id) ?? null;
+    if (targetNode) {
+      revealElementIfNeeded(targetNode, node);
+    } else {
+      const targetIndex = virtualRowIndexByMessageId.get(
+        autoScrollTargetMessage.id,
+      );
+      if (targetIndex !== undefined) {
+        rowVirtualizer.scrollToIndex(targetIndex, { align: "center" });
+      }
+    }
+  }, [
+    autoScrollRequest,
+    autoScrollTargetMessage,
+    cancelScheduledScroll,
+    rowVirtualizer,
+    virtualRowIndexByMessageId,
+  ]);
 
   useLayoutEffect(() => {
     const node = scrollContainerRef.current;
@@ -365,6 +514,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     // 跟底态下监听消息内容容器的实际高度变化（如进度条内部异步拉取步骤或审批卡片展开参数），
     // 与上方布局副作用共用同一 rAF 帧，且严格遵守 followingLatestRef 守卫。
     const observer = new ResizeObserver(() => {
+      updateScrollMargin();
       const scrollNode = scrollContainerRef.current;
       if (
         !scrollNode ||
@@ -377,7 +527,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     });
     observer.observe(contentNode);
     return () => observer.disconnect();
-  }, [scheduleScrollToLatest, showingSkeleton]);
+  }, [scheduleScrollToLatest, showingSkeleton, updateScrollMargin]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -467,13 +617,6 @@ export const ChatMessageList = memo(function ChatMessageList({
     }
   };
 
-  const isEmptyConversation =
-    !error &&
-    messages.length === 0 &&
-    !transientText &&
-    !beforeLatestAssistantSlot &&
-    !footerSlot;
-
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -530,48 +673,67 @@ export const ChatMessageList = memo(function ChatMessageList({
             </div>
           ) : (
             <div className="flex flex-col gap-6">
-              {messages.map((message, index) => (
-                <Fragment key={`${message.sequence}-${message.id}`}>
-                  {index === progressAnchorIndex
-                    ? beforeLatestAssistantSlot
-                    : null}
-                  <ChatMessageRow
-                    canRetryMessage={
-                      message.id === retryableAssistantMessageId
+              {virtualRows.length > 0 ? (
+                <div
+                  className="relative w-full"
+                  ref={virtualListRef}
+                  style={{ height: `${virtualTotalHeight}px` }}
+                >
+                  {virtualItems.map((virtualRow) => {
+                    const row = virtualRows[virtualRow.index];
+                    if (!row) {
+                      return null;
                     }
-                    message={message}
-                    modelLabel={
-                      message.role === "assistant" &&
-                      currentRunId &&
-                      message.run_id === currentRunId
-                        ? currentRunModelLabel
-                        : null
-                    }
-                    reasoningDisclosure={
-                      message.has_reasoning && message.run_id === currentRunId
-                        ? currentReasoningDisclosure
-                        : undefined
-                    }
-                    onCopyText={handleCopyText}
-                    onEditResend={onEditResend}
-                    onNodeChange={handleRowNodeChange}
-                    onPreviewFile={onPreviewFile}
-                    onRetryRun={onRetryRun}
-                    sessionFilesById={sessionFilesById}
-                    sessionId={sessionId}
-                    skillToolCallIds={skillToolCallIds}
-                    suppressReasoning={Boolean(
-                      suppressReasoningRunId &&
-                        message.run_id === suppressReasoningRunId,
-                    )}
-                  />
-                </Fragment>
-              ))}
-
-              {/* 尚未持久化最新助手回复时，将消息内折叠进度条置于流式输出上方。 */}
-              {beforeLatestAssistantSlot && progressAnchorIndex === -1
-                ? beforeLatestAssistantSlot
-                : null}
+                    return (
+                      <div
+                        className="absolute top-0 left-0 w-full"
+                        data-index={virtualRow.index}
+                        key={virtualRow.key}
+                        ref={rowVirtualizer.measureElement}
+                        style={{
+                          transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+                        }}
+                      >
+                        {row.kind === "progress" ? (
+                          beforeLatestAssistantSlot
+                        ) : (
+                          <ChatMessageRow
+                            canRetryMessage={
+                              row.message.id === retryableAssistantMessageId
+                            }
+                            message={row.message}
+                            modelLabel={
+                              row.message.role === "assistant" &&
+                              currentRunId &&
+                              row.message.run_id === currentRunId
+                                ? currentRunModelLabel
+                                : null
+                            }
+                            reasoningDisclosure={
+                              row.message.has_reasoning &&
+                              row.message.run_id === currentRunId
+                                ? currentReasoningDisclosure
+                                : undefined
+                            }
+                            onCopyText={handleCopyText}
+                            onEditResend={onEditResend}
+                            onNodeChange={handleRowNodeChange}
+                            onPreviewFile={onPreviewFile}
+                            onRetryRun={onRetryRun}
+                            sessionFilesById={sessionFilesById}
+                            sessionId={sessionId}
+                            skillToolCallIds={skillToolCallIds}
+                            suppressReasoning={Boolean(
+                              suppressReasoningRunId &&
+                                row.message.run_id === suppressReasoningRunId,
+                            )}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               {transientText ? (
                 <TransientMessageRow

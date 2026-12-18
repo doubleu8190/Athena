@@ -51,24 +51,48 @@ export interface SessionSubmissionHandoff {
   selectedSkillIds?: string[];
 }
 
-interface DraftChatContextValue extends DraftChatState {
+interface DraftProjectContextValue {
   chooseProject: (projectId: string | null) => void;
-  clearSessionHandoff: (sessionId: string) => void;
-  getSessionHandoff: (
-    sessionId: string,
-  ) => SessionSubmissionHandoff | null;
+  contextNotice: string | null;
+  contextReady: boolean;
+  projectId: string | null;
+}
+
+interface DraftInputContextValue {
+  draft: string;
+  knowledgeBaseIds: string[] | null;
+  modelProfileId: string | null;
+  pendingUploads: PendingSessionUpload[];
+  selectedSkillIds: string[];
   setDraft: (draft: string) => void;
   setKnowledgeBaseIds: (knowledgeBaseIds: string[] | null) => void;
   setModelProfileId: (modelProfileId: string | null) => void;
   setPendingUploads: (uploads: PendingSessionUpload[]) => void;
   setSelectedSkillIds: (skillIds: string[]) => void;
+}
+
+interface DraftHandoffContextValue {
+  clearSessionHandoff: (sessionId: string) => void;
+  getSessionHandoff: (
+    sessionId: string,
+  ) => SessionSubmissionHandoff | null;
   setSessionHandoff: (
     sessionId: string,
     handoff: SessionSubmissionHandoff,
   ) => void;
 }
 
-const DraftChatContext = createContext<DraftChatContextValue | null>(null);
+type DraftChatContextValue = DraftProjectContextValue &
+  DraftInputContextValue &
+  DraftHandoffContextValue;
+
+const DraftProjectContext = createContext<DraftProjectContextValue | null>(
+  null,
+);
+const DraftInputContext = createContext<DraftInputContextValue | null>(null);
+const DraftHandoffContext = createContext<DraftHandoffContextValue | null>(
+  null,
+);
 
 function requestedProjectIdFromLocation(
   pathname: string,
@@ -375,58 +399,88 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
     projectId,
     selectedSkillIds,
   } = activeEntry;
-  const value = useMemo(
+  const projectValue = useMemo<DraftProjectContextValue>(
     () => ({
       chooseProject,
-      clearSessionHandoff,
       contextNotice,
       contextReady,
+      projectId,
+    }),
+    [chooseProject, contextNotice, contextReady, projectId],
+  );
+  const inputValue = useMemo<DraftInputContextValue>(
+    () => ({
       draft,
-      getSessionHandoff,
       knowledgeBaseIds,
       modelProfileId,
       pendingUploads,
-      projectId,
       selectedSkillIds,
       setDraft,
       setKnowledgeBaseIds,
       setModelProfileId,
       setPendingUploads,
-      setSessionHandoff,
       setSelectedSkillIds,
     }),
     [
-      chooseProject,
-      clearSessionHandoff,
-      contextNotice,
-      contextReady,
       draft,
-      getSessionHandoff,
       knowledgeBaseIds,
       modelProfileId,
       pendingUploads,
-      projectId,
       selectedSkillIds,
       setDraft,
       setKnowledgeBaseIds,
       setModelProfileId,
       setPendingUploads,
-      setSessionHandoff,
       setSelectedSkillIds,
     ],
   );
+  const handoffValue = useMemo<DraftHandoffContextValue>(
+    () => ({
+      clearSessionHandoff,
+      getSessionHandoff,
+      setSessionHandoff,
+    }),
+    [clearSessionHandoff, getSessionHandoff, setSessionHandoff],
+  );
 
   return (
-    <DraftChatContext.Provider value={value}>
-      {children}
-    </DraftChatContext.Provider>
+    <DraftHandoffContext.Provider value={handoffValue}>
+      <DraftProjectContext.Provider value={projectValue}>
+        <DraftInputContext.Provider value={inputValue}>
+          {children}
+        </DraftInputContext.Provider>
+      </DraftProjectContext.Provider>
+    </DraftHandoffContext.Provider>
   );
 }
 
-export function useDraftChat(): DraftChatContextValue {
-  const value = useContext(DraftChatContext);
+export function useDraftProject(): DraftProjectContextValue {
+  const value = useContext(DraftProjectContext);
   if (!value) {
-    throw new Error("useDraftChat must be used within DraftChatProvider");
+    throw new Error("useDraftProject must be used within DraftChatProvider");
   }
   return value;
+}
+
+export function useDraftInput(): DraftInputContextValue {
+  const value = useContext(DraftInputContext);
+  if (!value) {
+    throw new Error("useDraftInput must be used within DraftChatProvider");
+  }
+  return value;
+}
+
+export function useDraftHandoffs(): DraftHandoffContextValue {
+  const value = useContext(DraftHandoffContext);
+  if (!value) {
+    throw new Error("useDraftHandoffs must be used within DraftChatProvider");
+  }
+  return value;
+}
+
+export function useDraftChat(): DraftChatContextValue {
+  const project = useDraftProject();
+  const input = useDraftInput();
+  const handoffs = useDraftHandoffs();
+  return { ...project, ...input, ...handoffs };
 }

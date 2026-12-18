@@ -47,6 +47,7 @@ interface WorkspaceMockOptions {
   deleteResponse?: (url: URL) => Response;
   project?: Project;
   projects?: Project[];
+  projectsTotal?: number;
   sessions?: ReturnType<typeof makeSession>[];
   sessionsTotal?: number;
   skills?: ReturnType<typeof makeSkill>[];
@@ -74,8 +75,16 @@ function installProjectWorkspaceFetch(options: WorkspaceMockOptions = {}) {
         return jsonResponse(TEST_USER);
       }
       if (url.pathname === "/api/v1/projects" && method === "GET") {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        const pageSize = Number(url.searchParams.get("page_size") ?? 20);
+        const offset = (page - 1) * pageSize;
         return jsonResponse(
-          listResponse(projectList, 1, 100, projectList.length),
+          listResponse(
+            projectList.slice(offset, offset + pageSize),
+            page,
+            pageSize,
+            options.projectsTotal ?? projectList.length,
+          ),
         );
       }
       if (url.pathname === `/api/v1/projects/${currentProject.id}`) {
@@ -176,6 +185,40 @@ describe("项目中心与单页双栏工作文件夹", () => {
     expect(within(main).getByText("年度增长战略资料与分析")).toBeInTheDocument();
     expect(within(main).getByText("已配置专属指令")).toBeInTheDocument();
     expect(within(main).getByText("默认技能 2")).toBeInTheDocument();
+  });
+
+  it("项目目录按服务端分页加载并展示对应页码的卡片", async () => {
+    const projects = Array.from({ length: 13 }, (_, index) => ({
+      ...PROJECT_A,
+      id: `project-page-${index + 1}`,
+      name: `分页项目 ${index + 1}`,
+    }));
+    const { fetchMock } = installProjectWorkspaceFetch({
+      project: projects[0],
+      projects,
+      projectsTotal: projects.length,
+    });
+
+    renderApp("/projects?page=2");
+
+    await screen.findByRole("heading", { level: 1, name: "项目" });
+    const main = screen.getByRole("main");
+    expect(
+      await within(main).findByText("分页项目 13"),
+    ).toBeInTheDocument();
+    expect(within(main).queryByText("分页项目 1")).not.toBeInTheDocument();
+    expect(within(main).getByText("第 2 / 2 页")).toBeInTheDocument();
+    expect(within(main).getByText("全部项目（13）")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([input]) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        return (
+          url.pathname === "/api/v1/projects" &&
+          url.searchParams.get("page") === "2" &&
+          url.searchParams.get("page_size") === "12"
+        );
+      }),
+    ).toBe(true);
   });
 
   it("项目工作文件夹 /projects/:id?page=2 按查询参数分页加载项目对话", async () => {

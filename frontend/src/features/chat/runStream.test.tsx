@@ -27,7 +27,10 @@ import {
   type RunStreamAction,
 } from "./runStream";
 import { parseSnapshotPayload } from "./sseParsers";
-import { useRunStream } from "./useRunStream";
+import {
+  REASONING_FLUSH_INTERVAL_MS,
+  useRunStream,
+} from "./useRunStream";
 
 beforeEach(() => {
   FakeSseStream.instances = [];
@@ -2045,6 +2048,59 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       });
     });
     await waitFor(() => expect(result.current.reasoning).toEqual([]));
+  });
+
+  it("实时思考增量在 80ms 窗口内合并刷新，并保留多个轮次的顺序", async () => {
+    vi.useFakeTimers();
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await flushStreamTasks();
+    const source = FakeSseStream.instances.at(-1)!;
+
+    act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: snapshot("running"),
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 1, round_no: 1, text: "先" },
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 2, round_no: 1, text: "后" },
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 3, round_no: 2, text: "查证" },
+        run_id: "run-1",
+      });
+    });
+    await flushStreamTasks();
+    expect(result.current.reasoning).toEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REASONING_FLUSH_INTERVAL_MS - 1);
+    });
+    expect(result.current.reasoning).toEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(result.current.reasoning).toEqual([
+      { round_no: 1, text: "先后" },
+      { round_no: 2, text: "查证" },
+    ]);
   });
 
   it("轻量 reconcile 快照省略 messages/events 时保留已积累的消息与事件状态", () => {

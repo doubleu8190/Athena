@@ -21,7 +21,7 @@ import {
 import { useAuth } from "../features/auth/AuthProvider";
 import {
   DraftChatProvider,
-  useDraftChat,
+  useDraftProject,
 } from "../features/chat/DraftChatContext";
 import { newChatHref } from "../features/chat/draft";
 import { NewProjectDialog } from "../features/projects/ProjectNameDialogs";
@@ -91,7 +91,7 @@ function AppShellLayout() {
   const { skillAdminAccessDenied, superAdminAccessDenied, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const { projectId: draftProjectId } = useDraftChat();
+  const { projectId: draftProjectId } = useDraftProject();
 
   const isDesktop = useIsDesktopViewport({
     breakpointPx: DESKTOP_BREAKPOINT_PX,

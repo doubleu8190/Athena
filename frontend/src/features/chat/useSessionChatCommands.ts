@@ -18,7 +18,7 @@ import {
   submitRun,
 } from "./api";
 import type { ChatAutoScrollRequest } from "./ChatMessageList";
-import { useDraftChat } from "./DraftChatContext";
+import { useDraftHandoffs } from "./DraftChatContext";
 import { chatErrorMessage, requestIdCanBeReused } from "./errorMessages";
 import {
   runResultIsStale,
@@ -228,7 +228,7 @@ export function useSessionChatCommands({
   syncStreamStatus,
 }: UseSessionChatCommandsOptions) {
   const queryClient = useQueryClient();
-  const { clearSessionHandoff, getSessionHandoff } = useDraftChat();
+  const { clearSessionHandoff, getSessionHandoff } = useDraftHandoffs();
   const initialHandoff = useMemo(
     () => getSessionHandoff(sessionId),
     [getSessionHandoff, sessionId],

@@ -11,7 +11,9 @@ import {
   createProject,
   deleteProject,
   getProject,
+  listAllProjects,
   listProjects,
+  MAX_PROJECT_DIRECTORY_PAGES,
   updateProject,
 } from "./api";
 import { projectErrorMessage } from "./errorMessages";
@@ -37,6 +39,25 @@ describe("项目 API 契约", () => {
         credentials: "same-origin",
         method: "GET",
       }),
+    );
+  });
+
+  it("项目选择器目录全量翻页最多请求十个分页", async () => {
+    const items = Array.from({ length: 100 }, (_, index) => ({
+      ...PROJECT_A,
+      id: `project-directory-${index}`,
+    }));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse(listResponse(items, 1, 100, 5_000)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const projects = await listAllProjects();
+
+    expect(projects).toHaveLength(100 * MAX_PROJECT_DIRECTORY_PAGES);
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_PROJECT_DIRECTORY_PAGES);
+    expect(getRequestUrl(fetchMock.mock.calls.at(-1)![0])).toBe(
+      "/api/v1/projects?page=10&page_size=100",
     );
   });
 

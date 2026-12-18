@@ -74,8 +74,6 @@ def _is_valid_image_magic(ext: str, content: bytes) -> bool:
 
 def open_validated_image(content: bytes, max_pixels: int) -> Image.Image:
     """安全打开图片并校验总像素上限，防止解压炸弹。"""
-    previous_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = max_pixels
     try:
         with Image.open(io.BytesIO(content)) as img:
             width, height = img.size
@@ -90,8 +88,6 @@ def open_validated_image(content: bytes, max_pixels: int) -> Image.Image:
         raise OcrApiError(422, "ocr_invalid_file", "图片像素尺寸超出安全上限") from exc
     except Exception as exc:
         raise OcrApiError(422, "ocr_invalid_file", "图片解码失败") from exc
-    finally:
-        Image.MAX_IMAGE_PIXELS = previous_max_pixels
 
 
 def parse_page_spec(pages_spec: str | None, total_pages: int, max_pages: int) -> list[int]:

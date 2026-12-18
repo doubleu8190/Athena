@@ -52,12 +52,14 @@ final class LocalLlmRateLimiterBackend {
                 backgroundAcquired = true;
             }
             while (true) {
+                LlmRateLimiter.checkCancelled(request.cancellationCheck());
+                checkInterrupted();
                 bucket = getOrCreateBucket(request.bucketKey());
                 if (bucket.tryAcquire(
                         Math.max(1, request.maxConcurrency()),
                         Math.max(0, request.maxRpm()),
                         deadlineNanos,
-                        request.cancellationCheck())) {
+                        request.cancellationCheck() != null)) {
                     modelAcquired = true;
                     break;
                 }
@@ -87,24 +89,31 @@ final class LocalLlmRateLimiterBackend {
     }
 
     private void acquireBackground(long deadlineNanos, BooleanSupplier cancellationCheck) {
-        bgLock.lock();
-        try {
-            while (true) {
-                LlmRateLimiter.checkCancelled(cancellationCheck);
-                checkInterrupted();
+        while (true) {
+            LlmRateLimiter.checkCancelled(cancellationCheck);
+            checkInterrupted();
+            boolean acquired = false;
+            bgLock.lock();
+            try {
                 if (bgInFlight < maxConcurrentBackground) {
                     bgInFlight++;
-                    return;
+                    acquired = true;
+                } else {
+                    long remaining = deadlineNanos - nanoTimeSupplier.getAsLong();
+                    if (remaining <= 0L) {
+                        throw new LocalRejectedException(RejectReason.BACKGROUND_CONCURRENCY);
+                    }
+                    long waitNanos = cancellationCheck != null
+                            ? Math.min(remaining, POLL_SLICE_NANOS)
+                            : remaining;
+                    awaitNanos(bgAvailable, waitNanos, "LLM rate limit wait interrupted");
                 }
-                long remaining = deadlineNanos - nanoTimeSupplier.getAsLong();
-                if (remaining <= 0L) {
-                    throw new LocalRejectedException(RejectReason.BACKGROUND_CONCURRENCY);
-                }
-                long waitNanos = cancellationCheck != null ? Math.min(remaining, POLL_SLICE_NANOS) : remaining;
-                awaitNanos(bgAvailable, waitNanos, "LLM rate limit wait interrupted");
+            } finally {
+                bgLock.unlock();
             }
-        } finally {
-            bgLock.unlock();
+            if (acquired) {
+                return;
+            }
         }
     }
 
@@ -201,47 +210,44 @@ final class LocalLlmRateLimiterBackend {
                 int maxConcurrency,
                 int maxRpm,
                 long deadlineNanos,
-                BooleanSupplier cancellationCheck) {
+                boolean pollForCancellation) {
             lock.lock();
             try {
-                while (true) {
-                    if (evicted) {
-                        return false;
-                    }
-                    LlmRateLimiter.checkCancelled(cancellationCheck);
-                    checkInterrupted();
-                    long now = nanoTimeSupplier.getAsLong();
-                    if (maxRpm > 0) {
-                        purgeExpiredRpmLocked(now);
-                    }
-                    boolean concurrencyOk = inFlight < maxConcurrency;
-                    boolean rpmOk = maxRpm <= 0 || requestTimestamps.size() < maxRpm;
-                    if (concurrencyOk && rpmOk) {
-                        inFlight++;
-                        if (maxRpm > 0) {
-                            requestTimestamps.addLast(now);
-                        }
-                        return true;
-                    }
-                    long remaining = deadlineNanos - now;
-                    if (remaining <= 0L) {
-                        RejectReason reason = !concurrencyOk
-                                ? RejectReason.MODEL_CONCURRENCY
-                                : RejectReason.MODEL_RPM;
-                        throw new LocalRejectedException(reason);
-                    }
-                    long waitNanos = remaining;
-                    if (!rpmOk && concurrencyOk) {
-                        Long oldest = requestTimestamps.peekFirst();
-                        if (oldest != null) {
-                            waitNanos = Math.max(1L, Math.min((oldest + RPM_WINDOW_NANOS) - now, remaining));
-                        }
-                    }
-                    if (cancellationCheck != null) {
-                        waitNanos = Math.min(waitNanos, POLL_SLICE_NANOS);
-                    }
-                    awaitNanos(available, waitNanos, "LLM rate limit wait interrupted");
+                if (evicted) {
+                    return false;
                 }
+                long now = nanoTimeSupplier.getAsLong();
+                if (maxRpm > 0) {
+                    purgeExpiredRpmLocked(now);
+                }
+                boolean concurrencyOk = inFlight < maxConcurrency;
+                boolean rpmOk = maxRpm <= 0 || requestTimestamps.size() < maxRpm;
+                if (concurrencyOk && rpmOk) {
+                    inFlight++;
+                    if (maxRpm > 0) {
+                        requestTimestamps.addLast(now);
+                    }
+                    return true;
+                }
+                long remaining = deadlineNanos - now;
+                if (remaining <= 0L) {
+                    RejectReason reason = !concurrencyOk
+                            ? RejectReason.MODEL_CONCURRENCY
+                            : RejectReason.MODEL_RPM;
+                    throw new LocalRejectedException(reason);
+                }
+                long waitNanos = remaining;
+                if (!rpmOk && concurrencyOk) {
+                    Long oldest = requestTimestamps.peekFirst();
+                    if (oldest != null) {
+                        waitNanos = Math.max(1L, Math.min((oldest + RPM_WINDOW_NANOS) - now, remaining));
+                    }
+                }
+                if (pollForCancellation) {
+                    waitNanos = Math.min(waitNanos, POLL_SLICE_NANOS);
+                }
+                awaitNanos(available, waitNanos, "LLM rate limit wait interrupted");
+                return false;
             } finally {
                 lock.unlock();
             }

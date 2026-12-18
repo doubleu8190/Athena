@@ -155,9 +155,15 @@ func stageCtx(parent context.Context, maxDur time.Duration) (context.Context, co
 	return context.WithTimeout(parent, maxDur)
 }
 
-func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
+func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (ExecuteResponse, error) {
 	startAll := time.Now()
 	var timings execTimings
+	if req == nil {
+		return ExecuteResponse{}, fmt.Errorf("%w: empty request", ErrInvalidRequest)
+	}
+	defer func() {
+		*req = ExecuteRequest{}
+	}()
 	execIDForLog := strings.TrimSpace(req.ExecutionID)
 	outcome := "error"
 	var exitCodeForLog int64 = -1
@@ -178,13 +184,13 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		return ExecuteResponse{}, err
 	}
 
-	plan, err := e.planRequest(req)
+	plan, err := e.planRequest(*req)
+	*req = ExecuteRequest{}
 	if err != nil {
 		outcome = "invalid"
 		return ExecuteResponse{}, err
 	}
 	execIDForLog = plan.executionID
-	req = ExecuteRequest{}
 
 	overallDeadline := time.Now().Add(plan.timeout + e.cfg.LifecycleOverhead)
 	execCtx, cancelExec := context.WithDeadline(ctx, overallDeadline)

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -79,125 +78,194 @@ def add_days_iso(base_iso: str, days: int) -> str:
 
 def run_due_jobs(conn: sqlite3.Connection, clock_iso: str) -> dict[str, Any]:
     """按确定性顺序执行 5 项虚拟时钟到期批处理作业，返回触发事件摘要。"""
-    clock_dt = parse_iso_datetime(clock_iso)
-    clock_date_str = clock_dt.date().isoformat()
-
-    expired_offers: list[dict[str, Any]] = []
-    expired_assessments: list[str] = []
-    overdue_interviews: list[str] = []
-    expired_ownerships: list[str] = []
-    eligible_settlements: list[str] = []
-    eligible_referrals: list[str] = []
+    clock_date_str = parse_iso_datetime(clock_iso).date().isoformat()
+    temp_tables = (
+        "_athena_due_offers",
+        "_athena_due_assessments",
+        "_athena_due_interviews",
+        "_athena_due_ownerships",
+        "_athena_due_settlements",
+        "_athena_due_referrals",
+    )
+    for name in temp_tables:
+        conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
 
     # 1. Offer 逾期回收作业：EXTENDED 且 expires_at <= clock -> EXPIRED，投递 WITHDRAWN，原子释放 hc_reserved
-    offer_rows = conn.execute(
-        "SELECT offer_id, application_id, req_id, expires_at FROM offers "
-        "WHERE status = 'EXTENDED' AND expires_at IS NOT NULL ORDER BY offer_id ASC"
-    ).fetchall()
-    for row in offer_rows:
-        if parse_iso_datetime(row["expires_at"]) <= clock_dt:
-            conn.execute(
-                "UPDATE offers SET status = 'EXPIRED', responded_at = ? WHERE offer_id = ?",
-                (clock_iso, row["offer_id"]),
-            )
-            conn.execute(
-                "UPDATE applications SET stage = 'WITHDRAWN', updated_at = ? WHERE application_id = ?",
-                (clock_iso, row["application_id"]),
-            )
-            conn.execute(
-                "UPDATE requisitions SET hc_reserved = MAX(0, hc_reserved - 1), updated_at = ? "
-                "WHERE req_id = ?",
-                (clock_iso, row["req_id"]),
-            )
-            expired_offers.append(
-                {
-                    "offer_id": row["offer_id"],
-                    "application_id": row["application_id"],
-                    "req_id": row["req_id"],
-                }
-            )
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_offers AS
+        SELECT offer_id, application_id, req_id
+        FROM offers
+        WHERE status = 'EXTENDED'
+          AND expires_at IS NOT NULL
+          AND julianday(expires_at) <= julianday(?)
+        ORDER BY offer_id ASC
+        """,
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE offers SET status = 'EXPIRED', responded_at = ? "
+        "WHERE offer_id IN (SELECT offer_id FROM temp._athena_due_offers)",
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE applications SET stage = 'WITHDRAWN', updated_at = ? "
+        "WHERE application_id IN (SELECT application_id FROM temp._athena_due_offers)",
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE requisitions "
+        "SET hc_reserved = MAX(0, hc_reserved - ("
+        "SELECT COUNT(*) FROM temp._athena_due_offers d WHERE d.req_id = requisitions.req_id"
+        ")), updated_at = ? "
+        "WHERE req_id IN (SELECT req_id FROM temp._athena_due_offers)",
+        (clock_iso,),
+    )
+    expired_offers = [
+        dict(row)
+        for row in conn.execute(
+            "SELECT offer_id, application_id, req_id FROM temp._athena_due_offers "
+            "ORDER BY offer_id ASC"
+        ).fetchall()
+    ]
 
     # 2. 测评超时作业：ASSIGNED / IN_PROGRESS 且 deadline_at <= clock -> EXPIRED
-    assess_rows = conn.execute(
-        "SELECT assessment_id, deadline_at FROM assessments "
-        "WHERE status IN ('ASSIGNED', 'IN_PROGRESS') ORDER BY assessment_id ASC"
-    ).fetchall()
-    for row in assess_rows:
-        if parse_iso_datetime(row["deadline_at"]) <= clock_dt:
-            conn.execute(
-                "UPDATE assessments SET status = 'EXPIRED' WHERE assessment_id = ?",
-                (row["assessment_id"],),
-            )
-            expired_assessments.append(row["assessment_id"])
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_assessments AS
+        SELECT assessment_id
+        FROM assessments
+        WHERE status IN ('ASSIGNED', 'IN_PROGRESS')
+          AND julianday(deadline_at) <= julianday(?)
+        ORDER BY assessment_id ASC
+        """,
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE assessments SET status = 'EXPIRED' "
+        "WHERE assessment_id IN (SELECT assessment_id FROM temp._athena_due_assessments)"
+    )
+    expired_assessments = [
+        row["assessment_id"]
+        for row in conn.execute(
+            "SELECT assessment_id FROM temp._athena_due_assessments ORDER BY assessment_id ASC"
+        ).fetchall()
+    ]
 
     # 3. 面评 SLA 超时告警作业：COMPLETED 且 feedback_due_at <= clock 且存在未交面评的面试官 -> sla_overdue = 1
-    iv_rows = conn.execute(
-        "SELECT interview_id, interviewer_ids_json, feedback_due_at FROM interviews "
-        "WHERE status = 'COMPLETED' AND sla_overdue = 0 ORDER BY interview_id ASC"
-    ).fetchall()
-    for row in iv_rows:
-        if parse_iso_datetime(row["feedback_due_at"]) <= clock_dt:
-            expected_interviewers = set(json.loads(row["interviewer_ids_json"]))
-            fb_rows = conn.execute(
-                "SELECT interviewer_id FROM interview_feedbacks WHERE interview_id = ?",
-                (row["interview_id"],),
-            ).fetchall()
-            submitted = {r["interviewer_id"] for r in fb_rows}
-            if not expected_interviewers.issubset(submitted):
-                conn.execute(
-                    "UPDATE interviews SET sla_overdue = 1 WHERE interview_id = ?",
-                    (row["interview_id"],),
-                )
-                overdue_interviews.append(row["interview_id"])
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_interviews AS
+        SELECT i.interview_id
+        FROM interviews i
+        WHERE i.status = 'COMPLETED'
+          AND i.sla_overdue = 0
+          AND julianday(i.feedback_due_at) <= julianday(?)
+          AND EXISTS (
+              SELECT 1
+              FROM json_each(i.interviewer_ids_json) expected
+              WHERE NOT EXISTS (
+                  SELECT 1
+                  FROM interview_feedbacks fb
+                  WHERE fb.interview_id = i.interview_id
+                    AND fb.interviewer_id = CAST(expected.value AS TEXT)
+              )
+          )
+        ORDER BY i.interview_id ASC
+        """,
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE interviews SET sla_overdue = 1 "
+        "WHERE interview_id IN (SELECT interview_id FROM temp._athena_due_interviews)"
+    )
+    overdue_interviews = [
+        row["interview_id"]
+        for row in conn.execute(
+            "SELECT interview_id FROM temp._athena_due_interviews ORDER BY interview_id ASC"
+        ).fetchall()
+    ]
 
     # 4. 猎头归属保护期到期作业：ACTIVE 且 expires_at <= clock -> EXPIRED
-    own_rows = conn.execute(
-        "SELECT ownership_id, expires_at FROM agency_ownerships "
-        "WHERE status = 'ACTIVE' ORDER BY ownership_id ASC"
-    ).fetchall()
-    for row in own_rows:
-        if parse_iso_datetime(row["expires_at"]) <= clock_dt:
-            conn.execute(
-                "UPDATE agency_ownerships SET status = 'EXPIRED' WHERE ownership_id = ?",
-                (row["ownership_id"],),
-            )
-            expired_ownerships.append(row["ownership_id"])
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_ownerships AS
+        SELECT ownership_id
+        FROM agency_ownerships
+        WHERE status = 'ACTIVE'
+          AND julianday(expires_at) <= julianday(?)
+        ORDER BY ownership_id ASC
+        """,
+        (clock_iso,),
+    )
+    conn.execute(
+        "UPDATE agency_ownerships SET status = 'EXPIRED' "
+        "WHERE ownership_id IN (SELECT ownership_id FROM temp._athena_due_ownerships)"
+    )
+    expired_ownerships = [
+        row["ownership_id"]
+        for row in conn.execute(
+            "SELECT ownership_id FROM temp._athena_due_ownerships ORDER BY ownership_id ASC"
+        ).fetchall()
+    ]
 
     # 5a. 猎头过保期满期作业：LOCKED_IN_GUARANTEE 且 guarantee_end_date <= clock_date 且未试用期离职 -> ELIGIBLE
-    stl_rows = conn.execute(
-        "SELECT s.settlement_id, s.guarantee_end_date, h.status AS handoff_status "
-        "FROM agency_settlements s "
-        "JOIN onboarding_handoffs h ON s.handoff_id = h.handoff_id "
-        "WHERE s.status = 'LOCKED_IN_GUARANTEE' ORDER BY s.settlement_id ASC"
-    ).fetchall()
-    for row in stl_rows:
-        if row["handoff_status"] == "PROBATION_EXITED":
-            continue
-        if str(row["guarantee_end_date"]) <= clock_date_str:
-            conn.execute(
-                "UPDATE agency_settlements SET status = 'ELIGIBLE', updated_at = ? "
-                "WHERE settlement_id = ?",
-                (clock_iso, row["settlement_id"]),
-            )
-            eligible_settlements.append(row["settlement_id"])
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_settlements AS
+        SELECT s.settlement_id
+        FROM agency_settlements s
+        JOIN onboarding_handoffs h ON s.handoff_id = h.handoff_id
+        WHERE s.status = 'LOCKED_IN_GUARANTEE'
+          AND h.status != 'PROBATION_EXITED'
+          AND s.guarantee_end_date <= ?
+        ORDER BY s.settlement_id ASC
+        """,
+        (clock_date_str,),
+    )
+    conn.execute(
+        "UPDATE agency_settlements SET status = 'ELIGIBLE', updated_at = ? "
+        "WHERE settlement_id IN (SELECT settlement_id FROM temp._athena_due_settlements)",
+        (clock_iso,),
+    )
+    eligible_settlements = [
+        row["settlement_id"]
+        for row in conn.execute(
+            "SELECT settlement_id FROM temp._athena_due_settlements "
+            "ORDER BY settlement_id ASC"
+        ).fetchall()
+    ]
 
     # 5b. 内推 90 天满期作业：WAITING_PROBATION 且 eligible_date <= clock_date -> ELIGIBLE
-    ref_rows = conn.execute(
-        "SELECT bonus_id, eligible_date FROM referral_bonuses "
-        "WHERE status = 'WAITING_PROBATION' AND eligible_date IS NOT NULL ORDER BY bonus_id ASC"
-    ).fetchall()
-    for row in ref_rows:
-        if str(row["eligible_date"]) <= clock_date_str:
-            conn.execute(
-                "UPDATE referral_bonuses SET status = 'ELIGIBLE' WHERE bonus_id = ?",
-                (row["bonus_id"],),
-            )
-            eligible_referrals.append(row["bonus_id"])
+    conn.execute(
+        """
+        CREATE TEMP TABLE _athena_due_referrals AS
+        SELECT bonus_id
+        FROM referral_bonuses
+        WHERE status = 'WAITING_PROBATION'
+          AND eligible_date IS NOT NULL
+          AND eligible_date <= ?
+        ORDER BY bonus_id ASC
+        """,
+        (clock_date_str,),
+    )
+    conn.execute(
+        "UPDATE referral_bonuses SET status = 'ELIGIBLE' "
+        "WHERE bonus_id IN (SELECT bonus_id FROM temp._athena_due_referrals)"
+    )
+    eligible_referrals = [
+        row["bonus_id"]
+        for row in conn.execute(
+            "SELECT bonus_id FROM temp._athena_due_referrals ORDER BY bonus_id ASC"
+        ).fetchall()
+    ]
 
     conn.execute(
         "INSERT OR REPLACE INTO system_meta (key, value) VALUES ('last_job_run_iso', ?)",
         (clock_iso,),
     )
+    for name in temp_tables:
+        conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
 
     return {
         "expired_offers": expired_offers,

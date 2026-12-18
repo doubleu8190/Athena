@@ -80,7 +80,7 @@ TABLE_PRIMARY_KEYS: dict[str, str] = {
     "campus_event_participants": "participant_id",
 }
 
-SCHEMA_DDL = """
+TABLE_DDL = """
 -- A. 基础设施与治理表 (3)
 CREATE TABLE IF NOT EXISTS system_meta (
     key TEXT PRIMARY KEY,
@@ -470,26 +470,113 @@ CREATE TABLE IF NOT EXISTS campus_event_participants (
     UNIQUE(event_id, application_id)
 );
 
+"""
+
+INDEX_DDL = """
 -- 高频查询索引
+CREATE INDEX IF NOT EXISTS idx_departments_parent
+    ON departments(parent_department_id);
+CREATE INDEX IF NOT EXISTS idx_employees_department_status
+    ON employees(department_id, employment_status);
+CREATE INDEX IF NOT EXISTS idx_employees_status
+    ON employees(employment_status);
+CREATE INDEX IF NOT EXISTS idx_requisitions_department_status
+    ON requisitions(department_id, status);
+CREATE INDEX IF NOT EXISTS idx_requisitions_status_recruitment
+    ON requisitions(status, recruitment_type);
+CREATE INDEX IF NOT EXISTS idx_requisitions_hm_status
+    ON requisitions(hiring_manager_id, status);
+CREATE INDEX IF NOT EXISTS idx_requisitions_recruiter_status
+    ON requisitions(recruiter_id, status);
 CREATE INDEX IF NOT EXISTS idx_applications_cand_req_stage
     ON applications(candidate_id, req_id, stage);
 CREATE INDEX IF NOT EXISTS idx_applications_req_stage
     ON applications(req_id, stage);
+CREATE INDEX IF NOT EXISTS idx_applications_stage
+    ON applications(stage);
+CREATE INDEX IF NOT EXISTS idx_applications_source_channel
+    ON applications(source_channel);
+CREATE INDEX IF NOT EXISTS idx_applications_agency
+    ON applications(agency_id);
+CREATE INDEX IF NOT EXISTS idx_applications_referrer
+    ON applications(referrer_employee_id);
 CREATE INDEX IF NOT EXISTS idx_interviews_start_status
     ON interviews(start_at, status);
 CREATE INDEX IF NOT EXISTS idx_interviews_app
     ON interviews(application_id);
+CREATE INDEX IF NOT EXISTS idx_interviews_status_sla_due
+    ON interviews(status, sla_overdue, feedback_due_at);
+CREATE INDEX IF NOT EXISTS idx_interview_fb_application
+    ON interview_feedbacks(application_id);
 CREATE INDEX IF NOT EXISTS idx_approval_nodes_assignee_decision
     ON approval_nodes(assignee_id, decision);
+CREATE INDEX IF NOT EXISTS idx_approval_nodes_approval_step
+    ON approval_nodes(approval_id, step_no);
+CREATE INDEX IF NOT EXISTS idx_approval_nodes_reviewer
+    ON approval_nodes(approval_id, decided_by);
+CREATE INDEX IF NOT EXISTS idx_approval_workflows_biz
+    ON approval_workflows(biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_approval_workflows_requester_status
+    ON approval_workflows(requester_id, status);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_entity
     ON audit_logs(occurred_at, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_entity_audit
+    ON audit_logs(entity_id, audit_id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_operator_audit
+    ON audit_logs(operator_id, audit_id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_result_status_audit
+    ON audit_logs(result_status, audit_id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tool_name_audit
+    ON audit_logs(tool_name, audit_id DESC);
 CREATE INDEX IF NOT EXISTS idx_slots_interviewer_start
     ON interviewer_slots(interviewer_id, start_at);
+CREATE INDEX IF NOT EXISTS idx_slots_status_start
+    ON interviewer_slots(status, start_at);
 CREATE INDEX IF NOT EXISTS idx_offers_app_latest
     ON offers(application_id, is_latest);
+CREATE INDEX IF NOT EXISTS idx_offers_status_expires
+    ON offers(status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_bgc_application_initiated
+    ON background_checks(application_id, initiated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ownerships_cand_status
     ON agency_ownerships(candidate_id, status);
+CREATE INDEX IF NOT EXISTS idx_ownerships_status_expires
+    ON agency_ownerships(status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_settlements_agency_status
+    ON agency_settlements(agency_id, status);
+CREATE INDEX IF NOT EXISTS idx_settlements_status_guarantee
+    ON agency_settlements(status, guarantee_end_date);
+CREATE INDEX IF NOT EXISTS idx_settlements_application
+    ON agency_settlements(application_id);
+CREATE INDEX IF NOT EXISTS idx_referrals_status_eligible
+    ON referral_bonuses(status, eligible_date);
+CREATE INDEX IF NOT EXISTS idx_assessments_application
+    ON assessments(application_id, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_assessments_status_deadline
+    ON assessments(status, deadline_at);
+CREATE INDEX IF NOT EXISTS idx_campus_events_req
+    ON campus_events(req_id);
+CREATE INDEX IF NOT EXISTS idx_campus_events_status_start
+    ON campus_events(status, start_at);
+CREATE INDEX IF NOT EXISTS idx_campus_participants_app
+    ON campus_event_participants(application_id);
+CREATE INDEX IF NOT EXISTS idx_campus_participants_event_result
+    ON campus_event_participants(event_id, evaluation_result);
+CREATE INDEX IF NOT EXISTS idx_talent_pool_candidate_status
+    ON talent_pool_entries(candidate_id, status);
+CREATE INDEX IF NOT EXISTS idx_blacklist_active_phone
+    ON blacklist_entries(active, phone);
+CREATE INDEX IF NOT EXISTS idx_blacklist_active_email
+    ON blacklist_entries(active, email);
+CREATE INDEX IF NOT EXISTS idx_blacklist_candidate
+    ON blacklist_entries(candidate_id);
+CREATE INDEX IF NOT EXISTS idx_headcount_budgets_department_quarter
+    ON headcount_budgets(department_id, fiscal_quarter);
+CREATE INDEX IF NOT EXISTS idx_onboarding_handoffs_status
+    ON onboarding_handoffs(status);
 """
+
+SCHEMA_DDL = TABLE_DDL + "\n" + INDEX_DDL
 
 
 def resolve_db_path(cli_state_file: str | None) -> Path:
@@ -537,6 +624,7 @@ class RecruitmentDB:
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path.expanduser().resolve()
+        self._initialized = False
 
     @property
     def db_path(self) -> Path:
@@ -555,6 +643,8 @@ class RecruitmentDB:
 
     def ensure_initialized(self) -> None:
         """若数据库尚未初始化，则原子创建基线库。"""
+        if self._initialized:
+            return
         if self._db_path.is_file() and self._db_path.stat().st_size > 0:
             conn = self.connect()
             try:
@@ -566,6 +656,13 @@ class RecruitmentDB:
                         "SELECT value FROM system_meta WHERE key='baseline_version'"
                     ).fetchone()
                     if meta is not None:
+                        index_row = conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='index' "
+                            "AND name='idx_onboarding_handoffs_status'"
+                        ).fetchone()
+                        if index_row is None:
+                            conn.executescript(INDEX_DDL)
+                        self._initialized = True
                         return
             finally:
                 conn.close()
@@ -609,6 +706,7 @@ class RecruitmentDB:
                     sidecar.unlink(missing_ok=True)
             os.replace(tmp_path, self._db_path)
             tmp_path = None  # type: ignore[assignment]
+            self._initialized = True
 
             # 切换为 WAL 模式
             conn2 = self.connect()

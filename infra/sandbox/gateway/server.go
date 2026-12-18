@@ -128,7 +128,7 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 			return
 		}
 
-		resp, err := executor.Execute(r.Context(), req)
+		resp, err := executor.Execute(r.Context(), &req)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrInvalidRequest):

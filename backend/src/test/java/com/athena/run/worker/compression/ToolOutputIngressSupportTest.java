@@ -230,4 +230,26 @@ class ToolOutputIngressSupportTest {
         assertThat(mdOut.length()).isLessThanOrEqualTo(1000);
         assertThat(mdOut).contains("已省略");
     }
+
+    @Test
+    void ingestForContextMatchesStructuredTruncationWithoutOffload() {
+        StringBuilder raw = new StringBuilder("{\"status\":\"ok\",\"candidates\":[");
+        for (int i = 1; i <= 30; i++) {
+            if (i > 1) {
+                raw.append(',');
+            }
+            raw.append("{\"candidate_id\":\"CAND-").append(String.format("%03d", i))
+                    .append("\",\"notes\":\"").append("详细背景".repeat(12)).append("\"}");
+        }
+        raw.append("]}");
+
+        String expected = ToolOutputIngressSupport.truncateForContext(
+                "tc_ingest", raw.toString(), 1200, true);
+        ToolOutputIngressSupport.IngestResult result = ToolOutputIngressSupport.ingestForContext(
+                null, "ses_1", "usr_1", "rtcall_1", "tc_ingest",
+                raw.toString(), 1200, true, false);
+
+        assertThat(result.content()).isEqualTo(expected);
+        assertThat(result.offload().isPresent()).isFalse();
+    }
 }

@@ -7,6 +7,8 @@ import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.GraderEvidence;
 import com.athena.run.entity.RunToolCallEntity;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -21,6 +23,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class RuleGraderEvaluator {
+
+    private static final Cache<String, Pattern> REGEX_CACHE =
+            Caffeine.newBuilder().maximumSize(256).build();
 
     private record RuleOutcome(boolean passed, String reasoning, GraderEvidence evidence) {
     }
@@ -106,7 +111,8 @@ public class RuleGraderEvaluator {
         if (pattern == null || pattern.isEmpty()) {
             return new RuleOutcome(false, "regex_match 缺少 pattern 参数", GraderEvidence.EMPTY);
         }
-        boolean passed = Pattern.compile(pattern, Pattern.DOTALL).matcher(reply).find();
+        Pattern compiled = REGEX_CACHE.get(pattern, source -> Pattern.compile(source, Pattern.DOTALL));
+        boolean passed = compiled.matcher(reply).find();
         String reasoning = passed ? "正则匹配通过" : "输出未匹配正则: " + pattern;
         return new RuleOutcome(passed, reasoning, GraderEvidence.regex(pattern));
     }

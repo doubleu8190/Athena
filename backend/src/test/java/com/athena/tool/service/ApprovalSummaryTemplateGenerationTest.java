@@ -182,6 +182,7 @@ class ApprovalSummaryTemplateGenerationTest {
         tool.setFunctionName("mcp__" + id);
         tool.setDescription(description);
         tool.setInputSchema(inputSchema);
+        tool.setOutputSchema(Map.of("type", "object"));
         tool.setRequiresApproval(false);
         tool.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         tool.setParameterLabels(Map.of());

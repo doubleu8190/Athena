@@ -127,35 +127,45 @@ class AnalyticsService:
                 where.append(f"department_id IN ({placeholders})")
                 params.extend(sorted(sub))
             clause = f"WHERE {' AND '.join(where)}" if where else ""
-            reqs = conn.execute(f"SELECT * FROM requisitions {clause} ORDER BY req_id ASC", params).fetchall()
-
-            total_hc = 0
-            reserved_hc = 0
-            filled_hc = 0
-            ttf_days_list: list[float] = []
+            summary_row = conn.execute(
+                f"SELECT COUNT(*) AS requisition_count, "
+                f"COALESCE(SUM(hc_total), 0) AS hc_total, "
+                f"COALESCE(SUM(hc_reserved), 0) AS hc_reserved, "
+                f"COALESCE(SUM(hc_filled), 0) AS hc_filled, "
+                f"AVG(CASE WHEN opened_at IS NOT NULL AND opened_at != '' "
+                f"AND closed_at IS NOT NULL AND closed_at != '' "
+                f"THEN MAX(0.0, julianday(closed_at) - julianday(opened_at)) END) AS avg_ttf_days "
+                f"FROM requisitions {clause}",
+                params,
+            ).fetchone()
             overdue_open_reqs: list[dict[str, Any]] = []
-
-            for r in reqs:
-                total_hc += int(r["hc_total"])
-                reserved_hc += int(r["hc_reserved"])
-                filled_hc += int(r["hc_filled"])
-                if r["opened_at"]:
-                    open_dt = parse_iso_datetime(r["opened_at"])
-                    if r["closed_at"]:
-                        close_dt = parse_iso_datetime(r["closed_at"])
-                        ttf_days_list.append(max(0.0, (close_dt - open_dt).total_seconds() / 86400.0))
-                    elif r["status"] == "OPEN":
-                        open_days = round(max(0.0, (clock_dt - open_dt).total_seconds() / 86400.0), 1)
-                        if open_days >= 30.0:
-                            overdue_open_reqs.append(
-                                {
-                                    "req_id": r["req_id"],
-                                    "job_title": r["job_title"],
-                                    "department_id": r["department_id"],
-                                    "open_days": open_days,
-                                    "hc_remaining": int(r["hc_total"]) - int(r["hc_reserved"]) - int(r["hc_filled"]),
-                                }
-                            )
+            overdue_clause = f"{clause} AND " if clause else "WHERE "
+            overdue_rows = conn.execute(
+                f"SELECT req_id, job_title, department_id, opened_at, "
+                f"hc_total, hc_reserved, hc_filled "
+                f"FROM requisitions {overdue_clause}"
+                f"status = 'OPEN' AND opened_at IS NOT NULL AND opened_at != '' "
+                f"AND (closed_at IS NULL OR closed_at = '') "
+                f"ORDER BY req_id ASC",
+                params,
+            ).fetchall()
+            for r in overdue_rows:
+                open_dt = parse_iso_datetime(r["opened_at"])
+                open_days = round(
+                    max(0.0, (clock_dt - open_dt).total_seconds() / 86400.0), 1
+                )
+                if open_days >= 30.0:
+                    overdue_open_reqs.append(
+                        {
+                            "req_id": r["req_id"],
+                            "job_title": r["job_title"],
+                            "department_id": r["department_id"],
+                            "open_days": open_days,
+                            "hc_remaining": int(r["hc_total"])
+                            - int(r["hc_reserved"])
+                            - int(r["hc_filled"]),
+                        }
+                    )
 
             b_where = list(where)
             b_params = list(params)
@@ -167,14 +177,19 @@ class AnalyticsService:
                 {**dict(b), "is_frozen": bool(b["is_frozen"])}
                 for b in conn.execute(f"SELECT * FROM headcount_budgets {b_clause} ORDER BY department_id ASC", b_params).fetchall()
             ]
+            hc_total = int(summary_row["hc_total"])
+            hc_filled = int(summary_row["hc_filled"])
+            avg_ttf_days = summary_row["avg_ttf_days"]
             return {
                 "summary": {
-                    "requisition_count": len(reqs),
-                    "hc_total": total_hc,
-                    "hc_reserved": reserved_hc,
-                    "hc_filled": filled_hc,
-                    "hc_fill_rate_pct": round(filled_hc / total_hc * 100.0, 2) if total_hc else 0.0,
-                    "avg_time_to_fill_days": round(sum(ttf_days_list) / len(ttf_days_list), 1) if ttf_days_list else None,
+                    "requisition_count": int(summary_row["requisition_count"]),
+                    "hc_total": hc_total,
+                    "hc_reserved": int(summary_row["hc_reserved"]),
+                    "hc_filled": hc_filled,
+                    "hc_fill_rate_pct": round(hc_filled / hc_total * 100.0, 2) if hc_total else 0.0,
+                    "avg_time_to_fill_days": (
+                        round(float(avg_ttf_days), 1) if avg_ttf_days is not None else None
+                    ),
                 },
                 "overdue_open_requisitions": overdue_open_reqs,
                 "department_budgets": budgets,
@@ -200,61 +215,94 @@ class AnalyticsService:
     ) -> dict[str, Any]:
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
             where: list[str] = []
-            params: list[Any] = []
+            scope_params: list[Any] = []
             if department_id:
                 sub = get_subtree_department_ids(conn, frozenset({department_id}))
                 placeholders = ",".join("?" for _ in sub)
                 where.append(f"r.department_id IN ({placeholders})")
-                params.extend(sorted(sub))
+                scope_params.extend(sorted(sub))
             clause = f"WHERE {' AND '.join(where)}" if where else ""
+            if scope_params:
+                placeholders = ",".join("?" for _ in scope_params)
+                settlement_scope = (
+                    f"JOIN applications sa ON sa.application_id = s.application_id "
+                    f"JOIN requisitions sr ON sr.req_id = sa.req_id "
+                    f"WHERE s.status != 'VOIDED_PROBATION_EXIT' "
+                    f"AND sr.department_id IN ({placeholders})"
+                )
+                referral_scope = (
+                    f"JOIN applications ra ON ra.application_id = rb.application_id "
+                    f"JOIN requisitions rr ON rr.req_id = ra.req_id "
+                    f"WHERE rb.status NOT IN ('INELIGIBLE_POLICY', 'VOIDED') "
+                    f"AND rr.department_id IN ({placeholders})"
+                )
+            else:
+                settlement_scope = (
+                    "WHERE s.status != 'VOIDED_PROBATION_EXIT'"
+                )
+                referral_scope = (
+                    "WHERE rb.status NOT IN ('INELIGIBLE_POLICY', 'VOIDED')"
+                )
             rows = conn.execute(
-                f"SELECT a.application_id, a.source_channel, a.stage "
-                f"FROM applications a JOIN requisitions r ON a.req_id = r.req_id {clause}",
-                params,
+                f"SELECT a.source_channel AS channel, "
+                f"COUNT(*) AS applications, "
+                f"SUM(CASE WHEN a.stage IN ("
+                f"'INTERVIEWING', 'OFFER_DRAFT', 'OFFER_APPROVAL', 'OFFER_EXTENDED', "
+                f"'NEGOTIATING', 'OFFER_ACCEPTED', 'PRE_ONBOARDING', 'ONBOARDED'"
+                f") THEN 1 ELSE 0 END) AS interviewed, "
+                f"SUM(CASE WHEN a.stage IN ("
+                f"'OFFER_EXTENDED', 'NEGOTIATING', 'OFFER_ACCEPTED', "
+                f"'PRE_ONBOARDING', 'ONBOARDED'"
+                f") THEN 1 ELSE 0 END) AS offers_extended, "
+                f"SUM(CASE WHEN a.stage IN ("
+                f"'OFFER_ACCEPTED', 'PRE_ONBOARDING', 'ONBOARDED'"
+                f") THEN 1 ELSE 0 END) AS offers_accepted, "
+                f"SUM(CASE WHEN a.stage = 'ONBOARDED' THEN 1 ELSE 0 END) AS onboarded, "
+                f"COALESCE(SUM(COALESCE(stl.cost, 0.0) + COALESCE(rb.cost, 0.0)), 0.0) "
+                f"AS total_cost_cny "
+                f"FROM applications a "
+                f"JOIN requisitions r ON a.req_id = r.req_id "
+                f"LEFT JOIN ("
+                f"SELECT s.application_id, SUM(s.fee_amount_cny) AS cost "
+                f"FROM agency_settlements s {settlement_scope} "
+                f"GROUP BY s.application_id"
+                f") stl ON stl.application_id = a.application_id "
+                f"LEFT JOIN ("
+                f"SELECT rb.application_id, SUM(rb.bonus_amount_cny) AS cost "
+                f"FROM referral_bonuses rb {referral_scope} "
+                f"GROUP BY rb.application_id"
+                f") rb ON rb.application_id = a.application_id "
+                f"{clause} "
+                f"GROUP BY a.source_channel ORDER BY a.source_channel ASC",
+                [*scope_params, *scope_params, *scope_params],
             ).fetchall()
 
-            # 统计各渠道猎头费与内推奖金支出
-            agency_cost_map: dict[str, float] = {}
-            for s in conn.execute(
-                "SELECT application_id, fee_amount_cny FROM agency_settlements WHERE status != 'VOIDED_PROBATION_EXIT'"
-            ).fetchall():
-                agency_cost_map[s["application_id"]] = float(s["fee_amount_cny"])
-            ref_cost_map: dict[str, float] = {}
-            for rb in conn.execute(
-                "SELECT application_id, bonus_amount_cny FROM referral_bonuses WHERE status NOT IN ('INELIGIBLE_POLICY', 'VOIDED')"
-            ).fetchall():
-                ref_cost_map[rb["application_id"]] = float(rb["bonus_amount_cny"])
-
-            stats: dict[str, dict[str, Any]] = {}
-            for r in rows:
-                ch = str(r["source_channel"])
-                bucket = stats.setdefault(
-                    ch,
-                    {"channel": ch, "applications": 0, "interviewed": 0, "offers_extended": 0, "offers_accepted": 0, "onboarded": 0, "total_cost_cny": 0.0},
-                )
-                bucket["applications"] += 1
-                st = str(r["stage"])
-                if st in ("INTERVIEWING", "OFFER_DRAFT", "OFFER_APPROVAL", "OFFER_EXTENDED", "NEGOTIATING", "OFFER_ACCEPTED", "PRE_ONBOARDING", "ONBOARDED"):
-                    bucket["interviewed"] += 1
-                if st in ("OFFER_EXTENDED", "NEGOTIATING", "OFFER_ACCEPTED", "PRE_ONBOARDING", "ONBOARDED"):
-                    bucket["offers_extended"] += 1
-                if st in ("OFFER_ACCEPTED", "PRE_ONBOARDING", "ONBOARDED"):
-                    bucket["offers_accepted"] += 1
-                if st == "ONBOARDED":
-                    bucket["onboarded"] += 1
-                bucket["total_cost_cny"] += agency_cost_map.get(r["application_id"], 0.0) + ref_cost_map.get(r["application_id"], 0.0)
-
             channels = []
-            for ch in sorted(stats.keys()):
-                b = stats[ch]
-                apps_n = b["applications"]
-                off_n = b["offers_extended"]
-                onb_n = b["onboarded"]
-                b["interview_rate_pct"] = round(b["interviewed"] / apps_n * 100.0, 2) if apps_n else 0.0
-                b["offer_accept_rate_pct"] = round(b["offers_accepted"] / off_n * 100.0, 2) if off_n else 0.0
-                b["onboard_rate_pct"] = round(onb_n / apps_n * 100.0, 2) if apps_n else 0.0
-                b["cost_per_hire_cny"] = round(b["total_cost_cny"] / onb_n, 2) if onb_n else 0.0
-                channels.append(b)
+            for row in rows:
+                bucket = dict(row)
+                bucket["channel"] = str(bucket["channel"])
+                bucket["applications"] = int(bucket["applications"])
+                bucket["interviewed"] = int(bucket["interviewed"])
+                bucket["offers_extended"] = int(bucket["offers_extended"])
+                bucket["offers_accepted"] = int(bucket["offers_accepted"])
+                bucket["onboarded"] = int(bucket["onboarded"])
+                bucket["total_cost_cny"] = float(bucket["total_cost_cny"] or 0.0)
+                apps_n = bucket["applications"]
+                off_n = bucket["offers_extended"]
+                onb_n = bucket["onboarded"]
+                bucket["interview_rate_pct"] = (
+                    round(bucket["interviewed"] / apps_n * 100.0, 2) if apps_n else 0.0
+                )
+                bucket["offer_accept_rate_pct"] = (
+                    round(bucket["offers_accepted"] / off_n * 100.0, 2) if off_n else 0.0
+                )
+                bucket["onboard_rate_pct"] = (
+                    round(onb_n / apps_n * 100.0, 2) if apps_n else 0.0
+                )
+                bucket["cost_per_hire_cny"] = (
+                    round(bucket["total_cost_cny"] / onb_n, 2) if onb_n else 0.0
+                )
+                channels.append(bucket)
             return {"channels": channels}
 
         return execute_read_tool(
@@ -276,63 +324,74 @@ class AnalyticsService:
         department_id: str | None = None,
     ) -> dict[str, Any]:
         def _run(conn: sqlite3.Connection, _op: OperatorContext, _clock: str) -> dict[str, Any]:
-            allowed_depts = get_subtree_department_ids(conn, frozenset({department_id})) if department_id else None
-            emp_rows = conn.execute("SELECT employee_id, name, department_id FROM employees WHERE employment_status = 'ACTIVE'").fetchall()
-            emp_map = {e["employee_id"]: dict(e) for e in emp_rows}
+            dept_filter = ""
+            params: list[Any] = []
+            if department_id:
+                allowed_depts = get_subtree_department_ids(
+                    conn, frozenset({department_id})
+                )
+                placeholders = ",".join("?" for _ in allowed_depts)
+                dept_filter = f" AND e.department_id IN ({placeholders})"
+                params.extend(sorted(allowed_depts))
 
-            iv_rows = conn.execute("SELECT * FROM interviews WHERE status != 'CANCELLED'").fetchall()
-            fb_rows = conn.execute("SELECT * FROM interview_feedbacks").fetchall()
-            fb_by_iv_emp = {(f["interview_id"], f["interviewer_id"]): f for f in fb_rows}
-
-            stats: dict[str, dict[str, Any]] = {}
-            overdue_list: list[dict[str, Any]] = []
-
-            for iv in iv_rows:
-                iv_emps = json.loads(iv["interviewer_ids_json"])
-                for emp_id in iv_emps:
-                    emp = emp_map.get(emp_id)
-                    if emp is None:
-                        continue
-                    if allowed_depts is not None and emp["department_id"] not in allowed_depts:
-                        continue
-                    rec = stats.setdefault(
-                        emp_id,
-                        {
-                            "interviewer_id": emp_id,
-                            "name": emp["name"],
-                            "department_id": emp["department_id"],
-                            "assigned_interviews": 0,
-                            "feedback_submitted": 0,
-                            "on_time_submissions": 0,
-                            "overdue_count": 0,
-                            "scores": [],
-                        },
-                    )
-                    rec["assigned_interviews"] += 1
-                    fb = fb_by_iv_emp.get((iv["interview_id"], emp_id))
-                    if fb is not None:
-                        rec["feedback_submitted"] += 1
-                        rec["scores"].append(float(fb["overall_score"]))
-                        if parse_iso_datetime(fb["submitted_at"]) <= parse_iso_datetime(iv["feedback_due_at"]):
-                            rec["on_time_submissions"] += 1
-                    elif int(iv["sla_overdue"]) == 1:
-                        rec["overdue_count"] += 1
-                        overdue_list.append(
-                            {
-                                "interview_id": iv["interview_id"],
-                                "interviewer_id": emp_id,
-                                "feedback_due_at": iv["feedback_due_at"],
-                            }
-                        )
-
+            rows = conn.execute(
+                f"SELECT e.employee_id, e.name, e.department_id, "
+                f"COUNT(*) AS assigned_interviews, "
+                f"SUM(CASE WHEN fb.feedback_id IS NOT NULL THEN 1 ELSE 0 END) AS feedback_submitted, "
+                f"SUM(CASE WHEN fb.feedback_id IS NOT NULL "
+                f"AND julianday(fb.submitted_at) <= julianday(iv.feedback_due_at) "
+                f"THEN 1 ELSE 0 END) AS on_time_submissions, "
+                f"SUM(CASE WHEN fb.feedback_id IS NULL AND iv.sla_overdue = 1 "
+                f"THEN 1 ELSE 0 END) AS overdue_count, "
+                f"AVG(fb.overall_score) AS avg_score "
+                f"FROM interviews iv "
+                f"JOIN json_each(iv.interviewer_ids_json) expected "
+                f"JOIN employees e ON e.employee_id = CAST(expected.value AS TEXT) "
+                f"LEFT JOIN interview_feedbacks fb "
+                f"ON fb.interview_id = iv.interview_id AND fb.interviewer_id = e.employee_id "
+                f"WHERE iv.status != 'CANCELLED' "
+                f"AND e.employment_status = 'ACTIVE'{dept_filter} "
+                f"GROUP BY e.employee_id, e.name, e.department_id "
+                f"ORDER BY e.employee_id ASC",
+                params,
+            ).fetchall()
             items = []
-            for emp_id in sorted(stats.keys()):
-                s = stats[emp_id]
-                scores = s.pop("scores")
-                sub_cnt = s["feedback_submitted"]
-                s["on_time_rate_pct"] = round(s["on_time_submissions"] / sub_cnt * 100.0, 2) if sub_cnt else 0.0
-                s["avg_score"] = round(sum(scores) / len(scores), 2) if scores else None
-                items.append(s)
+            for row in rows:
+                item = {
+                    "interviewer_id": row["employee_id"],
+                    "name": row["name"],
+                    "department_id": row["department_id"],
+                    "assigned_interviews": int(row["assigned_interviews"]),
+                    "feedback_submitted": int(row["feedback_submitted"]),
+                    "on_time_submissions": int(row["on_time_submissions"]),
+                    "overdue_count": int(row["overdue_count"]),
+                }
+                sub_cnt = item["feedback_submitted"]
+                item["on_time_rate_pct"] = (
+                    round(item["on_time_submissions"] / sub_cnt * 100.0, 2)
+                    if sub_cnt
+                    else 0.0
+                )
+                avg_score = row["avg_score"]
+                item["avg_score"] = (
+                    round(float(avg_score), 2) if avg_score is not None else None
+                )
+                items.append(item)
+            overdue_rows = conn.execute(
+                f"SELECT iv.interview_id, e.employee_id AS interviewer_id, "
+                f"iv.feedback_due_at "
+                f"FROM interviews iv "
+                f"JOIN json_each(iv.interviewer_ids_json) expected "
+                f"JOIN employees e ON e.employee_id = CAST(expected.value AS TEXT) "
+                f"LEFT JOIN interview_feedbacks fb "
+                f"ON fb.interview_id = iv.interview_id AND fb.interviewer_id = e.employee_id "
+                f"WHERE iv.status != 'CANCELLED' "
+                f"AND e.employment_status = 'ACTIVE' AND iv.sla_overdue = 1 "
+                f"AND fb.feedback_id IS NULL{dept_filter} "
+                f"ORDER BY iv.interview_id ASC, e.employee_id ASC",
+                params,
+            ).fetchall()
+            overdue_list = [dict(row) for row in overdue_rows]
             return {"interviewers": items, "overdue_items": overdue_list}
 
         return execute_read_tool(

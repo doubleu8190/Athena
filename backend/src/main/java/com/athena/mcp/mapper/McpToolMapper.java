@@ -68,6 +68,51 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         @Param("inputSchema") Map<String, Object> inputSchema,
                         @Param("outputSchema") Map<String, Object> outputSchema);
 
+        @Update({
+                        "<script>",
+                        "UPDATE mcp_tools AS t SET ",
+                        "description = v.description, ",
+                        "input_schema = v.input_schema, ",
+                        "output_schema = v.output_schema, ",
+                        "side_effect_level = COALESCE(t.side_effect_level, 'UNKNOWN') ",
+                        "FROM (VALUES ",
+                        "<foreach collection='rows' item='row' separator=','>",
+                        "(CAST(#{row.id} AS varchar), CAST(#{row.description} AS text), ",
+                        "CAST(#{row.inputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler} AS jsonb), ",
+                        "CAST(#{row.outputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler} AS jsonb))",
+                        "</foreach>",
+                        ") AS v(id, description, input_schema, output_schema) ",
+                        "WHERE t.id = v.id",
+                        "</script>"
+        })
+        int updateDiscoveredFieldsBatch(@Param("rows") List<McpToolEntity> rows);
+
+        @Update({
+                        "<script>",
+                        "UPDATE mcp_tools SET requires_approval = #{requiresApproval} ",
+                        "WHERE id IN ",
+                        "<foreach collection='ids' item='id' open='(' separator=',' close=')'>",
+                        "#{id}",
+                        "</foreach>",
+                        "</script>"
+        })
+        int updateApprovalByIds(
+                        @Param("ids") List<String> ids,
+                        @Param("requiresApproval") boolean requiresApproval);
+
+        @Update({
+                        "<script>",
+                        "UPDATE mcp_tools SET bound_to_main_agent = #{boundToMainAgent} ",
+                        "WHERE id IN ",
+                        "<foreach collection='ids' item='id' open='(' separator=',' close=')'>",
+                        "#{id}",
+                        "</foreach>",
+                        "</script>"
+        })
+        int updateMainAgentBindingByIds(
+                        @Param("ids") List<String> ids,
+                        @Param("boundToMainAgent") boolean boundToMainAgent);
+
         default void insertBatch(List<McpToolEntity> rows) {
                 if (rows == null || rows.isEmpty()) {
                         return;

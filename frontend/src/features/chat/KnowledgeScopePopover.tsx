@@ -4,7 +4,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   Button,
@@ -48,7 +48,7 @@ export interface KnowledgeScopePopoverProps {
  * - value === []：显式关闭态（本轮不检索知识库）
  * - value === string[]（非空）：显式指定态（最多 20 个，按三层可见性分组勾选）
  */
-export function KnowledgeScopePopover({
+export const KnowledgeScopePopover = memo(function KnowledgeScopePopover({
   disabled = false,
   hasProjectContext = false,
   onChange,
@@ -412,4 +412,4 @@ export function KnowledgeScopePopover({
       </PopoverContent>
     </Popover>
   );
-}
+});

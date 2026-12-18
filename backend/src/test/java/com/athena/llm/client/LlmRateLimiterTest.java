@@ -96,6 +96,54 @@ class LlmRateLimiterTest {
     }
 
     @Test
+    void evaluatesCancellationCheckOutsideBackgroundAndBucketLocks() throws Exception {
+        LlmRateLimiter limiter = new LlmRateLimiter(4, 1, 2_000, 0);
+        String key = "llmprof_cancel_lock_scope";
+        LlmRateLimiter.Permit held = limiter.acquire(key, true, null);
+        CountDownLatch checkEntered = new CountDownLatch(1);
+        CountDownLatch allowCheckToReturn = new CountDownLatch(1);
+        CountDownLatch waiterAcquired = new CountDownLatch(1);
+        AtomicBoolean firstCheck = new AtomicBoolean(true);
+
+        Thread waiter = new Thread(() -> {
+            try (LlmRateLimiter.Permit ignored = limiter.acquire(
+                    key,
+                    true,
+                    () -> {
+                        if (firstCheck.getAndSet(false)) {
+                            checkEntered.countDown();
+                            try {
+                                allowCheckToReturn.await(2, TimeUnit.SECONDS);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                        }
+                        return false;
+                    })) {
+                waiterAcquired.countDown();
+            }
+        });
+        waiter.start();
+        try {
+            assertTrue(checkEntered.await(1, TimeUnit.SECONDS));
+            Thread releaseThread = new Thread(held::close);
+            releaseThread.start();
+            releaseThread.join(500);
+            assertTrue(
+                    !releaseThread.isAlive(),
+                    "releasing a background permit must not wait for the cancellation callback");
+            allowCheckToReturn.countDown();
+            assertTrue(waiterAcquired.await(2, TimeUnit.SECONDS));
+            waiter.join(1_000);
+        } finally {
+            allowCheckToReturn.countDown();
+            held.close();
+            waiter.interrupt();
+            waiter.join(1_000);
+        }
+    }
+
+    @Test
     void enforcesRpmLimitWhenConfigured() {
         LlmRateLimiter limiter = new LlmRateLimiter(4, 4, 100, 2);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o-mini");

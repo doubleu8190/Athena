@@ -6,7 +6,7 @@ import {
   Eye,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 
 import {
   Badge,
@@ -38,7 +38,7 @@ export interface ModelSelectorPopoverProps {
  * - 目录请求失败或为空时优雅降级显示「默认模型」，绝不阻塞消息发送；
  * - 检测到图片附件且当前生效模型 supports_vision === false 时展示温和视觉提醒。
  */
-export function ModelSelectorPopover({
+export const ModelSelectorPopover = memo(function ModelSelectorPopover({
   disabled = false,
   hasImageAttachment = false,
   onChange,
@@ -298,4 +298,4 @@ export function ModelSelectorPopover({
       ) : null}
     </div>
   );
-}
+});

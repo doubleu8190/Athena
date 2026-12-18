@@ -445,25 +445,11 @@ public class OrgService {
         return userQuery;
     }
 
-    @SuppressWarnings("null")
     private Map<String, Long> loadDepartmentActiveUserCounts() {
-        List<UserEntity> activeUsers = userMapper.selectList(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (activeUsers.isEmpty()) {
-            return Map.of();
-        }
-        Set<String> activeUserIds = new HashSet<>(activeUsers.size());
-        for (UserEntity u : activeUsers) {
-            activeUserIds.add(u.getId());
-        }
-        List<UserDepartmentEntity> memberships = userDepartmentMapper.selectList(null);
         Map<String, Long> counts = new HashMap<>();
-        for (UserDepartmentEntity m : memberships) {
-            if (activeUserIds.contains(m.getUserId())) {
-                counts.merge(m.getDepartmentId(), 1L, Long::sum);
-            }
+        for (UserDepartmentMapper.DepartmentUserCount row :
+                userDepartmentMapper.countActiveUsersByDepartment()) {
+            counts.put(row.departmentId(), row.userCount());
         }
         return counts;
     }
@@ -473,21 +459,32 @@ public class OrgService {
         if (userIds == null || userIds.isEmpty()) {
             return new OrgRelations(Map.of(), Map.of());
         }
-        List<DepartmentEntity> activeDepts = departmentMapper.selectList(
-                new LambdaQueryWrapper<DepartmentEntity>()
-                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE)
-                        .orderByAsc(DepartmentEntity::getPath)
-                        .orderByAsc(DepartmentEntity::getSortOrder)
-                        .orderByAsc(DepartmentEntity::getId));
-        Map<String, DepartmentEntity> deptMap = new LinkedHashMap<>();
-        for (DepartmentEntity d : activeDepts) {
-            deptMap.put(d.getId(), d);
-        }
-
         List<UserDepartmentEntity> memberships = userDepartmentMapper.selectList(
                 new LambdaQueryWrapper<UserDepartmentEntity>()
                         .in(UserDepartmentEntity::getUserId, userIds)
                         .orderByDesc(UserDepartmentEntity::getPrimaryDepartment));
+        List<DeptAdminScopeEntity> scopeEntities = deptAdminScopeMapper.selectList(
+                new LambdaQueryWrapper<DeptAdminScopeEntity>()
+                        .in(DeptAdminScopeEntity::getUserId, userIds));
+
+        Set<String> departmentIds = new HashSet<>();
+        for (UserDepartmentEntity m : memberships) {
+            departmentIds.add(m.getDepartmentId());
+        }
+        for (DeptAdminScopeEntity s : scopeEntities) {
+            departmentIds.add(s.getDepartmentId());
+        }
+        Map<String, DepartmentEntity> deptMap = new HashMap<>();
+        if (!departmentIds.isEmpty()) {
+            List<DepartmentEntity> activeDepts = departmentMapper.selectList(
+                    new LambdaQueryWrapper<DepartmentEntity>()
+                            .in(DepartmentEntity::getId, departmentIds)
+                            .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
+            for (DepartmentEntity d : activeDepts) {
+                deptMap.put(d.getId(), d);
+            }
+        }
+
         Map<String, List<UserDepartmentItem>> deptGrouped = new HashMap<>();
         for (UserDepartmentEntity m : memberships) {
             DepartmentEntity dept = deptMap.get(m.getDepartmentId());
@@ -503,9 +500,6 @@ public class OrgService {
             }
         }
 
-        List<DeptAdminScopeEntity> scopeEntities = deptAdminScopeMapper.selectList(
-                new LambdaQueryWrapper<DeptAdminScopeEntity>()
-                        .in(DeptAdminScopeEntity::getUserId, userIds));
         Map<String, List<DeptAdminScopeResponse>> scopeGrouped = new HashMap<>();
         for (DeptAdminScopeEntity s : scopeEntities) {
             DepartmentEntity dept = deptMap.get(s.getDepartmentId());

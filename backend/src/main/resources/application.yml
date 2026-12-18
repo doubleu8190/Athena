@@ -156,6 +156,7 @@ athena:
     enabled: ${ATHENA_EVAL_ENABLED:true}
     max-concurrency: ${ATHENA_EVAL_MAX_CONCURRENCY:4}
     poll-interval-ms: ${ATHENA_EVAL_POLL_INTERVAL_MS:1500}
+    reclaim-interval-ms: ${ATHENA_EVAL_RECLAIM_INTERVAL_MS:30000}
     default-trial-timeout-seconds: ${ATHENA_EVAL_DEFAULT_TRIAL_TIMEOUT_SECONDS:120}
     default-tool-execution-mode: ${ATHENA_EVAL_DEFAULT_TOOL_EXECUTION_MODE:MOCK_EXTERNAL}
   tool:

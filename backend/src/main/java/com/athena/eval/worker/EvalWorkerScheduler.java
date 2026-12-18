@@ -37,8 +37,10 @@ public class EvalWorkerScheduler {
     private final Semaphore executionConcurrencyLimiter;
     private final Semaphore gradingConcurrencyLimiter;
     private final long pollIntervalMs;
+    private final long reclaimIntervalMs;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
+    private ScheduledExecutorService reclaimScheduler;
 
     @Autowired
     public EvalWorkerScheduler(
@@ -53,6 +55,7 @@ public class EvalWorkerScheduler {
         this.maxConcurrency = Math.max(1, this.evalProperties.maxConcurrency());
         this.gradingMaxConcurrency = Math.max(1, this.evalProperties.gradingMaxConcurrency());
         this.pollIntervalMs = Math.max(300L, this.evalProperties.pollIntervalMs());
+        this.reclaimIntervalMs = Math.max(1000L, this.evalProperties.reclaimIntervalMs());
         this.executionConcurrencyLimiter = new Semaphore(this.maxConcurrency);
         this.gradingConcurrencyLimiter = new Semaphore(this.gradingMaxConcurrency);
     }
@@ -67,6 +70,10 @@ public class EvalWorkerScheduler {
 
     public long getPollIntervalMs() {
         return pollIntervalMs;
+    }
+
+    public long getReclaimIntervalMs() {
+        return reclaimIntervalMs;
     }
 
     public int getMaxConcurrency() {
@@ -84,19 +91,27 @@ public class EvalWorkerScheduler {
         }
         scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
                 "athena-eval-scheduler", 1000L, pollIntervalMs, this::pollAndDispatch);
-        log.info("eval_worker_scheduler_started poll_interval_ms={}", pollIntervalMs);
+        reclaimScheduler = PollingSchedulerSupport.startSingleThreadScheduler(
+                "athena-eval-reclaim", reclaimIntervalMs, reclaimIntervalMs,
+                this::reclaimOrphanedEvalArtifacts);
+        log.info(
+                "eval_worker_scheduler_started poll_interval_ms={} reclaim_interval_ms={}",
+                pollIntervalMs,
+                reclaimIntervalMs);
     }
 
     @PreDestroy
     public void stop() {
         PollingSchedulerSupport.stopScheduler(running, scheduler);
+        if (reclaimScheduler != null) {
+            reclaimScheduler.shutdownNow();
+        }
     }
 
     void pollAndDispatch() {
         if (!running.get()) {
             return;
         }
-        reclaimOrphanedEvalArtifacts();
         PollingSchedulerSupport.dispatchLoop(
                 running::get, executionConcurrencyLimiter,
                 evalTrialMapper::claimNextPendingTrial,
@@ -111,7 +126,7 @@ public class EvalWorkerScheduler {
                 log, "eval_poll_grade_dispatch_failed");
     }
 
-    private void reclaimOrphanedEvalArtifacts() {
+    void reclaimOrphanedEvalArtifacts() {
         try {
             Instant now = clock.instant();
             evalTrialMapper.reclaimOrphanedEvalRuns("eval_trial_terminated", now);

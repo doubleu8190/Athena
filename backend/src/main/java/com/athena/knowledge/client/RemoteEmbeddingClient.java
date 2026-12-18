@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -78,6 +79,11 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
      * 按配置的 batchSize 分批请求远程 /embeddings 接口，保序返回并校验每条向量的维度与有限浮点约束。
      */
     public List<float[]> embed(List<String> texts) {
+        return embed(texts, 0L);
+    }
+
+    @Override
+    public List<float[]> embed(List<String> texts, long timeoutMs) {
         if (texts == null || texts.isEmpty()) {
             return List.of();
         }
@@ -86,15 +92,29 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
         }
         int batchSize = getBatchSize();
         List<float[]> allVectors = new ArrayList<>(texts.size());
+        long deadlineNanos = timeoutMs > 0L
+                ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+                : Long.MAX_VALUE;
         for (int start = 0; start < texts.size(); start += batchSize) {
             int end = Math.min(texts.size(), start + batchSize);
             List<String> batch = texts.subList(start, end);
-            allVectors.addAll(embedBatch(batch));
+            allVectors.addAll(embedBatch(batch, remainingBudgetMillis(deadlineNanos)));
         }
         return allVectors;
     }
 
-    private List<float[]> embedBatch(List<String> batch) {
+    private static long remainingBudgetMillis(long deadlineNanos) {
+        if (deadlineNanos == Long.MAX_VALUE) {
+            return 0L;
+        }
+        long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+        if (remainingMs <= 0L) {
+            throw new EmbeddingException("embedding_timeout", true);
+        }
+        return remainingMs;
+    }
+
+    private List<float[]> embedBatch(List<String> batch, long budgetMs) {
         String endpoint = config.baseUrl().trim().replaceAll("/+$", "") + "/embeddings";
         HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
                 endpoint, "embedding_base_url_invalid", EmbeddingException::new);
@@ -109,6 +129,9 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
 
         double timeoutSec = Math.max(0.1, Math.min(300.0, config.timeoutSeconds()));
         long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
+        if (budgetMs > 0L) {
+            totalTimeoutMs = Math.min(totalTimeoutMs, budgetMs);
+        }
         long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
 
         Request.Builder reqBuilder = new Request.Builder()

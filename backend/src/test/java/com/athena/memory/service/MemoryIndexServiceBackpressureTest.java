@@ -1,6 +1,7 @@
 package com.athena.memory.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.TextEmbeddingPort;
@@ -19,6 +20,7 @@ import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 
@@ -197,11 +200,12 @@ class MemoryIndexServiceBackpressureTest {
                 qdrantClient,
                 blockingEmbedding,
                 new ChineseTokenizer(),
+                2,
                 1,
                 4);
         ExecutorService callers = Executors.newFixedThreadPool(4);
         try {
-            // 占满 2 条核心线程
+            // 占满 2 个 Embedding 并发许可
             Future<SearchCandidatesResult> f1 = callers.submit(
                     () -> service.searchCandidates("u1", null, null, null, null, "q1", 5, 2_000L));
             Future<SearchCandidatesResult> f2 = callers.submit(
@@ -213,7 +217,7 @@ class MemoryIndexServiceBackpressureTest {
                     () -> service.searchCandidates("u1", null, null, null, null, "q3", 5, 2_000L));
             Thread.sleep(50L);
 
-            // 第 4 个检索请求应触发 RejectedExecutionException 并降级（degraded=true）返回
+            // 第 4 个检索请求超出并发与等待上限，应直接降级（degraded=true）返回
             SearchCandidatesResult overflow = service.searchCandidates(
                     "u1", null, null, null, null, "q4", 5, 2_000L);
             assertTrue(overflow.degraded());
@@ -224,6 +228,105 @@ class MemoryIndexServiceBackpressureTest {
             f3.get(5, TimeUnit.SECONDS);
         } finally {
             releaseSearch.countDown();
+            callers.shutdownNow();
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void searchTimeoutCancelsInFlightEmbeddingAndReleasesSearchCapacity() throws Exception {
+        RecordingQdrantClient qdrantClient = new RecordingQdrantClient();
+        CountDownLatch interrupted = new CountDownLatch(2);
+        AtomicInteger calls = new AtomicInteger();
+
+        TextEmbeddingPort blockingEmbedding = new TextEmbeddingPort() {
+            @Override
+            public boolean isConfigured() {
+                return true;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                if (calls.incrementAndGet() <= 2) {
+                    try {
+                        new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        interrupted.countDown();
+                        Thread.currentThread().interrupt();
+                        return List.of();
+                    }
+                }
+                return List.of(new float[] {0.1f});
+            }
+        };
+
+        MemoryIndexService service = new MemoryIndexService(
+                qdrantClient,
+                blockingEmbedding,
+                new ChineseTokenizer(),
+                2,
+                4,
+                4);
+        try {
+            for (int i = 0; i < 2; i++) {
+                SearchCandidatesResult timedOut = service.searchCandidates(
+                        "u1", null, null, null, null, "q" + i, 5, 200L);
+                assertTrue(timedOut.degraded());
+            }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+
+            SearchCandidatesResult healthy = service.searchCandidates(
+                    "u1", null, null, null, null, "q_after_timeout", 5, 2_000L);
+            assertFalse(healthy.degraded());
+            assertEquals(3, calls.get());
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void searchEmbeddingConcurrencyExceedsLegacyTwoWorkers() throws Exception {
+        CountDownLatch entered = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingQdrantClient qdrantClient = new RecordingQdrantClient();
+
+        TextEmbeddingPort blockingEmbedding = new TextEmbeddingPort() {
+            @Override
+            public boolean isConfigured() {
+                return true;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return List.of(new float[] {0.1f});
+            }
+        };
+
+        MemoryIndexService service = new MemoryIndexService(
+                qdrantClient,
+                blockingEmbedding,
+                new ChineseTokenizer());
+        ExecutorService callers = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<SearchCandidatesResult>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                String query = "q" + i;
+                futures.add(callers.submit(() -> service.searchCandidates(
+                        "u1", null, null, null, null, query, 5, 2_000L)));
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            release.countDown();
+            for (Future<SearchCandidatesResult> future : futures) {
+                assertFalse(future.get(5, TimeUnit.SECONDS).degraded());
+            }
+        } finally {
+            release.countDown();
             callers.shutdownNow();
             service.shutdown();
         }

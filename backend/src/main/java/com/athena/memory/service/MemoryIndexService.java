@@ -16,10 +16,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +38,7 @@ import org.springframework.stereotype.Service;
 public class MemoryIndexService {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryIndexService.class);
+    static final int DEFAULT_SEARCH_CONCURRENCY = 16;
     static final int DEFAULT_SEARCH_QUEUE_CAPACITY = 64;
     static final int DEFAULT_WRITE_QUEUE_CAPACITY = 512;
     static final int DEFAULT_PENDING_REINDEX_MAX_SIZE = 10_000;
@@ -57,6 +60,8 @@ public class MemoryIndexService {
     private final TextEmbeddingPort embeddingClient;
     private final SearchTextTokenizer tokenizer;
     private final ExecutorService searchExecutor;
+    private final Semaphore searchConcurrencyLimiter;
+    private final Semaphore searchAdmissionLimiter;
     private final ThreadPoolExecutor writeExecutor;
     private final int pendingReindexMaxSize;
     private final int pendingProjectDeletesMaxSize;
@@ -76,6 +81,7 @@ public class MemoryIndexService {
                 qdrantClient,
                 embeddingClient,
                 tokenizer,
+                DEFAULT_SEARCH_CONCURRENCY,
                 DEFAULT_SEARCH_QUEUE_CAPACITY,
                 DEFAULT_WRITE_QUEUE_CAPACITY,
                 DEFAULT_PENDING_REINDEX_MAX_SIZE,
@@ -92,6 +98,7 @@ public class MemoryIndexService {
                 qdrantClient,
                 embeddingClient,
                 tokenizer,
+                DEFAULT_SEARCH_CONCURRENCY,
                 searchQueueCapacity,
                 writeQueueCapacity,
                 DEFAULT_PENDING_REINDEX_MAX_SIZE,
@@ -106,29 +113,60 @@ public class MemoryIndexService {
             int writeQueueCapacity,
             int pendingReindexMaxSize,
             int pendingProjectDeletesMaxSize) {
+        this(
+                qdrantClient,
+                embeddingClient,
+                tokenizer,
+                DEFAULT_SEARCH_CONCURRENCY,
+                searchQueueCapacity,
+                writeQueueCapacity,
+                pendingReindexMaxSize,
+                pendingProjectDeletesMaxSize);
+    }
+
+    MemoryIndexService(
+            MemoryQdrantClient qdrantClient,
+            TextEmbeddingPort embeddingClient,
+            SearchTextTokenizer tokenizer,
+            int searchConcurrency,
+            int searchQueueCapacity,
+            int writeQueueCapacity) {
+        this(
+                qdrantClient,
+                embeddingClient,
+                tokenizer,
+                searchConcurrency,
+                searchQueueCapacity,
+                writeQueueCapacity,
+                DEFAULT_PENDING_REINDEX_MAX_SIZE,
+                DEFAULT_PENDING_PROJECT_DELETES_MAX_SIZE);
+    }
+
+    MemoryIndexService(
+            MemoryQdrantClient qdrantClient,
+            TextEmbeddingPort embeddingClient,
+            SearchTextTokenizer tokenizer,
+            int searchConcurrency,
+            int searchQueueCapacity,
+            int writeQueueCapacity,
+            int pendingReindexMaxSize,
+            int pendingProjectDeletesMaxSize) {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
         this.tokenizer = tokenizer;
         this.pendingReindexMaxSize = Math.max(1, pendingReindexMaxSize);
         this.pendingProjectDeletesMaxSize = Math.max(1, pendingProjectDeletesMaxSize);
-        ThreadFactory searchFactory = runnable -> {
-            Thread t = new Thread(runnable, "memory-search-worker");
-            t.setDaemon(true);
-            return t;
-        };
+        int effectiveSearchConcurrency = Math.max(1, searchConcurrency);
+        this.searchConcurrencyLimiter = new Semaphore(effectiveSearchConcurrency);
+        this.searchAdmissionLimiter =
+                new Semaphore(effectiveSearchConcurrency + Math.max(1, searchQueueCapacity));
+        this.searchExecutor = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("memory-search-worker-", 0).factory());
         ThreadFactory writeFactory = runnable -> {
             Thread t = new Thread(runnable, "memory-index-writer");
             t.setDaemon(true);
             return t;
         };
-        this.searchExecutor = new ThreadPoolExecutor(
-                2,
-                2,
-                0L,
-                TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(Math.max(1, searchQueueCapacity)),
-                searchFactory,
-                new ThreadPoolExecutor.AbortPolicy());
         // 单线程有界串行写队列，确保同一记忆更新/删除有序执行并在下游阻塞时提供背压上限
         this.writeExecutor = new ThreadPoolExecutor(
                 1,
@@ -517,15 +555,55 @@ public class MemoryIndexService {
         if (remainingMs <= 100L) {
             return new EmbeddingAttempt(null, true);
         }
+        Future<EmbeddingAttempt> future;
         try {
-            float[] vector = CompletableFuture.supplyAsync(
-                    () -> embedSingleIfConfigured(query), searchExecutor)
-                    .get(remainingMs, TimeUnit.MILLISECONDS);
-            return new EmbeddingAttempt(vector, false);
-        } catch (Exception e) {
+            future = searchExecutor.submit(() -> embedQueryTask(query, deadlineNanos));
+        } catch (RejectedExecutionException e) {
             log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
             return new EmbeddingAttempt(null, true);
         }
+        try {
+            return future.get(remainingMs, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            // 超时后中断在途 Embedding，避免慢下游长期占用检索并发配额
+            future.cancel(true);
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
+            return new EmbeddingAttempt(null, true);
+        }
+    }
+
+    private EmbeddingAttempt embedQueryTask(String query, long deadlineNanos) {
+        if (!searchAdmissionLimiter.tryAcquire()) {
+            return new EmbeddingAttempt(null, true);
+        }
+        try {
+            searchConcurrencyLimiter.acquire();
+            try {
+                long remainingMs = remainingMillis(deadlineNanos);
+                if (remainingMs <= 0L) {
+                    return new EmbeddingAttempt(null, true);
+                }
+                return new EmbeddingAttempt(embedSingleIfConfigured(query, remainingMs), false);
+            } finally {
+                searchConcurrencyLimiter.release();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new EmbeddingAttempt(null, true);
+        } finally {
+            searchAdmissionLimiter.release();
+        }
+    }
+
+    private float[] embedSingleIfConfigured(String text, long timeoutMs) {
+        if (!embeddingClient.isConfigured()) {
+            return null;
+        }
+        List<float[]> vectors = embeddingClient.embed(List.of(text), timeoutMs);
+        return vectors.isEmpty() ? null : vectors.get(0);
     }
 
     private float[] embedSingleIfConfigured(String text) {

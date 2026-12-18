@@ -3,7 +3,7 @@
 - **审查日期**：2026-12-17
 - **审查范围**：`backend/`（Java / Spring Boot）、`frontend/`（React / Vite）、`infra/`（OCR / Sandbox）及当前工作区未提交改动
 - **审查依据**：通用性能检查项（复杂度与热点路径、资源释放、内存控制）及领域扩展检查项（后端与数据层、前端与客户端、AI/LLM 与 Agent）
-- **问题统计**：共 **22** 项（**P0**：9 项，**P1**：12 项，**P2**：1 项）
+- **问题统计**：共 **22** 项（**P0**：9 项，**P1**：12 项，**P2**：1 项）；2026-12-18 复审补充 1 项（**P0**）
 
 ## 1. 问题总览（按优先级排序）
 
@@ -156,3 +156,10 @@
 - **工具轮次并行执行**：`ToolRoundCoordinator.java:511-548` 已通过虚拟线程 + `Semaphore(toolConcurrency)` 实现无依赖多工具并行执行。
 - **前端路由懒加载与流式隔离**：`AppRoutes.tsx` 已对所有非首屏路由使用 `React.lazy`；核心聊天组件已包裹 `React.memo`，流式文本更新已通过 `requestAnimationFrame` 合批。
 - **前端静态资源**：`frontend/public` 仅有 4.2KB `favicon.ico`，无未压缩大图上线风险。
+
+## 4. 复审补充（2026-12-18）
+
+- [x] **23. [异步化与背压] 记忆检索线程池仅 2 线程且超时未取消在途 Embedding 任务**
+  - **位置**：`backend/src/main/java/com/athena/memory/service/MemoryIndexService.java`、`backend/src/main/java/com/athena/knowledge/client/RemoteEmbeddingClient.java`
+  - **现象**：`searchExecutor` 固定 2 线程并承担同步阻塞的 HTTP Embedding 请求；`embedQueryWithDeadline` 超时后未取消在途任务，慢下游会使全部工作线程持续被占用并引发后续检索超时降级。
+  - **结果**：检索执行器改为受信号量限流的虚拟线程执行器（默认 16 个并发许可，另设 64 个排队许可保留有界准入），超时调用 `Future.cancel(true)` 中断在途任务；检索剩余预算透传到 `RemoteEmbeddingClient` 的 OkHttp `callTimeout`，使阻塞 HTTP 请求在预算耗尽时被取消。

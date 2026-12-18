@@ -249,7 +249,8 @@ public class McpToolProvider implements ToolProvider {
                             secrets,
                             tool.getRemoteName(),
                             args,
-                            callTimeout);
+                            callTimeout,
+                            allowRetry);
                     return buildMcpExecutionResult(tool, resultNode);
                 });
     }

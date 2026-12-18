@@ -291,6 +291,12 @@ export function runStreamReducer(
       };
     case "run_event": {
       if (
+        state.events.length >= MAX_RUN_STREAM_EVENTS &&
+        action.event.sequence < state.events[0].sequence
+      ) {
+        return state;
+      }
+      if (
         state.events.some(
           (event) =>
             event.id === action.event.id ||

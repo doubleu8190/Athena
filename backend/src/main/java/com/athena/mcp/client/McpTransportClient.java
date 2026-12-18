@@ -51,6 +51,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -92,6 +95,7 @@ public class McpTransportClient {
     private final long healthCheckIntervalNanos;
     private final ConcurrentHashMap<SessionKey, SessionHandle> sessions = new ConcurrentHashMap<>();
     private final AtomicLong closedSessionCounter = new AtomicLong();
+    private final ScheduledExecutorService evictionExecutor;
     private volatile boolean closed;
 
     @Autowired
@@ -153,6 +157,43 @@ public class McpTransportClient {
         this.ttlNanos = Duration.ofSeconds(poolProperties.ttlSeconds()).toNanos();
         this.healthCheckIntervalNanos =
                 Duration.ofSeconds(poolProperties.healthCheckIntervalSeconds()).toNanos();
+        if (poolProperties.enabled()
+                && (poolProperties.idleTimeoutSeconds() > 0 || poolProperties.ttlSeconds() > 0)) {
+            long evictionIntervalSeconds = resolveEvictionIntervalSeconds(poolProperties);
+            this.evictionExecutor = Executors.newSingleThreadScheduledExecutor(
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "mcp-session-pool-evictor");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+            this.evictionExecutor.scheduleAtFixedRate(
+                    () -> {
+                        try {
+                            evictExpiredSessions();
+                        } catch (Exception ignored) {
+                            // 后台驱逐异常不影响定时任务继续运行
+                        }
+                    },
+                    evictionIntervalSeconds,
+                    evictionIntervalSeconds,
+                    TimeUnit.SECONDS);
+        } else {
+            this.evictionExecutor = null;
+        }
+    }
+
+    private static long resolveEvictionIntervalSeconds(McpSessionPoolProperties props) {
+        long candidate = Long.MAX_VALUE;
+        if (props.idleTimeoutSeconds() > 0) {
+            candidate = Math.min(candidate, props.idleTimeoutSeconds());
+        }
+        if (props.healthCheckIntervalSeconds() > 0) {
+            candidate = Math.min(candidate, props.healthCheckIntervalSeconds());
+        }
+        if (candidate == Long.MAX_VALUE) {
+            candidate = 30L;
+        }
+        return Math.max(30L, candidate);
     }
 
     public Duration getDeadline() {
@@ -261,6 +302,7 @@ public class McpTransportClient {
                 secrets,
                 deadline,
                 true,
+                true,
                 McpTransportClient::collectDiscoveredTools);
     }
 
@@ -291,7 +333,7 @@ public class McpTransportClient {
     }
 
     /**
-     * 调用远端 MCP 工具并返回 JSON-RPC result 对象。
+     * 调用远端 MCP 工具并返回 JSON-RPC result 对象（默认不重试非幂等操作）。
      */
     public JsonNode callTool(
             McpServerConfig config,
@@ -299,7 +341,7 @@ public class McpTransportClient {
             String remoteName,
             Map<String, Object> arguments,
             Duration timeout) {
-        return callTool(null, config, secrets, remoteName, arguments, timeout);
+        return callTool(null, config, secrets, remoteName, arguments, timeout, false);
     }
 
     public JsonNode callTool(
@@ -309,6 +351,17 @@ public class McpTransportClient {
             String remoteName,
             Map<String, Object> arguments,
             Duration timeout) {
+        return callTool(serverId, config, secrets, remoteName, arguments, timeout, false);
+    }
+
+    public JsonNode callTool(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            String remoteName,
+            Map<String, Object> arguments,
+            Duration timeout,
+            boolean allowOperationRetry) {
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
         return withPooledClient(
@@ -317,6 +370,7 @@ public class McpTransportClient {
                 secrets,
                 effectiveTimeout,
                 false,
+                allowOperationRetry,
                 (client, deadlineNanos) -> {
                     McpSchema.CallToolResult result =
                             awaitWithinDeadline(
@@ -475,7 +529,11 @@ public class McpTransportClient {
             Map<String, String> secrets,
             Duration timeout,
             boolean discovery,
+            boolean allowOperationRetry,
             ClientOperation<T> operation) {
+        if (closed) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
+        }
         if (!poolProperties.enabled()) {
             return withEphemeralClient(config, secrets, timeout, discovery, operation);
         }
@@ -483,15 +541,29 @@ public class McpTransportClient {
         long deadlineNanos = System.nanoTime() + timeout.toNanos();
         SessionKey key = new SessionKey(serverId, configFingerprint(config, safeSecrets));
         PooledAttempt<T> first =
-                attemptPooledCall(key, config, safeSecrets, deadlineNanos, discovery, operation);
+                attemptPooledCall(
+                        key,
+                        config,
+                        safeSecrets,
+                        deadlineNanos,
+                        discovery,
+                        allowOperationRetry,
+                        operation);
         if (first.failure() == null) {
             return first.result();
         }
-        if (!first.retryable()) {
+        if (!first.retryable() || closed) {
             throw mapAttemptFailure(first.failure(), discovery);
         }
         PooledAttempt<T> second =
-                attemptPooledCall(key, config, safeSecrets, deadlineNanos, discovery, operation);
+                attemptPooledCall(
+                        key,
+                        config,
+                        safeSecrets,
+                        deadlineNanos,
+                        discovery,
+                        allowOperationRetry,
+                        operation);
         if (second.failure() == null) {
             return second.result();
         }
@@ -504,6 +576,7 @@ public class McpTransportClient {
             Map<String, String> safeSecrets,
             long deadlineNanos,
             boolean discovery,
+            boolean allowOperationRetry,
             ClientOperation<T> operation) {
         SessionHandle handle = null;
         boolean initialized = false;
@@ -519,7 +592,13 @@ public class McpTransportClient {
         } catch (Throwable raw) {
             boolean retryable = handle != null
                     && handleAttemptFailure(
-                            key, handle, initialized, raw, deadlineNanos, discovery);
+                            key,
+                            handle,
+                            initialized,
+                            raw,
+                            deadlineNanos,
+                            discovery,
+                            allowOperationRetry);
             return new PooledAttempt<>(null, raw, retryable);
         } finally {
             if (handle != null) {
@@ -534,7 +613,8 @@ public class McpTransportClient {
             boolean initialized,
             Throwable raw,
             long deadlineNanos,
-            boolean discovery) {
+            boolean discovery,
+            boolean allowOperationRetry) {
         boolean withinBudget = System.nanoTime() < deadlineNanos;
         if (!initialized) {
             invalidateSession(key, handle);
@@ -550,7 +630,7 @@ public class McpTransportClient {
         }
         if (isSessionInvalidFailure(raw)) {
             invalidateSession(key, handle);
-            return withinBudget;
+            return allowOperationRetry && withinBudget;
         }
         if (shouldInvalidateAfterOperation(raw)) {
             invalidateSession(key, handle);
@@ -606,6 +686,9 @@ public class McpTransportClient {
             McpServerConfig config,
             Map<String, String> secrets,
             long nowNanos) {
+        if (closed) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
+        }
         evictExpiredSessions(nowNanos);
         evictOtherServerConfigs(key);
         List<SessionHandle> toClose = new ArrayList<>();
@@ -614,6 +697,10 @@ public class McpTransportClient {
             acquired = sessions.compute(
                     key,
                     (ignored, existing) -> {
+                        if (closed) {
+                            throw new DomainException(
+                                    HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
+                        }
                         if (existing != null
                                 && existing.tryAcquireIfUsable(
                                         nowNanos, idleTimeoutNanos, ttlNanos)) {
@@ -632,6 +719,21 @@ public class McpTransportClient {
         }
         enforceMaxSessions(key);
         return acquired;
+    }
+
+    public void evictServerSessions(String serverId) {
+        if (serverId == null || serverId.isBlank()) {
+            return;
+        }
+        List<SessionHandle> toClose = new ArrayList<>();
+        for (Map.Entry<SessionKey, SessionHandle> entry : sessions.entrySet()) {
+            if (serverId.equals(entry.getKey().serverId())
+                    && sessions.remove(entry.getKey(), entry.getValue())
+                    && entry.getValue().retire()) {
+                toClose.add(entry.getValue());
+            }
+        }
+        closeHandles(toClose);
     }
 
     private void evictOtherServerConfigs(SessionKey key) {
@@ -767,6 +869,9 @@ public class McpTransportClient {
             return;
         }
         closed = true;
+        if (evictionExecutor != null) {
+            evictionExecutor.shutdownNow();
+        }
         List<SessionHandle> handles = new ArrayList<>();
         for (SessionKey key : new ArrayList<>(sessions.keySet())) {
             SessionHandle handle = sessions.remove(key);

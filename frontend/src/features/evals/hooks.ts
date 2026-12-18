@@ -39,11 +39,11 @@ export function useEvalDatasets(page = 1) {
   });
 }
 
-export function useEvalCases(datasetId: string | null) {
+export function useEvalCases(datasetId: string | null, enabled = true) {
   return useQuery({
     queryKey: evalQueryKeys.cases(datasetId),
     queryFn: () => listEvalCases(datasetId!),
-    enabled: Boolean(datasetId),
+    enabled: Boolean(datasetId) && enabled,
   });
 }
 
@@ -67,19 +67,19 @@ export function useEvalRuns(
   });
 }
 
-export function useEvalTrials(runId: string | null) {
+export function useEvalTrials(runId: string | null, enabled = true) {
   return useQuery({
     queryKey: evalQueryKeys.trials(runId),
     queryFn: () => listEvalTrials(runId!),
-    enabled: Boolean(runId),
+    enabled: Boolean(runId) && enabled,
   });
 }
 
-export function useEvalTrialDetail(trialId: string | null) {
+export function useEvalTrialDetail(trialId: string | null, enabled = true) {
   return useQuery({
     queryKey: evalQueryKeys.trialDetail(trialId),
     queryFn: () => getEvalTrialDetail(trialId!),
-    enabled: Boolean(trialId),
+    enabled: Boolean(trialId) && enabled,
   });
 }
 

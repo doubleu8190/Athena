@@ -37,5 +37,24 @@ public interface UserDepartmentMapper extends BaseMapper<UserDepartmentEntity> {
     })
     void insertBatchInternal(@Param("rows") List<UserDepartmentEntity> rows);
 
+    default void deletePairsBatch(List<UserDepartmentPair> pairs) {
+        if (pairs == null || pairs.isEmpty()) {
+            return;
+        }
+        deletePairsBatchInternal(pairs);
+    }
+
+    @org.apache.ibatis.annotations.Delete({
+            "<script>",
+            "DELETE FROM user_departments WHERE (user_id, department_id) IN ",
+            "<foreach collection='pairs' item='pair' open='(' separator=',' close=')'>",
+            "(#{pair.userId}, #{pair.departmentId})",
+            "</foreach>",
+            "</script>"
+    })
+    void deletePairsBatchInternal(@Param("pairs") List<UserDepartmentPair> pairs);
+
     record DepartmentUserCount(String departmentId, long userCount) {}
+
+    record UserDepartmentPair(String userId, String departmentId) {}
 }

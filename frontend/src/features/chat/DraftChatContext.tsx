@@ -403,7 +403,15 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
 
   const setSessionHandoff = useCallback(
     (sessionId: string, handoff: SessionSubmissionHandoff) => {
-      sessionHandoffsRef.current[sessionId] = handoff;
+      const store = sessionHandoffsRef.current;
+      delete store[sessionId];
+      store[sessionId] = handoff;
+      const keys = Object.keys(store);
+      if (keys.length > MAX_DRAFT_ENTRIES) {
+        for (let index = 0; index < keys.length - MAX_DRAFT_ENTRIES; index += 1) {
+          delete store[keys[index]];
+        }
+      }
     },
     [],
   );

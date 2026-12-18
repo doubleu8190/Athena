@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -545,6 +546,8 @@ CREATE INDEX IF NOT EXISTS idx_slots_interviewer_start
     ON interviewer_slots(interviewer_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_slots_status_start
     ON interviewer_slots(status, start_at);
+CREATE INDEX IF NOT EXISTS idx_interviewer_slots_booked_interview
+    ON interviewer_slots(booked_interview_id);
 CREATE INDEX IF NOT EXISTS idx_offers_app_latest
     ON offers(application_id, is_latest);
 CREATE INDEX IF NOT EXISTS idx_offers_status_expires
@@ -642,6 +645,7 @@ _STATE_LOCK = threading.RLock()
 _INITIALIZED: dict[Path, tuple[int, int, int]] = {}
 _PATH_GENERATIONS: dict[Path, int] = {}
 _THREAD_LOCAL = threading.local()
+_ALL_THREAD_STATES: weakref.WeakSet[_ThreadConnectionState] = weakref.WeakSet()
 
 
 def _file_identity(path: Path) -> tuple[int, int] | None:
@@ -657,19 +661,32 @@ def _get_thread_state() -> _ThreadConnectionState:
     if not isinstance(state, _ThreadConnectionState) or state.pid != os.getpid():
         state = _ThreadConnectionState()
         _THREAD_LOCAL.state = state
+        with _STATE_LOCK:
+            _ALL_THREAD_STATES.add(state)
     return state
 
 
+def _close_all_registered_connections(path: Path | None = None) -> None:
+    with _STATE_LOCK:
+        states = list(_ALL_THREAD_STATES)
+    for state in states:
+        if state.pid != os.getpid():
+            continue
+        if path is None:
+            state.close_all()
+        else:
+            state.close_path(path)
+
+
 def _close_current_thread_connections() -> None:
-    state = getattr(_THREAD_LOCAL, "state", None)
-    if isinstance(state, _ThreadConnectionState) and state.pid == os.getpid():
-        state.close_all()
+    _close_all_registered_connections(None)
 
 
 def _reset_globals_after_fork() -> None:
-    global _STATE_LOCK, _THREAD_LOCAL
+    global _STATE_LOCK, _THREAD_LOCAL, _ALL_THREAD_STATES
     _STATE_LOCK = threading.RLock()
     _THREAD_LOCAL = threading.local()
+    _ALL_THREAD_STATES = weakref.WeakSet()
     _INITIALIZED.clear()
     _PATH_GENERATIONS.clear()
 
@@ -833,10 +850,10 @@ class RecruitmentDB:
         conn = sqlite3.connect(str(self._db_path), timeout=10.0, isolation_level=None)
         try:
             conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 10000;")
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA foreign_keys = ON;")
-            conn.execute("PRAGMA busy_timeout = 5000;")
         except Exception:
             _close_quietly(conn)
             raise
@@ -957,7 +974,7 @@ class RecruitmentDB:
                 finally:
                     conn.close()
 
-                self._invalidate_thread_connection()
+                _close_all_registered_connections(path)
                 _INITIALIZED.pop(path, None)
                 _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
                 for suffix in ("-wal", "-shm"):

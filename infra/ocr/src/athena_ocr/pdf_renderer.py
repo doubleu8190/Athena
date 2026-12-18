@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import threading
 from dataclasses import dataclass
 from pathlib import PurePath
 
@@ -96,9 +97,19 @@ def open_validated_image(content: bytes, max_pixels: int) -> Image.Image:
             width, height = img.size
             if width <= 0 or height <= 0 or width * height > max_pixels:
                 raise OcrApiError(422, "ocr_invalid_file", "图片像素尺寸超出允许范围")
-            # 按 EXIF 方向矫正后转为 RGB，确保 PaddleOCR 输入格式一致
+            # 按 EXIF 方向矫正后转为 RGB，确保 PaddleOCR 输入格式一致，并及时释放中间图像
             transposed = ImageOps.exif_transpose(img)
-            return transposed.convert("RGB")
+            if transposed is img:
+                return img.convert("RGB")
+            try:
+                if transposed.mode == "RGB":
+                    result = transposed
+                    transposed = None
+                    return result
+                return transposed.convert("RGB")
+            finally:
+                if transposed is not None:
+                    transposed.close()
     except OcrApiError:
         raise
     except Image.DecompressionBombError as exc:
@@ -226,26 +237,44 @@ def inspect_pdf(
 
 
 class PdfPageRenderer:
-    """在单个 pypdfium2 文档句柄上按需渲染需要 OCR 的页面。"""
+    """在单个 pypdfium2 文档句柄上按需渲染需要 OCR 的页面（线程安全引用计数关闭）。"""
 
     def __init__(self, content: bytes, *, dpi: int, max_pixels: int) -> None:
         self._content = content
         self._scale = dpi / 72.0
         self._max_pixels = max_pixels
         self._pdf: pdfium.PdfDocument | None = None
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._close_requested = False
 
-    def __enter__(self) -> PdfPageRenderer:
+    def open(self) -> PdfPageRenderer:
         try:
-            self._pdf = pdfium.PdfDocument(self._content)
+            pdf = pdfium.PdfDocument(self._content)
         except Exception as exc:
             raise OcrApiError(422, "ocr_invalid_file", "PDF 解析或渲染失败") from exc
+        with self._lock:
+            if self._close_requested:
+                pdf.close()
+                raise RuntimeError("PDF renderer is closed")
+            self._pdf = pdf
         return self
 
+    def close(self) -> None:
+        pdf_to_close: pdfium.PdfDocument | None = None
+        with self._lock:
+            self._close_requested = True
+            if self._in_flight == 0 and self._pdf is not None:
+                pdf_to_close = self._pdf
+                self._pdf = None
+        if pdf_to_close is not None:
+            pdf_to_close.close()
+
+    def __enter__(self) -> PdfPageRenderer:
+        return self.open()
+
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        pdf = self._pdf
-        self._pdf = None
-        if pdf is not None:
-            pdf.close()
+        self.close()
 
     def render_page(self, plan: PdfPagePlan) -> RenderedPdfPage:
         if not plan.needs_ocr:
@@ -254,14 +283,17 @@ class PdfPageRenderer:
                 extracted_text=plan.extracted_text,
                 image=None,
             )
-        if self._pdf is None:
-            raise RuntimeError("PDF renderer is not open")
+        with self._lock:
+            if self._close_requested or self._pdf is None:
+                raise RuntimeError("PDF renderer is not open")
+            pdf = self._pdf
+            self._in_flight += 1
 
         page = None
         bitmap = None
         pil_image: Image.Image | None = None
         try:
-            page = self._pdf[plan.page_number - 1]
+            page = pdf[plan.page_number - 1]
             bitmap = page.render(scale=self._scale)
             rendered_bitmap = bitmap.to_pil()
             try:
@@ -295,6 +327,14 @@ class PdfPageRenderer:
                 bitmap.close()
             if page is not None:
                 page.close()
+            pdf_to_close: pdfium.PdfDocument | None = None
+            with self._lock:
+                self._in_flight -= 1
+                if self._close_requested and self._in_flight == 0 and self._pdf is not None:
+                    pdf_to_close = self._pdf
+                    self._pdf = None
+            if pdf_to_close is not None:
+                pdf_to_close.close()
 
 
 def inspect_and_render_pdf(

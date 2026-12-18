@@ -14,7 +14,6 @@ import com.athena.eval.mapper.EvalGraderResultMapper;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalRunMapper.EvalCostDailyRow;
 import com.athena.eval.mapper.EvalRunMapper.EvalCostDatasetRow;
-import com.athena.eval.mapper.EvalRunMapper.EvalCostTotalsRow;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.model.EvalModels.EvalCostDailyPoint;
@@ -80,16 +79,28 @@ public class EvalReportService {
         }
         String normalizedDatasetId = datasetId != null && !datasetId.isBlank() ? datasetId.trim() : null;
         Instant since = clock.instant().minus(days, ChronoUnit.DAYS);
-        EvalCostTotalsRow totals = evalRunMapper.selectCostTotals(since, normalizedDatasetId);
-        List<EvalCostDailyPoint> daily = buildDailyPoints(
-                evalRunMapper.selectCostDaily(since, normalizedDatasetId));
+        List<EvalCostDailyRow> dailyRows = evalRunMapper.selectCostDaily(since, normalizedDatasetId);
+        List<EvalCostDailyPoint> daily = buildDailyPoints(dailyRows);
         List<EvalCostDatasetBreakdown> byDataset = buildDatasetBreakdown(
                 evalRunMapper.selectCostByDataset(since, normalizedDatasetId));
 
-        int runCount = Math.toIntExact(totals.runCount());
-        int trialCount = Math.toIntExact(totals.trialCount());
-        long totalTokens = totals.inputTokens() + totals.outputTokens();
-        BigDecimal scaledTotalCost = totals.totalCostUsd().setScale(6, RoundingMode.HALF_UP);
+        long totalRunCount = 0L;
+        long totalTrialCount = 0L;
+        long totalInputTokens = 0L;
+        long totalOutputTokens = 0L;
+        BigDecimal totalCostUsd = BigDecimal.ZERO;
+        for (EvalCostDailyRow row : dailyRows) {
+            totalRunCount += row.runCount();
+            totalTrialCount += row.trialCount();
+            totalInputTokens += row.inputTokens();
+            totalOutputTokens += row.outputTokens();
+            totalCostUsd = totalCostUsd.add(row.totalCostUsd());
+        }
+
+        int runCount = Math.toIntExact(totalRunCount);
+        int trialCount = Math.toIntExact(totalTrialCount);
+        long totalTokens = totalInputTokens + totalOutputTokens;
+        BigDecimal scaledTotalCost = totalCostUsd.setScale(6, RoundingMode.HALF_UP);
         BigDecimal avgCostPerRun = runCount > 0
                 ? scaledTotalCost.divide(
                         BigDecimal.valueOf(runCount), 6, RoundingMode.HALF_UP)
@@ -103,8 +114,8 @@ public class EvalReportService {
                 normalizedDatasetId,
                 runCount,
                 trialCount,
-                totals.inputTokens(),
-                totals.outputTokens(),
+                totalInputTokens,
+                totalOutputTokens,
                 totalTokens,
                 scaledTotalCost,
                 avgCostPerRun,

@@ -695,6 +695,9 @@ export function useRunStream({
             executionEpochRef.current.epoch = snapshotEpoch;
             clearLiveReasoning(sessionId, runId);
           } else if (savedReasoningRoundsRef.current.size > 0) {
+            for (const round of savedReasoningRoundsRef.current) {
+              pendingReasoning.delete(round);
+            }
             filterSavedLiveReasoning(
               sessionId,
               runId,

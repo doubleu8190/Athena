@@ -147,9 +147,12 @@ public class SkillController {
     // =========================================================================
 
     @GetMapping("/api/v1/admin/skills")
-    public SkillListResponse listAdminSkills(HttpServletRequest request) {
+    public SkillListResponse listAdminSkills(
+            HttpServletRequest request,
+            @RequestParam(name = "page", defaultValue = "1") @Min(1) int page,
+            @RequestParam(name = "page_size", defaultValue = "100") @Min(1) @Max(200) int pageSize) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return skillService.listAdmin(auth);
+        return skillService.listAdmin(auth, page, pageSize);
     }
 
     @PostMapping(

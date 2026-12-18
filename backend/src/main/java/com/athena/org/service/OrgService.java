@@ -53,6 +53,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +75,8 @@ public class OrgService {
     public static final int MAX_DEPARTMENT_DEPTH = 64;
     static final int MAX_DEPARTMENT_PATH_LENGTH = 2048;
     static final int FEISHU_FETCH_CONCURRENCY = 4;
+    static final int FEISHU_FETCH_QUEUE_CAPACITY = 64;
+    private static final long FEISHU_SYNC_ADVISORY_LOCK_KEY = 0x415448454E414653L;
     private static final int FEISHU_FETCH_KEEP_ALIVE_SECONDS = 30;
     private static final int WRITE_BATCH_SIZE = 200;
     private static final String MOCK_DEPT_EXTERNAL_PREFIX = "mock_dept_";
@@ -88,6 +91,7 @@ public class OrgService {
     private final Clock clock;
     private final AccessPolicyService accessPolicyService;
     private final ThreadPoolExecutor feishuFetchExecutor;
+    private final AtomicBoolean feishuSyncInFlight = new AtomicBoolean(false);
 
     private record OrgRelations(
             Map<String, List<UserDepartmentItem>> departments,
@@ -152,7 +156,7 @@ public class OrgService {
                         FEISHU_FETCH_CONCURRENCY,
                         FEISHU_FETCH_KEEP_ALIVE_SECONDS,
                         TimeUnit.SECONDS,
-                        new ArrayBlockingQueue<>(FEISHU_FETCH_CONCURRENCY),
+                        new ArrayBlockingQueue<>(FEISHU_FETCH_QUEUE_CAPACITY),
                         runnable -> {
                             Thread thread = new Thread(
                                     runnable,
@@ -404,17 +408,25 @@ public class OrgService {
         if (!feishuClient.isEnabled()) {
             throw new DomainException(HttpStatus.CONFLICT, "feishu_not_enabled");
         }
-        List<RemoteDepartment> departments = validateAndOrderDepartments(feishuClient.listDepartments());
-        Set<String> departmentIds = new LinkedHashSet<>();
-        departmentIds.add("0");
-        for (RemoteDepartment department : departments) {
-            departmentIds.add(department.externalId());
+        if (!feishuSyncInFlight.compareAndSet(false, true)) {
+            throw new DomainException(HttpStatus.CONFLICT, "feishu_sync_in_progress");
         }
-        List<RemoteEmployee> employees = fetchDepartmentEmployees(departmentIds);
+        try {
+            List<RemoteDepartment> departments =
+                    validateAndOrderDepartments(feishuClient.listDepartments());
+            Set<String> departmentIds = new LinkedHashSet<>();
+            departmentIds.add("0");
+            for (RemoteDepartment department : departments) {
+                departmentIds.add(department.externalId());
+            }
+            List<RemoteEmployee> employees = fetchDepartmentEmployees(departmentIds);
 
-        MergedEmployees merged = mergeRemoteEmployees(employees);
-        return transactionTemplate.execute(
-                status -> applyFeishuDirectory(preApplyGuard, departments, merged));
+            MergedEmployees merged = mergeRemoteEmployees(employees);
+            return transactionTemplate.execute(
+                    status -> applyFeishuDirectory(preApplyGuard, departments, merged));
+        } finally {
+            feishuSyncInFlight.set(false);
+        }
     }
 
     private List<RemoteEmployee> fetchDepartmentEmployees(Collection<String> departmentIds) {
@@ -767,6 +779,10 @@ public class OrgService {
         if (preApplyGuard != null) {
             preApplyGuard.run();
         }
+        Boolean locked = departmentMapper.tryAcquireAdvisoryXactLock(FEISHU_SYNC_ADVISORY_LOCK_KEY);
+        if (Boolean.FALSE.equals(locked)) {
+            throw new DomainException(HttpStatus.CONFLICT, "feishu_sync_in_progress");
+        }
         Instant now = clock.instant();
         List<DepartmentEntity> existingDepartments = departmentMapper.selectList(null);
         List<UserEntity> nonDeletedUsers = userMapper.selectList(
@@ -1059,19 +1075,59 @@ public class OrgService {
             return;
         }
         List<String> syncedUserIds = new ArrayList<>(membershipsByUserId.keySet());
-        List<UserDepartmentEntity> desiredMemberships = new ArrayList<>();
-        for (List<UserDepartmentEntity> userMemberships : membershipsByUserId.values()) {
-            desiredMemberships.addAll(userMemberships);
-        }
+        Map<UserDepartmentMapper.UserDepartmentPair, Boolean> existingMap = new HashMap<>();
         for (int start = 0; start < syncedUserIds.size(); start += WRITE_BATCH_SIZE) {
             int end = Math.min(start + WRITE_BATCH_SIZE, syncedUserIds.size());
-            userDepartmentMapper.delete(
+            List<UserDepartmentEntity> existingRows = userDepartmentMapper.selectList(
                     new LambdaQueryWrapper<UserDepartmentEntity>()
                             .in(UserDepartmentEntity::getUserId, syncedUserIds.subList(start, end)));
+            for (UserDepartmentEntity row : existingRows) {
+                existingMap.put(
+                        new UserDepartmentMapper.UserDepartmentPair(
+                                row.getUserId(), row.getDepartmentId()),
+                        Boolean.TRUE.equals(row.getPrimaryDepartment()));
+            }
         }
-        for (int start = 0; start < desiredMemberships.size(); start += WRITE_BATCH_SIZE) {
-            int end = Math.min(start + WRITE_BATCH_SIZE, desiredMemberships.size());
-            userDepartmentMapper.insertBatch(desiredMemberships.subList(start, end));
+
+        Map<UserDepartmentMapper.UserDepartmentPair, UserDepartmentEntity> desiredMap =
+                new LinkedHashMap<>();
+        for (List<UserDepartmentEntity> userMemberships : membershipsByUserId.values()) {
+            for (UserDepartmentEntity row : userMemberships) {
+                desiredMap.put(
+                        new UserDepartmentMapper.UserDepartmentPair(
+                                row.getUserId(), row.getDepartmentId()),
+                        row);
+            }
+        }
+
+        List<UserDepartmentMapper.UserDepartmentPair> toDelete = new ArrayList<>();
+        for (Map.Entry<UserDepartmentMapper.UserDepartmentPair, Boolean> entry :
+                existingMap.entrySet()) {
+            UserDepartmentEntity desired = desiredMap.get(entry.getKey());
+            if (desired == null
+                    || !entry.getValue().equals(Boolean.TRUE.equals(desired.getPrimaryDepartment()))) {
+                toDelete.add(entry.getKey());
+            }
+        }
+
+        List<UserDepartmentEntity> toInsert = new ArrayList<>();
+        for (Map.Entry<UserDepartmentMapper.UserDepartmentPair, UserDepartmentEntity> entry :
+                desiredMap.entrySet()) {
+            Boolean existingPrimary = existingMap.get(entry.getKey());
+            if (existingPrimary == null
+                    || !existingPrimary.equals(
+                            Boolean.TRUE.equals(entry.getValue().getPrimaryDepartment()))) {
+                toInsert.add(entry.getValue());
+            }
+        }
+
+        for (int start = 0; start < toDelete.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, toDelete.size());
+            userDepartmentMapper.deletePairsBatch(toDelete.subList(start, end));
+        }
+        for (int start = 0; start < toInsert.size(); start += WRITE_BATCH_SIZE) {
+            int end = Math.min(start + WRITE_BATCH_SIZE, toInsert.size());
+            userDepartmentMapper.insertBatch(toInsert.subList(start, end));
         }
     }
 

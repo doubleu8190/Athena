@@ -104,7 +104,16 @@ class _PaddleOcrBackend:
     def recognize_image(self, image: Image.Image) -> list[OcrTextLine]:
         import numpy as np
 
-        rgb_array = np.asarray(image.convert("RGB"))
+        converted: Image.Image | None = None
+        try:
+            target = image
+            if image.mode != "RGB":
+                converted = image.convert("RGB")
+                target = converted
+            rgb_array = np.asarray(target)
+        finally:
+            if converted is not None:
+                converted.close()
         if hasattr(self._ocr, "predict"):
             raw = self._ocr.predict(rgb_array)
         else:
@@ -145,6 +154,9 @@ class OcrSession:
         self._pending: asyncio.Future[list[OcrTextLine]] | None = None
         self._pending_image: Image.Image | None = None
         self._closed = False
+
+    def remaining_timeout(self) -> float:
+        return self._deadline - time.monotonic()
 
     async def _recognize(self, image: Image.Image) -> list[OcrTextLine]:
         if self._closed or self._pending is not None or self._pending_image is not None:

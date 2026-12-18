@@ -34,6 +34,13 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
         @ResultMap("mybatis-plus_McpToolEntity")
         McpToolEntity selectActiveByIdForUpdate(@Param("id") String id);
 
+        default List<McpToolEntity> selectActiveByIdsForUpdate(List<String> ids) {
+                if (ids == null || ids.isEmpty()) {
+                        return List.of();
+                }
+                return selectActiveByIdsForUpdateInternal(ids);
+        }
+
         /**
          * 按工具 ID 升序加行锁批量读取所属 Server 未软删除的工具，防止并发死锁。
          */
@@ -49,7 +56,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "</script>"
         })
         @ResultMap("mybatis-plus_McpToolEntity")
-        List<McpToolEntity> selectActiveByIdsForUpdate(@Param("ids") List<String> ids);
+        List<McpToolEntity> selectActiveByIdsForUpdateInternal(@Param("ids") List<String> ids);
 
         /**
          * 重新发现时仅更新工具发现字段，避免覆盖管理员并发保存的审批开关与展示元信息。
@@ -68,6 +75,13 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         @Param("inputSchema") Map<String, Object> inputSchema,
                         @Param("outputSchema") Map<String, Object> outputSchema);
 
+        default int updateDiscoveredFieldsBatch(List<McpToolEntity> rows) {
+                if (rows == null || rows.isEmpty()) {
+                        return 0;
+                }
+                return updateDiscoveredFieldsBatchInternal(rows);
+        }
+
         @Update({
                         "<script>",
                         "UPDATE mcp_tools AS t SET ",
@@ -85,7 +99,14 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "WHERE t.id = v.id",
                         "</script>"
         })
-        int updateDiscoveredFieldsBatch(@Param("rows") List<McpToolEntity> rows);
+        int updateDiscoveredFieldsBatchInternal(@Param("rows") List<McpToolEntity> rows);
+
+        default int updateApprovalByIds(List<String> ids, boolean requiresApproval) {
+                if (ids == null || ids.isEmpty()) {
+                        return 0;
+                }
+                return updateApprovalByIdsInternal(ids, requiresApproval);
+        }
 
         @Update({
                         "<script>",
@@ -96,9 +117,16 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "</foreach>",
                         "</script>"
         })
-        int updateApprovalByIds(
+        int updateApprovalByIdsInternal(
                         @Param("ids") List<String> ids,
                         @Param("requiresApproval") boolean requiresApproval);
+
+        default int updateMainAgentBindingByIds(List<String> ids, boolean boundToMainAgent) {
+                if (ids == null || ids.isEmpty()) {
+                        return 0;
+                }
+                return updateMainAgentBindingByIdsInternal(ids, boundToMainAgent);
+        }
 
         @Update({
                         "<script>",
@@ -109,7 +137,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "</foreach>",
                         "</script>"
         })
-        int updateMainAgentBindingByIds(
+        int updateMainAgentBindingByIdsInternal(
                         @Param("ids") List<String> ids,
                         @Param("boundToMainAgent") boolean boundToMainAgent);
 

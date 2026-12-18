@@ -201,12 +201,25 @@ public class SkillService {
 
     @SuppressWarnings("null")
     public SkillListResponse listAdmin(AuthContext actor) {
+        return listAdmin(actor, 1, 100);
+    }
+
+    @SuppressWarnings("null")
+    public SkillListResponse listAdmin(AuthContext actor, int page, int pageSize) {
         requireAdminOrDeptAdmin(actor);
         ReadableResourceCriteria criteria = accessPolicyService.readableResourceCriteria(actor.user().id());
         if (criteria == null) {
             return new SkillListResponse(List.of());
         }
-        return new SkillListResponse(buildSummaries(skillMapper.selectManageableAdmin(criteria)));
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(200, Math.max(1, pageSize));
+        long offset = (long) (safePage - 1) * safeSize;
+        long total = skillMapper.countManageableAdmin(criteria);
+        if (total == 0L || offset >= total) {
+            return new SkillListResponse(List.of());
+        }
+        return new SkillListResponse(
+                buildSummaries(skillMapper.selectManageableAdminPage(criteria, safeSize, offset)));
     }
 
     public SkillMarkdownParseResponse parseAdminMarkdown(
@@ -298,17 +311,34 @@ public class SkillService {
             if (!cleanupRegistered.get()) {
                 packageService.deletePackageQuietly(objectKey);
             }
-            if (e instanceof DataIntegrityViolationException) {
+            if (e instanceof DataIntegrityViolationException die) {
                 SkillVersionEntity replay = findIdempotentVersion(
                         userId, SkillRequestOperation.IMPORT, normKey, fingerprint);
                 if (replay != null) {
                     return buildAdminDetails(
                             requireManageableAdminSkill(userId, replay.getSkillId()));
                 }
-                throw new DomainException(HttpStatus.CONFLICT, "skill_slug_conflict");
+                throw mapSkillIntegrityException(die);
             }
             throw e;
         }
+    }
+
+    private static DomainException mapSkillIntegrityException(DataIntegrityViolationException ex) {
+        String msg = ex.getMostSpecificCause() != null
+                ? ex.getMostSpecificCause().getMessage()
+                : ex.getMessage();
+        String lower = msg != null ? msg.toLowerCase(Locale.ROOT) : "";
+        if (lower.contains("unique") || lower.contains("duplicate key")) {
+            if (lower.contains("idempotency")) {
+                return new DomainException(HttpStatus.CONFLICT, "idempotency_key_conflict");
+            }
+            return new DomainException(HttpStatus.CONFLICT, "skill_slug_conflict");
+        }
+        if (lower.contains("foreign key") || lower.contains("check constraint")) {
+            return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_persistence_invalid");
+        }
+        return new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "skill_persistence_failed");
     }
 
     private SkillAdminDetailsResponse persistImportedPackage(

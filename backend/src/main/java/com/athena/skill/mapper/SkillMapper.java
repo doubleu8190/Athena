@@ -120,4 +120,67 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
             </script>
             """)
     List<SkillEntity> selectManageableAdmin(@Param("criteria") ReadableResourceCriteria criteria);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM skills
+            WHERE deleted_at IS NULL
+              AND (
+                <choose>
+                  <when test="criteria.superAdmin">
+                    visibility_scope IN ('company', 'department')
+                  </when>
+                  <otherwise>
+                    visibility_scope = 'department'
+                    <if test="criteria.deptAdmin and !criteria.managedDepartmentIds.isEmpty()">
+                      AND owner_department_id IN
+                      <foreach collection="criteria.managedDepartmentIds" item="managedDeptId"
+                               open="(" separator="," close=")">
+                        #{managedDeptId}
+                      </foreach>
+                    </if>
+                    <if test="!criteria.deptAdmin or criteria.managedDepartmentIds.isEmpty()">
+                      AND FALSE
+                    </if>
+                  </otherwise>
+                </choose>
+              )
+            </script>
+            """)
+    long countManageableAdmin(@Param("criteria") ReadableResourceCriteria criteria);
+
+    @Select("""
+            <script>
+            SELECT *
+            FROM skills
+            WHERE deleted_at IS NULL
+              AND (
+                <choose>
+                  <when test="criteria.superAdmin">
+                    visibility_scope IN ('company', 'department')
+                  </when>
+                  <otherwise>
+                    visibility_scope = 'department'
+                    <if test="criteria.deptAdmin and !criteria.managedDepartmentIds.isEmpty()">
+                      AND owner_department_id IN
+                      <foreach collection="criteria.managedDepartmentIds" item="managedDeptId"
+                               open="(" separator="," close=")">
+                        #{managedDeptId}
+                      </foreach>
+                    </if>
+                    <if test="!criteria.deptAdmin or criteria.managedDepartmentIds.isEmpty()">
+                      AND FALSE
+                    </if>
+                  </otherwise>
+                </choose>
+              )
+            ORDER BY slug ASC, id ASC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<SkillEntity> selectManageableAdminPage(
+            @Param("criteria") ReadableResourceCriteria criteria,
+            @Param("limit") int limit,
+            @Param("offset") long offset);
 }

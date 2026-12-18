@@ -15,10 +15,29 @@ public interface DatabaseMaintenanceMapper {
                         + "WHERE id IN ("
                         + "    SELECT id FROM auth_sessions "
                         + "    WHERE expires_at < #{cutoff} "
-                        + "       OR (revoked_at IS NOT NULL AND revoked_at < #{cutoff}) "
                         + "    LIMIT #{limit}"
                         + ")")
-        int deleteExpiredAuthSessions(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+        int deleteExpiredAuthSessionsByExpiry(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+
+        @Delete("DELETE FROM auth_sessions "
+                        + "WHERE id IN ("
+                        + "    SELECT id FROM auth_sessions "
+                        + "    WHERE revoked_at IS NOT NULL AND revoked_at < #{cutoff} "
+                        + "    LIMIT #{limit}"
+                        + ")")
+        int deleteExpiredAuthSessionsByRevocation(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+
+        default int deleteExpiredAuthSessions(Instant cutoff, int limit) {
+                if (limit <= 0) {
+                        return 0;
+                }
+                int deletedByExpiry = deleteExpiredAuthSessionsByExpiry(cutoff, limit);
+                int remaining = limit - deletedByExpiry;
+                if (remaining <= 0) {
+                        return deletedByExpiry;
+                }
+                return deletedByExpiry + deleteExpiredAuthSessionsByRevocation(cutoff, remaining);
+        }
 
         @Delete("DELETE FROM run_requests "
                         + "WHERE id IN ("

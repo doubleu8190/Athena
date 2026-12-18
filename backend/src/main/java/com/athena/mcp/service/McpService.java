@@ -54,6 +54,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -300,6 +302,7 @@ public class McpService {
                 alignServerToolsInTx(serverId, preparedTools, now);
                 List<VisibilityGrant> grants = accessPolicyService.replaceResourceGrants(
                                 ResourceType.MCP_SERVER, serverId, visibility.grants());
+                evictServerSessionsAfterCommit(serverId);
                 return toServerResponse(locked, secrets.keySet(), grants);
         }
 
@@ -388,6 +391,7 @@ public class McpService {
                                 ? accessPolicyService.replaceResourceGrants(
                                                 ResourceType.MCP_SERVER, serverId, plan.visibility().grants())
                                 : accessPolicyService.listGrants(ResourceType.MCP_SERVER, serverId);
+                evictServerSessionsAfterCommit(serverId);
                 return toServerResponse(
                                 locked, plan.validatedSecrets().keySet(), grants);
         }
@@ -413,6 +417,9 @@ public class McpService {
                                         locked.setConfigVersion(locked.getConfigVersion() + 1);
                                         serverMapper.updateById(locked);
 
+                                        if (!enabled) {
+                                                evictServerSessionsAfterCommit(serverId);
+                                        }
                                         Map<String, String> decrypted = decryptSecrets(locked);
                                         List<VisibilityGrant> grants = accessPolicyService
                                                         .listGrants(ResourceType.MCP_SERVER, serverId);
@@ -480,8 +487,26 @@ public class McpService {
                                         locked.setSecretsNonce(null);
                                         locked.setSecretsKeyVersion(null);
                                         serverMapper.updateById(locked);
+                                        evictServerSessionsAfterCommit(serverId);
                                         return null;
                                 });
+        }
+
+        private void evictServerSessionsAfterCommit(String serverId) {
+                if (serverId == null || serverId.isBlank()) {
+                        return;
+                }
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                        TransactionSynchronizationManager.registerSynchronization(
+                                        new TransactionSynchronization() {
+                                                @Override
+                                                public void afterCommit() {
+                                                        transportClient.evictServerSessions(serverId);
+                                                }
+                                        });
+                } else {
+                        transportClient.evictServerSessions(serverId);
+                }
         }
 
         /**

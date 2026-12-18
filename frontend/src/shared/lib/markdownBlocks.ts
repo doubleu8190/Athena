@@ -4,7 +4,6 @@ const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const LIST_ITEM_START = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/;
 const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
 const TOP_LEVEL_REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)[^\]\n]+\]:/;
-const FOOTNOTE_SYNTAX = /\[\^[^\]\n]+\]/;
 
 const RAW_HTML_BLOCKS: ReadonlyArray<{ start: RegExp; close: RegExp }> = [
   {
@@ -248,12 +247,124 @@ export function splitMarkdownBlocks(text: string): string[] {
   return blocks.filter((block) => block.length > 0);
 }
 
+function hasFootnoteSyntaxOutsideCode(text: string): boolean {
+  if (!text.includes("[^")) {
+    return false;
+  }
+  let fence: OpenFence | null = null;
+  let lineStart = 0;
+
+  while (lineStart < text.length) {
+    const newlineIndex = text.indexOf("\n", lineStart);
+    const lineEnd = newlineIndex === -1 ? text.length : newlineIndex;
+    let line = text.slice(lineStart, lineEnd);
+    if (line.endsWith("\r")) {
+      line = line.slice(0, -1);
+    }
+    lineStart = newlineIndex === -1 ? text.length : newlineIndex + 1;
+
+    if (fence) {
+      if (closesFence(line, fence)) {
+        fence = null;
+      }
+      continue;
+    }
+    const opened = openingFence(line);
+    if (opened) {
+      fence = opened;
+      continue;
+    }
+    if (lineHasFootnoteOutsideInlineCode(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function lineHasFootnoteOutsideInlineCode(line: string): boolean {
+  if (!line.includes("[^")) {
+    return false;
+  }
+
+  let backtickRunsByLength: Map<number, number[]> | null = null;
+  let backtickCursors: Map<number, number> | null = null;
+  if (line.includes("`")) {
+    backtickRunsByLength = new Map();
+    backtickCursors = new Map();
+    let pos = 0;
+    while (pos < line.length) {
+      if (line.charCodeAt(pos) === 96 /* ` */) {
+        const start = pos;
+        let len = 1;
+        while (pos + len < line.length && line.charCodeAt(pos + len) === 96) {
+          len += 1;
+        }
+        let starts = backtickRunsByLength.get(len);
+        if (!starts) {
+          starts = [];
+          backtickRunsByLength.set(len, starts);
+          backtickCursors.set(len, 0);
+        }
+        starts.push(start);
+        pos += len;
+      } else {
+        pos += 1;
+      }
+    }
+  }
+
+  let i = 0;
+  while (i < line.length) {
+    const ch = line.charCodeAt(i);
+    if (ch === 96 /* ` */ && backtickRunsByLength && backtickCursors) {
+      let tickCount = 1;
+      while (i + tickCount < line.length && line.charCodeAt(i + tickCount) === 96) {
+        tickCount += 1;
+      }
+      const starts = backtickRunsByLength.get(tickCount);
+      let cursor = backtickCursors.get(tickCount) ?? 0;
+      if (starts) {
+        while (cursor < starts.length && starts[cursor] <= i) {
+          cursor += 1;
+        }
+        backtickCursors.set(tickCount, cursor);
+        if (cursor < starts.length) {
+          i = starts[cursor] + tickCount;
+          backtickCursors.set(tickCount, cursor + 1);
+          continue;
+        }
+      }
+      // 未闭合反引号按普通字符处理，继续扫描同行后续内容
+      i += tickCount;
+      continue;
+    }
+    if (ch === 91 /* [ */ && i + 2 < line.length && line.charCodeAt(i + 1) === 94 /* ^ */) {
+      const closeBracket = line.indexOf("]", i + 2);
+      if (closeBracket === -1) {
+        return false;
+      }
+      if (closeBracket > i + 2) {
+        return true;
+      }
+      // 空括号 [^] 不是合法脚注，继续扫描同行后续内容
+      i = closeBracket + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+
 interface ReferenceDefinitionScan {
   definitions: string[];
   definitionOnly: boolean;
 }
 
-function scanLeadingReferenceDefinitions(block: string): ReferenceDefinitionScan {
+function scanLeadingReferenceDefinitions(
+  block: string,
+  allowUnterminatedLastLine: boolean,
+): ReferenceDefinitionScan {
+  const hasTrailingNewline = block.endsWith("\n");
   const lines = block.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   let index = 0;
   while (index < lines.length && BLANK_LINE.test(lines[index])) {
@@ -261,6 +372,11 @@ function scanLeadingReferenceDefinitions(block: string): ReferenceDefinitionScan
   }
   const definitions: string[] = [];
   while (index < lines.length && TOP_LEVEL_REFERENCE_DEFINITION.test(lines[index])) {
+    const isUnterminatedFinalLine =
+      !allowUnterminatedLastLine && !hasTrailingNewline && index === lines.length - 1;
+    if (isUnterminatedFinalLine) {
+      break;
+    }
     definitions.push(lines[index]);
     index += 1;
   }
@@ -272,11 +388,14 @@ function scanLeadingReferenceDefinitions(block: string): ReferenceDefinitionScan
 
 export function prepareMarkdownBlocks(text: string): string[] {
   // 引用定义可影响前后所有块，脚注编号与尾注位置依赖整篇范围。
-  if (FOOTNOTE_SYNTAX.test(text)) {
+  if (hasFootnoteSyntaxOutsideCode(text)) {
     return [text];
   }
   const blocks = splitMarkdownBlocks(text);
-  const scans = blocks.map(scanLeadingReferenceDefinitions);
+  const lastIndex = blocks.length - 1;
+  const scans = blocks.map((block, index) =>
+    scanLeadingReferenceDefinitions(block, index < lastIndex),
+  );
   const definitions = scans.flatMap((scan) => scan.definitions);
   if (definitions.length === 0) {
     return blocks;

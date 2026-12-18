@@ -9,6 +9,8 @@ import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -42,6 +44,7 @@ public class AutoTitleService {
     private final ModelProfileService modelProfileService;
     private final OpenAiStreamingClient llmClient;
     private final Semaphore generationSlots = new Semaphore(MAX_CONCURRENT_GENERATIONS);
+    private final Set<String> inFlightSessions = ConcurrentHashMap.newKeySet();
 
     public AutoTitleService(
             SessionMapper sessionMapper,
@@ -60,7 +63,12 @@ public class AutoTitleService {
         if (ownerId == null || sessionId == null || userText == null || userText.isBlank()) {
             return;
         }
+        if (!inFlightSessions.add(sessionId)) {
+            log.info("auto_title_skipped session_id={} reason=already_in_flight", sessionId);
+            return;
+        }
         if (!generationSlots.tryAcquire()) {
+            inFlightSessions.remove(sessionId);
             log.info("auto_title_skipped session_id={} reason=concurrency_limit", sessionId);
             return;
         }
@@ -76,10 +84,12 @@ public class AutoTitleService {
                                     sessionId,
                                     e.getMessage());
                         } finally {
+                            inFlightSessions.remove(sessionId);
                             generationSlots.release();
                         }
                     });
         } catch (RuntimeException e) {
+            inFlightSessions.remove(sessionId);
             generationSlots.release();
             throw e;
         }

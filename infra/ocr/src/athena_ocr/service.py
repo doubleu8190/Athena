@@ -69,12 +69,15 @@ async def recognize_bytes(
     file_type = detect_file_type(filename, content)
 
     if file_type == "image":
-        image = await asyncio.to_thread(
-            open_validated_image, content, settings.max_image_pixels
-        )
-        batch_lines = await engine.recognize_images([image])
+        async with engine.session() as session:
+            remaining = session.remaining_timeout()
+            if remaining <= 0:
+                raise OcrApiError(504, "ocr_timeout", "OCR 推理超时，请减少单次页数后重试")
+            image = await asyncio.to_thread(
+                open_validated_image, content, settings.max_image_pixels
+            )
+            lines = await session.recognize_page(image)
 
-        lines = batch_lines[0] if batch_lines else []
         page_text = "\n".join(line.text for line in lines if line.text)
         page_result = OcrPageResult(
             page=1,
@@ -108,17 +111,53 @@ async def recognize_bytes(
     if any(plan.needs_ocr for plan in inspection.pages):
         # 渲染与推理都在并发许可内逐页执行，单页位图识别完成后立即释放
         async with engine.session() as session:
-            with PdfPageRenderer(
+            renderer = PdfPageRenderer(
                 content,
                 dpi=effective_dpi,
                 max_pixels=settings.max_image_pixels,
-            ) as renderer:
+            )
+            await asyncio.to_thread(renderer.open)
+            try:
                 for plan in inspection.pages:
                     if not plan.needs_ocr:
                         page_results.append(_text_page_result(plan, include_details))
                         continue
 
-                    rendered = await asyncio.to_thread(renderer.render_page, plan)
+                    remaining = session.remaining_timeout()
+                    if remaining <= 0:
+                        raise OcrApiError(
+                            504, "ocr_timeout", "OCR 推理超时，请减少单次页数后重试"
+                        )
+                    render_task = asyncio.create_task(
+                        asyncio.to_thread(renderer.render_page, plan)
+                    )
+
+                    def _cleanup_unconsumed_render(
+                        task: asyncio.Task[object],
+                    ) -> None:
+                        if task.cancelled():
+                            return
+                        exc = task.exception()
+                        if exc is not None:
+                            return
+                        res = task.result()
+                        img = getattr(res, "image", None)
+                        if img is not None:
+                            img.close()
+
+                    try:
+                        rendered = await asyncio.wait_for(
+                            asyncio.shield(render_task), timeout=remaining
+                        )
+                    except TimeoutError as exc:
+                        render_task.add_done_callback(_cleanup_unconsumed_render)
+                        raise OcrApiError(
+                            504, "ocr_timeout", "OCR 推理超时，请减少单次页数后重试"
+                        ) from exc
+                    except asyncio.CancelledError:
+                        render_task.add_done_callback(_cleanup_unconsumed_render)
+                        raise
+
                     page_image = rendered.image
                     if page_image is None:
                         raise OcrApiError(500, "ocr_internal_error", "PDF 页面未生成位图")
@@ -133,6 +172,8 @@ async def recognize_bytes(
                             details=lines if include_details else None,
                         )
                     )
+            finally:
+                await asyncio.to_thread(renderer.close)
     else:
         for plan in inspection.pages:
             page_results.append(_text_page_result(plan, include_details))

@@ -153,14 +153,26 @@ def _check_schedule_conflicts(
                         },
                     )
 
+    conflict_clauses = ["a.candidate_id = ?"]
+    active_params: list[Any] = [end_norm, start_norm, candidate_id]
+    if unique_interviewers:
+        iv_placeholders = ",".join("?" for _ in unique_interviewers)
+        conflict_clauses.append(
+            "EXISTS (SELECT 1 FROM interview_interviewers ii "
+            f"WHERE ii.interview_id = i.interview_id AND ii.interviewer_id IN ({iv_placeholders}))"
+        )
+        active_params.extend(unique_interviewers)
+    if mode == "ONSITE" and room_id:
+        conflict_clauses.append("i.room_id = ?")
+        active_params.append(room_id)
     active_sql = (
         "SELECT i.interview_id, i.application_id, i.room_id, i.interviewer_ids_json, "
         "i.start_at, i.end_at, a.candidate_id "
         "FROM interviews i JOIN applications a ON a.application_id = i.application_id "
         "WHERE i.status NOT IN ('CANCELLED', 'CANDIDATE_NO_SHOW') "
-        "AND i.start_at < ? AND i.end_at > ?"
+        "AND i.start_at < ? AND i.end_at > ? "
+        f"AND ({' OR '.join(conflict_clauses)})"
     )
-    active_params: list[Any] = [end_norm, start_norm]
     if exclude_interview_id:
         active_sql += " AND i.interview_id != ?"
         active_params.append(exclude_interview_id)

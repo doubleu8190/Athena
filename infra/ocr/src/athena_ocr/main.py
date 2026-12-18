@@ -24,6 +24,92 @@ from athena_ocr.schemas import (
 from athena_ocr.service import recognize_bytes
 
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
+_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
+_BASE64_JSON_OVERHEAD_BYTES = 64 * 1024
+
+
+class _RequestBodyTooLarge(Exception):
+    """ASGI 流式请求体字节超限内部异常。"""
+
+
+class _BodySizeLimitMiddleware:
+    """ASGI 层流式请求体字节限流，在框架解析 multipart/JSON 前拦截超大请求体。"""
+
+    def __init__(self, app: object, *, max_file_bytes: int) -> None:
+        self._app = app
+        self._path_limits = {
+            "/v1/ocr/recognize": max_file_bytes + _MULTIPART_OVERHEAD_BYTES,
+            "/v1/ocr/recognize/base64": base64_char_limit(max_file_bytes)
+            + _BASE64_JSON_OVERHEAD_BYTES,
+        }
+        self._max_file_bytes = max_file_bytes
+
+    async def __call__(self, scope: dict, receive: object, send: object) -> None:
+        if scope.get("type") != "http" or scope.get("method") != "POST":
+            await self._app(scope, receive, send)  # type: ignore[operator]
+            return
+
+        limit = self._path_limits.get(scope.get("path", ""))
+        if limit is None:
+            await self._app(scope, receive, send)  # type: ignore[operator]
+            return
+
+        for key, value in scope.get("headers") or ():
+            if key.lower() == b"content-length":
+                try:
+                    content_length = int(value.decode("ascii").strip())
+                except (ValueError, UnicodeDecodeError):
+                    content_length = -1
+                if content_length > limit:
+                    await self._send_413(send)
+                    return
+
+        bytes_read = 0
+        response_started = False
+
+        async def limited_receive() -> dict:
+            nonlocal bytes_read
+            message = await receive()  # type: ignore[operator]
+            if message.get("type") == "http.request":
+                body = message.get("body") or b""
+                bytes_read += len(body)
+                if bytes_read > limit:
+                    raise _RequestBodyTooLarge()
+            return message
+
+        async def tracking_send(message: dict) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)  # type: ignore[operator]
+
+        try:
+            await self._app(scope, limited_receive, tracking_send)  # type: ignore[operator]
+        except _RequestBodyTooLarge:
+            if not response_started:
+                await self._send_413(send)
+
+    async def _send_413(self, send: object) -> None:
+        req_id = f"ocr_{uuid.uuid4().hex[:16]}"
+        response = JSONResponse(
+            status_code=413,
+            content={
+                "error": {
+                    "code": "ocr_file_too_large",
+                    "message": f"文件大小超过上限 ({self._max_file_bytes} 字节)",
+                    "request_id": req_id,
+                }
+            },
+        )
+        await response(
+            {"type": "http"},
+            self._noop_receive,
+            send,  # type: ignore[arg-type]
+        )
+
+    @staticmethod
+    async def _noop_receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
 
 
 async def _read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
@@ -70,6 +156,10 @@ def create_app(
         version="0.1.0",
         description="独立无状态 PaddleOCR 识别微服务（支持图片与混合型 PDF 按页识别）",
         lifespan=lifespan,
+    )
+    app.add_middleware(
+        _BodySizeLimitMiddleware,
+        max_file_bytes=resolved_settings.max_file_bytes,
     )
     app.state.settings = resolved_settings
     app.state.engine = engine

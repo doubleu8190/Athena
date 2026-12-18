@@ -94,7 +94,10 @@ export function AdminEvalsPage() {
   const activeDataset: EvalDataset | null =
     datasets.find((d) => d.id === selectedDatasetId) ?? datasets[0] ?? null;
 
-  const casesQuery = useEvalCases(activeDataset?.id ?? null);
+  const casesQuery = useEvalCases(
+    activeDataset?.id ?? null,
+    activeTab === "datasets",
+  );
   const runsQuery = useEvalRuns(
     undefined,
     runsPage,
@@ -105,8 +108,14 @@ export function AdminEvalsPage() {
   const runsTotal = runsQuery.data?.total ?? 0;
   const activeRun: EvalRun | null =
     runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
-  const trialsQuery = useEvalTrials(activeRun?.id ?? null);
-  const trialDetailQuery = useEvalTrialDetail(selectedTrialId);
+  const trialsQuery = useEvalTrials(
+    activeRun?.id ?? null,
+    activeTab === "runs",
+  );
+  const trialDetailQuery = useEvalTrialDetail(
+    selectedTrialId,
+    activeTab === "runs",
+  );
 
   const deleteDatasetMutation = useDeleteEvalDatasetMutation();
   const publishDatasetMutation = usePublishEvalDatasetMutation();

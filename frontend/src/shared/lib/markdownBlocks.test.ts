@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { splitMarkdownBlocks } from "./markdownBlocks";
+import { prepareMarkdownBlocks, splitMarkdownBlocks } from "./markdownBlocks";
 
 describe("流式 Markdown 分块", () => {
   it("按空行切分段落，已闭合块的文本在后续追加时保持不变", () => {
@@ -133,5 +133,34 @@ describe("流式 Markdown 分块", () => {
 
     const htmlInFence = "前\n\n```html\n<div>\n\n代码\n```\n\n后";
     expect(splitMarkdownBlocks(htmlInFence)).toHaveLength(3);
+  });
+
+  it("脚注检测正确处理未闭合反引号与前置空括号边界", () => {
+    const unclosedTickWithFootnote = "前 ` 未闭合 [^1]\n\n[^1]: 注释";
+    expect(prepareMarkdownBlocks(unclosedTickWithFootnote)).toEqual([
+      unclosedTickWithFootnote,
+    ]);
+
+    const emptyBracketThenFootnote = "[^] [^1]\n\n[^1]: 注释";
+    expect(prepareMarkdownBlocks(emptyBracketThenFootnote)).toEqual([
+      emptyBracketThenFootnote,
+    ]);
+
+    const closedTickFootnote = "前 `[^1]` 后\n\n第二段";
+    expect(prepareMarkdownBlocks(closedTickFootnote)).toEqual([
+      "前 `[^1]` 后\n\n",
+      "第二段",
+    ]);
+
+    const emptyBracketOnly = "前 [^] 后\n\n第二段";
+    expect(prepareMarkdownBlocks(emptyBracketOnly)).toEqual([
+      "前 [^] 后\n\n",
+      "第二段",
+    ]);
+
+    const mismatchedTickLength = "前 `` 未闭合 ` [^1]\n\n[^1]: 注释";
+    expect(prepareMarkdownBlocks(mismatchedTickLength)).toEqual([
+      mismatchedTickLength,
+    ]);
   });
 });

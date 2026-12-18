@@ -37,4 +37,7 @@ public interface DepartmentMapper extends BaseMapper<DepartmentEntity> {
             "</script>"
     })
     void upsertBatchInternal(@Param("rows") List<DepartmentEntity> rows);
+
+    @org.apache.ibatis.annotations.Select("SELECT pg_try_advisory_xact_lock(#{lockKey})")
+    Boolean tryAcquireAdvisoryXactLock(@Param("lockKey") long lockKey);
 }

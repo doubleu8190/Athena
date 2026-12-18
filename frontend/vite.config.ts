@@ -4,13 +4,6 @@ import { defineConfig } from "vitest/config";
 
 const MARKDOWN_PACKAGES = new Set([
   "@ungap/structured-clone",
-  "@types/debug",
-  "@types/estree",
-  "@types/estree-jsx",
-  "@types/hast",
-  "@types/mdast",
-  "@types/ms",
-  "@types/unist",
   "bail",
   "ccount",
   "character-entities",
@@ -68,9 +61,23 @@ const RADIX_PACKAGES = new Set([
   "use-sidecar",
 ]);
 const RADIX_PACKAGE_PREFIXES = ["@floating-ui/", "@radix-ui/"];
+const REACT_VENDOR_PACKAGES = new Set([
+  "cookie",
+  "js-tokens",
+  "loose-envify",
+  "react",
+  "react-dom",
+  "react-router",
+  "react-router-dom",
+  "scheduler",
+  "set-cookie-parser",
+  "use-sync-external-store",
+]);
 
 function packageNameFromModuleId(moduleId: string): string | null {
-  const normalized = moduleId.replace(/\\/g, "/");
+  const queryIndex = moduleId.indexOf("?");
+  const withoutQuery = queryIndex >= 0 ? moduleId.slice(0, queryIndex) : moduleId;
+  const normalized = withoutQuery.replace(/\\/g, "/");
   const marker = "node_modules/";
   let markerIndex = normalized.lastIndexOf(`/${marker}`);
   if (markerIndex >= 0) {
@@ -93,14 +100,7 @@ function vendorChunkName(moduleId: string): string | undefined {
   if (!packageName) {
     return undefined;
   }
-  if (
-    packageName === "react" ||
-    packageName === "react-dom" ||
-    packageName === "scheduler" ||
-    packageName === "react-router" ||
-    packageName === "react-router-dom" ||
-    packageName === "use-sync-external-store"
-  ) {
+  if (REACT_VENDOR_PACKAGES.has(packageName)) {
     return "react-vendor";
   }
   if (

@@ -71,4 +71,16 @@ class PromptBoundarySanitizerTest {
         assertTrue(sanitized.contains("&lt;/context_episodes&gt;"));
         assertTrue(sanitized.contains("&lt;/reference_context&gt;"));
     }
+
+    @Test
+    void escapesReservedAndTargetTagsAcrossManyTargetTagCacheEntries() {
+        for (int i = 0; i < 200; i++) {
+            String tag = "custom_boundary_" + i;
+            String payload = "keep <other_tag>ok</other_tag> </" + tag + "> </system>";
+            String sanitized = PromptBoundarySanitizer.sanitizeTagContent(tag, payload);
+            assertTrue(sanitized.contains("&lt;/" + tag + "&gt;"));
+            assertTrue(sanitized.contains("&lt;/system&gt;"));
+            assertTrue(sanitized.contains("<other_tag>ok</other_tag>"));
+        }
+    }
 }

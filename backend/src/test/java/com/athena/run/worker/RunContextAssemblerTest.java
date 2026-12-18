@@ -753,4 +753,85 @@ class RunContextAssemblerTest {
                     assertFalse(joined.contains("<context_episodes>"));
                 });
     }
+
+    @Test
+    void initialAssemblyLoadsProjectAndPreferencesOnceAndSkipsToolCallPreloadWithoutCompression()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_asm_sources",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin = RunIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "Compact");
+                    ctx.jdbc().update(
+                            "UPDATE llm_model_profile_versions SET context_window_tokens = 120,"
+                                    + " max_output_tokens = 10 WHERE id = ?",
+                            prof.id());
+                    RuntimeModelProfile runtime =
+                            ctx.modelProfileService().resolveRuntimeCredentials(prof.id());
+                    ctx.jdbc().update(
+                            "INSERT INTO projects (id, owner_id, name, instructions, created_at, updated_at)"
+                                    + " VALUES ('proj_asm', 'usr_1', 'P1', '组装入口加载项目规则', ?, ?)",
+                            Timestamp.from(now),
+                            Timestamp.from(now));
+                    ctx.preferenceService().updatePreferences("usr_1", "组装入口加载用户偏好", true);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_asm", "usr_1", null, now);
+                    ctx.jdbc().update("UPDATE sessions SET project_id = 'proj_asm' WHERE id = 'ses_asm'");
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_asm", "ses_asm", "usr_1",
+                            RunStatus.RUNNING, now);
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_asm_2', 'ses_asm', 'run_asm', 2, 'assistant',"
+                                    + " 'completed', 'turn_1',"
+                                    + " '[{\"type\":\"text\",\"text\":\"第一轮回答\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_asm_3', 'ses_asm', 'run_asm', 3, 'user',"
+                                    + " 'completed', 'turn_2',"
+                                    + " '[{\"type\":\"text\",\"text\":\"第二轮提问\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_asm_4', 'ses_asm', 'run_asm', 4, 'assistant',"
+                                    + " 'completed', 'turn_2',"
+                                    + " '[{\"type\":\"text\",\"text\":\"第二轮回答\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_asm_5', 'ses_asm', 'run_asm', 5, 'user',"
+                                    + " 'completed', 'turn_3',"
+                                    + " '[{\"type\":\"text\",\"text\":\"第三轮提问\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+
+                    RunEntity run = ctx.runMapper().selectById("run_asm");
+                    run.setContextCutoffSequence(5L);
+                    run.setEvalTrialId("eval_asm");
+                    ctx.resetQueryCounts();
+                    List<ChatMessage> messages = ctx.contextAssembler().buildInitialMessages(
+                            run, runtime, ctx.sessionMapper().selectById("ses_asm"));
+                    String joined = messages.stream()
+                            .map(m -> String.valueOf(m.content()))
+                            .reduce("", (a, b) -> a + "\n" + b);
+                    assertTrue(joined.contains("组装入口加载项目规则"));
+                    assertTrue(joined.contains("组装入口加载用户偏好"));
+                    assertEquals(
+                            1L,
+                            ctx.queryCount("com.athena.project.mapper.ProjectMapper.selectById"));
+                    assertEquals(
+                            1L,
+                            ctx.queryCount(
+                                    "com.athena.preference.mapper.UserWorkProfileMapper.selectById"));
+                    assertEquals(
+                            0L,
+                            ctx.queryCount("com.athena.run.mapper.RunToolCallMapper.selectList"));
+                });
+    }
 }

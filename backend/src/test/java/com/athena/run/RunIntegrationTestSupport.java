@@ -650,6 +650,14 @@ public final class RunIntegrationTestSupport {
             statusQueryCounter.reset();
         }
 
+        public long queryCount(String statementId) {
+            return statusQueryCounter.count(statementId);
+        }
+
+        public void resetQueryCounts() {
+            statusQueryCounter.resetAll();
+        }
+
         public void trackRunRedisKeys(String runId) {
             trackedRedisKeys.add(RunStreamProtocol.epochKey(runId));
             trackedRedisKeys.add(RunStreamProtocol.metaKey(runId));
@@ -674,14 +682,17 @@ public final class RunIntegrationTestSupport {
                 "com.athena.run.mapper.RunMapper.selectStatusById";
 
         private final AtomicLong count = new AtomicLong();
+        private final Map<String, AtomicLong> statementCounts = new ConcurrentHashMap<>();
 
         @Override
         public Object intercept(Invocation invocation) throws Throwable {
             Object[] args = invocation.getArgs();
-            if (args.length > 0
-                    && args[0] instanceof MappedStatement statement
-                    && SELECT_STATUS_BY_ID.equals(statement.getId())) {
-                count.incrementAndGet();
+            if (args.length > 0 && args[0] instanceof MappedStatement statement) {
+                String statementId = statement.getId();
+                statementCounts.computeIfAbsent(statementId, ignored -> new AtomicLong()).incrementAndGet();
+                if (SELECT_STATUS_BY_ID.equals(statementId)) {
+                    count.incrementAndGet();
+                }
             }
             return invocation.proceed();
         }
@@ -699,8 +710,18 @@ public final class RunIntegrationTestSupport {
             count.set(0L);
         }
 
+        void resetAll() {
+            count.set(0L);
+            statementCounts.clear();
+        }
+
         long count() {
             return count.get();
+        }
+
+        long count(String statementId) {
+            AtomicLong statementCount = statementCounts.get(statementId);
+            return statementCount != null ? statementCount.get() : 0L;
         }
     }
 

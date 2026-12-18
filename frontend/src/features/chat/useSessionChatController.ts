@@ -13,10 +13,15 @@ import {
   shouldApplyStreamSnapshot,
   type ConversationMessage,
   type ConversationMessagePage,
+  type PendingSubagentApproval,
+  type PendingSubagentInput,
   type Run,
   type RunListResponse,
+  type RunEvent,
   type RunSnapshotPayload,
+  type RunStreamMessage,
   type RunStatus,
+  type SubagentTaskSummary,
 } from "./model";
 import { chatKeys } from "./queryKeys";
 import {
@@ -49,6 +54,14 @@ type MessageInfiniteData = InfiniteData<
   ConversationMessagePage,
   number | undefined
 >;
+
+const EMPTY_MESSAGE_PAGES: ConversationMessagePage[] = [];
+const EMPTY_MESSAGES: ConversationMessage[] = [];
+const EMPTY_RUN_STREAM_MESSAGES: RunStreamMessage[] = [];
+const EMPTY_RUN_EVENTS: RunEvent[] = [];
+const EMPTY_SUBAGENT_TASKS: SubagentTaskSummary[] = [];
+const EMPTY_PENDING_SUBAGENT_INPUTS: PendingSubagentInput[] = [];
+const EMPTY_PENDING_SUBAGENT_APPROVALS: PendingSubagentApproval[] = [];
 
 type LiveAnnouncementPhase =
   | "starting"
@@ -101,7 +114,7 @@ function flattenCachedMessages(
   data: MessageInfiniteData | undefined,
 ): ConversationMessage[] {
   if (!data) {
-    return [];
+    return EMPTY_MESSAGES;
   }
   return data.pages.flatMap((page) => page.items);
 }
@@ -399,11 +412,13 @@ export function useSessionChatController({
               event_sequence: snapshot.event_sequence,
               has_reasoning: snapshot.has_reasoning ?? existing.has_reasoning,
               pending_subagent_approvals:
-                snapshot.pending_subagent_approvals ?? [],
-              pending_subagent_inputs: snapshot.pending_subagent_inputs ?? [],
+                snapshot.pending_subagent_approvals ??
+                EMPTY_PENDING_SUBAGENT_APPROVALS,
+              pending_subagent_inputs:
+                snapshot.pending_subagent_inputs ?? EMPTY_PENDING_SUBAGENT_INPUTS,
               response_message_id: snapshot.response_message_id,
               status: snapshot.status,
-              subagent_tasks: snapshot.subagent_tasks ?? [],
+              subagent_tasks: snapshot.subagent_tasks ?? EMPTY_SUBAGENT_TASKS,
             }
           : existing,
       );
@@ -572,7 +587,12 @@ export function useSessionChatController({
   settleStreamTerminalRef.current = settleStreamTerminal;
 
   const streamMatchesRun = stream.state.runId === currentRunId;
-  const streamEvents = stream.state.events;
+  const streamEvents = streamMatchesRun
+    ? stream.state.events
+    : EMPTY_RUN_EVENTS;
+  const streamMessages = streamMatchesRun
+    ? stream.state.messages
+    : EMPTY_RUN_STREAM_MESSAGES;
   const streamAssistantMessageId = streamMatchesRun
     ? stream.state.assistantMessageId
     : null;
@@ -598,7 +618,7 @@ export function useSessionChatController({
       run?.subagent_tasks ??
       (streamMatchesRun && stream.state.hasSnapshot
         ? stream.state.subagentTasks
-        : []),
+        : EMPTY_SUBAGENT_TASKS),
     [
       run?.subagent_tasks,
       stream.state.hasSnapshot,
@@ -611,7 +631,7 @@ export function useSessionChatController({
       run?.pending_subagent_inputs ??
       (streamMatchesRun && stream.state.hasSnapshot
         ? stream.state.pendingSubagentInputs
-        : []),
+        : EMPTY_PENDING_SUBAGENT_INPUTS),
     [
       run?.pending_subagent_inputs,
       stream.state.hasSnapshot,
@@ -624,7 +644,7 @@ export function useSessionChatController({
       run?.pending_subagent_approvals ??
       (streamMatchesRun && stream.state.hasSnapshot
         ? stream.state.pendingSubagentApprovals
-        : []),
+        : EMPTY_PENDING_SUBAGENT_APPROVALS),
     [
       run?.pending_subagent_approvals,
       stream.state.hasSnapshot,
@@ -1037,15 +1057,14 @@ export function useSessionChatController({
   const messages = useMemo(
     () =>
       mergeConversationMessages(
-        messagesQuery.data?.pages ?? [],
+        messagesQuery.data?.pages ?? EMPTY_MESSAGE_PAGES,
         currentRunId,
-        streamMatchesRun ? stream.state.messages : [],
+        streamMessages,
       ),
     [
       currentRunId,
       messagesQuery.data?.pages,
-      stream.state.messages,
-      streamMatchesRun,
+      streamMessages,
     ],
   );
 
@@ -1109,7 +1128,7 @@ export function useSessionChatController({
     runDetailsIsError,
     setSelectedSubagentInputKey,
     status,
-    streamEvents: streamMatchesRun ? streamEvents : [],
+    streamEvents,
     streamNotice,
     subagentTasks,
     terminalMessageFailure,

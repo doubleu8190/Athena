@@ -6,7 +6,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   Badge,
@@ -108,7 +108,7 @@ function SkillOption({
  * - 按「全公司技能 / 部门共享技能 / 我的技能」三层范围分组并支持关键字过滤；
  * - 完整保留已选不可用技能冲突提示（绝不静默替换，仅允许用户显式移除）与恢复自动选择。
  */
-export function SkillCatalogPicker({
+export const SkillCatalogPicker = memo(function SkillCatalogPicker({
   disabled = false,
   disabledNote = "当前不可调整，下一轮可调整。",
   onChange,
@@ -482,4 +482,4 @@ export function SkillCatalogPicker({
       ) : null}
     </div>
   );
-}
+});

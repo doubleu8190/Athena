@@ -75,7 +75,7 @@ public class ToolGovernanceService {
         requireSuperAdmin(actor);
         validatePage(page, pageSize);
 
-        String normalizedServerId = serverId != null && !serverId.isBlank() ? serverId.trim() : null;
+        String normalizedServerId = serverId != null && !serverId.isBlank() ? serverId.strip() : null;
         List<String> targetServerIds;
         if (normalizedServerId != null) {
             if (normalizedServerId.length() > 64 || CommonUtils.containsControlChar(normalizedServerId)) {
@@ -356,7 +356,11 @@ public class ToolGovernanceService {
         }
         List<String> orderedIds = validateBatchToolIds(request.toolIds());
         boolean requiresApproval = request.requiresApproval();
-        return batchUpdateToolsInTx(actor, orderedIds, row -> row.setRequiresApproval(requiresApproval));
+        return batchUpdateToolsInTx(
+                actor,
+                orderedIds,
+                row -> row.setRequiresApproval(requiresApproval),
+                () -> toolMapper.updateApprovalByIds(orderedIds, requiresApproval));
     }
 
     /**
@@ -371,7 +375,11 @@ public class ToolGovernanceService {
         List<String> orderedIds = validateBatchToolIds(request.toolIds());
         boolean boundToMainAgent = request.boundToMainAgent();
         List<AdminToolResponse> updated =
-                batchUpdateToolsInTx(actor, orderedIds, row -> row.setBoundToMainAgent(boundToMainAgent));
+                batchUpdateToolsInTx(
+                        actor,
+                        orderedIds,
+                        row -> row.setBoundToMainAgent(boundToMainAgent),
+                        () -> toolMapper.updateMainAgentBindingByIds(orderedIds, boundToMainAgent));
         log.info(
                 "mcp_tool_main_agent_binding_batch_updated actor_id={} updated_count={} bound_to_main_agent={} tool_ids={}",
                 actor.user().id(),
@@ -382,7 +390,10 @@ public class ToolGovernanceService {
     }
 
     private List<AdminToolResponse> batchUpdateToolsInTx(
-            AuthContext actor, List<String> orderedIds, java.util.function.Consumer<McpToolEntity> updater) {
+            AuthContext actor,
+            List<String> orderedIds,
+            java.util.function.Consumer<McpToolEntity> updater,
+            Runnable batchUpdate) {
         return transactionTemplate.execute(
                 status -> {
                     requireAdminInTransaction(actor);
@@ -393,9 +404,9 @@ public class ToolGovernanceService {
                     Map<String, McpToolEntity> byId = new HashMap<>(lockedRows.size());
                     for (McpToolEntity row : lockedRows) {
                         updater.accept(row);
-                        toolMapper.updateById(row);
                         byId.put(row.getId(), row);
                     }
+                    batchUpdate.run();
                     List<AdminToolResponse> result = new ArrayList<>(orderedIds.size());
                     for (String id : orderedIds) {
                         result.add(ToolModels.toAdminResponse(byId.get(id)));

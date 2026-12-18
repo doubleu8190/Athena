@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -66,6 +67,16 @@ public final class ToolOutputIngressSupport {
         }
     }
 
+    public record IngestResult(String content, OffloadResult offload) {
+    }
+
+    private record ParsedOutput(
+            String trimmed,
+            JsonNode json,
+            List<String> nonEmptyLines,
+            String[] allLines) {
+    }
+
     public static String maskPii(String raw, boolean enabled) {
         if (!enabled || raw == null || raw.isEmpty()) {
             return raw == null ? "" : raw;
@@ -89,16 +100,36 @@ public final class ToolOutputIngressSupport {
         if (rawOutput.length() <= effectiveMax) {
             return rawOutput;
         }
-        String out = tryTruncateJson(toolCallId, rawOutput.strip(), effectiveMax, hasRecallTool, offloadResult);
-        if (out == null) {
-            out = tryTruncateTable(toolCallId, rawOutput, effectiveMax, hasRecallTool, offloadResult);
-        }
-        if (out == null) {
-            out = isLogOrStackTrace(rawOutput)
-                    ? truncateLogOutput(toolCallId, rawOutput, effectiveMax, hasRecallTool)
-                    : truncatePlainText(toolCallId, rawOutput, effectiveMax, hasRecallTool, offloadResult);
-        }
+        ParsedOutput parsed = parseOutput(rawOutput);
+        String out = truncateParsed(
+                toolCallId, rawOutput, parsed, effectiveMax, hasRecallTool, offloadResult);
         return capTotalLength(out, effectiveMax);
+    }
+
+    public static IngestResult ingestForContext(
+            SessionFileService fileService,
+            String sessionId,
+            String ownerId,
+            String offloadFileToken,
+            String toolCallId,
+            String rawOutput,
+            int maxChars,
+            boolean hasRecallTool,
+            boolean sandboxEnabled) {
+        if (rawOutput == null || rawOutput.isEmpty()) {
+            return new IngestResult("", OffloadResult.empty());
+        }
+        int effectiveMax = Math.max(200, maxChars);
+        if (rawOutput.length() <= effectiveMax) {
+            return new IngestResult(rawOutput, OffloadResult.empty());
+        }
+        ParsedOutput parsed = parseOutput(rawOutput);
+        OffloadResult offload = tryOffloadParsed(
+                fileService, sessionId, ownerId, offloadFileToken, rawOutput,
+                maxChars, sandboxEnabled, parsed);
+        String truncated = truncateParsed(
+                toolCallId, rawOutput, parsed, effectiveMax, hasRecallTool, offload);
+        return new IngestResult(capTotalLength(truncated, effectiveMax), offload);
     }
 
     private static String capTotalLength(String text, int maxChars) {
@@ -115,7 +146,24 @@ public final class ToolOutputIngressSupport {
         if (!canOffload(fileService, sessionId, ownerId, toolCallId, rawOutput, maxChars, sandboxEnabled)) {
             return OffloadResult.empty();
         }
-        StructuredListMeta meta = detectStructuredList(rawOutput.strip());
+        return tryOffloadParsed(
+                fileService, sessionId, ownerId, toolCallId, rawOutput,
+                maxChars, sandboxEnabled, parseOutput(rawOutput));
+    }
+
+    private static OffloadResult tryOffloadParsed(
+            SessionFileService fileService,
+            String sessionId,
+            String ownerId,
+            String toolCallId,
+            String rawOutput,
+            int maxChars,
+            boolean sandboxEnabled,
+            ParsedOutput parsed) {
+        if (!canOffload(fileService, sessionId, ownerId, toolCallId, rawOutput, maxChars, sandboxEnabled)) {
+            return OffloadResult.empty();
+        }
+        StructuredListMeta meta = detectStructuredList(parsed);
         if (meta == null) {
             return OffloadResult.empty();
         }
@@ -129,6 +177,39 @@ public final class ToolOutputIngressSupport {
                     sessionId, toolCallId, ex.getMessage());
             return OffloadResult.empty();
         }
+    }
+
+    private static ParsedOutput parseOutput(String rawOutput) {
+        String trimmed = rawOutput.strip();
+        JsonNode json = parseJsonOrNull(trimmed);
+        if (json != null) {
+            return new ParsedOutput(trimmed, json, List.of(), new String[0]);
+        }
+        String[] allLines = rawOutput.split("\\R", -1);
+        List<String> nonEmpty = Arrays.stream(allLines)
+                .filter(line -> !line.isBlank())
+                .toList();
+        return new ParsedOutput(trimmed, null, nonEmpty, allLines);
+    }
+
+    private static String truncateParsed(
+            String toolCallId,
+            String rawOutput,
+            ParsedOutput parsed,
+            int maxChars,
+            boolean hasRecallTool,
+            OffloadResult offload) {
+        String out = tryTruncateJson(toolCallId, parsed, maxChars, hasRecallTool, offload);
+        if (out == null) {
+            out = tryTruncateTable(toolCallId, rawOutput, parsed, maxChars, hasRecallTool, offload);
+        }
+        if (out == null) {
+            out = isLogOrStackTrace(rawOutput)
+                    ? truncateLogOutput(
+                            toolCallId, parsed.allLines(), rawOutput.length(), maxChars, hasRecallTool)
+                    : truncatePlainText(toolCallId, rawOutput, maxChars, hasRecallTool, offload);
+        }
+        return out;
     }
 
     public static String safePrefix(String text, int maxChars) {
@@ -170,17 +251,23 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String tryTruncateJson(
-            String toolCallId, String trimmed, int maxChars, boolean hasRecallTool, OffloadResult offload) {
-        JsonNode root = parseJsonOrNull(trimmed);
+            String toolCallId,
+            ParsedOutput parsed,
+            int maxChars,
+            boolean hasRecallTool,
+            OffloadResult offload) {
+        JsonNode root = parsed.json();
         if (root == null) {
             return null;
         }
+        int trimmedLength = parsed.trimmed().length();
         if (root.isArray()) {
             return formatTruncatedJsonArray(
-                    toolCallId, root, null, Map.of(), trimmed.length(), maxChars, hasRecallTool, offload);
+                    toolCallId, root, null, Map.of(), trimmedLength, maxChars, hasRecallTool, offload);
         }
         return root.isObject()
-                ? formatTruncatedJsonObject(toolCallId, root, trimmed.length(), maxChars, hasRecallTool, offload)
+                ? formatTruncatedJsonObject(
+                        toolCallId, root, trimmedLength, maxChars, hasRecallTool, offload)
                 : null;
     }
 
@@ -323,8 +410,13 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String tryTruncateTable(
-            String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool, OffloadResult offload) {
-        List<String> nonEmpty = extractNonEmptyLines(rawOutput);
+            String toolCallId,
+            String rawOutput,
+            ParsedOutput parsed,
+            int maxChars,
+            boolean hasRecallTool,
+            OffloadResult offload) {
+        List<String> nonEmpty = parsed.nonEmptyLines();
         if (nonEmpty.size() < 3) {
             return null;
         }
@@ -408,13 +500,16 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String truncateLogOutput(
-            String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool) {
-        String[] lines = rawOutput.split("\\r?\\n", -1);
+            String toolCallId,
+            String[] lines,
+            int rawLength,
+            int maxChars,
+            boolean hasRecallTool) {
         Set<Integer> selected = selectLogIndices(lines);
         String footer = buildFooter(toolCallId, hasRecallTool, null, false);
         int bodyBudget = Math.max(120, maxChars - footer.length() - 96);
         StringBuilder sb = new StringBuilder("[日志/堆栈已截断 | 总行数=")
-                .append(lines.length).append(" | 原长度=").append(rawOutput.length()).append(" 字符]\n");
+                .append(lines.length).append(" | 原长度=").append(rawLength).append(" 字符]\n");
         int prev = -1;
         for (int idx : selected) {
             if (prev >= 0 && idx > prev + 1) {
@@ -500,9 +595,11 @@ public final class ToolOutputIngressSupport {
         sb.append(line);
     }
 
-    private static StructuredListMeta detectStructuredList(String trimmed) {
-        JsonNode root = parseJsonOrNull(trimmed);
-        return root != null ? detectJsonStructuredList(root) : detectTableStructuredList(trimmed);
+    private static StructuredListMeta detectStructuredList(ParsedOutput parsed) {
+        JsonNode root = parsed.json();
+        return root != null
+                ? detectJsonStructuredList(root)
+                : detectTableStructuredList(parsed.nonEmptyLines());
     }
 
     private static StructuredListMeta detectJsonStructuredList(JsonNode root) {
@@ -524,8 +621,7 @@ public final class ToolOutputIngressSupport {
         return new StructuredListMeta("json", List.copyOf(cols), array.size());
     }
 
-    private static StructuredListMeta detectTableStructuredList(String trimmed) {
-        List<String> nonEmpty = extractNonEmptyLines(trimmed);
+    private static StructuredListMeta detectTableStructuredList(List<String> nonEmpty) {
         if (nonEmpty.size() < 3) {
             return null;
         }

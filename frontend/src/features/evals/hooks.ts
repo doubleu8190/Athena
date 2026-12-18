@@ -24,8 +24,8 @@ export const evalQueryKeys = {
   datasets: (page: number) => ["admin", "evals", "datasets", page] as const,
   cases: (datasetId: string | null) =>
     ["admin", "evals", "cases", datasetId] as const,
-  runs: (datasetId?: string) =>
-    ["admin", "evals", "runs", datasetId ?? "all"] as const,
+  runs: (datasetId?: string, page = 1, pageSize = 20) =>
+    ["admin", "evals", "runs", datasetId ?? "all", page, pageSize] as const,
   trials: (runId: string | null) =>
     ["admin", "evals", "trials", runId] as const,
   trialDetail: (trialId: string | null) =>
@@ -47,10 +47,16 @@ export function useEvalCases(datasetId: string | null) {
   });
 }
 
-export function useEvalRuns(datasetId?: string) {
+export function useEvalRuns(
+  datasetId?: string,
+  page = 1,
+  pageSize = 20,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: evalQueryKeys.runs(datasetId),
-    queryFn: () => listEvalRuns(datasetId),
+    queryKey: evalQueryKeys.runs(datasetId, page, pageSize),
+    queryFn: () => listEvalRuns(datasetId, page, pageSize),
+    enabled,
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
       const hasActive = items.some(

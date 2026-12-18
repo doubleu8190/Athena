@@ -300,7 +300,7 @@ func TestExecuteHardcodesSecurityFlagsAndDemuxesLogsAndArtifacts(t *testing.T) {
 	cfg.OCIRuntime = "runsc"
 	exec := NewSandboxExecutor(cfg, dockerClient)
 
-	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+	resp, err := exec.Execute(context.Background(), &ExecuteRequest{
 		ExecutionID:      "exec_1",
 		Runtime:          "python",
 		InlineScript:     "print('hi')",
@@ -395,7 +395,7 @@ func TestExecuteTimeoutKillsAndRemovesContainer(t *testing.T) {
 	cfg.DefaultTimeout = 100 * time.Millisecond
 	exec := NewSandboxExecutor(cfg, dockerClient)
 
-	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+	resp, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "bash",
 		InlineScript: "sleep 30",
 	})
@@ -422,7 +422,7 @@ func TestExecuteRejectsZipSlipAndRespectsLimits(t *testing.T) {
 	cfg.MaxArtifactFileBytes = 10
 	exec := NewSandboxExecutor(cfg, dockerClient)
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:          "python",
 		Entrypoint:       "scripts/run.py",
 		PackageZipBase64: makeZipBase64(map[string]string{"../../etc/passwd": "oops"}),
@@ -447,7 +447,7 @@ func TestExecuteRejectsZipSlipAndRespectsLimits(t *testing.T) {
 	state.rawLogs = makeMuxLogFrame(2, "0123456789")
 	state.outputsTar = tarBuf.Bytes()
 
-	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+	resp, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:          "sh",
 		Entrypoint:       "scripts/run.sh",
 		PackageZipBase64: makeZipBase64(map[string]string{"scripts/run.sh": "echo hi"}),
@@ -561,7 +561,7 @@ func TestExecuteTimeoutAfterWaitHeadersFlushedReturnsTimedOutNot503(t *testing.T
 	cfg.DefaultTimeout = 80 * time.Millisecond
 	exec := NewSandboxExecutor(cfg, client)
 
-	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+	resp, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "bash",
 		InlineScript: "echo before_hang; sleep 30",
 	})
@@ -625,7 +625,7 @@ func TestExecuteInputFilenameDeduplicationAvoidsSilentOverwrite(t *testing.T) {
 	}
 	exec := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(state))
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print('ok')",
 		InputFiles: []InputFile{
@@ -722,7 +722,7 @@ func TestExecuteConfiguresLogRotationAndNprocUlimit(t *testing.T) {
 	cfg.PidsLimit = 64
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(1)",
 	})
@@ -760,7 +760,7 @@ func TestExecuteKillsContainerOnLogStreamBudgetExceeded(t *testing.T) {
 	cfg.MaxLogStreamBytes = 4096
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
 
-	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+	resp, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print('spam')",
 	})
@@ -793,7 +793,7 @@ func TestExecuteAttachHandshakeTimeoutReleasesSlotAndRemovesContainer(t *testing
 	cfg.AttachTimeout = 80 * time.Millisecond
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(1)",
 	})
@@ -821,7 +821,7 @@ func TestExecuteClientCancelKillsRemovesAndReleasesSlot(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
-	_, err := exec.Execute(ctx, ExecuteRequest{
+	_, err := exec.Execute(ctx, &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "import time; time.sleep(5)",
 	})
@@ -850,7 +850,7 @@ func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
 	exec.removeRetryBackoff = 5 * time.Millisecond
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(1)",
 	})
@@ -878,7 +878,7 @@ func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
 	state.mu.Lock()
 	state.removeFailuresRemaining = 3
 	state.mu.Unlock()
-	_, err = exec.Execute(context.Background(), ExecuteRequest{
+	_, err = exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(2)",
 	})
@@ -934,7 +934,7 @@ func TestExecuteRejectsWhenRequiredOCIRuntimeMissing(t *testing.T) {
 	cfg.RequireOCIRuntime = true
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
 
-	_, err := exec.Execute(context.Background(), ExecuteRequest{
+	_, err := exec.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(1)",
 	})
@@ -951,7 +951,7 @@ func TestExecuteDetectsOOMKilledAndStagingFailed(t *testing.T) {
 		rawLogs:        makeMuxLogFrame(2, ""),
 	}
 	execOOM := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(oomState))
-	resp, err := execOOM.Execute(context.Background(), ExecuteRequest{
+	resp, err := execOOM.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "x = bytearray(10**9)",
 	})
@@ -968,7 +968,7 @@ func TestExecuteDetectsOOMKilledAndStagingFailed(t *testing.T) {
 		rawLogs:        makeMuxLogFrame(2, "sandbox_staging_failed: failed to copy input files into /workspace\n"),
 	}
 	execStage := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(stageState))
-	respStage, err := execStage.Execute(context.Background(), ExecuteRequest{
+	respStage, err := execStage.Execute(context.Background(), &ExecuteRequest{
 		Runtime:      "python",
 		InlineScript: "print(1)",
 	})
@@ -1011,16 +1011,36 @@ func TestExecuteAcquiresConcurrencySlotBeforeDecodingAndBuildingArchive(t *testi
 			exec := NewSandboxExecutor(cfg, newMockDockerClient(&mockDockerState{}))
 			exec.sem <- struct{}{}
 
-			_, err := exec.Execute(context.Background(), tc.req)
+			_, err := exec.Execute(context.Background(), &tc.req)
 			if !errors.Is(err, ErrBusy) {
 				t.Fatalf("expected ErrBusy while concurrency slot is held, got %v", err)
 			}
 
 			<-exec.sem
-			_, err = exec.Execute(context.Background(), tc.req)
+			_, err = exec.Execute(context.Background(), &tc.req)
 			if !errors.Is(err, ErrInvalidRequest) {
 				t.Fatalf("expected ErrInvalidRequest after slot is released, got %v", err)
 			}
 		})
+	}
+}
+
+func TestExecuteClearsRequestPayloadBeforeReturning(t *testing.T) {
+	state := &mockDockerState{rawLogs: makeMuxLogFrame(2, "ok")}
+	exec := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(state))
+	req := &ExecuteRequest{
+		ExecutionID:  "exec_clear",
+		Runtime:      "python",
+		InlineScript: "print('clear me')",
+		InputFiles: []InputFile{{
+			Filename:      "input.txt",
+			ContentBase64: base64.StdEncoding.EncodeToString([]byte("secret")),
+		}},
+	}
+	if _, err := exec.Execute(context.Background(), req); err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if req.ExecutionID != "" || req.Runtime != "" || req.InlineScript != "" || req.InputFiles != nil {
+		t.Fatalf("expected request payload to be cleared, got %+v", req)
 	}
 }

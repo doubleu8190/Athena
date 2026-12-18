@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.common.enums.SandboxMode;
 import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
@@ -66,6 +67,7 @@ class ApplicationConfigBindingTest {
         GuardrailsProperties guardrails = bindOrDefault(binder, "athena.guardrails", GuardrailsProperties.class, GuardrailsProperties.defaults());
         HttpClientProperties httpClient = bindOrDefault(binder, "athena.http-client", HttpClientProperties.class, HttpClientProperties.defaults());
         SecurityProperties security = bindOrDefault(binder, "athena.security", SecurityProperties.class, SecurityProperties.defaults());
+        EvalProperties eval = bindOrDefault(binder, "athena.eval", EvalProperties.class, EvalProperties.defaults());
 
         assertEquals("development", props.getEnv());
         assertFalse(props.isCookieSecure());
@@ -103,6 +105,8 @@ class ApplicationConfigBindingTest {
         assertEquals(IdentitySpoofingPolicy.OVERRIDE, security.identitySpoofingPolicy());
         assertEquals("employee_no", security.identityBoundParams().get("operator_id"));
         assertEquals("employee_no", security.identityBoundParams().get("operator_no"));
+        assertEquals(1500L, eval.pollIntervalMs());
+        assertEquals(30000L, eval.reclaimIntervalMs());
         assertEquals("INFO", env.getProperty("logging.level.com.athena"));
     }
 

@@ -98,7 +98,7 @@ class EvalWorkerSchedulerTest {
     }
 
     @Test
-    void reclaimsOrphanedEvalArtifactsOnPoll() throws Exception {
+    void reclaimsOrphanedEvalArtifactsOnReclaimCycleWithoutBlockingOnPoll() throws Exception {
         EvalIntegrationTestSupport.withIsolatedPg(
                 "eval_sched_reclaim",
                 ctx -> {
@@ -206,10 +206,23 @@ class EvalWorkerSchedulerTest {
                                     ctx, (c, s, o) -> {}, schedulerProps(1, 1), ctx.clock());
                     EvalWorkerScheduler scheduler =
                             new EvalWorkerScheduler(
-                                    ctx.evalTrialMapper(), runner, schedulerProps(1, 1), ctx.clock());
+                                    ctx.evalTrialMapper(),
+                                    runner,
+                                    schedulerProps(1, 1, 1000L),
+                                    ctx.clock());
                     scheduler.start();
                     try {
                         scheduler.pollAndDispatch();
+                        assertEquals(
+                                RunStatus.RUNNING,
+                                ctx.runMapper().selectById("run_orphan").getStatus());
+                        assertEquals(
+                                RunToolCallStatus.EXECUTING,
+                                ctx.toolCallMapper().selectById("rtcall_orphan").getStatus());
+                        assertEquals(
+                                RunInputRequestStatus.PENDING,
+                                ctx.runInputRequestMapper().selectById("rin_orphan").getStatus());
+                        awaitOrphanedEvalArtifactsReclaimed(ctx);
                     } finally {
                         scheduler.stop();
                     }
@@ -477,13 +490,13 @@ class EvalWorkerSchedulerTest {
                                     ctx.evalTrialMapper(), runner, schedulerProps(1, 1), ctx.clock());
                     scheduler.start();
                     try {
-                        scheduler.pollAndDispatch();
+                        scheduler.reclaimOrphanedEvalArtifacts();
                         assertEquals(
                                 RunStatus.RUNNING,
                                 ctx.runMapper().selectById("run_orphan_err").getStatus());
 
                         ctx.jdbc().execute("DROP TRIGGER trg_fail_reclaim_runs ON runs");
-                        scheduler.pollAndDispatch();
+                        scheduler.reclaimOrphanedEvalArtifacts();
                     } finally {
                         scheduler.stop();
                     }
@@ -495,11 +508,17 @@ class EvalWorkerSchedulerTest {
     }
 
     private static EvalProperties schedulerProps(int maxConc, int gradeConc) {
+        return schedulerProps(maxConc, gradeConc, 60_000L);
+    }
+
+    private static EvalProperties schedulerProps(
+            int maxConc, int gradeConc, long reclaimIntervalMs) {
         EvalProperties props =
                 TestProperties.eval()
                         .maxConcurrency(maxConc)
                         .gradingMaxConcurrency(gradeConc)
                         .pollIntervalMs(60_000L)
+                        .reclaimIntervalMs(reclaimIntervalMs)
                         .build();
         return props;
     }
@@ -604,5 +623,22 @@ class EvalWorkerSchedulerTest {
         }
         throw new AssertionError(
                 "Timed out waiting for trial " + trialId + " -> " + expected + ", last=" + last);
+    }
+
+    private static void awaitOrphanedEvalArtifactsReclaimed(EvalContext ctx)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            RunEntity run = ctx.runMapper().selectById("run_orphan");
+            RunToolCallEntity toolCall = ctx.toolCallMapper().selectById("rtcall_orphan");
+            RunInputRequestEntity inputRequest = ctx.runInputRequestMapper().selectById("rin_orphan");
+            if (run.getStatus() == RunStatus.FAILED
+                    && toolCall.getStatus() == RunToolCallStatus.FAILED
+                    && inputRequest.getStatus() == RunInputRequestStatus.CLOSED) {
+                return;
+            }
+            Thread.sleep(30);
+        }
+        throw new AssertionError("Timed out waiting for orphaned eval artifacts to be reclaimed");
     }
 }

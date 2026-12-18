@@ -277,6 +277,7 @@ public final class TestProperties {
         private int maxConcurrency;
         private int gradingMaxConcurrency;
         private long pollIntervalMs;
+        private long reclaimIntervalMs;
         private int defaultTrialTimeoutSeconds;
         private int defaultGradingTimeoutSeconds;
         private BigDecimal inputCostPer1mTokensUsd;
@@ -288,6 +289,7 @@ public final class TestProperties {
             this.maxConcurrency = base.maxConcurrency();
             this.gradingMaxConcurrency = base.gradingMaxConcurrency();
             this.pollIntervalMs = base.pollIntervalMs();
+            this.reclaimIntervalMs = base.reclaimIntervalMs();
             this.defaultTrialTimeoutSeconds = base.defaultTrialTimeoutSeconds();
             this.defaultGradingTimeoutSeconds = base.defaultGradingTimeoutSeconds();
             this.inputCostPer1mTokensUsd = base.inputCostPer1mTokensUsd();
@@ -312,6 +314,11 @@ public final class TestProperties {
 
         public EvalBuilder pollIntervalMs(long pollIntervalMs) {
             this.pollIntervalMs = pollIntervalMs;
+            return this;
+        }
+
+        public EvalBuilder reclaimIntervalMs(long reclaimIntervalMs) {
+            this.reclaimIntervalMs = reclaimIntervalMs;
             return this;
         }
 
@@ -341,7 +348,7 @@ public final class TestProperties {
         }
 
         public EvalProperties build() {
-            return new EvalProperties(enabled, maxConcurrency, gradingMaxConcurrency, pollIntervalMs, defaultTrialTimeoutSeconds, defaultGradingTimeoutSeconds, inputCostPer1mTokensUsd, outputCostPer1mTokensUsd, defaultToolExecutionMode);
+            return new EvalProperties(enabled, maxConcurrency, gradingMaxConcurrency, pollIntervalMs, reclaimIntervalMs, defaultTrialTimeoutSeconds, defaultGradingTimeoutSeconds, inputCostPer1mTokensUsd, outputCostPer1mTokensUsd, defaultToolExecutionMode);
         }
     }
 

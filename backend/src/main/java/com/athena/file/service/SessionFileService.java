@@ -18,10 +18,15 @@ import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -631,7 +636,9 @@ public class SessionFileService {
         TypeSpec textSpec = TEXT_TYPES.get(ext);
         if (textSpec != null) {
             validateDeclaredMime(declaredMime, textSpec.acceptedMimes());
-            validateTextBytes(ext, Files.readAllBytes(path));
+            try (InputStream in = Files.newInputStream(path)) {
+                validateText(in, ext);
+            }
             return textSpec.canonicalMime();
         }
 
@@ -662,7 +669,7 @@ public class SessionFileService {
         String ext = extensionOf(filename);
         TypeSpec textSpec = TEXT_TYPES.get(ext);
         if (textSpec != null) {
-            validateTextBytes(ext, content);
+            validateText(new ByteArrayInputStream(content), ext);
             return textSpec.canonicalMime();
         }
 
@@ -758,23 +765,49 @@ public class SessionFileService {
     }
 
     private static boolean isValidUtf8(byte[] bytes) {
-        try {
-            decodeStrictUtf8(bytes, bytes.length);
+        try (InputStream in = new ByteArrayInputStream(bytes)) {
+            validateUtf8Stream(in);
             return true;
-        } catch (CharacterCodingException e) {
+        } catch (IOException e) {
             return false;
         }
     }
 
-    private static void validateTextBytes(String ext, byte[] allBytes) {
+    private static void validateText(InputStream in, String ext) {
         try {
-            String text = decodeStrictUtf8(allBytes, allBytes.length);
             if (".json".equals(ext)) {
-                JSON_VALIDATOR.readTree(text);
+                validateJsonStream(in);
+            } else {
+                validateUtf8Stream(in);
             }
         } catch (Exception e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
         }
+    }
+
+    private static void validateUtf8Stream(InputStream in) throws IOException {
+        try (Reader reader = new InputStreamReader(in, strictUtf8Decoder())) {
+            reader.transferTo(Writer.nullWriter());
+        }
+    }
+
+    private static void validateJsonStream(InputStream in) throws IOException {
+        try (Reader reader = new InputStreamReader(in, strictUtf8Decoder());
+                JsonParser parser = JSON_VALIDATOR.getFactory().createParser(reader)) {
+            if (parser.nextToken() == null) {
+                throw new JsonParseException(parser, "json_document_empty");
+            }
+            parser.skipChildren();
+            if (parser.nextToken() != null) {
+                throw new JsonParseException(parser, "json_document_trailing_tokens");
+            }
+        }
+    }
+
+    private static CharsetDecoder strictUtf8Decoder() {
+        return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
     }
 
     private static String officeMarkerForExtension(String ext) {
@@ -841,10 +874,7 @@ public class SessionFileService {
 
     private static String decodeStrictUtf8(byte[] bytes, int length)
             throws CharacterCodingException {
-        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        CharBuffer cb = decoder.decode(ByteBuffer.wrap(bytes, 0, length));
+        CharBuffer cb = strictUtf8Decoder().decode(ByteBuffer.wrap(bytes, 0, length));
         return cb.toString();
     }
 }

@@ -140,6 +140,48 @@ class SessionPurgeServiceTest {
                 }));
     }
 
+    @Test
+    void purgeSessionsByIds_deletesRunChildrenWithoutCrossSessionImpact() throws Exception {
+        MaintenancePostgresTestSupport.withIsolatedSchema("maintenance_purge_children", ctx -> {
+            JdbcTemplate jdbc = ctx.jdbc();
+            Timestamp now = Timestamp.from(Instant.parse("2026-12-11T00:00:00Z"));
+
+            jdbc.update(
+                    "INSERT INTO users(id, status, auth_provider, created_at, updated_at) "
+                            + "VALUES('u1', 'active', 'mock', ?, ?)",
+                    now,
+                    now);
+            insertSession(jdbc, "sess_1", "u1", now);
+            insertSession(jdbc, "sess_keep", "u1", now);
+            insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_1", "u1", "led_1", "ep_1", now);
+            insertContextV2Rows(
+                    ctx.transactionTemplate(), jdbc, "sess_keep", "u1", "led_keep", "ep_keep", now);
+            insertSkillFixtures(jdbc, now);
+            insertRunChildren(jdbc, "sess_1", now);
+            insertRunChildren(jdbc, "sess_keep", now);
+
+            SessionPurgeService service =
+                    new SessionPurgeService(
+                            ctx.maintenanceMapper(),
+                            new ObjectStorageService(StorageProperties.defaults()));
+
+            Integer deleted =
+                    ctx.transactionTemplate()
+                            .execute(status -> service.purgeSessionsByIds(List.of("sess_1")));
+
+            assertThat(deleted).isEqualTo(1);
+            for (String table :
+                    List.of("run_events", "run_input_requests", "run_tool_calls", "skill_executions")) {
+                assertThat(countBySession(jdbc, table, "sess_1"))
+                        .as("表 %s 中待清理会话的残留", table)
+                        .isZero();
+                assertThat(countBySession(jdbc, table, "sess_keep"))
+                        .as("表 %s 中保留会话的数据", table)
+                        .isEqualTo(1);
+            }
+        });
+    }
+
     private static void insertSession(JdbcTemplate jdbc, String id, String ownerId, Timestamp ts) {
         jdbc.update(
                 "INSERT INTO sessions(id, owner_id, title, origin, created_at, updated_at) "
@@ -275,8 +317,84 @@ class SessionPurgeServiceTest {
                 ts);
     }
 
+    private static void insertSkillFixtures(JdbcTemplate jdbc, Timestamp ts) {
+        jdbc.update(
+                "INSERT INTO skills (id, slug, visibility_scope, created_at, updated_at) "
+                        + "VALUES ('skill_purge', 'skill-purge', 'company', ?, ?)",
+                ts,
+                ts);
+        jdbc.update(
+                "INSERT INTO skill_versions (id, skill_id, ordinal, label, guide, manifest, "
+                        + "package_sha256, dependency_requirements, dependency_check, "
+                        + "request_operation, idempotency_key, request_fingerprint, created_at) "
+                        + "VALUES ('skillver_purge', 'skill_purge', 1, 'v1', 'guide', "
+                        + "'{}'::jsonb, ?, '{}'::jsonb, '{}'::jsonb, 'import', "
+                        + "'ik_skillver_purge', 'fp_skillver_purge', ?)",
+                "0".repeat(64),
+                ts);
+    }
+
+    private static void insertRunChildren(JdbcTemplate jdbc, String sessionId, Timestamp ts) {
+        String runId = "run_" + sessionId;
+        String executionMessageId = "em_" + sessionId;
+        String toolCallId = "tc_" + sessionId;
+        jdbc.update(
+                "INSERT INTO execution_messages (id, session_id, run_id, thread_id, sequence, "
+                        + "role, parts, created_at, metadata) "
+                        + "VALUES (?, ?, ?, 'thread_1', 1, 'user', '[]'::jsonb, ?, '{}'::jsonb)",
+                executionMessageId,
+                sessionId,
+                runId,
+                ts);
+        jdbc.update(
+                "INSERT INTO run_tool_calls (id, run_id, session_id, protocol_tool_call_id, "
+                        + "ordinal, function_name, execution_epoch, status, call_message_id) "
+                        + "VALUES (?, ?, ?, ?, 1, 'read_file', 1, 'completed', ?)",
+                toolCallId,
+                runId,
+                sessionId,
+                "ptc_" + sessionId,
+                executionMessageId);
+        jdbc.update(
+                "INSERT INTO run_input_requests (id, run_id, session_id, question_message_id, "
+                        + "status, created_at) VALUES (?, ?, ?, ?, 'closed', ?)",
+                "ir_" + sessionId,
+                runId,
+                sessionId,
+                "msg_" + sessionId,
+                ts);
+        jdbc.update(
+                "INSERT INTO run_events (id, run_id, session_id, sequence, type, created_at, "
+                        + "payload) VALUES (?, ?, ?, 1, 'run.started', ?, '{}'::jsonb)",
+                "ev_" + sessionId,
+                runId,
+                sessionId,
+                ts);
+        jdbc.update(
+                "INSERT INTO skill_executions (id, run_id, session_id, tool_call_id, skill_id, "
+                        + "skill_version_id, script_path, input_file_ids, parameters_sha256, "
+                        + "python_version, dependency_check, status, result_artifacts, created_at) "
+                        + "VALUES (?, ?, ?, ?, 'skill_purge', 'skillver_purge', 'scripts/main.py', "
+                        + "'[]'::jsonb, ?, '3.12', '{}'::jsonb, 'succeeded', '[]'::jsonb, ?)",
+                "se_" + sessionId,
+                runId,
+                sessionId,
+                toolCallId,
+                "0".repeat(64),
+                ts);
+    }
+
     private static int countById(JdbcTemplate jdbc, String table, String id) {
         Integer count = jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE id = ?", Integer.class, id);
+        return count != null ? count : 0;
+    }
+
+    private static int countBySession(JdbcTemplate jdbc, String table, String sessionId) {
+        Integer count =
+                jdbc.queryForObject(
+                        "SELECT count(*) FROM " + table + " WHERE session_id = ?",
+                        Integer.class,
+                        sessionId);
         return count != null ? count : 0;
     }
 }

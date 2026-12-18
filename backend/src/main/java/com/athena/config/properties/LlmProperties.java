@@ -17,34 +17,63 @@ public record LlmProperties(
         @DefaultValue("16000") int compressionChunkMaxInputTokens,
         @DefaultValue("4") int episodeFoldBatchSize,
         @DefaultValue("4000") int maxToolResultContextChars,
-        @DefaultValue("true") boolean piiMaskingEnabled) {
+        @DefaultValue("true") boolean piiMaskingEnabled,
+        @DefaultValue("16") int maxConcurrentPerModel,
+        @DefaultValue("4") int maxConcurrentBackground,
+        @DefaultValue("15000") long rateLimitAcquireTimeoutMillis,
+        @DefaultValue("0") int maxRpmPerModel,
+        @DefaultValue("30000") long rateLimitLeaseMillis,
+        @DefaultValue("10000") long rateLimitRenewIntervalMillis) {
+
+    public static final long MIN_RATE_LIMIT_LEASE_MILLIS = 300L;
 
     public LlmProperties {
-        if (defaultTriggerTokens <= 0L) {
-            defaultTriggerTokens = 48_000L;
-        }
+        defaultTriggerTokens = positiveOrDefault(defaultTriggerTokens, 48_000L);
         defaultTriggerRatio = normalizeRatio(defaultTriggerRatio, 0.75);
         defaultTargetRatio = normalizeRatio(defaultTargetRatio, 0.55);
         defaultRecentRatio = normalizeRatio(defaultRecentRatio, 0.25);
-        if (defaultRecentTokenCap <= 0L) {
-            defaultRecentTokenCap = 20_000L;
-        }
+        defaultRecentTokenCap = positiveOrDefault(defaultRecentTokenCap, 20_000L);
         defaultSummaryRatio = normalizeRatio(defaultSummaryRatio, 0.08);
-        if (defaultSummaryTokenCap <= 0L) {
-            defaultSummaryTokenCap = 4_000L;
+        defaultSummaryTokenCap = positiveOrDefault(defaultSummaryTokenCap, 4_000L);
+        cancelPollIntervalMillis = atLeastOrDefault(cancelPollIntervalMillis, 20L, 1_000L);
+        compressionChunkMaxInputTokens = positiveOrDefault(compressionChunkMaxInputTokens, 16_000);
+        episodeFoldBatchSize = atLeastOrDefault(episodeFoldBatchSize, 2, 4);
+        maxToolResultContextChars = atLeastOrDefault(maxToolResultContextChars, 500, 4_000);
+        maxConcurrentPerModel = positiveOrDefault(maxConcurrentPerModel, 16);
+        maxConcurrentBackground = positiveOrDefault(maxConcurrentBackground, 4);
+        rateLimitAcquireTimeoutMillis = positiveOrDefault(rateLimitAcquireTimeoutMillis, 15_000L);
+        maxRpmPerModel = Math.max(0, maxRpmPerModel);
+        rateLimitLeaseMillis = normalizeRateLimitLeaseMillis(rateLimitLeaseMillis);
+        rateLimitRenewIntervalMillis =
+                normalizeRateLimitRenewIntervalMillis(rateLimitRenewIntervalMillis, rateLimitLeaseMillis);
+    }
+
+    private static long positiveOrDefault(long value, long fallback) {
+        return value > 0L ? value : fallback;
+    }
+
+    private static int positiveOrDefault(int value, int fallback) {
+        return value > 0 ? value : fallback;
+    }
+
+    private static long atLeastOrDefault(long value, long minInclusive, long fallback) {
+        return value >= minInclusive ? value : fallback;
+    }
+
+    private static int atLeastOrDefault(int value, int minInclusive, int fallback) {
+        return value >= minInclusive ? value : fallback;
+    }
+
+    private static long normalizeRateLimitLeaseMillis(long leaseMillis) {
+        if (leaseMillis <= 0L) {
+            return 30_000L;
         }
-        if (cancelPollIntervalMillis < 20L) {
-            cancelPollIntervalMillis = 1_000L;
-        }
-        if (compressionChunkMaxInputTokens <= 0) {
-            compressionChunkMaxInputTokens = 16_000;
-        }
-        if (episodeFoldBatchSize < 2) {
-            episodeFoldBatchSize = 4;
-        }
-        if (maxToolResultContextChars < 500) {
-            maxToolResultContextChars = 4_000;
-        }
+        return Math.max(MIN_RATE_LIMIT_LEASE_MILLIS, leaseMillis);
+    }
+
+    private static long normalizeRateLimitRenewIntervalMillis(long renewMillis, long leaseMillis) {
+        long normalized = renewMillis > 0L ? renewMillis : 10_000L;
+        return normalized >= leaseMillis / 2 ? Math.max(50L, leaseMillis / 3) : normalized;
     }
 
     private static double normalizeRatio(double value, double fallback) {
@@ -57,6 +86,7 @@ public record LlmProperties(
 
     public static LlmProperties defaults() {
         return new LlmProperties(
-                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true);
+                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true,
+                16, 4, 15_000L, 0, 30_000L, 10_000L);
     }
 }

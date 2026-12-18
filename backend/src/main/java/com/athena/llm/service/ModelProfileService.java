@@ -459,6 +459,7 @@ public class ModelProfileService {
                         patch.executionTimeoutSeconds(),
                         row.getExecutionTimeoutSeconds()),
                 pick(patch.has("max_concurrency"), patch.maxConcurrency(), row.getMaxConcurrency()),
+                pick(patch.has("max_rpm"), patch.maxRpm(), row.getMaxRpm()),
                 pick(patch.has("temperature"), patch.temperature(), row.getTemperature()),
                 pick(patch.has("enabled"), patch.enabled(), row.getEnabled()),
                 pick(patch.has("visible_to_users"), patch.visibleToUsers(), row.getVisibleToUsers()),
@@ -485,6 +486,7 @@ public class ModelProfileService {
         row.setRequestTimeoutSeconds(fields.requestTimeoutSeconds());
         row.setExecutionTimeoutSeconds(fields.executionTimeoutSeconds());
         row.setMaxConcurrency(fields.maxConcurrency());
+        row.setMaxRpm(fields.maxRpm());
         row.setTemperature(fields.temperature());
         row.setEnabled(fields.enabled());
         row.setVisibleToUsers(fields.visibleToUsers());
@@ -544,6 +546,7 @@ public class ModelProfileService {
                     row.getRequestTimeoutSeconds(),
                     row.getExecutionTimeoutSeconds(),
                     row.getMaxConcurrency(),
+                    row.getMaxRpm(),
                     row.getTemperature(),
                     Boolean.TRUE.equals(row.getSupportsVision()),
                     row.getVersion() != null ? row.getVersion() : 1);

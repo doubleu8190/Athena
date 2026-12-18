@@ -35,6 +35,9 @@ public class LlmModelProfileVersionEntity {
     private Integer maxConcurrency;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer maxRpm;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Double temperature;
 
     private Boolean enabled;
@@ -186,6 +189,14 @@ public class LlmModelProfileVersionEntity {
 
     public void setMaxConcurrency(Integer maxConcurrency) {
         this.maxConcurrency = maxConcurrency;
+    }
+
+    public Integer getMaxRpm() {
+        return maxRpm;
+    }
+
+    public void setMaxRpm(Integer maxRpm) {
+        this.maxRpm = maxRpm;
     }
 
     public Double getTemperature() {

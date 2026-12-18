@@ -19,6 +19,7 @@ export const CONTEXT_WINDOW_TOKEN_LIMIT_MAX = 1_048_576;
 export const OUTPUT_TOKEN_LIMIT_MAX = 1_000_000;
 export const TIMEOUT_SECONDS_MAX = 3_600;
 export const MAX_CONCURRENCY = 128;
+export const MAX_RPM_LIMIT = 100_000;
 
 // 直连 OpenAPI 管理端模型配置与上下文压缩策略契约。
 export type ModelProfile = ApiSchemas["ModelProfileResponse"];
@@ -52,6 +53,7 @@ export interface ModelProfileFormValues {
   request_timeout_seconds: string;
   execution_timeout_seconds: string;
   max_concurrency: string;
+  max_rpm: string;
   temperature: string;
 }
 
@@ -104,6 +106,7 @@ interface ValidatedModelProfileCommon {
   request_timeout_seconds: number;
   execution_timeout_seconds: number;
   max_concurrency: number;
+  max_rpm: number | null;
   temperature: number | null;
 }
 
@@ -129,6 +132,8 @@ function validateModelProfileFields(
     values.execution_timeout_seconds,
   );
   const maxConcurrency = parseInteger(values.max_concurrency);
+  const maxRpmTrimmed = values.max_rpm.trim();
+  const maxRpm = maxRpmTrimmed ? parseInteger(maxRpmTrimmed) : null;
   const temperature = values.temperature.trim()
     ? Number(values.temperature)
     : null;
@@ -224,6 +229,12 @@ function validateModelProfileFields(
     errors.max_concurrency = "最大并发需为 1–128。";
   }
   if (
+    maxRpmTrimmed &&
+    (maxRpm === null || maxRpm < 1 || maxRpm > MAX_RPM_LIMIT)
+  ) {
+    errors.max_rpm = "每分钟最大请求数需为 1–100,000 的整数，或留空。";
+  }
+  if (
     temperature !== null &&
     (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
   ) {
@@ -254,6 +265,7 @@ function validateModelProfileFields(
       request_timeout_seconds: requestTimeout as number,
       execution_timeout_seconds: executionTimeout as number,
       max_concurrency: maxConcurrency as number,
+      max_rpm: maxRpm,
       temperature,
     },
   };
@@ -435,6 +447,7 @@ export function defaultModelProfileForm(): ModelProfileFormValues {
     request_timeout_seconds: "120",
     execution_timeout_seconds: "300",
     max_concurrency: "4",
+    max_rpm: "",
     temperature: "",
   };
 }
@@ -461,6 +474,10 @@ export function modelProfileForm(
     request_timeout_seconds: String(profile.request_timeout_seconds),
     execution_timeout_seconds: String(profile.execution_timeout_seconds),
     max_concurrency: String(profile.max_concurrency),
+    max_rpm:
+      profile.max_rpm === null || profile.max_rpm === undefined
+        ? ""
+        : String(profile.max_rpm),
     temperature:
       profile.temperature === null ? "" : String(profile.temperature),
   };

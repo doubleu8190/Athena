@@ -545,6 +545,12 @@ public final class TestProperties {
         private int episodeFoldBatchSize;
         private int maxToolResultContextChars;
         private boolean piiMaskingEnabled;
+        private int maxConcurrentPerModel;
+        private int maxConcurrentBackground;
+        private long rateLimitAcquireTimeoutMillis;
+        private int maxRpmPerModel;
+        private long rateLimitLeaseMillis;
+        private long rateLimitRenewIntervalMillis;
 
         private LlmBuilder(LlmProperties base) {
             this.defaultTriggerTokens = base.defaultTriggerTokens();
@@ -559,6 +565,12 @@ public final class TestProperties {
             this.episodeFoldBatchSize = base.episodeFoldBatchSize();
             this.maxToolResultContextChars = base.maxToolResultContextChars();
             this.piiMaskingEnabled = base.piiMaskingEnabled();
+            this.maxConcurrentPerModel = base.maxConcurrentPerModel();
+            this.maxConcurrentBackground = base.maxConcurrentBackground();
+            this.rateLimitAcquireTimeoutMillis = base.rateLimitAcquireTimeoutMillis();
+            this.maxRpmPerModel = base.maxRpmPerModel();
+            this.rateLimitLeaseMillis = base.rateLimitLeaseMillis();
+            this.rateLimitRenewIntervalMillis = base.rateLimitRenewIntervalMillis();
         }
 
         public LlmBuilder defaultTriggerTokens(long defaultTriggerTokens) {
@@ -621,8 +633,38 @@ public final class TestProperties {
             return this;
         }
 
+        public LlmBuilder maxConcurrentPerModel(int maxConcurrentPerModel) {
+            this.maxConcurrentPerModel = maxConcurrentPerModel;
+            return this;
+        }
+
+        public LlmBuilder maxConcurrentBackground(int maxConcurrentBackground) {
+            this.maxConcurrentBackground = maxConcurrentBackground;
+            return this;
+        }
+
+        public LlmBuilder rateLimitAcquireTimeoutMillis(long rateLimitAcquireTimeoutMillis) {
+            this.rateLimitAcquireTimeoutMillis = rateLimitAcquireTimeoutMillis;
+            return this;
+        }
+
+        public LlmBuilder maxRpmPerModel(int maxRpmPerModel) {
+            this.maxRpmPerModel = maxRpmPerModel;
+            return this;
+        }
+
+        public LlmBuilder rateLimitLeaseMillis(long rateLimitLeaseMillis) {
+            this.rateLimitLeaseMillis = rateLimitLeaseMillis;
+            return this;
+        }
+
+        public LlmBuilder rateLimitRenewIntervalMillis(long rateLimitRenewIntervalMillis) {
+            this.rateLimitRenewIntervalMillis = rateLimitRenewIntervalMillis;
+            return this;
+        }
+
         public LlmProperties build() {
-            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled);
+            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis);
         }
     }
 

@@ -187,6 +187,7 @@ class ModelProfileServiceUpdateTest {
                     clearMap.put("temperature", null);
                     clearMap.put("scenario_label", null);
                     clearMap.put("scenario_description", null);
+                    clearMap.put("max_rpm", 120);
                     clearMap.put("expected_version", 2);
                     ModelProfileResponse cleared =
                             service.update(admin, p1.id(), patchOf(clearMap));
@@ -194,12 +195,61 @@ class ModelProfileServiceUpdateTest {
                     assertThat(cleared.temperature()).isNull();
                     assertThat(cleared.scenarioLabel()).isNull();
                     assertThat(cleared.scenarioDescription()).isNull();
+                    assertThat(cleared.maxRpm()).isEqualTo(120);
 
                     LlmModelProfileVersionEntity reloaded = ctx.profileMapper().selectById(p1.id());
                     assertThat(reloaded.getTemperature()).isNull();
                     assertThat(reloaded.getScenarioLabel()).isNull();
                     assertThat(reloaded.getScenarioDescription()).isNull();
+                    assertThat(reloaded.getMaxRpm()).isEqualTo(120);
                     assertThat(service.resolveRuntimeCredentials(p1.id()).temperature()).isNull();
+                    assertThat(service.resolveRuntimeCredentials(p1.id()).maxRpm()).isEqualTo(120);
+
+                    // PATCH 显式置 max_rpm 为 null 必须真实落库 NULL
+                    Map<String, Object> clearRpmMap = new LinkedHashMap<>();
+                    clearRpmMap.put("max_rpm", null);
+                    clearRpmMap.put("expected_version", 3);
+                    ModelProfileResponse clearedRpm =
+                            service.update(admin, p1.id(), patchOf(clearRpmMap));
+                    assertThat(clearedRpm.version()).isEqualTo(4);
+                    assertThat(clearedRpm.maxRpm()).isNull();
+                    assertThat(ctx.profileMapper().selectById(p1.id()).getMaxRpm()).isNull();
+                    assertThat(service.resolveRuntimeCredentials(p1.id()).maxRpm()).isNull();
+
+                    // max_rpm 越界（0 或 100001）必须返回 llm_model_profile_invalid
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), patchOf(Map.of("max_rpm", 0))))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_model_profile_invalid");
+                    assertThatThrownBy(() -> service.update(admin, p1.id(), patchOf(Map.of("max_rpm", 100_001))))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_model_profile_invalid");
+
+                    // 创建带合法 max_rpm 的配置
+                    ModelProfileResponse pWithRpm =
+                            service.create(
+                                    admin,
+                                    new ModelProfileCreateRequest(
+                                            "GPT-4o-RPM",
+                                            "https://api.openai.com/v1",
+                                            "gpt-4o",
+                                            "sk-rpm-key",
+                                            128_000,
+                                            TokenizerEncoding.O200K_BASE,
+                                            true,
+                                            true,
+                                            false,
+                                            4096,
+                                            60,
+                                            300,
+                                            4,
+                                            60,
+                                            0.5,
+                                            true,
+                                            null,
+                                            null,
+                                            false));
+                    assertThat(pWithRpm.maxRpm()).isEqualTo(60);
+                    assertThat(service.resolveRuntimeCredentials(pWithRpm.id()).maxRpm()).isEqualTo(60);
                 });
     }
 }

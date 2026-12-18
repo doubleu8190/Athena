@@ -103,6 +103,45 @@ describe("管理表单纯校验", () => {
     ).toBeDefined();
   });
 
+  it("模型表单校验每分钟最大请求数（RPM）可选整数边界与编辑归空", () => {
+    const values = defaultModelProfileForm();
+    values.name = "限流模型";
+    values.model = "atlas-rl";
+    values.base_url = "https://llm.example/v1";
+    values.api_key = "test-key";
+
+    // 留空 -> null（继承全局默认）
+    values.max_rpm = "   ";
+    expect(validateModelProfileForm(values).input?.max_rpm).toBeNull();
+
+    // 合法边界值
+    values.max_rpm = "60";
+    expect(validateModelProfileForm(values).input?.max_rpm).toBe(60);
+    values.max_rpm = "100000";
+    expect(validateModelProfileForm(values).input?.max_rpm).toBe(100_000);
+
+    // 越界与小数拒绝
+    for (const bad of ["0", "-5", "100001", "10.5", "abc"]) {
+      values.max_rpm = bad;
+      const res = validateModelProfileForm(values);
+      expect(res.input).toBeNull();
+      expect(res.errors.max_rpm).toContain("1–100,000");
+    }
+
+    // 编辑态回填与清空
+    const profile = makeModelProfile({
+      id: "model-rpm",
+      name: "限流模型",
+      max_rpm: 120,
+      version: 2,
+    });
+    const editForm = modelProfileForm(profile);
+    expect(editForm.max_rpm).toBe("120");
+    editForm.max_rpm = "";
+    const cleared = validateModelProfileEditForm(editForm, profile.version);
+    expect(cleared.input?.max_rpm).toBeNull();
+  });
+
   it("压缩策略只接受已启用模型、正整数 Token 和合法比例", () => {
     const enabled = makeModelProfile({
       id: "model-enabled",

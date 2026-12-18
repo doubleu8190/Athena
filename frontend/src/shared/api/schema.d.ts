@@ -2922,6 +2922,8 @@ export interface components {
              * @default 4
              */
             max_concurrency?: number;
+            /** Max Rpm */
+            max_rpm?: number | null;
             /** Max Output Tokens */
             max_output_tokens: number;
             /** Model */
@@ -3018,6 +3020,8 @@ export interface components {
             id: string;
             /** Max Concurrency */
             max_concurrency: number;
+            /** Max Rpm */
+            max_rpm: number | null;
             /** Max Output Tokens */
             max_output_tokens: number;
             /** Model */
@@ -3079,6 +3083,8 @@ export interface components {
             expected_version?: number | null;
             /** Max Concurrency */
             max_concurrency?: number | null;
+            /** Max Rpm */
+            max_rpm?: number | null;
             /** Max Output Tokens */
             max_output_tokens?: number | null;
             /** Model */

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.JacksonConfig;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -826,6 +828,313 @@ class OpenAiStreamingClientTest {
         assertNotNull(disabledReq);
         JsonNode disabledBody = JSON_MAPPER.readTree(disabledReq.body());
         assertFalse(disabledBody.has("parallel_tool_calls"));
+    }
+
+    @Test
+    void usesProfileScopedConcurrencyAndRpmLimitInRateLimiter() {
+        LlmProperties props =
+                TestProperties.llm()
+                        .maxConcurrentPerModel(4)
+                        .maxConcurrentBackground(4)
+                        .rateLimitAcquireTimeoutMillis(80L)
+                        .maxRpmPerModel(0)
+                        .rateLimitLeaseMillis(30_000L)
+                        .rateLimitRenewIntervalMillis(10_000L)
+                        .build();
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        OpenAiStreamingClient limitedClient =
+                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+
+        RuntimeModelProfile strictProfile =
+                new RuntimeModelProfile(
+                        "llmprof_strict_rpm",
+                        "StrictRpmModel",
+                        baseUrl(),
+                        "gpt-4o",
+                        "sk-test-secret",
+                        128_000,
+                        TokenizerEncoding.O200K_BASE,
+                        true,
+                        true,
+                        false,
+                        4096,
+                        30,
+                        120,
+                        2,
+                        1,
+                        0.2,
+                        false,
+                        1);
+        RuntimeModelProfile separateProfile =
+                new RuntimeModelProfile(
+                        "llmprof_separate_rpm",
+                        "SeparateRpmModel",
+                        baseUrl(),
+                        "gpt-4o",
+                        "sk-test-secret",
+                        128_000,
+                        TokenizerEncoding.O200K_BASE,
+                        true,
+                        true,
+                        false,
+                        4096,
+                        30,
+                        120,
+                        2,
+                        null,
+                        0.2,
+                        false,
+                        1);
+
+        String jsonBody =
+                """
+                {"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+                """;
+        enqueueText(200, "application/json", jsonBody);
+        enqueueText(200, "application/json", jsonBody);
+
+        // strictProfile 首次调用成功（消耗其 1 RPM）
+        CompleteResult r1 =
+                limitedClient.complete(
+                        strictProfile,
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "hi")),
+                                null,
+                                null,
+                                64,
+                                0.0,
+                                10,
+                                null));
+        assertEquals("ok", r1.content());
+
+        // strictProfile 第二次立即触发 429 llm_rate_limited（按 profile.maxRpm=1 生效）
+        LlmClientException limited =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                limitedClient.complete(
+                                        strictProfile,
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "hi2")),
+                                                null,
+                                                null,
+                                                64,
+                                                0.0,
+                                                10,
+                                                null)));
+        assertEquals("llm_rate_limited", limited.getErrorCode());
+        assertEquals(429, limited.getStatusCode());
+
+        // 同 baseUrl + model 但不同 profileId 的模型桶相互隔离，且 maxRpm=null 回退全局默认(0=不限)
+        CompleteResult r2 =
+                limitedClient.complete(
+                        separateProfile,
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "hi3")),
+                                null,
+                                null,
+                                64,
+                                0.0,
+                                10,
+                                null));
+        assertEquals("ok", r2.content());
+    }
+
+    @Test
+    void streamPathEnforcesProfileScopedMaxConcurrencyAndMaxRpm() throws Exception {
+        LlmProperties props =
+                TestProperties.llm()
+                        .maxConcurrentPerModel(4)
+                        .maxConcurrentBackground(4)
+                        .rateLimitAcquireTimeoutMillis(80L)
+                        .maxRpmPerModel(0)
+                        .rateLimitLeaseMillis(30_000L)
+                        .rateLimitRenewIntervalMillis(10_000L)
+                        .build();
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        OpenAiStreamingClient limitedClient =
+                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+
+        RuntimeModelProfile profileA =
+                new RuntimeModelProfile(
+                        "llmprof_stream_a",
+                        "StreamProfileA",
+                        baseUrl(),
+                        "gpt-4o",
+                        "sk-test-secret",
+                        128_000,
+                        TokenizerEncoding.O200K_BASE,
+                        true,
+                        true,
+                        false,
+                        4096,
+                        30,
+                        120,
+                        1,
+                        2,
+                        0.2,
+                        false,
+                        1);
+        RuntimeModelProfile profileB =
+                new RuntimeModelProfile(
+                        "llmprof_stream_b",
+                        "StreamProfileB",
+                        baseUrl(),
+                        "gpt-4o",
+                        "sk-test-secret",
+                        128_000,
+                        TokenizerEncoding.O200K_BASE,
+                        true,
+                        true,
+                        false,
+                        4096,
+                        30,
+                        120,
+                        1,
+                        1,
+                        0.2,
+                        false,
+                        1);
+
+        String fastSse =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n"
+                        + "data: [DONE]\n\n";
+        CountDownLatch streamAInFlight = new CountDownLatch(1);
+        CountDownLatch releaseStreamA = new CountDownLatch(1);
+
+        // 1. profileA 首个流式请求占用其唯一的并发槽位 (profile.maxConcurrency=1 < global 4)
+        handlers.add(
+                exchange -> {
+                    exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+                    exchange.sendResponseHeaders(200, 0);
+                    try (OutputStream out = exchange.getResponseBody()) {
+                        out.write(
+                                "data: {\"choices\":[{\"delta\":{\"content\":\"a1\"}}]}\n\n"
+                                        .getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                        streamAInFlight.countDown();
+                        try {
+                            releaseStreamA.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                });
+        // profileB 并发流式请求响应
+        enqueueText(200, "text/event-stream", fastSse);
+
+        AtomicReference<StreamResult> firstStreamResult = new AtomicReference<>();
+        AtomicReference<Throwable> firstStreamError = new AtomicReference<>();
+        Thread streamAThread = new Thread(() -> {
+            try {
+                firstStreamResult.set(
+                        limitedClient.stream(
+                                profileA,
+                                new ChatCompletionRequest(
+                                        List.of(ChatMessage.ofText("user", "a1")),
+                                        null,
+                                        null,
+                                        64,
+                                        0.0,
+                                        10,
+                                        30),
+                                null));
+            } catch (Throwable t) {
+                firstStreamError.set(t);
+            }
+        });
+        streamAThread.start();
+        try {
+            assertTrue(streamAInFlight.await(2, TimeUnit.SECONDS));
+
+            // profileA 在途=1，触发 profileA.maxConcurrency=1 限流
+            LlmClientException concLimited = assertThrows(
+                    LlmClientException.class,
+                    () -> limitedClient.stream(
+                            profileA,
+                            new ChatCompletionRequest(
+                                    List.of(ChatMessage.ofText("user", "a2-concurrent")),
+                                    null,
+                                    null,
+                                    64,
+                                    0.0,
+                                    10,
+                                    30),
+                            null));
+            assertEquals("llm_rate_limited", concLimited.getErrorCode());
+            assertEquals(429, concLimited.getStatusCode());
+
+            // 同 baseUrl + model 但不同 profileId 的 profileB 不受 profileA 并发上限影响，可并发完成
+            StreamResult bResult = limitedClient.stream(
+                    profileB,
+                    new ChatCompletionRequest(
+                            List.of(ChatMessage.ofText("user", "b1")),
+                            null,
+                            null,
+                            64,
+                            0.0,
+                            10,
+                            30),
+                    null);
+            assertEquals("ok", bResult.content());
+        } finally {
+            releaseStreamA.countDown();
+            streamAThread.join(3_000);
+        }
+        assertEquals(null, firstStreamError.get());
+        assertNotNull(firstStreamResult.get());
+        assertEquals("a1", firstStreamResult.get().content());
+
+        // 2. 验证 stream() 路径 maxRpm 透传与隔离：
+        // profileB (maxRpm=1) 已消耗 1 次，再次 stream 被 429 拒绝
+        LlmClientException bRpmLimited = assertThrows(
+                LlmClientException.class,
+                () -> limitedClient.stream(
+                        profileB,
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "b2")),
+                                null,
+                                null,
+                                64,
+                                0.0,
+                                10,
+                                30),
+                        null));
+        assertEquals("llm_rate_limited", bRpmLimited.getErrorCode());
+        assertEquals(429, bRpmLimited.getStatusCode());
+
+        // profileA (maxRpm=2) 释放并发后可完成第 2 次 stream，第 3 次被 429 拒绝
+        enqueueText(200, "text/event-stream", fastSse);
+        StreamResult a2Result = limitedClient.stream(
+                profileA,
+                new ChatCompletionRequest(
+                        List.of(ChatMessage.ofText("user", "a2")),
+                        null,
+                        null,
+                        64,
+                        0.0,
+                        10,
+                        30),
+                null);
+        assertEquals("ok", a2Result.content());
+
+        LlmClientException aRpmLimited = assertThrows(
+                LlmClientException.class,
+                () -> limitedClient.stream(
+                        profileA,
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "a3")),
+                                null,
+                                null,
+                                64,
+                                0.0,
+                                10,
+                                30),
+                        null));
+        assertEquals("llm_rate_limited", aRpmLimited.getErrorCode());
+        assertEquals(429, aRpmLimited.getStatusCode());
     }
 
     private static void sleepQuietly(long millis) {

@@ -32,6 +32,7 @@ export function makeModelProfile(
     execution_timeout_seconds: 300,
     max_concurrency: 4,
     max_output_tokens: 8_192,
+    max_rpm: null,
     model: "atlas-main",
     protocol: "chat_completions",
     request_timeout_seconds: 120,

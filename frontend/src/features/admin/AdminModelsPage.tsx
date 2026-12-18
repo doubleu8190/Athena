@@ -333,11 +333,12 @@ export function AdminModelsPage() {
                         </dd>
                       </div>
                       <div>
-                        <dt>超时 / 并发</dt>
+                        <dt>超时 / 并发 / RPM</dt>
                         <dd>
                           请求 {profile.request_timeout_seconds}s · 执行{" "}
                           {profile.execution_timeout_seconds}s · 并发{" "}
-                          {profile.max_concurrency}
+                          {profile.max_concurrency} · RPM{" "}
+                          {profile.max_rpm ?? "全局默认"}
                         </dd>
                       </div>
                       <div>

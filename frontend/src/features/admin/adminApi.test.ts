@@ -33,6 +33,7 @@ import {
   setModelProfileEnabled,
   updateCompressionPolicy,
   updateMcpServer,
+  updateModelProfile,
   updateToolApprovalPolicy,
   updateToolMainAgentBinding,
 } from "./api";
@@ -40,6 +41,7 @@ import { adminErrorMessage, isMcpConflict } from "./errorMessages";
 import type {
   McpServerWriteInput,
   ModelProfileCreateInput,
+  ModelProfileUpdateInput,
 } from "./model";
 
 describe("管理 API 契约", () => {
@@ -99,6 +101,63 @@ describe("管理 API 契约", () => {
     expect(fetchMock.mock.calls[3][1]).toMatchObject({
       body: JSON.stringify({ profile_id: profile.id }),
       method: "PUT",
+    });
+  });
+
+  it("创建与局部更新模型配置透传 max_rpm（含 null 回退全局默认）", async () => {
+    const created = makeModelProfile({
+      id: "model-rpm",
+      max_rpm: 120,
+      name: "限流模型",
+    });
+    const cleared = makeModelProfile({
+      id: "model-rpm",
+      max_rpm: null,
+      name: "限流模型",
+      version: 2,
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(created, 201))
+      .mockResolvedValueOnce(jsonResponse(cleared));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const createInput: ModelProfileCreateInput = {
+      api_key: "test-key",
+      base_url: created.base_url,
+      context_window_tokens: created.context_window_tokens,
+      execution_timeout_seconds: created.execution_timeout_seconds,
+      max_concurrency: created.max_concurrency,
+      max_output_tokens: created.max_output_tokens,
+      max_rpm: 120,
+      model: created.model,
+      name: created.name,
+      request_timeout_seconds: created.request_timeout_seconds,
+      supports_parallel_tool_calls: created.supports_parallel_tool_calls,
+      supports_stream: created.supports_stream,
+      supports_tools: created.supports_tools,
+      temperature: created.temperature,
+      tokenizer_encoding: created.tokenizer_encoding,
+    };
+    const patchInput: ModelProfileUpdateInput = {
+      expected_version: 1,
+      max_rpm: null,
+    };
+
+    await expect(createModelProfile(createInput)).resolves.toEqual(created);
+    await expect(updateModelProfile(created.id, patchInput)).resolves.toEqual(
+      cleared,
+    );
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+      max_rpm: 120,
+    });
+    expect(getRequestUrl(fetchMock.mock.calls[1][0])).toBe(
+      `/api/v1/admin/llm/model-profiles/${created.id}`,
+    );
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      body: JSON.stringify(patchInput),
+      method: "PATCH",
     });
   });
 

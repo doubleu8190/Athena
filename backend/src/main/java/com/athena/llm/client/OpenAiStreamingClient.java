@@ -61,17 +61,31 @@ public class OpenAiStreamingClient {
 
     private final OkHttpClient httpClient;
     private final Duration cancelPollInterval;
+    private final int defaultMaxConcurrentPerModel;
+    private final int defaultMaxRpmPerModel;
+    private final LlmRateLimiter rateLimiter;
+
+    public OpenAiStreamingClient(OkHttpClient httpClient, LlmProperties llmProperties) {
+        this(
+                httpClient,
+                llmProperties,
+                new LlmRateLimiter(llmProperties != null ? llmProperties : LlmProperties.defaults()));
+    }
 
     @Autowired
-    public OpenAiStreamingClient(OkHttpClient httpClient, LlmProperties llmProperties) {
+    public OpenAiStreamingClient(
+            OkHttpClient httpClient, LlmProperties llmProperties, LlmRateLimiter rateLimiter) {
         // 强制关闭自动重定向与 HTTPS 降级，避免外部传入未设防 client 时泄露 Authorization 与请求体
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null")
                 .newBuilder()
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
-        this.cancelPollInterval = (llmProperties != null ? llmProperties : LlmProperties.defaults())
-                .resolveCancelPollInterval();
+        LlmProperties effective = llmProperties != null ? llmProperties : LlmProperties.defaults();
+        this.cancelPollInterval = effective.resolveCancelPollInterval();
+        this.defaultMaxConcurrentPerModel = effective.maxConcurrentPerModel();
+        this.defaultMaxRpmPerModel = effective.maxRpmPerModel();
+        this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter must not be null");
     }
 
     public Duration getCancelPollInterval() {
@@ -192,10 +206,9 @@ public class OpenAiStreamingClient {
      */
     public CompleteResult complete(RuntimeModelProfile runtime, ChatCompletionRequest request) {
         int timeoutSec = resolveCompleteTimeoutSeconds(runtime, request);
-        OpenAIClient sdkClient = buildSdkClient(runtime, timeoutSec, timeoutSec, null, null, null);
-        ChatCompletionCreateParams params = buildParams(runtime, request, false);
-
-        try {
+        try (LlmRateLimiter.Permit ignored = rateLimiter.acquire(buildAcquireRequest(runtime, true, null))) {
+            OpenAIClient sdkClient = buildSdkClient(runtime, timeoutSec, timeoutSec, null, null, null);
+            ChatCompletionCreateParams params = buildParams(runtime, request, false);
             ChatCompletion completion = sdkClient.chat().completions().create(params);
             if (completion.choices().isEmpty()) {
                 throw new LlmClientException("llm_protocol_error", "Missing choices in response");
@@ -249,15 +262,17 @@ public class OpenAiStreamingClient {
                 totalTimedOut);
         ChatCompletionCreateParams params = buildParams(modelProfile, request, true);
 
-        ScheduledFuture<?> totalTimeoutFuture = scheduleTotalTimeout(totalTimeoutSec, totalTimedOut, activeCallRef,
-                activeStreamRef);
+        ScheduledFuture<?> totalTimeoutFuture = null;
         ScheduledFuture<?> cancelFuture = scheduleCancellationWatch(
                 cancellationCheck,
                 requestedCancelPollInterval,
                 cancelled,
                 activeCallRef,
                 activeStreamRef);
-        try {
+        try (LlmRateLimiter.Permit ignored = rateLimiter.acquire(
+                buildAcquireRequest(modelProfile, false, cancellationCheck))) {
+            totalTimeoutFuture = scheduleTotalTimeout(totalTimeoutSec, totalTimedOut, activeCallRef,
+                    activeStreamRef);
             return consumeStream(
                     sdkClient,
                     params,
@@ -274,6 +289,18 @@ public class OpenAiStreamingClient {
             cancelFutureSafely(cancelFuture);
             cancelFutureSafely(totalTimeoutFuture);
         }
+    }
+
+    LlmRateLimiter.AcquireRequest buildAcquireRequest(
+            RuntimeModelProfile profile, boolean background, BooleanSupplier cancellationCheck) {
+        String bucketKey = LlmRateLimiter.profileBucketKey(
+                profile.id(), normalizeBaseUrl(profile.baseUrl()), profile.model());
+        int maxConcurrency = profile.maxConcurrency() > 0
+                ? profile.maxConcurrency()
+                : defaultMaxConcurrentPerModel;
+        int maxRpm = profile.maxRpm() != null ? profile.maxRpm() : defaultMaxRpmPerModel;
+        return new LlmRateLimiter.AcquireRequest(
+                bucketKey, maxConcurrency, maxRpm, background, cancellationCheck);
     }
 
     private void validateStreamPreconditions(

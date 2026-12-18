@@ -1127,4 +1127,156 @@ describe("管理模型页", () => {
       screen.queryByRole("heading", { name: deletable.name }),
     ).not.toBeInTheDocument();
   });
+
+  it("展示模型卡片 RPM（含全局默认回退）并支持创建校验与编辑清空 max_rpm", async () => {
+    let withRpm = makeModelProfile({
+      id: "model-with-rpm",
+      max_rpm: 120,
+      name: "限流模型",
+      version: 1,
+    });
+    const defaultRpm = makeModelProfile({
+      id: "model-default-rpm",
+      max_rpm: null,
+      name: "默认限流模型",
+    });
+    let profiles = [withRpm, defaultRpm];
+    const postBodies: Array<Record<string, unknown>> = [];
+    const patchBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      baseFetch((url, init) => {
+        if (
+          url.pathname === "/api/v1/admin/llm/model-profiles" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return jsonResponse({
+            default_profile_id: withRpm.id,
+            items: profiles,
+          });
+        }
+        if (
+          url.pathname === "/api/v1/admin/llm/model-profiles" &&
+          init?.method === "POST"
+        ) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          postBodies.push(body);
+          const created = makeModelProfile({
+            id: "model-created-rpm",
+            max_rpm: (body.max_rpm as number | null) ?? null,
+            name: String(body.name),
+          });
+          profiles = [...profiles, created];
+          return jsonResponse(created, 201);
+        }
+        if (
+          url.pathname === `/api/v1/admin/llm/model-profiles/${withRpm.id}` &&
+          init?.method === "PATCH"
+        ) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          patchBodies.push(body);
+          withRpm = {
+            ...withRpm,
+            max_rpm: (body.max_rpm as number | null) ?? null,
+            version: withRpm.version + 1,
+          };
+          profiles = profiles.map((item) =>
+            item.id === withRpm.id ? withRpm : item,
+          );
+          return jsonResponse(withRpm);
+        }
+        if (url.pathname === "/api/v1/admin/llm/compression-policy") {
+          return jsonResponse(makeCompressionPolicy());
+        }
+        return null;
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderApp("/admin/models");
+
+    // 1. 卡片正确展示显式 RPM 与「全局默认」回退
+    const withRpmCard = (
+      await screen.findByRole("heading", { name: "限流模型" })
+    ).closest("li") as HTMLElement;
+    const defaultRpmCard = screen
+      .getByRole("heading", { name: "默认限流模型" })
+      .closest("li") as HTMLElement;
+    expect(within(withRpmCard).getByText(/RPM 120/)).toBeInTheDocument();
+    expect(
+      within(defaultRpmCard).getByText(/RPM 全局默认/),
+    ).toBeInTheDocument();
+
+    // 2. 创建表单拦截非法 max_rpm，修正后提交整数 max_rpm
+    await user.click(screen.getByRole("button", { name: "创建模型版本" }));
+    const createDialog = screen.getByRole("dialog", { name: "创建模型版本" });
+    await user.type(within(createDialog).getByLabelText("版本名称"), "高配模型");
+    await user.type(within(createDialog).getByLabelText("模型标识"), "atlas-pro");
+    await user.type(
+      within(createDialog).getByLabelText(/^HTTPS Base URL/),
+      "https://llm.example/v1",
+    );
+    await user.type(within(createDialog).getByLabelText(/^API Key/), "sk-test");
+    const createRpmInput = within(createDialog).getByLabelText(
+      "每分钟最大请求数（RPM，可留空）",
+    );
+    await user.type(createRpmInput, "0");
+    await user.click(
+      within(createDialog).getByRole("button", { name: "创建模型版本" }),
+    );
+    expect(
+      within(createDialog).getByText(
+        "每分钟最大请求数需为 1–100,000 的整数，或留空。",
+      ),
+    ).toBeInTheDocument();
+    expect(postBodies).toHaveLength(0);
+
+    await user.clear(createRpmInput);
+    await user.type(createRpmInput, "240");
+    await user.click(
+      within(createDialog).getByRole("button", { name: "创建模型版本" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "创建模型版本" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(postBodies).toHaveLength(1);
+    expect(postBodies[0].max_rpm).toBe(240);
+    const createdCard = (
+      await screen.findByRole("heading", { name: "高配模型" })
+    ).closest("li") as HTMLElement;
+    expect(within(createdCard).getByText(/RPM 240/)).toBeInTheDocument();
+
+    // 3. 编辑表单回填 max_rpm，清空后提交 null 回退至「全局默认」
+    await user.click(
+      screen.getByRole("button", { name: "编辑配置：限流模型" }),
+    );
+    const editDialog = screen.getByRole("dialog", { name: "编辑模型配置" });
+    const editRpmInput = within(editDialog).getByLabelText(
+      "每分钟最大请求数（RPM，可留空）",
+    );
+    expect(editRpmInput).toHaveValue(120);
+
+    await user.clear(editRpmInput);
+    await user.click(
+      within(editDialog).getByRole("button", { name: "保存修改" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "编辑模型配置" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(patchBodies).toHaveLength(1);
+    expect(patchBodies[0].max_rpm).toBeNull();
+    await waitFor(() => {
+      const updatedCard = screen
+        .getByRole("heading", { name: "限流模型" })
+        .closest("li") as HTMLElement;
+      expect(
+        within(updatedCard).getByText(/RPM 全局默认/),
+      ).toBeInTheDocument();
+    });
+  });
 });

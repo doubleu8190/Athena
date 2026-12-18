@@ -44,6 +44,7 @@ import {
   compressionPolicyForm,
   CONTEXT_WINDOW_TOKEN_LIMIT_MAX,
   defaultModelProfileForm,
+  MAX_RPM_LIMIT,
   modelProfileForm,
   OUTPUT_TOKEN_LIMIT_MAX,
   SCENARIO_DESCRIPTION_MAX_LENGTH,
@@ -636,27 +637,62 @@ function ModelProfileFormDialog({
             id={fieldId("limits-error")}
           />
 
-          <label className={FIELD_CLASS} htmlFor={fieldId("temperature")}>
-            <span>temperature（可留空）</span>
-            <input
-              aria-invalid={Boolean(errors.temperature)}
-              className={FIELD_INPUT_CLASS}
-              id={fieldId("temperature")}
-              max={2}
-              min={0}
-              onChange={(event) =>
-                update("temperature", event.target.value)
-              }
-              placeholder="0–2"
-              step="0.1"
-              type="number"
-              value={values.temperature}
-            />
-          </label>
-          <FieldError
-            error={errors.temperature}
-            id={fieldId("temperature-error")}
-          />
+          <div className={FORM_GRID_2_CLASS}>
+            <div className={FIELD_CLASS}>
+              <label htmlFor={fieldId("max-rpm")}>
+                每分钟最大请求数（RPM，可留空）
+              </label>
+              <input
+                aria-describedby={
+                  errors.max_rpm ? fieldId("max-rpm-error") : undefined
+                }
+                aria-invalid={Boolean(errors.max_rpm)}
+                className={FIELD_INPUT_CLASS}
+                id={fieldId("max-rpm")}
+                inputMode="numeric"
+                max={MAX_RPM_LIMIT}
+                min={1}
+                onChange={(event) =>
+                  update("max_rpm", event.target.value)
+                }
+                placeholder="继承全局默认"
+                step={1}
+                type="number"
+                value={values.max_rpm}
+              />
+              <FieldError
+                error={errors.max_rpm}
+                id={fieldId("max-rpm-error")}
+              />
+            </div>
+
+            <div className={FIELD_CLASS}>
+              <label htmlFor={fieldId("temperature")}>
+                temperature（可留空）
+              </label>
+              <input
+                aria-describedby={
+                  errors.temperature ? fieldId("temperature-error") : undefined
+                }
+                aria-invalid={Boolean(errors.temperature)}
+                className={FIELD_INPUT_CLASS}
+                id={fieldId("temperature")}
+                max={2}
+                min={0}
+                onChange={(event) =>
+                  update("temperature", event.target.value)
+                }
+                placeholder="0–2"
+                step="0.1"
+                type="number"
+                value={values.temperature}
+              />
+              <FieldError
+                error={errors.temperature}
+                id={fieldId("temperature-error")}
+              />
+            </div>
+          </div>
         </fieldset>
 
         {editing && profile ? (

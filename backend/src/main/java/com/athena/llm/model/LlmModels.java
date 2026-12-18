@@ -28,6 +28,7 @@ public final class LlmModels {
 
     public static final int MAX_CONTEXT_WINDOW_TOKENS = 1_048_576;
     public static final int MAX_OUTPUT_TOKENS = 1_000_000;
+    public static final int MAX_RPM_LIMIT = 100_000;
     public static final int MAX_SCENARIO_LABEL_LENGTH = 64;
     public static final int MAX_SCENARIO_DESCRIPTION_LENGTH = 255;
     public static final long MAX_COMPRESSION_TOKEN_BUDGET = 2_000_000L;
@@ -50,11 +51,53 @@ public final class LlmModels {
             Integer requestTimeoutSeconds,
             Integer executionTimeoutSeconds,
             Integer maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             Boolean visibleToUsers,
             String scenarioLabel,
             String scenarioDescription,
             Boolean supportsVision) {
+
+        public ModelProfileCreateRequest(
+                String name,
+                String baseUrl,
+                String model,
+                String apiKey,
+                Integer contextWindowTokens,
+                TokenizerEncoding tokenizerEncoding,
+                Boolean supportsStream,
+                Boolean supportsTools,
+                Boolean supportsParallelToolCalls,
+                Integer maxOutputTokens,
+                Integer requestTimeoutSeconds,
+                Integer executionTimeoutSeconds,
+                Integer maxConcurrency,
+                Double temperature,
+                Boolean visibleToUsers,
+                String scenarioLabel,
+                String scenarioDescription,
+                Boolean supportsVision) {
+            this(
+                    name,
+                    baseUrl,
+                    model,
+                    apiKey,
+                    contextWindowTokens,
+                    tokenizerEncoding,
+                    supportsStream,
+                    supportsTools,
+                    supportsParallelToolCalls,
+                    maxOutputTokens,
+                    requestTimeoutSeconds,
+                    executionTimeoutSeconds,
+                    maxConcurrency,
+                    null,
+                    temperature,
+                    visibleToUsers,
+                    scenarioLabel,
+                    scenarioDescription,
+                    supportsVision);
+        }
 
         public ModelProfileCreateRequest withDefaults() {
             return new ModelProfileCreateRequest(
@@ -71,6 +114,7 @@ public final class LlmModels {
                     requestTimeoutSeconds != null ? requestTimeoutSeconds : 120,
                     executionTimeoutSeconds != null ? executionTimeoutSeconds : 300,
                     maxConcurrency != null ? maxConcurrency : 4,
+                    maxRpm,
                     temperature,
                     visibleToUsers != null ? visibleToUsers : Boolean.TRUE,
                     scenarioLabel,
@@ -83,7 +127,7 @@ public final class LlmModels {
                     name, baseUrl, model, contextWindowTokens, tokenizerEncoding,
                     supportsStream, supportsTools, supportsParallelToolCalls,
                     maxOutputTokens, requestTimeoutSeconds, executionTimeoutSeconds,
-                    maxConcurrency, temperature, Boolean.TRUE, visibleToUsers,
+                    maxConcurrency, maxRpm, temperature, Boolean.TRUE, visibleToUsers,
                     scenarioLabel, scenarioDescription, supportsVision);
         }
     }
@@ -104,6 +148,7 @@ public final class LlmModels {
             Integer requestTimeoutSeconds,
             Integer executionTimeoutSeconds,
             Integer maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             Boolean enabled,
             Boolean visibleToUsers,
@@ -131,6 +176,7 @@ public final class LlmModels {
             Integer requestTimeoutSeconds,
             Integer executionTimeoutSeconds,
             Integer maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             Boolean enabled,
             Boolean visibleToUsers,
@@ -173,6 +219,7 @@ public final class LlmModels {
             int requestTimeoutSeconds,
             int executionTimeoutSeconds,
             int maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             boolean enabled,
             boolean visibleToUsers,
@@ -199,6 +246,7 @@ public final class LlmModels {
                     row.getRequestTimeoutSeconds(),
                     row.getExecutionTimeoutSeconds(),
                     row.getMaxConcurrency(),
+                    row.getMaxRpm(),
                     row.getTemperature(),
                     Boolean.TRUE.equals(row.getEnabled()),
                     Boolean.TRUE.equals(row.getVisibleToUsers()),
@@ -392,9 +440,49 @@ public final class LlmModels {
             int requestTimeoutSeconds,
             int executionTimeoutSeconds,
             int maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             boolean supportsVision,
             int version) {
+
+        public RuntimeModelProfile(
+                String id,
+                String name,
+                String baseUrl,
+                String model,
+                String apiKey,
+                int contextWindowTokens,
+                TokenizerEncoding tokenizerEncoding,
+                boolean supportsStream,
+                boolean supportsTools,
+                boolean supportsParallelToolCalls,
+                int maxOutputTokens,
+                int requestTimeoutSeconds,
+                int executionTimeoutSeconds,
+                int maxConcurrency,
+                Double temperature,
+                boolean supportsVision,
+                int version) {
+            this(
+                    id,
+                    name,
+                    baseUrl,
+                    model,
+                    apiKey,
+                    contextWindowTokens,
+                    tokenizerEncoding,
+                    supportsStream,
+                    supportsTools,
+                    supportsParallelToolCalls,
+                    maxOutputTokens,
+                    requestTimeoutSeconds,
+                    executionTimeoutSeconds,
+                    maxConcurrency,
+                    null,
+                    temperature,
+                    supportsVision,
+                    version);
+        }
 
         @Override
         public String toString() {
@@ -415,6 +503,7 @@ public final class LlmModels {
             int requestTimeoutSeconds,
             int executionTimeoutSeconds,
             int maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             boolean enabled,
             boolean visibleToUsers,
@@ -438,6 +527,7 @@ public final class LlmModels {
             "request_timeout_seconds",
             "execution_timeout_seconds",
             "max_concurrency",
+            "max_rpm",
             "temperature",
             "enabled",
             "visible_to_users",
@@ -448,6 +538,7 @@ public final class LlmModels {
     private static final Set<String> PATCH_NULLABLE_FIELDS = Set.of(
             "expected_version",
             "api_key",
+            "max_rpm",
             "temperature",
             "scenario_label",
             "scenario_description");
@@ -481,6 +572,7 @@ public final class LlmModels {
                 StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
                 StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
                 StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
+                StrictJsonNodes.optionalInt(node.get("max_rpm"), err),
                 StrictJsonNodes.optionalDouble(node.get("temperature"), err),
                 StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
                 StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
@@ -512,6 +604,7 @@ public final class LlmModels {
                 f.requestTimeoutSeconds(),
                 f.executionTimeoutSeconds(),
                 f.maxConcurrency(),
+                f.maxRpm(),
                 f.temperature(),
                 requireOutputStrictlyLessThanContext);
 
@@ -533,6 +626,7 @@ public final class LlmModels {
                 f.requestTimeoutSeconds(),
                 f.executionTimeoutSeconds(),
                 f.maxConcurrency(),
+                f.maxRpm(),
                 f.temperature(),
                 f.enabled(),
                 f.visibleToUsers(),
@@ -638,6 +732,7 @@ public final class LlmModels {
             Integer requestTimeoutSeconds,
             Integer executionTimeoutSeconds,
             Integer maxConcurrency,
+            Integer maxRpm,
             Double temperature,
             boolean requireOutputStrictlyLessThanContext) {
         if (!isInRange(contextWindowTokens, 1, MAX_CONTEXT_WINDOW_TOKENS)) {
@@ -652,6 +747,9 @@ public final class LlmModels {
         if (!isInRange(requestTimeoutSeconds, 1, 3600)
                 || !isInRange(executionTimeoutSeconds, 1, 3600)
                 || !isInRange(maxConcurrency, 1, 128)) {
+            throw invalidProfile();
+        }
+        if (maxRpm != null && !isInRange(maxRpm, 1, MAX_RPM_LIMIT)) {
             throw invalidProfile();
         }
         if (temperature != null

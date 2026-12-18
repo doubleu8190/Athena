@@ -1,7 +1,9 @@
 package com.athena.common;
 
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -35,6 +37,12 @@ public final class PromptBoundarySanitizer {
             WORKING_STATE_LEDGER_TAG,
             CONTEXT_EPISODES_TAG,
             "system");
+
+    private static final int TARGET_TAG_PATTERN_CACHE_LIMIT = 64;
+
+    private static final ConcurrentHashMap<String, Pattern> TARGET_TAG_PATTERN_CACHE = new ConcurrentHashMap<>();
+
+    private static final Pattern RESERVED_BOUNDARY_PATTERN = compileBoundaryTagPattern(null);
 
     private PromptBoundarySanitizer() {
     }
@@ -118,8 +126,45 @@ public final class PromptBoundarySanitizer {
     }
 
     private static String escapeBoundaryTags(String text, String targetTag) {
+        Pattern pattern = boundaryTagPattern(targetTag);
+        return pattern.matcher(text)
+                .replaceAll(m -> Matcher.quoteReplacement(m.group().replace("<", "&lt;").replace(">", "&gt;")));
+    }
+
+    private static Pattern boundaryTagPattern(String targetTag) {
+        if (targetTag == null || targetTag.isBlank()) {
+            return RESERVED_BOUNDARY_PATTERN;
+        }
+        String normalizedTag = targetTag.trim();
+        String cacheKey = normalizedTag.toLowerCase(Locale.ROOT);
+        if (RESERVED_BOUNDARY_TAGS.contains(cacheKey)) {
+            return RESERVED_BOUNDARY_PATTERN;
+        }
+        Pattern cached = TARGET_TAG_PATTERN_CACHE.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        Pattern compiled = compileBoundaryTagPattern(normalizedTag);
+        evictTargetTagPatternIfFull();
+        Pattern existing = TARGET_TAG_PATTERN_CACHE.putIfAbsent(cacheKey, compiled);
+        return existing != null ? existing : compiled;
+    }
+
+    private static void evictTargetTagPatternIfFull() {
+        while (TARGET_TAG_PATTERN_CACHE.size() >= TARGET_TAG_PATTERN_CACHE_LIMIT) {
+            String evictKey = TARGET_TAG_PATTERN_CACHE.keySet().stream().findAny().orElse(null);
+            if (evictKey == null) {
+                return;
+            }
+            TARGET_TAG_PATTERN_CACHE.remove(evictKey);
+        }
+    }
+
+    private static Pattern compileBoundaryTagPattern(String targetTag) {
         Set<String> tagsToEscape = new LinkedHashSet<>(RESERVED_BOUNDARY_TAGS);
-        tagsToEscape.add(targetTag);
+        if (targetTag != null && !targetTag.isBlank()) {
+            tagsToEscape.add(targetTag.trim());
+        }
         StringBuilder alt = new StringBuilder();
         for (String tag : tagsToEscape) {
             if (tag == null || tag.isBlank()) {
@@ -130,8 +175,6 @@ public final class PromptBoundarySanitizer {
             }
             alt.append(Pattern.quote(tag.trim()));
         }
-        Pattern pattern = Pattern.compile("(?i)<\\s*/?\\s*(?:" + alt + ")\\b[^>]*>");
-        return pattern.matcher(text)
-                .replaceAll(m -> Matcher.quoteReplacement(m.group().replace("<", "&lt;").replace(">", "&gt;")));
+        return Pattern.compile("(?i)<\\s*/?\\s*(?:" + alt + ")\\b[^>]*>");
     }
 }

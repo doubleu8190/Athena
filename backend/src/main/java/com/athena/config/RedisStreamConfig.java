@@ -1,141 +1,153 @@
 package com.athena.config;
 
-import com.athena.common.CommonUtils;
 import com.athena.config.properties.RunStreamProperties;
-import io.lettuce.core.RedisURI;
-import java.time.Duration;
+import com.athena.run.service.RunStreamNotificationHub;
+import com.athena.run.service.RunStreamProtocol;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
-import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisPassword;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
-import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.listener.ChannelTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 
-// 使用独立包装类型（不实现 RedisConnectionFactory），避免与全局 RedisConnectionFactory / StringRedisTemplate Bean 冲突；
-// 每个 SSE 连接借用独立非共享物理连接执行 XREAD BLOCK。
+// 通过固定数量的分片 Pub/Sub 监听容器接收 Run Stream 写入通知并唤醒本地 SSE 虚拟线程，
+// 避免每个 SSE 连接独占物理 Redis 阻塞连接。
 @Configuration
 public class RedisStreamConfig {
 
     @Bean
-    public BlockingRedisConnectionProvider runStreamBlockingConnectionProvider(
-            ObjectProvider<RedisConnectionFactory> primaryConnectionFactoryProvider,
-            ObjectProvider<RedisProperties> springRedisPropertiesProvider,
-            ObjectProvider<RunStreamProperties> runStreamPropertiesProvider,
-            ObjectProvider<com.athena.config.properties.RedisProperties> athenaRedisPropertiesProvider) {
-        if (primaryConnectionFactoryProvider.getIfAvailable() == null) {
+    public RunStreamPubSubRegistrar runStreamPubSubRegistrar(
+            ObjectProvider<RedisConnectionFactory> connectionFactoryProvider,
+            ObjectProvider<RunStreamNotificationHub> notificationHubProvider,
+            ObjectProvider<RunStreamProperties> runStreamPropertiesProvider) {
+        RedisConnectionFactory connectionFactory = connectionFactoryProvider.getIfAvailable();
+        RunStreamNotificationHub notificationHub = notificationHubProvider.getIfAvailable();
+        if (connectionFactory == null || notificationHub == null) {
             return null;
         }
         RunStreamProperties runStreamProps = runStreamPropertiesProvider.getIfAvailable();
-        com.athena.config.properties.RedisProperties athenaRedisProps =
-                athenaRedisPropertiesProvider.getIfAvailable();
-        RedisProperties springProps = springRedisPropertiesProvider.getIfAvailable();
-        Duration commandTimeout = resolveCommandTimeout(runStreamProps);
-        String configuredUrl = resolveConfiguredUrl(springProps, athenaRedisProps);
-
-        RedisStandaloneConfiguration standalone = new RedisStandaloneConfiguration();
-        boolean useSsl =
-                configuredUrl != null
-                        ? applyUrlConfiguration(standalone, configuredUrl)
-                        : applySpringProperties(standalone, springProps);
-
-        LettuceClientConfiguration.LettuceClientConfigurationBuilder clientBuilder =
-                LettuceClientConfiguration.builder().commandTimeout(commandTimeout);
-        if (useSsl) {
-            clientBuilder.useSsl();
-        }
-        LettuceConnectionFactory factory =
-                new LettuceConnectionFactory(standalone, clientBuilder.build());
-        factory.setShareNativeConnection(false);
-        return new BlockingRedisConnectionProvider(factory);
+        int notifyPubSubConnections = runStreamProps != null
+                ? Math.max(1, runStreamProps.notifyPubSubConnections())
+                : RunStreamProperties.defaults().notifyPubSubConnections();
+        return new RunStreamPubSubRegistrar(
+                connectionFactory, notificationHub, notifyPubSubConnections);
     }
 
-    private static Duration resolveCommandTimeout(RunStreamProperties runStreamProps) {
-        long readBlockMs =
-                runStreamProps != null ? Math.max(100L, runStreamProps.readBlockMs()) : 1_000L;
-        return Duration.ofMillis(Math.max(5_000L, readBlockMs + 4_000L));
-    }
+    public static final class RunStreamPubSubRegistrar implements SmartLifecycle, DisposableBean {
 
-    private static String resolveConfiguredUrl(
-            RedisProperties springProps,
-            com.athena.config.properties.RedisProperties athenaRedisProps) {
-        if (springProps != null && !CommonUtils.isBlank(springProps.getUrl())) {
-            return springProps.getUrl();
-        }
-        if (athenaRedisProps != null && !CommonUtils.isBlank(athenaRedisProps.url())) {
-            return athenaRedisProps.url();
-        }
-        return null;
-    }
+        private static final Logger log = LoggerFactory.getLogger(RunStreamPubSubRegistrar.class);
 
-    @SuppressWarnings("deprecation")
-    private static boolean applyUrlConfiguration(
-            RedisStandaloneConfiguration standalone, String configuredUrl) {
-        RedisURI uri = RedisURI.create(configuredUrl.trim());
-        if (!CommonUtils.isBlank(uri.getHost())) {
-            standalone.setHostName(uri.getHost());
-        }
-        if (uri.getPort() > 0) {
-            standalone.setPort(uri.getPort());
-        }
-        standalone.setDatabase(uri.getDatabase());
-        if (!CommonUtils.isBlank(uri.getUsername())) {
-            standalone.setUsername(uri.getUsername());
-        }
-        if (uri.getPassword() != null && uri.getPassword().length > 0) {
-            standalone.setPassword(RedisPassword.of(uri.getPassword()));
-        }
-        return uri.isSsl();
-    }
+        private final RedisConnectionFactory connectionFactory;
+        private final RunStreamNotificationHub notificationHub;
+        private final int notifyPubSubConnections;
+        private final List<RedisMessageListenerContainer> containers = new ArrayList<>();
+        private final List<ExecutorService> subscriptionExecutors = new ArrayList<>();
+        private final AtomicBoolean running = new AtomicBoolean(false);
 
-    private static boolean applySpringProperties(
-            RedisStandaloneConfiguration standalone, RedisProperties springProps) {
-        if (springProps == null) {
-            return false;
-        }
-        standalone.setHostName(springProps.getHost());
-        standalone.setPort(springProps.getPort());
-        standalone.setDatabase(springProps.getDatabase());
-        if (!CommonUtils.isBlank(springProps.getUsername())) {
-            standalone.setUsername(springProps.getUsername());
-        }
-        if (springProps.getPassword() != null && !springProps.getPassword().isEmpty()) {
-            standalone.setPassword(RedisPassword.of(springProps.getPassword()));
-        }
-        return springProps.getSsl() != null && springProps.getSsl().isEnabled();
-    }
-
-    public static final class BlockingRedisConnectionProvider
-            implements InitializingBean, DisposableBean {
-
-        private final LettuceConnectionFactory delegate;
-
-        public BlockingRedisConnectionProvider(LettuceConnectionFactory delegate) {
-            this.delegate = delegate;
+        public RunStreamPubSubRegistrar(
+                RedisConnectionFactory connectionFactory,
+                RunStreamNotificationHub notificationHub,
+                int notifyPubSubConnections) {
+            this.connectionFactory = connectionFactory;
+            this.notificationHub = notificationHub;
+            this.notifyPubSubConnections = Math.max(1, notifyPubSubConnections);
         }
 
-        public RedisConnection getConnection() {
-            return delegate.getConnection();
-        }
-
-        public LettuceConnectionFactory getDelegate() {
-            return delegate;
+        public synchronized int getContainerCount() {
+            return containers.size();
         }
 
         @Override
-        public void afterPropertiesSet() {
-            delegate.afterPropertiesSet();
-            delegate.start();
+        public synchronized void start() {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            MessageListener listener = (message, pattern) -> {
+                byte[] body = message.getBody();
+                if (body == null || body.length == 0) {
+                    return;
+                }
+                String runId = new String(body, StandardCharsets.UTF_8);
+                notificationHub.notifyRun(runId);
+            };
+            try {
+                for (int i = 0; i < notifyPubSubConnections; i++) {
+                    int shardIndex = i;
+                    ExecutorService subscriptionExecutor = Executors.newSingleThreadExecutor(r -> {
+                        Thread thread = new Thread(r, "athena-redis-pubsub-sub-" + shardIndex);
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+                    subscriptionExecutors.add(subscriptionExecutor);
+
+                    RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+                    container.setConnectionFactory(connectionFactory);
+                    // listener 仅做解码与内存唤醒，直接同步派发避免 SimpleAsyncTaskExecutor 高频创建线程
+                    container.setTaskExecutor(Runnable::run);
+                    container.setSubscriptionExecutor(subscriptionExecutor);
+                    container.setErrorHandler(err -> log.warn(
+                            "run_stream_pubsub_error shard={} err={}",
+                            shardIndex,
+                            err != null ? err.getMessage() : "unknown"));
+                    container.addMessageListener(
+                            listener,
+                            ChannelTopic.of(RunStreamProtocol.notifyChannelForShard(i)));
+                    containers.add(container);
+                    container.afterPropertiesSet();
+                    container.start();
+                }
+            } catch (RuntimeException e) {
+                log.warn("run_stream_pubsub_start_failed err={}", e.getMessage());
+                stop();
+                throw e;
+            }
+        }
+
+        @Override
+        public synchronized void stop() {
+            if (!running.compareAndSet(true, false)
+                    && containers.isEmpty()
+                    && subscriptionExecutors.isEmpty()) {
+                return;
+            }
+            for (RedisMessageListenerContainer container : containers) {
+                try {
+                    container.stop();
+                } catch (Exception e) {
+                    log.debug("run_stream_pubsub_stop_failed err={}", e.getMessage());
+                }
+                try {
+                    container.destroy();
+                } catch (Exception e) {
+                    log.debug("run_stream_pubsub_destroy_failed err={}", e.getMessage());
+                }
+            }
+            containers.clear();
+            for (ExecutorService executor : subscriptionExecutors) {
+                executor.shutdownNow();
+            }
+            subscriptionExecutors.clear();
+        }
+
+        @Override
+        public boolean isRunning() {
+            return running.get();
         }
 
         @Override
         public void destroy() {
-            delegate.destroy();
+            stop();
         }
     }
 }

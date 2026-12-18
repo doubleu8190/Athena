@@ -1,6 +1,5 @@
 package com.athena.run.service;
 
-import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.enums.ConversationMessageRole;
@@ -13,15 +12,14 @@ import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.model.RunModels.RunEventResponse;
+import com.athena.run.service.RunStreamNotificationHub.Subscription;
 import com.athena.run.service.RunStreamProtocol.ParsedCursor;
 import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -31,17 +29,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.Limit;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.ReadOffset;
-import org.springframework.data.redis.connection.stream.StreamOffset;
-import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.lang.Nullable;
@@ -50,9 +46,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * Run SSE 流式推流与 Redis Streams 续传/重放/轻量对账服务。
+ * 通过 Redis Pub/Sub 分片唤醒 + 全局共享连接非阻塞 XRANGE 拉取实现连接复用。
  */
 @Service
-public class RunStreamService {
+public class RunStreamService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(RunStreamService.class);
     private static final int SNAPSHOT_MESSAGE_LIMIT = 200;
@@ -62,6 +59,15 @@ public class RunStreamService {
         CONTINUE,
         REBOOTSTRAP,
         TERMINATED
+    }
+
+    private enum LoopAction {
+        PROCEED,
+        CONTINUE_IMMEDIATELY,
+        STOP
+    }
+
+    record BatchResult(boolean needRebootstrap, boolean hasMore) {
     }
 
     private record StreamMeta(
@@ -115,7 +121,7 @@ public class RunStreamService {
     private final RunReasoningMapper runReasoningMapper;
     private final ConversationMessageMapper conversationMessageMapper;
     private final StringRedisTemplate redisTemplate;
-    private final BlockingRedisConnectionProvider blockingConnectionProvider;
+    private final RunStreamNotificationHub notificationHub;
     private final RunEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -126,6 +132,15 @@ public class RunStreamService {
     private final long readBlockMs;
     private final int readCount;
     private final long maxBatchBytes;
+    private final long maxConnectionDurationMs;
+    private final int maxConnections;
+    private final int maxConnectionsPerUser;
+
+    private final AtomicInteger activeConnections = new AtomicInteger(0);
+    private final ConcurrentHashMap<String, Integer> activeConnectionsByOwner =
+            new ConcurrentHashMap<>();
+    private final Set<ActiveSseHandle> activeHandles = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
     public RunStreamService(
             RunMapper runMapper,
@@ -133,7 +148,7 @@ public class RunStreamService {
             RunReasoningMapper runReasoningMapper,
             ConversationMessageMapper conversationMessageMapper,
             @Nullable StringRedisTemplate redisTemplate,
-            @Nullable BlockingRedisConnectionProvider blockingConnectionProvider,
+            @Nullable RunStreamNotificationHub notificationHub,
             RunEventPublisher eventPublisher,
             ObjectMapper objectMapper,
             Clock clock,
@@ -145,18 +160,31 @@ public class RunStreamService {
         this.runReasoningMapper = runReasoningMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.redisTemplate = redisTemplate;
-        this.blockingConnectionProvider = blockingConnectionProvider;
+        this.notificationHub = notificationHub;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.subagentProjectionService = subagentProjectionService;
         this.runSnapshotService = runSnapshotService;
-        RunStreamProperties props = streamProperties != null ? streamProperties : RunStreamProperties.defaults();
+        RunStreamProperties props =
+                streamProperties != null ? streamProperties : RunStreamProperties.defaults();
         this.reconcileIntervalMs = Math.max(50L, props.reconcileIntervalMs());
         this.heartbeatIntervalMs = Math.max(50L, props.heartbeatIntervalMs());
         this.readBlockMs = Math.max(100L, props.readBlockMs());
         this.readCount = Math.max(1, props.readCount());
         this.maxBatchBytes = Math.max(4096L, props.maxBatchBytes());
+        this.maxConnectionDurationMs = Math.max(1_000L, props.maxConnectionDurationMs());
+        this.maxConnections = Math.max(1, props.maxConnections());
+        this.maxConnectionsPerUser = Math.max(1, props.maxConnectionsPerUser());
+    }
+
+    public int activeConnectionCount() {
+        return activeConnections.get();
+    }
+
+    public int activeConnectionCountForOwner(String ownerId) {
+        Objects.requireNonNull(ownerId, "ownerId must not be null");
+        return activeConnectionsByOwner.getOrDefault(ownerId, 0);
     }
 
     /**
@@ -164,28 +192,131 @@ public class RunStreamService {
      */
     public SseEmitter streamRun(
             String sessionId, String ownerId, String runId, String resumeCursor) {
+        Objects.requireNonNull(ownerId, "ownerId must not be null");
+        Objects.requireNonNull(runId, "runId must not be null");
         RunEntity run = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        runSnapshotService.hydrate(run);
+        acquireConnectionPermit(ownerId, runId);
 
-        SseEmitter emitter = new SseEmitter(0L);
+        AtomicBoolean released = new AtomicBoolean(false);
+        Runnable releaseOnce = () -> {
+            if (released.compareAndSet(false, true)) {
+                releaseConnectionPermit(ownerId);
+            }
+        };
+
+        try {
+            runSnapshotService.hydrate(run);
+        } catch (RuntimeException e) {
+            releaseOnce.run();
+            throw e;
+        }
+
+        SseEmitter emitter = createEmitter(maxConnectionDurationMs);
         AtomicBoolean closed = new AtomicBoolean(false);
-        emitter.onCompletion(() -> closed.set(true));
-        emitter.onTimeout(
-                () -> {
-                    closed.set(true);
-                    emitter.complete();
-                });
-        emitter.onError(ex -> closed.set(true));
+        ActiveSseHandle handle = new ActiveSseHandle(emitter, closed);
+        activeHandles.add(handle);
+
+        Runnable terminate = () -> {
+            handle.close();
+            activeHandles.remove(handle);
+            releaseOnce.run();
+        };
+
+        emitter.onCompletion(terminate);
+        emitter.onTimeout(() -> {
+            if (handle.markTimeoutLogged()) {
+                log.info("sse_connection_timeout run_id={} owner_id={}", runId, ownerId);
+            }
+            terminate.run();
+            emitter.complete();
+        });
+        emitter.onError(ex -> terminate.run());
 
         Thread.ofVirtual()
                 .name("athena-sse-", 0)
-                .start(
-                        () -> pumpSseEvents(
-                                emitter, closed, sessionId, ownerId, runId, resumeCursor));
+                .start(() -> pumpSseEvents(
+                        emitter, handle, closed, terminate, sessionId, ownerId, runId, resumeCursor));
         return emitter;
+    }
+
+    SseEmitter createEmitter(long timeoutMs) {
+        return new SseEmitter(timeoutMs);
+    }
+
+    @Override
+    public void destroy() {
+        shuttingDown.set(true);
+        if (notificationHub != null) {
+            notificationHub.wakeAll();
+        }
+        for (ActiveSseHandle handle : activeHandles) {
+            handle.close();
+            try {
+                handle.emitter.complete();
+            } catch (Exception ignored) {
+                // 停机清理阶段忽略单个 emitter 关闭异常
+            }
+        }
+    }
+
+    private void acquireConnectionPermit(String ownerId, String runId) {
+        if (shuttingDown.get()) {
+            log.info(
+                    "sse_connection_rejected reason=shutting_down owner_id={} run_id={}"
+                            + " active_global={}",
+                    ownerId,
+                    runId,
+                    activeConnections.get());
+            throw new DomainException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "sse_connection_limit_exceeded");
+        }
+        boolean[] userLimitExceeded = {false};
+        activeConnectionsByOwner.compute(ownerId, (key, current) -> {
+            int count = current != null ? current : 0;
+            if (count >= maxConnectionsPerUser) {
+                userLimitExceeded[0] = true;
+                return current;
+            }
+            return count + 1;
+        });
+        if (userLimitExceeded[0]) {
+            log.info(
+                    "sse_connection_rejected reason=user_limit owner_id={} run_id={}"
+                            + " active_global={} active_user={}",
+                    ownerId,
+                    runId,
+                    activeConnections.get(),
+                    activeConnectionCountForOwner(ownerId));
+            throw new DomainException(
+                    HttpStatus.TOO_MANY_REQUESTS, "sse_user_connection_limit_exceeded");
+        }
+        int globalAfter = activeConnections.incrementAndGet();
+        if (globalAfter > maxConnections) {
+            activeConnections.decrementAndGet();
+            decrementOwnerCounter(ownerId);
+            log.info(
+                    "sse_connection_rejected reason=global_limit owner_id={} run_id={}"
+                            + " active_global={} active_user={}",
+                    ownerId,
+                    runId,
+                    activeConnections.get(),
+                    activeConnectionCountForOwner(ownerId));
+            throw new DomainException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "sse_connection_limit_exceeded");
+        }
+    }
+
+    private void releaseConnectionPermit(String ownerId) {
+        activeConnections.decrementAndGet();
+        decrementOwnerCounter(ownerId);
+    }
+
+    private void decrementOwnerCounter(String ownerId) {
+        activeConnectionsByOwner.computeIfPresent(
+                ownerId, (key, current) -> current <= 1 ? null : current - 1);
     }
 
     boolean tryResumeFromCursor(SseSession session, String resumeCursor) throws IOException {
@@ -215,22 +346,28 @@ public class RunStreamService {
         return true;
     }
 
-    boolean processXReadBatch(SseSession session, List<ByteRecord> records) throws IOException {
+    BatchResult processStreamBatch(
+            SseSession session, List<MapRecord<String, Object, Object>> records)
+            throws IOException {
         long batchBytes = 0L;
-        for (ByteRecord rec : records) {
+        boolean hitByteLimit = false;
+        for (MapRecord<String, Object, Object> rec : records) {
             String entryId = rec.getId().getValue();
-            Map<String, String> fields = decodeByteMap(rec.getValue());
+            Map<String, String> fields = toStringMap(rec.getValue());
             session.lastRedisId = entryId;
             batchBytes += estimateRecordBytes(fields);
 
-            if (dispatchStreamRecord(session, session.streamInstanceId, entryId, fields, true, Set.of(), false)) {
-                return true;
+            if (dispatchStreamRecord(
+                    session, session.streamInstanceId, entryId, fields, true, Set.of(), false)) {
+                return new BatchResult(true, false);
             }
             if (batchBytes >= maxBatchBytes) {
+                hitByteLimit = true;
                 break;
             }
         }
-        return false;
+        boolean hasMore = hitByteLimit || records.size() >= readCount;
+        return new BatchResult(false, hasMore);
     }
 
     Map<String, Object> buildSnapshotPayload(
@@ -272,22 +409,30 @@ public class RunStreamService {
 
     private void pumpSseEvents(
             SseEmitter emitter,
+            ActiveSseHandle handle,
             AtomicBoolean closed,
+            Runnable terminate,
             String sessionId,
             String ownerId,
             String runId,
             String resumeCursor) {
         SseSession session = new SseSession(emitter, runId, sessionId, ownerId, 0L, 0L);
-        PumpState state = new PumpState();
+        PumpState state = new PumpState(System.currentTimeMillis() + maxConnectionDurationMs);
 
-        try {
+        try (Subscription subscription =
+                notificationHub != null ? notificationHub.register(runId) : null) {
+            handle.bind(subscription);
+            if (closed.get() || shuttingDown.get()) {
+                emitter.complete();
+                return;
+            }
             if (!initializeSession(session, resumeCursor)) {
                 return;
             }
             if (completeIfTerminal(session)) {
                 return;
             }
-            runEventLoop(session, closed, state);
+            runEventLoop(session, closed, state, subscription, handle);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             emitter.complete();
@@ -295,10 +440,13 @@ public class RunStreamService {
             closed.set(true);
             emitter.complete();
         } catch (Exception e) {
+            if (closed.get() || shuttingDown.get()) {
+                return;
+            }
             log.debug("sse_stream_ended run_id={} err={}", runId, e.getMessage());
             emitter.completeWithError(e);
         } finally {
-            closeQuietly(state.blockingConn);
+            terminate.run();
         }
     }
 
@@ -318,15 +466,26 @@ public class RunStreamService {
         return true;
     }
 
-    private void runEventLoop(SseSession session, AtomicBoolean closed, PumpState state)
+    private void runEventLoop(
+            SseSession session,
+            AtomicBoolean closed,
+            PumpState state,
+            @Nullable Subscription subscription,
+            ActiveSseHandle handle)
             throws IOException, InterruptedException {
-        while (!closed.get()) {
-            LoopAction redisAction = pollRedisStep(session, state);
+        while (!closed.get() && !shuttingDown.get()) {
+            if (isDeadlineReached(session, state, handle)) {
+                return;
+            }
+            LoopAction redisAction = pollRedisStep(session, closed, state, subscription);
             if (redisAction == LoopAction.STOP) {
                 return;
             }
             if (redisAction == LoopAction.CONTINUE_IMMEDIATELY) {
                 continue;
+            }
+            if (closed.get() || shuttingDown.get() || isDeadlineReached(session, state, handle)) {
+                return;
             }
             if (!runPeriodicReconcile(session, state)) {
                 return;
@@ -335,57 +494,98 @@ public class RunStreamService {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private LoopAction pollRedisStep(SseSession session, PumpState state)
+    private boolean isDeadlineReached(
+            SseSession session, PumpState state, ActiveSseHandle handle) {
+        if (System.currentTimeMillis() < state.deadlineMs) {
+            return false;
+        }
+        if (handle.markTimeoutLogged()) {
+            log.info("sse_connection_timeout run_id={} owner_id={}", session.runId, session.ownerId);
+        }
+        session.emitter.complete();
+        return true;
+    }
+
+    private LoopAction pollRedisStep(
+            SseSession session,
+            AtomicBoolean closed,
+            PumpState state,
+            @Nullable Subscription subscription)
             throws IOException, InterruptedException {
-        if (redisTemplate == null || blockingConnectionProvider == null) {
-            notifyRedisUnavailableAndBackoff(session, state);
+        if (redisTemplate == null) {
+            notifyRedisUnavailableAndBackoff(session, state, subscription);
             return LoopAction.PROCEED;
         }
         try {
-            if (state.blockingConn == null) {
-                state.blockingConn = blockingConnectionProvider.getConnection();
-            }
-            byte[] streamKeyBytes = RunStreamProtocol.streamKey(session.runId).getBytes(StandardCharsets.UTF_8);
-            String readFrom = session.lastRedisId != null ? session.lastRedisId : "0-0";
-            List<ByteRecord> records = state.blockingConn
-                    .streamCommands()
-                    .xRead(
-                            StreamReadOptions.empty()
-                                    .count(readCount)
-                                    .block(Duration.ofMillis(readBlockMs)),
-                            StreamOffset.create(streamKeyBytes, ReadOffset.from(readFrom)));
+            String streamKey = RunStreamProtocol.streamKey(session.runId);
+            Range<String> range =
+                    session.lastRedisId != null && !"0-0".equals(session.lastRedisId)
+                            ? Range.rightUnbounded(Range.Bound.exclusive(session.lastRedisId))
+                            : Range.unbounded();
+            List<MapRecord<String, Object, Object>> records = redisTemplate
+                    .opsForStream()
+                    .range(streamKey, range, Limit.limit().count(readCount));
             state.redisUnavailableNotified = false;
             if (records == null || records.isEmpty()) {
+                awaitNextNotification(closed, state, subscription);
                 return LoopAction.PROCEED;
             }
-            boolean needRebootstrap = processXReadBatch(session, records);
-            if (!needRebootstrap) {
-                return LoopAction.PROCEED;
+            BatchResult result = processStreamBatch(session, records);
+            if (result.needRebootstrap()) {
+                if (!bootstrapSession(session) || completeIfTerminal(session)) {
+                    return LoopAction.STOP;
+                }
+                state.lastReconcileAt = System.currentTimeMillis();
+                return LoopAction.CONTINUE_IMMEDIATELY;
             }
-            if (!bootstrapSession(session) || completeIfTerminal(session)) {
-                return LoopAction.STOP;
+            if (result.hasMore()) {
+                return LoopAction.CONTINUE_IMMEDIATELY;
             }
-            state.lastReconcileAt = System.currentTimeMillis();
-            return LoopAction.CONTINUE_IMMEDIATELY;
+            return LoopAction.PROCEED;
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            log.warn("sse_redis_xread_failed run_id={} err={}", session.runId, e.getMessage());
-            closeQuietly(state.blockingConn);
-            state.blockingConn = null;
-            notifyRedisUnavailableAndBackoff(session, state);
+            log.warn("sse_redis_xrange_failed run_id={} err={}", session.runId, e.getMessage());
+            notifyRedisUnavailableAndBackoff(session, state, subscription);
             return LoopAction.PROCEED;
         }
     }
 
-    private void notifyRedisUnavailableAndBackoff(SseSession session, PumpState state)
+    private void awaitNextNotification(
+            AtomicBoolean closed, PumpState state, @Nullable Subscription subscription)
+            throws InterruptedException {
+        if (closed.get() || shuttingDown.get()) {
+            return;
+        }
+        long remainingMs = state.deadlineMs - System.currentTimeMillis();
+        if (remainingMs <= 0L) {
+            return;
+        }
+        long waitMs = Math.min(readBlockMs, remainingMs);
+        if (subscription != null) {
+            subscription.await(waitMs);
+        } else {
+            Thread.sleep(waitMs);
+        }
+    }
+
+    private void notifyRedisUnavailableAndBackoff(
+            SseSession session, PumpState state, @Nullable Subscription subscription)
             throws IOException, InterruptedException {
         if (!state.redisUnavailableNotified) {
             sendSseFrame(session, "stream_interrupted", Map.of("reason", "redis_unavailable"), null);
             state.redisUnavailableNotified = true;
         }
-        Thread.sleep(Math.min(reconcileIntervalMs, 2_000L));
+        long remainingMs = state.deadlineMs - System.currentTimeMillis();
+        if (remainingMs <= 0L) {
+            return;
+        }
+        long sleepMs = Math.min(Math.min(reconcileIntervalMs, 2_000L), remainingMs);
+        if (subscription != null) {
+            subscription.await(sleepMs);
+        } else {
+            Thread.sleep(sleepMs);
+        }
     }
 
     private boolean runPeriodicReconcile(SseSession session, PumpState state) throws IOException {
@@ -932,21 +1132,6 @@ public class RunStreamService {
         return out;
     }
 
-    private static Map<String, String> decodeByteMap(Map<byte[], byte[]> raw) {
-        Map<String, String> out = new LinkedHashMap<>();
-        if (raw == null) {
-            return out;
-        }
-        for (Map.Entry<byte[], byte[]> e : raw.entrySet()) {
-            if (e.getKey() != null && e.getValue() != null) {
-                out.put(
-                        new String(e.getKey(), StandardCharsets.UTF_8),
-                        new String(e.getValue(), StandardCharsets.UTF_8));
-            }
-        }
-        return out;
-    }
-
     private static long estimateRecordBytes(Map<String, String> fields) {
         long bytes = 64L;
         for (Map.Entry<String, String> e : fields.entrySet()) {
@@ -970,27 +1155,46 @@ public class RunStreamService {
         }
     }
 
-    private static void closeQuietly(RedisConnection conn) {
-        if (conn != null) {
-            try {
-                conn.close();
-            } catch (Exception ignored) {
-                // 忽略关闭异常
+    private static final class ActiveSseHandle {
+        final SseEmitter emitter;
+        final AtomicBoolean closed;
+        final AtomicBoolean timeoutLogged = new AtomicBoolean(false);
+        volatile Subscription subscription;
+
+        ActiveSseHandle(SseEmitter emitter, AtomicBoolean closed) {
+            this.emitter = emitter;
+            this.closed = closed;
+        }
+
+        boolean markTimeoutLogged() {
+            return timeoutLogged.compareAndSet(false, true);
+        }
+
+        void bind(@Nullable Subscription subscription) {
+            this.subscription = subscription;
+            if (closed.get() && subscription != null) {
+                subscription.wake();
+            }
+        }
+
+        void close() {
+            closed.set(true);
+            Subscription sub = this.subscription;
+            if (sub != null) {
+                sub.wake();
             }
         }
     }
 
-    private enum LoopAction {
-        PROCEED,
-        CONTINUE_IMMEDIATELY,
-        STOP
-    }
-
     private static final class PumpState {
-        RedisConnection blockingConn;
+        final long deadlineMs;
         boolean redisUnavailableNotified;
         long lastHeartbeatAt = System.currentTimeMillis();
         long lastReconcileAt = System.currentTimeMillis();
+
+        PumpState(long deadlineMs) {
+            this.deadlineMs = deadlineMs;
+        }
     }
 
     static final class SseSession {

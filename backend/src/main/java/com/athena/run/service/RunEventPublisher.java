@@ -59,7 +59,7 @@ public class RunEventPublisher {
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
      * ARGV: [1]=epoch, [2]=deltaSeq, [3]=roundNo, [4]=kind, [5]=text,
-     * [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId
+     * [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId, [9]=notifyChannel
      */
     private static final DefaultRedisScript<String> APPEND_DELTA_SCRIPT = new DefaultRedisScript<>(
             "local current = redis.call('GET', KEYS[1]) "
@@ -97,18 +97,20 @@ public class RunEventPublisher {
                     + "  'payload_bytes', tostring(curBytes + addBytes), "
                     + "  'last_delta_seq', ARGV[2], "
                     + "  'last_delta_stream_id', streamId) "
+                    + "redis.call('PUBLISH', ARGV[9], ARGV[8]) "
                     + "return 'OK|' .. streamId",
             String.class);
 
     /**
      * KEYS: [1]=streamKey
-     * ARGV: [1]=runId, [2]=sequence
+     * ARGV: [1]=runId, [2]=sequence, [3]=notifyChannel
      */
     private static final DefaultRedisScript<Long> APPEND_RUN_EVENT_SCRIPT = new DefaultRedisScript<>(
             "redis.call('XADD', KEYS[1], '*', "
                     + "  'kind', 'run_event', "
                     + "  'run_id', ARGV[1], "
                     + "  'sequence', ARGV[2]) "
+                    + "redis.call('PUBLISH', ARGV[3], ARGV[1]) "
                     + "return 1",
             Long.class);
 
@@ -150,6 +152,7 @@ public class RunEventPublisher {
     private final Clock clock;
     private final long maxPayloadBytes;
     private final long terminalRetentionSeconds;
+    private final int notifyPubSubConnections;
 
     RunEventPublisher(
             RunMapper runMapper,
@@ -173,6 +176,7 @@ public class RunEventPublisher {
         RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
         this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
         this.terminalRetentionSeconds = Math.max(60L, (long) effective.terminalRetentionHours() * 3600L);
+        this.notifyPubSubConnections = Math.max(1, effective.notifyPubSubConnections());
     }
 
     public long getMaxPayloadBytes() {
@@ -263,7 +267,8 @@ public class RunEventPublisher {
                         text,
                         bytesArg,
                         maxBytesArg,
-                        runId);
+                        runId,
+                        RunStreamProtocol.notifyChannel(runId, notifyPubSubConnections));
                 return result != null && (result.startsWith("OK|") || result.startsWith("DUP|"));
             } catch (Exception e) {
                 if (attempt == 0) {
@@ -332,7 +337,8 @@ public class RunEventPublisher {
                     APPEND_RUN_EVENT_SCRIPT,
                     List.of(RunStreamProtocol.streamKey(event.getRunId())),
                     event.getRunId(),
-                    Long.toString(event.getSequence()));
+                    Long.toString(event.getSequence()),
+                    RunStreamProtocol.notifyChannel(event.getRunId(), notifyPubSubConnections));
         } catch (Exception e) {
             // Redis 异常不影响已提交的数据库事件，SSE 会通过周期对账从 PostgreSQL 补齐
             log.warn("run_event_redis_append_failed run_id={} err={}", event.getRunId(), e.getMessage());

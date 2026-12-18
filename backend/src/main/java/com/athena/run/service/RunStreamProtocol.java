@@ -20,6 +20,7 @@ public final class RunStreamProtocol {
     public static final String KIND_TEXT_DELTA = "text_delta";
     public static final String KIND_REASONING_DELTA = "reasoning_delta";
     public static final String KIND_RUN_EVENT = "run_event";
+    public static final String NOTIFY_CHANNEL_PREFIX = "athena:run:stream-notify";
 
     private RunStreamProtocol() {}
 
@@ -33,6 +34,19 @@ public final class RunStreamProtocol {
 
     public static String epochKey(String runId) {
         return "athena:run:{" + runId + "}:stream-epoch";
+    }
+
+    public static String notifyChannelForShard(int shard) {
+        return NOTIFY_CHANNEL_PREFIX + ":" + Math.max(0, shard);
+    }
+
+    public static String notifyChannel(String runId, int shardCount) {
+        int effectiveShards = Math.max(1, shardCount);
+        if (effectiveShards == 1 || runId == null) {
+            return notifyChannelForShard(0);
+        }
+        int shard = Math.floorMod(runId.hashCode(), effectiveShards);
+        return notifyChannelForShard(shard);
     }
 
     public static String formatCursor(String instanceId, String redisStreamId) {

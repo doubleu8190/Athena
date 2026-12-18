@@ -26,7 +26,7 @@ public class RunStreamEpochRegistry {
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
      * ARGV: [1]=candidateEpoch, [2]=epochRetentionMs, [3]=newInstanceId, [4]=runId,
-     * [5]=maxPayloadBytes
+     * [5]=maxPayloadBytes, [6]=notifyChannel
      */
     private static final DefaultRedisScript<Long> REGISTER_SCRIPT = new DefaultRedisScript<>(
             "local current = redis.call('GET', KEYS[1]) "
@@ -71,6 +71,7 @@ public class RunStreamEpochRegistry {
                     + "  'last_delta_seq', '0', "
                     + "  'last_delta_stream_id', '') "
                     + "redis.call('SET', KEYS[1], candidate, 'PX', ARGV[2]) "
+                    + "redis.call('PUBLISH', ARGV[6], ARGV[4]) "
                     + "return 1",
             Long.class);
 
@@ -79,6 +80,7 @@ public class RunStreamEpochRegistry {
     private final Clock clock;
     private final Duration epochRetention;
     private final long maxPayloadBytes;
+    private final int notifyPubSubConnections;
 
     RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
         this(runMapper, redisTemplate, clock, RunStreamProperties.defaults());
@@ -96,6 +98,7 @@ public class RunStreamEpochRegistry {
         RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
         this.epochRetention = Duration.ofDays(Math.max(1, effective.epochRetentionDays()));
         this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
+        this.notifyPubSubConnections = Math.max(1, effective.notifyPubSubConnections());
     }
 
     public long getMaxPayloadBytes() {
@@ -133,7 +136,8 @@ public class RunStreamEpochRegistry {
                 Long.toString(epochRetention.toMillis()),
                 Ids.newId("strminst"),
                 runId,
-                Long.toString(maxPayloadBytes));
+                Long.toString(maxPayloadBytes),
+                RunStreamProtocol.notifyChannel(runId, notifyPubSubConnections));
         return Long.valueOf(1L).equals(registered);
     }
 }

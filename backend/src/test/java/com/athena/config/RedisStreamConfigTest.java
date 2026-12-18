@@ -2,7 +2,9 @@ package com.athena.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
+import com.athena.config.RedisStreamConfig.RunStreamPubSubRegistrar;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.run.service.RunStreamNotificationHub;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
@@ -18,65 +20,59 @@ class RedisStreamConfigTest {
             .withUserConfiguration(RedisStreamConfig.class);
 
     @Test
-    void registersBlockingProviderWithoutConflictingWithPrimaryRedisConnectionFactory() {
+    void registersSinglePubSubContainerByDefaultWithoutConflictingWithPrimaryRedis() {
         contextRunner
                 .withConfiguration(AutoConfigurations.of(RedisAutoConfiguration.class))
+                .withBean(RunStreamNotificationHub.class, RunStreamNotificationHub::new)
                 .withPropertyValues(
                         "spring.data.redis.host=127.0.0.1",
                         "spring.data.redis.port=6379")
                 .run(context -> {
                     assertThat(context).hasSingleBean(RedisConnectionFactory.class);
                     assertThat(context).hasSingleBean(StringRedisTemplate.class);
-                    assertThat(context).hasSingleBean(BlockingRedisConnectionProvider.class);
-                    BlockingRedisConnectionProvider provider =
-                            context.getBean(BlockingRedisConnectionProvider.class);
-                    assertThat(provider.getDelegate().getShareNativeConnection()).isFalse();
+                    assertThat(context).hasSingleBean(RunStreamPubSubRegistrar.class);
+                    RunStreamPubSubRegistrar registrar =
+                            context.getBean(RunStreamPubSubRegistrar.class);
+                    assertThat(registrar.getContainerCount()).isEqualTo(1);
                 });
     }
 
     @Test
-    void registersBlockingProviderWhenConnectionFactoryBeanPresent() {
-        contextRunner
-                .withBean(
-                        RedisConnectionFactory.class,
-                        () -> new LettuceConnectionFactory(new RedisStandaloneConfiguration("127.0.0.1", 6379)))
-                .run(context -> {
-                    assertThat(context).hasSingleBean(BlockingRedisConnectionProvider.class);
-                    BlockingRedisConnectionProvider provider =
-                            context.getBean(BlockingRedisConnectionProvider.class);
-                    assertThat(provider.getDelegate().getShareNativeConnection()).isFalse();
-                });
-    }
-
-    @Test
-    void configuresBlockingProviderFromRedisUrlAndAthenaFallback() {
-        com.athena.config.properties.RedisProperties redisProps =
-                TestProperties.redis().url("rediss://user:secret@127.0.0.1:6380/2").build();
-        com.athena.config.properties.RunStreamProperties runStreamProps =
-                TestProperties.runStream().readBlockMs(2_000L).build();
+    void registersConfiguredNumberOfPubSubContainers() {
+        RunStreamProperties runStreamProps =
+                TestProperties.runStream().notifyPubSubConnections(3).build();
 
         contextRunner
                 .withBean(
                         RedisConnectionFactory.class,
                         () -> new LettuceConnectionFactory(new RedisStandaloneConfiguration("127.0.0.1", 6379)))
-                .withBean(com.athena.config.properties.RedisProperties.class, () -> redisProps)
-                .withBean(com.athena.config.properties.RunStreamProperties.class, () -> runStreamProps)
+                .withBean(RunStreamNotificationHub.class, RunStreamNotificationHub::new)
+                .withBean(RunStreamProperties.class, () -> runStreamProps)
                 .run(context -> {
-                    BlockingRedisConnectionProvider provider =
-                            context.getBean(BlockingRedisConnectionProvider.class);
-                    LettuceConnectionFactory delegate = provider.getDelegate();
-                    assertThat(delegate.getHostName()).isEqualTo("127.0.0.1");
-                    assertThat(delegate.getPort()).isEqualTo(6380);
-                    assertThat(delegate.getDatabase()).isEqualTo(2);
-                    assertThat(delegate.isUseSsl()).isTrue();
-                    assertThat(delegate.getShareNativeConnection()).isFalse();
+                    assertThat(context).hasSingleBean(RunStreamPubSubRegistrar.class);
+                    RunStreamPubSubRegistrar registrar =
+                            context.getBean(RunStreamPubSubRegistrar.class);
+                    assertThat(registrar.getContainerCount()).isEqualTo(3);
                 });
     }
 
     @Test
-    void skipsBlockingProviderSafelyWhenNoRedisConnectionFactory() {
-        contextRunner.run(context ->
-                assertThat(context.getBeanProvider(BlockingRedisConnectionProvider.class).getIfAvailable())
-                        .isNull());
+    void skipsPubSubRegistrarSafelyWhenNoRedisConnectionFactory() {
+        contextRunner
+                .withBean(RunStreamNotificationHub.class, RunStreamNotificationHub::new)
+                .run(context ->
+                        assertThat(context.getBeanProvider(RunStreamPubSubRegistrar.class).getIfAvailable())
+                                .isNull());
+    }
+
+    @Test
+    void skipsPubSubRegistrarSafelyWhenNoNotificationHub() {
+        contextRunner
+                .withBean(
+                        RedisConnectionFactory.class,
+                        () -> new LettuceConnectionFactory(new RedisStandaloneConfiguration("127.0.0.1", 6379)))
+                .run(context ->
+                        assertThat(context.getBeanProvider(RunStreamPubSubRegistrar.class).getIfAvailable())
+                                .isNull());
     }
 }

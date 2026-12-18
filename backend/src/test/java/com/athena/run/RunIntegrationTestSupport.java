@@ -12,7 +12,8 @@ import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
-import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
+import com.athena.config.RedisStreamConfig.RunStreamPubSubRegistrar;
+import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.RunStreamProperties;
@@ -571,7 +572,7 @@ public final class RunIntegrationTestSupport {
             OkHttpClient okHttpClient,
             LocalStreamingOpenAiServer openAiServer,
             StringRedisTemplate redis,
-            BlockingRedisConnectionProvider blockingRedisProvider,
+            RunStreamNotificationHub notificationHub,
             Set<String> trackedRedisKeys,
             AnnotationConfigApplicationContext appCtx,
             OpenAiStreamingClient openAiClient,
@@ -1060,7 +1061,7 @@ public final class RunIntegrationTestSupport {
                 RunReasoningMapper runReasoningMapper,
                 ConversationMessageMapper conversationMessageMapper,
                 @Nullable StringRedisTemplate redisTemplate,
-                @Nullable BlockingRedisConnectionProvider blockingProvider,
+                @Nullable RunStreamNotificationHub notificationHub,
                 RunEventPublisher eventPublisher,
                 ObjectMapper objectMapper,
                 Clock clock,
@@ -1073,7 +1074,7 @@ public final class RunIntegrationTestSupport {
                     runReasoningMapper,
                     conversationMessageMapper,
                     redisTemplate,
-                    blockingProvider,
+                    notificationHub,
                     eventPublisher,
                     objectMapper,
                     clock,
@@ -1123,14 +1124,15 @@ public final class RunIntegrationTestSupport {
         }
         LettuceConnectionFactory redisFactory = null;
         StringRedisTemplate redisTemplate = null;
-        BlockingRedisConnectionProvider blockingProvider = null;
+        RunStreamNotificationHub notificationHub = null;
+        RunStreamPubSubRegistrar pubSubRegistrar = null;
         if (enableRedis) {
             redisFactory = connectRedisOrSkip(envInfo.redisUrl());
             if (redisFactory == null) {
                 return;
             }
             redisTemplate = new StringRedisTemplate(redisFactory);
-            blockingProvider = createBlockingRedisProvider(envInfo.redisUrl());
+            notificationHub = new RunStreamNotificationHub();
         }
 
         DriverManagerDataSource adminDs =
@@ -1190,9 +1192,14 @@ public final class RunIntegrationTestSupport {
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 if (redisTemplate != null) {
                     StringRedisTemplate rt = redisTemplate;
-                    BlockingRedisConnectionProvider bp = blockingProvider;
+                    RunStreamNotificationHub hub = notificationHub;
+                    pubSubRegistrar =
+                            new RunStreamPubSubRegistrar(
+                                    redisFactory, hub, runStreamProperties.notifyPubSubConnections());
+                    RunStreamPubSubRegistrar reg = pubSubRegistrar;
                     appCtx.registerBean(StringRedisTemplate.class, () -> rt);
-                    appCtx.registerBean(BlockingRedisConnectionProvider.class, () -> bp);
+                    appCtx.registerBean(RunStreamNotificationHub.class, () -> hub);
+                    appCtx.registerBean(RunStreamPubSubRegistrar.class, () -> reg);
                 }
                 registerMappers(appCtx, sqlSession);
                 appCtx.register(RunSpringConfig.class);
@@ -1209,7 +1216,7 @@ public final class RunIntegrationTestSupport {
                                 okHttpClient,
                                 openAiServer,
                                 redisTemplate,
-                                blockingProvider,
+                                notificationHub,
                                 trackedRedisKeys,
                                 appCtx,
                                 appCtx.getBean(OpenAiStreamingClient.class),
@@ -1261,9 +1268,9 @@ public final class RunIntegrationTestSupport {
                 } catch (Exception ignored) {
                 }
             }
-            if (blockingProvider != null) {
+            if (pubSubRegistrar != null) {
                 try {
-                    blockingProvider.destroy();
+                    pubSubRegistrar.destroy();
                 } catch (Exception ignored) {
                 }
             }
@@ -1709,25 +1716,6 @@ public final class RunIntegrationTestSupport {
             Assumptions.assumeTrue(false, "Redis unavailable: " + e.getMessage());
             return null;
         }
-    }
-
-    private static BlockingRedisConnectionProvider createBlockingRedisProvider(String redisUrl) {
-        URI uri = URI.create(redisUrl);
-        String host = uri.getHost() != null ? uri.getHost() : "127.0.0.1";
-        int port = uri.getPort() > 0 ? uri.getPort() : 6379;
-        RedisStandaloneConfiguration cfg = new RedisStandaloneConfiguration(host, port);
-        if (uri.getPath() != null && uri.getPath().length() > 1) {
-            cfg.setDatabase(Integer.parseInt(uri.getPath().substring(1)));
-        }
-        LettuceClientConfiguration clientCfg =
-                LettuceClientConfiguration.builder()
-                        .commandTimeout(Duration.ofSeconds(6))
-                        .build();
-        LettuceConnectionFactory factory = new LettuceConnectionFactory(cfg, clientCfg);
-        factory.setShareNativeConnection(false);
-        BlockingRedisConnectionProvider provider = new BlockingRedisConnectionProvider(factory);
-        provider.afterPropertiesSet();
-        return provider;
     }
 
     private static boolean isRequired(String sysProp, String envVar) {

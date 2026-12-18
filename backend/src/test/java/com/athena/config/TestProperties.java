@@ -1027,6 +1027,10 @@ public final class TestProperties {
         private long maxPayloadBytesPerRun;
         private long maxBatchBytes;
         private int epochRetentionDays;
+        private long maxConnectionDurationMs;
+        private int maxConnections;
+        private int maxConnectionsPerUser;
+        private int notifyPubSubConnections;
 
         private RunStreamBuilder(RunStreamProperties base) {
             this.terminalRetentionHours = base.terminalRetentionHours();
@@ -1037,6 +1041,10 @@ public final class TestProperties {
             this.maxPayloadBytesPerRun = base.maxPayloadBytesPerRun();
             this.maxBatchBytes = base.maxBatchBytes();
             this.epochRetentionDays = base.epochRetentionDays();
+            this.maxConnectionDurationMs = base.maxConnectionDurationMs();
+            this.maxConnections = base.maxConnections();
+            this.maxConnectionsPerUser = base.maxConnectionsPerUser();
+            this.notifyPubSubConnections = base.notifyPubSubConnections();
         }
 
         public RunStreamBuilder terminalRetentionHours(int terminalRetentionHours) {
@@ -1079,8 +1087,40 @@ public final class TestProperties {
             return this;
         }
 
+        public RunStreamBuilder maxConnectionDurationMs(long maxConnectionDurationMs) {
+            this.maxConnectionDurationMs = maxConnectionDurationMs;
+            return this;
+        }
+
+        public RunStreamBuilder maxConnections(int maxConnections) {
+            this.maxConnections = maxConnections;
+            return this;
+        }
+
+        public RunStreamBuilder maxConnectionsPerUser(int maxConnectionsPerUser) {
+            this.maxConnectionsPerUser = maxConnectionsPerUser;
+            return this;
+        }
+
+        public RunStreamBuilder notifyPubSubConnections(int notifyPubSubConnections) {
+            this.notifyPubSubConnections = notifyPubSubConnections;
+            return this;
+        }
+
         public RunStreamProperties build() {
-            return new RunStreamProperties(terminalRetentionHours, reconcileIntervalMs, heartbeatIntervalMs, readBlockMs, readCount, maxPayloadBytesPerRun, maxBatchBytes, epochRetentionDays);
+            return new RunStreamProperties(
+                    terminalRetentionHours,
+                    reconcileIntervalMs,
+                    heartbeatIntervalMs,
+                    readBlockMs,
+                    readCount,
+                    maxPayloadBytesPerRun,
+                    maxBatchBytes,
+                    epochRetentionDays,
+                    maxConnectionDurationMs,
+                    maxConnections,
+                    maxConnectionsPerUser,
+                    notifyPubSubConnections);
         }
     }
 

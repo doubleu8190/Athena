@@ -16,8 +16,6 @@ import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.security.enums.UserRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,13 +23,13 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.connection.stream.ByteRecord;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * {@link RunStreamService} SSE 流式订阅、XREAD 批次处理与快照契约真实集成验证。
+ * {@link RunStreamService} SSE 流式订阅、批次处理与快照契约真实集成验证。
  */
 class RunStreamServiceTest {
 
@@ -180,7 +178,7 @@ class RunStreamServiceTest {
     }
 
     @Test
-    void xReadBatchEmitsDeltasWithVersionedCursorsAndReplaysPersistedEventsInDbOrder()
+    void streamBatchEmitsDeltasWithVersionedCursorsAndReplaysPersistedEventsInDbOrder()
             throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_sse_xread",
@@ -208,57 +206,41 @@ class RunStreamServiceTest {
                     session.status = RunStatus.RUNNING;
                     session.streamInstanceId = "strminst_1";
 
-                    byte[] keyBytes =
-                            RunStreamProtocol.streamKey("run_1").getBytes(StandardCharsets.UTF_8);
-                    ByteRecord textRec =
-                            StreamRecords.rawBytes(
-                                            Map.of(
-                                                    "kind".getBytes(StandardCharsets.UTF_8),
-                                                    "text_delta".getBytes(StandardCharsets.UTF_8),
-                                                    "execution_epoch"
-                                                            .getBytes(StandardCharsets.UTF_8),
-                                                    "2".getBytes(StandardCharsets.UTF_8),
-                                                    "round_no".getBytes(StandardCharsets.UTF_8),
-                                                    "1".getBytes(StandardCharsets.UTF_8),
-                                                    "delta_sequence"
-                                                            .getBytes(StandardCharsets.UTF_8),
-                                                    "1".getBytes(StandardCharsets.UTF_8),
-                                                    "text".getBytes(StandardCharsets.UTF_8),
-                                                    "你好".getBytes(StandardCharsets.UTF_8)))
-                                    .withStreamKey(keyBytes)
+                    String streamKey = RunStreamProtocol.streamKey("run_1");
+                    MapRecord<String, Object, Object> textRec =
+                            StreamRecords.mapBacked(
+                                            Map.<Object, Object>of(
+                                                    "kind", "text_delta",
+                                                    "execution_epoch", "2",
+                                                    "round_no", "1",
+                                                    "delta_sequence", "1",
+                                                    "text", "你好"))
+                                    .withStreamKey(streamKey)
                                     .withId(RecordId.of("100-0"));
-                    ByteRecord staleRec =
-                            StreamRecords.rawBytes(
-                                            Map.of(
-                                                    "kind".getBytes(StandardCharsets.UTF_8),
-                                                    "text_delta".getBytes(StandardCharsets.UTF_8),
-                                                    "execution_epoch"
-                                                            .getBytes(StandardCharsets.UTF_8),
-                                                    "1".getBytes(StandardCharsets.UTF_8),
-                                                    "round_no".getBytes(StandardCharsets.UTF_8),
-                                                    "1".getBytes(StandardCharsets.UTF_8),
-                                                    "delta_sequence"
-                                                            .getBytes(StandardCharsets.UTF_8),
-                                                    "1".getBytes(StandardCharsets.UTF_8),
-                                                    "text".getBytes(StandardCharsets.UTF_8),
-                                                    "旧代次".getBytes(StandardCharsets.UTF_8)))
-                                    .withStreamKey(keyBytes)
+                    MapRecord<String, Object, Object> staleRec =
+                            StreamRecords.mapBacked(
+                                            Map.<Object, Object>of(
+                                                    "kind", "text_delta",
+                                                    "execution_epoch", "1",
+                                                    "round_no", "1",
+                                                    "delta_sequence", "1",
+                                                    "text", "旧代次"))
+                                    .withStreamKey(streamKey)
                                     .withId(RecordId.of("101-0"));
-                    ByteRecord eventRec =
-                            StreamRecords.rawBytes(
-                                            Map.of(
-                                                    "kind".getBytes(StandardCharsets.UTF_8),
-                                                    "run_event".getBytes(StandardCharsets.UTF_8),
-                                                    "sequence".getBytes(StandardCharsets.UTF_8),
-                                                    "4".getBytes(StandardCharsets.UTF_8)))
-                                    .withStreamKey(keyBytes)
+                    MapRecord<String, Object, Object> eventRec =
+                            StreamRecords.mapBacked(
+                                            Map.<Object, Object>of(
+                                                    "kind", "run_event",
+                                                    "sequence", "4"))
+                                    .withStreamKey(streamKey)
                                     .withId(RecordId.of("102-0"));
 
-                    boolean needRebootstrap =
+                    RunStreamService.BatchResult result =
                             ctx.runStreamService()
-                                    .processXReadBatch(
+                                    .processStreamBatch(
                                             session, List.of(textRec, staleRec, eventRec));
-                    assertFalse(needRebootstrap);
+                    assertFalse(result.needRebootstrap());
+                    assertFalse(result.hasMore());
                     assertEquals(2, frames.size());
                     assertEquals(4L, session.cursor);
                     assertEquals("102-0", session.lastRedisId);
@@ -340,7 +322,7 @@ class RunStreamServiceTest {
     }
 
     @Test
-    void xReadBatchSkipsDuplicateRunEventReplayWhenCursorAlreadyAdvanced() throws Exception {
+    void streamBatchSkipsDuplicateRunEventReplayWhenCursorAlreadyAdvanced() throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_sse_dedup",
                 ctx -> {
@@ -367,31 +349,27 @@ class RunStreamServiceTest {
                     session.status = RunStatus.RUNNING;
                     session.streamInstanceId = "strminst_1";
 
-                    byte[] keyBytes =
-                            RunStreamProtocol.streamKey("run_1").getBytes(StandardCharsets.UTF_8);
-                    ByteRecord eventRec4 =
-                            StreamRecords.rawBytes(
-                                            Map.of(
-                                                    "kind".getBytes(StandardCharsets.UTF_8),
-                                                    "run_event".getBytes(StandardCharsets.UTF_8),
-                                                    "sequence".getBytes(StandardCharsets.UTF_8),
-                                                    "4".getBytes(StandardCharsets.UTF_8)))
-                                    .withStreamKey(keyBytes)
+                    String streamKey = RunStreamProtocol.streamKey("run_1");
+                    MapRecord<String, Object, Object> eventRec4 =
+                            StreamRecords.mapBacked(
+                                            Map.<Object, Object>of(
+                                                    "kind", "run_event",
+                                                    "sequence", "4"))
+                                    .withStreamKey(streamKey)
                                     .withId(RecordId.of("100-0"));
-                    ByteRecord eventRec5 =
-                            StreamRecords.rawBytes(
-                                            Map.of(
-                                                    "kind".getBytes(StandardCharsets.UTF_8),
-                                                    "run_event".getBytes(StandardCharsets.UTF_8),
-                                                    "sequence".getBytes(StandardCharsets.UTF_8),
-                                                    "5".getBytes(StandardCharsets.UTF_8)))
-                                    .withStreamKey(keyBytes)
+                    MapRecord<String, Object, Object> eventRec5 =
+                            StreamRecords.mapBacked(
+                                            Map.<Object, Object>of(
+                                                    "kind", "run_event",
+                                                    "sequence", "5"))
+                                    .withStreamKey(streamKey)
                                     .withId(RecordId.of("101-0"));
 
-                    boolean needRebootstrap =
+                    RunStreamService.BatchResult result =
                             ctx.runStreamService()
-                                    .processXReadBatch(session, List.of(eventRec4, eventRec5));
-                    assertFalse(needRebootstrap);
+                                    .processStreamBatch(session, List.of(eventRec4, eventRec5));
+                    assertFalse(result.needRebootstrap());
+                    assertFalse(result.hasMore());
                     assertEquals(2, frames.size());
                     assertEquals(5L, session.cursor);
                 });

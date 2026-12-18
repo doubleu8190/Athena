@@ -33,4 +33,41 @@ public interface ConversationMessageMapper extends BaseMapper<ConversationMessag
             @Param("sessionId") String sessionId,
             @Param("beforeSequence") Long beforeSequence,
             @Param("limitPlusOne") int limitPlusOne);
+
+    @Select("<script>"
+            + "SELECT * FROM conversation_messages "
+            + "WHERE session_id = #{sessionId} AND status = 'completed' "
+            + "<if test='beforeSequence != null'>AND sequence &lt; #{beforeSequence} </if>"
+            + "ORDER BY sequence DESC LIMIT #{limit}"
+            + "</script>")
+    @ResultMap("mybatis-plus_ConversationMessageEntity")
+    List<ConversationMessageEntity> listCompletedDesc(
+            @Param("sessionId") String sessionId,
+            @Param("beforeSequence") Long beforeSequence,
+            @Param("limit") int limit);
+
+    @Select("<script>"
+            + "SELECT * FROM conversation_messages "
+            + "WHERE session_id = #{sessionId} AND status = 'completed' "
+            + "<if test='fromSequence != null'>AND sequence &gt;= #{fromSequence} </if>"
+            + "<if test='toSequence != null'>AND sequence &lt;= #{toSequence} </if>"
+            + "ORDER BY sequence ASC LIMIT #{limit}"
+            + "</script>")
+    @ResultMap("mybatis-plus_ConversationMessageEntity")
+    List<ConversationMessageEntity> listCompletedAsc(
+            @Param("sessionId") String sessionId,
+            @Param("fromSequence") Long fromSequence,
+            @Param("toSequence") Long toSequence,
+            @Param("limit") int limit);
+
+    @Select("<script>"
+            + "SELECT COUNT(*) FROM conversation_messages "
+            + "WHERE session_id = #{sessionId} AND status = 'completed' "
+            + "<if test='fromSequence != null'>AND sequence &gt;= #{fromSequence} </if>"
+            + "<if test='toSequence != null'>AND sequence &lt;= #{toSequence} </if>"
+            + "</script>")
+    long countCompleted(
+            @Param("sessionId") String sessionId,
+            @Param("fromSequence") Long fromSequence,
+            @Param("toSequence") Long toSequence);
 }

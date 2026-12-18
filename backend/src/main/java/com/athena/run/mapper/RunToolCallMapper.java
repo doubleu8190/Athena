@@ -4,6 +4,7 @@ import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.RunToolCallStatus;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
@@ -91,6 +92,58 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
                         + "ORDER BY ordinal ASC")
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectCancelledCallsWithoutResult(@Param("runId") String runId);
+
+        @Select("<script>"
+                        + "SELECT * FROM run_tool_calls "
+                        + "WHERE session_id = #{sessionId} "
+                        + "AND btrim(function_name) NOT IN "
+                        + "<foreach collection='excludedIdentifiers' item='identifier'"
+                        + " open='(' separator=',' close=')'>#{identifier}</foreach> "
+                        + "AND (tool_id IS NULL OR btrim(tool_id) NOT IN "
+                        + "<foreach collection='excludedIdentifiers' item='identifier'"
+                        + " open='(' separator=',' close=')'>#{identifier}</foreach>) "
+                        + "<if test='cursorOrdinal != null'>"
+                        + "<choose>"
+                        + "<when test='cursorApprovalRequestedAt == null'>"
+                        + "AND (approval_requested_at IS NOT NULL "
+                        + "OR (approval_requested_at IS NULL AND "
+                        + "(ordinal &lt; #{cursorOrdinal} "
+                        + "OR (ordinal = #{cursorOrdinal} AND id &lt; #{cursorId})))) "
+                        + "</when>"
+                        + "<otherwise>"
+                        + "AND approval_requested_at IS NOT NULL AND "
+                        + "(approval_requested_at &lt; #{cursorApprovalRequestedAt} "
+                        + "OR (approval_requested_at = #{cursorApprovalRequestedAt} AND "
+                        + "(ordinal &lt; #{cursorOrdinal} "
+                        + "OR (ordinal = #{cursorOrdinal} AND id &lt; #{cursorId})))) "
+                        + "</otherwise>"
+                        + "</choose>"
+                        + "</if>"
+                        + "ORDER BY approval_requested_at DESC NULLS FIRST, ordinal DESC, id DESC "
+                        + "LIMIT #{limit}"
+                        + "</script>")
+        @ResultMap("mybatis-plus_RunToolCallEntity")
+        List<RunToolCallEntity> listSessionCallsForRecall(
+                        @Param("sessionId") String sessionId,
+                        @Param("excludedIdentifiers") Collection<String> excludedIdentifiers,
+                        @Param("cursorApprovalRequestedAt") Instant cursorApprovalRequestedAt,
+                        @Param("cursorOrdinal") Long cursorOrdinal,
+                        @Param("cursorId") String cursorId,
+                        @Param("limit") int limit);
+
+        @Select("<script>"
+                        + "SELECT COUNT(*) FROM run_tool_calls "
+                        + "WHERE session_id = #{sessionId} "
+                        + "AND btrim(function_name) NOT IN "
+                        + "<foreach collection='excludedIdentifiers' item='identifier'"
+                        + " open='(' separator=',' close=')'>#{identifier}</foreach> "
+                        + "AND (tool_id IS NULL OR btrim(tool_id) NOT IN "
+                        + "<foreach collection='excludedIdentifiers' item='identifier'"
+                        + " open='(' separator=',' close=')'>#{identifier}</foreach>)"
+                        + "</script>")
+        long countSessionCallsForRecall(
+                        @Param("sessionId") String sessionId,
+                        @Param("excludedIdentifiers") Collection<String> excludedIdentifiers);
 
         default void cancelToolCalls(
                         List<RunToolCallEntity> calls, Instant now, String errorCode, String summary) {

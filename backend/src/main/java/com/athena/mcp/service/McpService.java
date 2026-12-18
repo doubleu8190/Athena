@@ -618,6 +618,7 @@ public class McpService {
                         }
                 }
                 List<McpToolEntity> toolsToInsert = new ArrayList<>();
+                List<McpToolEntity> toolsToUpdate = new ArrayList<>();
                 for (PreparedTool tool : desiredTools) {
                         McpToolEntity existing = existingByRemote.get(tool.remoteName());
                         if (existing == null) {
@@ -625,12 +626,15 @@ public class McpService {
                         } else {
                                 // 仅更新描述、输入/输出 Schema 以及缺失时的默认副作用等级，
                                 // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
-                                toolMapper.updateDiscoveredFields(
-                                                existing.getId(),
-                                                tool.description(),
-                                                tool.inputSchema(),
-                                                tool.outputSchema());
+                                existing.setDescription(tool.description());
+                                existing.setInputSchema(tool.inputSchema());
+                                existing.setOutputSchema(tool.outputSchema());
+                                toolsToUpdate.add(existing);
                         }
+                }
+                for (int start = 0; start < toolsToUpdate.size(); start += TOOL_WRITE_BATCH_SIZE) {
+                        int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, toolsToUpdate.size());
+                        toolMapper.updateDiscoveredFieldsBatch(toolsToUpdate.subList(start, end));
                 }
                 if (!toolsToInsert.isEmpty()) {
                         insertToolEntitiesBatch(toolsToInsert);

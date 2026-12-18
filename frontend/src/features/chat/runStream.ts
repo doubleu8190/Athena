@@ -77,6 +77,8 @@ export type RunStreamAction =
   | { type: "run_event"; event: RunEvent }
   | { type: "snapshot"; epoch: number; payload: RunSnapshotPayload };
 
+export const MAX_RUN_STREAM_EVENTS = 256;
+
 export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   assistantMessageId: null,
   bootstrapping: false,
@@ -101,6 +103,12 @@ export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   terminalSnapshotReceived: false,
   transientText: "",
 };
+
+function boundRunEvents(events: RunEvent[]): RunEvent[] {
+  return events.length > MAX_RUN_STREAM_EVENTS
+    ? events.slice(events.length - MAX_RUN_STREAM_EVENTS)
+    : events;
+}
 
 function eventStatus(type: string): RunStatus | null {
   switch (type) {
@@ -298,19 +306,20 @@ export function runStreamReducer(
       if (needsSort) {
         nextEvents.sort((a, b) => a.sequence - b.sequence);
       }
+      const boundedEvents = boundRunEvents(nextEvents);
       return {
         ...state,
         assistantMessageId:
           action.event.run_id === state.runId &&
           action.event.type === "completed"
-            ? completedEventAssistantMessageId(nextEvents, action.event.run_id) ??
+            ? completedEventAssistantMessageId(boundedEvents, action.event.run_id) ??
               state.assistantMessageId
             : state.assistantMessageId,
-        events: nextEvents,
+        events: boundedEvents,
         reportMessageId:
           action.event.run_id === state.runId &&
           action.event.type === "failed"
-            ? failedEventReportMessageId(nextEvents, action.event.run_id) ??
+            ? failedEventReportMessageId(boundedEvents, action.event.run_id) ??
               state.reportMessageId
             : state.reportMessageId,
         status: eventStatus(action.event.type) ?? state.status,
@@ -362,7 +371,7 @@ export function runStreamReducer(
         events:
           isReconcile && action.payload.events.length === 0
             ? state.events
-            : action.payload.events,
+            : boundRunEvents(action.payload.events),
         executionEpoch: action.epoch,
         hasSnapshot: true,
         incompleteReason,

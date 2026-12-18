@@ -707,16 +707,16 @@ public class ToolRoundCoordinator {
         String recordId = entity != null ? entity.getId() : null;
         String protocolCallId = entity != null ? entity.getProtocolToolCallId() : null;
         boolean sandboxAvailable = sandboxAvailableSupplier.getAsBoolean();
-        ToolOutputIngressSupport.OffloadResult offload = ToolOutputIngressSupport.tryOffloadStructuredList(
+        return ToolOutputIngressSupport.ingestForContext(
                 sessionFileService,
                 run != null ? run.getSessionId() : null,
                 run != null ? run.getOwnerId() : null,
                 recordId,
+                protocolCallId,
                 rawOutput,
                 maxToolResultContextChars,
-                sandboxAvailable);
-        return ToolOutputIngressSupport.truncateForContext(
-                protocolCallId, rawOutput, maxToolResultContextChars, hasRecallTool, offload);
+                hasRecallTool,
+                sandboxAvailable).content();
     }
 
     private void saveWaitingContextSnapshot(

@@ -50,6 +50,7 @@ import {
   cn,
 } from "../../shared/ui";
 import { adminErrorMessage } from "../admin/errorMessages";
+import { AdminPagination } from "../admin/AdminPagination";
 import { compareEvalRuns, listEvalRuns, setEvalBaseline } from "./api";
 import {
   useCancelEvalRunMutation,
@@ -79,6 +80,7 @@ type EvalsTab = "datasets" | "runs";
 
 export function AdminEvalsPage() {
   const [activeTab, setActiveTab] = useState<EvalsTab>("datasets");
+  const [runsPage, setRunsPage] = useState(1);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedTrialId, setSelectedTrialId] = useState<string | null>(null);
@@ -93,8 +95,14 @@ export function AdminEvalsPage() {
     datasets.find((d) => d.id === selectedDatasetId) ?? datasets[0] ?? null;
 
   const casesQuery = useEvalCases(activeDataset?.id ?? null);
-  const runsQuery = useEvalRuns();
+  const runsQuery = useEvalRuns(
+    undefined,
+    runsPage,
+    20,
+    activeTab === "runs",
+  );
   const runs = runsQuery.data?.items ?? [];
+  const runsTotal = runsQuery.data?.total ?? 0;
   const activeRun: EvalRun | null =
     runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
   const trialsQuery = useEvalTrials(activeRun?.id ?? null);
@@ -337,7 +345,7 @@ export function AdminEvalsPage() {
           <section className={ADMIN_SECTION_CLASS}>
             <div className={ADMIN_SECTION_HEADING_CLASS}>
               <h2 className="text-sm font-semibold text-text-primary">实验运行记录</h2>
-              <span className={ADMIN_DATA_COUNT_CLASS}>共 {runs.length} 次</span>
+              <span className={ADMIN_DATA_COUNT_CLASS}>共 {runsTotal} 次</span>
             </div>
 
             {runsQuery.isLoading ? (
@@ -420,6 +428,17 @@ export function AdminEvalsPage() {
                 })}
               </ul>
             )}
+            <AdminPagination
+              label="实验运行分页"
+              onPageChange={(nextPage) => {
+                setRunsPage(nextPage);
+                setSelectedRunId(null);
+                setSelectedTrialId(null);
+              }}
+              page={runsPage}
+              pageSize={runsQuery.data?.page_size ?? 20}
+              total={runsTotal}
+            />
           </section>
 
           {activeRun?.status === "completed" && (
@@ -587,6 +606,7 @@ export function AdminEvalsPage() {
         open={createRunOpen}
         onOpenChange={setCreateRunOpen}
         onCreated={(run) => {
+          setRunsPage(1);
           setSelectedRunId(run.id);
           setActiveTab("runs");
         }}

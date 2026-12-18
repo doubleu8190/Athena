@@ -166,7 +166,7 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 		b.lease.mu.Unlock()
 		if b.bytesRead > reserved {
 			if adjErr := b.lease.Adjust(b.bytesRead - reserved); adjErr != nil {
-				return n, adjErr
+				return 0, adjErr
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import java.util.List;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,7 @@ public class AutoTitleService {
     public static final int AUTO_TITLE_MAX_OUTPUT_TOKENS = 512;
     public static final int AUTO_TITLE_TIMEOUT_SECONDS = 15;
     public static final int AUTO_TITLE_PROMPT_INPUT_MAX_CHARS = 2000;
+    static final int MAX_CONCURRENT_GENERATIONS = 4;
 
     static final String AUTO_TITLE_SYSTEM_PROMPT =
             "请根据用户的首条消息生成一个简洁的中文对话标题，"
@@ -39,6 +41,7 @@ public class AutoTitleService {
     private final SessionMapper sessionMapper;
     private final ModelProfileService modelProfileService;
     private final OpenAiStreamingClient llmClient;
+    private final Semaphore generationSlots = new Semaphore(MAX_CONCURRENT_GENERATIONS);
 
     public AutoTitleService(
             SessionMapper sessionMapper,
@@ -57,9 +60,29 @@ public class AutoTitleService {
         if (ownerId == null || sessionId == null || userText == null || userText.isBlank()) {
             return;
         }
-        Thread.ofVirtual()
-                .name("athena-auto-title-", 0)
-                .start(() -> generateAndApplyTitle(ownerId, sessionId, modelProfileId, userText));
+        if (!generationSlots.tryAcquire()) {
+            log.info("auto_title_skipped session_id={} reason=concurrency_limit", sessionId);
+            return;
+        }
+        try {
+            Thread.ofVirtual()
+                    .name("athena-auto-title-", 0)
+                    .start(() -> {
+                        try {
+                            generateAndApplyTitle(ownerId, sessionId, modelProfileId, userText);
+                        } catch (RuntimeException e) {
+                            log.warn(
+                                    "auto_title_task_failed session_id={} err={}",
+                                    sessionId,
+                                    e.getMessage());
+                        } finally {
+                            generationSlots.release();
+                        }
+                    });
+        } catch (RuntimeException e) {
+            generationSlots.release();
+            throw e;
+        }
     }
 
     /**

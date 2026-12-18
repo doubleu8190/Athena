@@ -19,12 +19,14 @@ import type {
 } from "./model";
 import {
   INITIAL_RUN_STREAM_STATE,
+  MAX_RUN_STREAM_EVENTS,
   fetchTerminalMessagesFallback,
   hasTerminalTargetMessage,
   projectRunStatus,
   resolveSelfContainedTerminalSnapshot,
   runStreamReducer,
   type RunStreamAction,
+  type RunStreamState,
 } from "./runStream";
 import { parseSnapshotPayload } from "./sseParsers";
 import {
@@ -309,6 +311,38 @@ describe("Run 状态投影", () => {
     expect(switched.status).toBe("waiting_for_input");
     expect(switched.messages).toEqual([]);
     expect(switched.events).toEqual([]);
+  });
+
+  it("run_event 与 snapshot 仅保留最近的有界事件窗口", () => {
+    let state: RunStreamState = {
+      ...INITIAL_RUN_STREAM_STATE,
+      runId: "run-1",
+    };
+    const overflow = 5;
+    for (let sequence = 1; sequence <= MAX_RUN_STREAM_EVENTS + overflow; sequence += 1) {
+      state = runStreamReducer(state, {
+        event: event("tool_call_started", sequence),
+        type: "run_event",
+      });
+    }
+    expect(state.events).toHaveLength(MAX_RUN_STREAM_EVENTS);
+    expect(state.events[0]?.sequence).toBe(overflow + 1);
+    expect(state.events[state.events.length - 1]?.sequence).toBe(
+      MAX_RUN_STREAM_EVENTS + overflow,
+    );
+
+    const snapshotState = runStreamReducer(state, {
+      epoch: 1,
+      payload: {
+        ...snapshot("completed", "最终回答"),
+        events: Array.from({ length: MAX_RUN_STREAM_EVENTS + 3 }, (_, index) =>
+          event("started", index + 1),
+        ),
+      },
+      type: "snapshot",
+    });
+    expect(snapshotState.events).toHaveLength(MAX_RUN_STREAM_EVENTS);
+    expect(snapshotState.events[0]?.sequence).toBe(4);
   });
 
   it("runStreamReducer 保留 heartbeat action 的纯函数更新契约", () => {

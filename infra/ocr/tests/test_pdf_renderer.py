@@ -11,6 +11,7 @@ from PIL import Image
 from athena_ocr.pdf_renderer import (
     detect_file_type,
     inspect_and_render_pdf,
+    open_validated_image,
     parse_page_spec,
 )
 from athena_ocr.schemas import OcrApiError
@@ -64,6 +65,16 @@ def test_detect_file_type_magic_validation() -> None:
     with pytest.raises(OcrApiError) as exc_ext:
         detect_file_type("doc.docx", b"PK\x03\x04")
     assert exc_ext.value.status_code == 415
+
+
+def test_open_validated_image_does_not_mutate_global_pixel_limit() -> None:
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    image = open_validated_image(_make_png_bytes(), max_pixels=2_000)
+    try:
+        assert image.size == (32, 24)
+        assert Image.MAX_IMAGE_PIXELS == previous_limit
+    finally:
+        image.close()
 
 
 def test_inspect_and_render_pdf_pages() -> None:

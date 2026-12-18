@@ -49,7 +49,6 @@ import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -896,7 +895,7 @@ public class RunExecutor {
         final int remainingRounds;
         final UsageAccumulator usage;
         final boolean streamAllowed;
-        final Map<String, String> rawToolOutputs = new HashMap<>();
+        final Map<String, String> rawToolOutputs = new BoundedToolOutputMemory();
         MidRunCompressionState midRunState = MidRunCompressionState.empty();
         long usedRounds;
         boolean llmCallInFlight;

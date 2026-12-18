@@ -39,6 +39,8 @@ interface DraftChatStore {
   entries: Record<string, DraftChatEntry>;
 }
 
+export const MAX_DRAFT_ENTRIES = 32;
+
 export interface SessionSubmissionHandoff {
   draft: string;
   error: string | null;
@@ -122,6 +124,32 @@ function createEntry(requestedProjectId: string | null): DraftChatEntry {
   };
 }
 
+function trimDraftEntries(
+  entries: Record<string, DraftChatEntry>,
+  activeKey: string,
+): Record<string, DraftChatEntry> {
+  const keys = Object.keys(entries);
+  if (keys.length <= MAX_DRAFT_ENTRIES) {
+    return entries;
+  }
+  const retained = new Set<string>();
+  retained.add(activeKey);
+  for (
+    let index = keys.length - 1;
+    index >= 0 && retained.size < MAX_DRAFT_ENTRIES;
+    index -= 1
+  ) {
+    retained.add(keys[index]);
+  }
+  const trimmed: Record<string, DraftChatEntry> = {};
+  for (const key of keys) {
+    if (retained.has(key)) {
+      trimmed[key] = entries[key];
+    }
+  }
+  return trimmed;
+}
+
 export function DraftChatProvider({ children }: PropsWithChildren) {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -156,9 +184,12 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
       const savedEntry =
         navigationType === "POP" ? current.entries[location.key] : undefined;
       const entry = savedEntry ?? createEntry(requestedProjectId);
+      const entries = { ...current.entries };
+      delete entries[location.key];
+      entries[location.key] = entry;
       return {
         activeKey: location.key,
-        entries: { ...current.entries, [location.key]: entry },
+        entries: trimDraftEntries(entries, location.key),
       };
     });
   }, [

@@ -397,4 +397,97 @@ describe("AdminEvalsPage", () => {
     await user.keyboard("{Escape}");
     expect(await screen.findByText("通过率下降")).toBeInTheDocument();
   });
+
+  it("只在运行 Tab 请求评测记录，并通过分页切换运行页", async () => {
+    const runCalls: URL[] = [];
+    const run = (id: string, name: string) => ({
+      id,
+      name,
+      dataset_id: "eds_1",
+      dataset_version_id: "edv_1",
+      baseline_run_id: null,
+      baseline: false,
+      execution_overrides: {},
+      judge_config: {},
+      trials_per_case: 1,
+      budget_config: {},
+      status: "failed",
+      summary_metrics: {},
+      trigger_source: "web",
+      git_commit: null,
+      triggered_by: TEST_ADMIN.id,
+      started_at: "2026-12-10T00:00:00Z",
+      finished_at: "2026-12-10T00:00:05Z",
+      created_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:05Z",
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects" || url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "eds_1",
+              slug: "paged-eval",
+              name: "分页评测集",
+              description: "",
+              latest_version_no: 1,
+              draft_dirty: false,
+              tags: [],
+              created_by: TEST_ADMIN.id,
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:00Z",
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets/eds_1/cases" && method === "GET") {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs" && method === "GET") {
+        runCalls.push(url);
+        const page = Number(url.searchParams.get("page") ?? "1");
+        return jsonResponse({
+          items: [
+            page === 1
+              ? run("run_p1", "第一页实验")
+              : run("run_p2", "第二页实验"),
+          ],
+          total: 45,
+          page,
+          page_size: 20,
+        });
+      }
+      if (url.pathname.endsWith("/trials") && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 50 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+    expect(await screen.findByText("分页评测集")).toBeInTheDocument();
+    expect(runCalls).toHaveLength(0);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
+    expect(await screen.findByText("第一页实验")).toBeInTheDocument();
+    expect(runCalls[0]?.searchParams.get("page")).toBe("1");
+    expect(runCalls[0]?.searchParams.get("page_size")).toBe("20");
+    expect(screen.getByText("共 45 次")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第二页实验")).toBeInTheDocument();
+    expect(runCalls[runCalls.length - 1]?.searchParams.get("page")).toBe("2");
+  });
 });

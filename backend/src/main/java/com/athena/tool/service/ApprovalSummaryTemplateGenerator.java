@@ -327,37 +327,76 @@ public class ApprovalSummaryTemplateGenerator {
         return truncate(text, MAX_PARAM_DESCRIPTION_CHARS);
     }
 
-    private static String serializeParameters(List<ParameterMeta> parameters) {
+    private static String serializeNode(ParameterMeta parameter) {
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("name", parameter.name());
+        if (parameter.type() != null) {
+            node.put("type", parameter.type());
+        }
+        node.put("required", parameter.required());
+        if (!parameter.enumValues().isEmpty()) {
+            node.put("enum", parameter.enumValues());
+        }
+        if (parameter.description() != null) {
+            node.put("description", parameter.description());
+        }
         try {
-            return JSON.writeValueAsString(toParameterNodes(parameters));
+            return JSON.writeValueAsString(node);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize parameter context", e);
         }
     }
 
-    private static List<Map<String, Object>> toParameterNodes(List<ParameterMeta> parameters) {
-        List<Map<String, Object>> nodes = new ArrayList<>(parameters.size());
+    private static List<String> serializeNodes(List<ParameterMeta> parameters) {
+        List<String> nodes = new ArrayList<>(parameters.size());
         for (ParameterMeta parameter : parameters) {
-            Map<String, Object> node = new LinkedHashMap<>();
-            node.put("name", parameter.name());
-            if (parameter.type() != null) {
-                node.put("type", parameter.type());
-            }
-            node.put("required", parameter.required());
-            if (!parameter.enumValues().isEmpty()) {
-                node.put("enum", parameter.enumValues());
-            }
-            if (parameter.description() != null) {
-                node.put("description", parameter.description());
-            }
-            nodes.add(node);
+            nodes.add(serializeNode(parameter));
         }
         return nodes;
     }
 
+    private static String joinNodes(List<String> nodes) {
+        if (nodes.isEmpty()) {
+            return "[]";
+        }
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < nodes.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(nodes.get(i));
+        }
+        return sb.append(']').toString();
+    }
+
+    private static int arrayLength(List<String> nodes) {
+        int length = 2;
+        for (int i = 0; i < nodes.size(); i++) {
+            length += nodes.get(i).length() + (i > 0 ? 1 : 0);
+        }
+        return length;
+    }
+
+    private static String joinWithinBudget(List<String> nodes) {
+        return arrayLength(nodes) <= MAX_SCHEMA_CONTEXT_CHARS ? joinNodes(nodes) : null;
+    }
+
     private static String serializeWithinBudget(List<ParameterMeta> parameters) {
-        String serialized = serializeParameters(parameters);
-        return serialized.length() <= MAX_SCHEMA_CONTEXT_CHARS ? serialized : null;
+        return joinWithinBudget(serializeNodes(parameters));
+    }
+
+    private static String serializePrefixWithinBudget(List<String> nodes) {
+        List<String> included = new ArrayList<>(nodes.size());
+        int length = 2;
+        for (String node : nodes) {
+            int added = node.length() + (included.isEmpty() ? 0 : 1);
+            if (length + added > MAX_SCHEMA_CONTEXT_CHARS) {
+                break;
+            }
+            included.add(node);
+            length += added;
+        }
+        return joinNodes(included);
     }
 
     @SuppressWarnings("null")
@@ -371,19 +410,21 @@ public class ApprovalSummaryTemplateGenerator {
         if (requiredOnly == null) {
             return serializeRequiredWithCompression(required);
         }
-        List<ParameterMeta> included = new ArrayList<>(required);
+        List<String> included = new ArrayList<>(serializeNodes(required));
+        int length = arrayLength(included);
         for (ParameterMeta parameter : parameters) {
             if (parameter.required()) {
                 continue;
             }
-            included.add(parameter);
-            String candidate = serializeParameters(included);
-            if (candidate.length() > MAX_SCHEMA_CONTEXT_CHARS) {
-                included.remove(included.size() - 1);
+            String node = serializeNode(parameter);
+            int added = node.length() + (included.isEmpty() ? 0 : 1);
+            if (length + added > MAX_SCHEMA_CONTEXT_CHARS) {
                 break;
             }
+            included.add(node);
+            length += added;
         }
-        return serializeParameters(included);
+        return joinNodes(included);
     }
 
     private static String serializeRequiredWithCompression(List<ParameterMeta> required) {
@@ -393,19 +434,12 @@ public class ApprovalSummaryTemplateGenerator {
             return atSixty;
         }
         List<ParameterMeta> minimal = withoutEnum(withDescriptionLimit(required, 0));
-        String minimalJson = serializeParameters(minimal);
-        if (minimalJson.length() <= MAX_SCHEMA_CONTEXT_CHARS) {
+        List<String> minimalNodes = serializeNodes(minimal);
+        String minimalJson = joinWithinBudget(minimalNodes);
+        if (minimalJson != null) {
             return minimalJson;
         }
-        List<ParameterMeta> included = new ArrayList<>();
-        for (ParameterMeta parameter : minimal) {
-            included.add(parameter);
-            if (serializeParameters(included).length() > MAX_SCHEMA_CONTEXT_CHARS) {
-                included.remove(included.size() - 1);
-                break;
-            }
-        }
-        return serializeParameters(included);
+        return serializePrefixWithinBudget(minimalNodes);
     }
 
     private static List<ParameterMeta> withDescriptionLimit(

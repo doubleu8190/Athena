@@ -271,9 +271,17 @@ class EvalReportServiceTest {
                     assertEquals(2, report.daily().size());
                     assertEquals("2026-12-10", report.daily().get(0).date());
                     assertEquals("2026-12-11", report.daily().get(1).date());
+                    assertEquals(0.75, report.daily().get(0).passRate());
+                    assertEquals(1.0, report.daily().get(1).passRate());
                     assertEquals(2, report.byDataset().size());
                     assertEquals("eds_1", report.byDataset().get(0).datasetId());
                     assertEquals("Dataset One", report.byDataset().get(0).datasetName());
+
+                    EvalCostReportResponse filtered = ctx.reportService().getCostReport(admin, "eds_1", 7);
+                    assertEquals(1, filtered.runCount());
+                    assertEquals(4, filtered.trialCount());
+                    assertEquals(new BigDecimal("0.050000"), filtered.totalCostUsd());
+                    assertEquals(1, filtered.daily().size());
                 });
     }
 

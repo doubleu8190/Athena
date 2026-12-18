@@ -6,6 +6,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
+import com.athena.access.model.AccessModels.ReadableResourceCriteria;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
@@ -189,6 +190,13 @@ public class AccessPolicyService {
             snapshotCache.put(normalizedUserId, loaded);
         }
         return loaded;
+    }
+
+    /**
+     * 构造与 {@link #evaluateCanRead} 同语义的 SQL 下推条件；用户不存在或已停用时返回 null。
+     */
+    public ReadableResourceCriteria readableResourceCriteria(String userId) {
+        return ReadableResourceCriteria.fromSnapshot(getUserSnapshot(userId));
     }
 
     /**

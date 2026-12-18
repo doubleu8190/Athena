@@ -99,6 +99,33 @@ public final class AccessModels {
         }
 
         /**
+         * 可读资源 SQL 下推的判定输入，语义与 {@code AccessPolicyService.evaluateCanRead} 保持一致。
+         */
+        public record ReadableResourceCriteria(
+                        String userId,
+                        String role,
+                        boolean superAdmin,
+                        boolean deptAdmin,
+                        Set<String> directDepartmentIds,
+                        Set<String> ancestorDepartmentIds,
+                        Set<String> managedDepartmentIds) {
+
+                public static ReadableResourceCriteria fromSnapshot(UserAccessSnapshot snapshot) {
+                        if (snapshot == null || !snapshot.isActive()) {
+                                return null;
+                        }
+                        return new ReadableResourceCriteria(
+                                        snapshot.userId(),
+                                        snapshot.role().value(),
+                                        snapshot.role() == UserRole.SUPER_ADMIN,
+                                        snapshot.role() == UserRole.DEPT_ADMIN,
+                                        snapshot.directDepartmentIds(),
+                                        snapshot.ancestorDepartmentIds(),
+                                        snapshot.managedDepartmentIds());
+                }
+        }
+
+        /**
          * resolveAndValidateVisibility 的校验结果；grants 为 null 表示更新操作保持原有授权不变。
          */
         public record ResolvedVisibilityConfig(

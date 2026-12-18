@@ -106,13 +106,11 @@ public class SkillService {
      */
     @SuppressWarnings("null")
     public List<SkillEntity> listEnabledSkillsForUser(String userId) {
-        List<SkillEntity> candidates = skillMapper.selectList(
-                new LambdaQueryWrapper<SkillEntity>()
-                        .eq(SkillEntity::getEnabled, true)
-                        .isNull(SkillEntity::getDeletedAt)
-                        .orderByAsc(SkillEntity::getSlug)
-                        .orderByAsc(SkillEntity::getId));
-        return filterReadableSkills(userId, candidates);
+        var criteria = accessPolicyService.readableResourceCriteria(userId);
+        if (criteria == null) {
+            return List.of();
+        }
+        return skillMapper.selectEnabledReadable(criteria);
     }
 
     public SkillVersionEntity getVersionEntity(String versionId) {
@@ -590,17 +588,6 @@ public class SkillService {
         if (skillMapper.selectCount(qw) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_slug_conflict");
         }
-    }
-
-    @SuppressWarnings("null")
-    private List<SkillEntity> filterReadableSkills(String userId, List<SkillEntity> candidates) {
-        return ScopedResourceSupport.filterReadable(
-                accessPolicyService,
-                userId,
-                ResourceType.SKILL,
-                candidates,
-                this::toAccessTarget,
-                SkillEntity::getId);
     }
 
     private ResourceAccessTarget toAccessTarget(SkillEntity skill) {

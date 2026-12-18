@@ -99,6 +99,64 @@ class SessionFileServiceTest {
     }
 
     @Test
+    void uploadTextValidation_rejectsMalformedUtf8AndInvalidJsonStream() {
+        SessionFileService service = offlineService();
+
+        assertThatThrownBy(() -> service.upload(
+                        "sess_1",
+                        "u1",
+                        "k_bad_utf8_txt",
+                        new MockMultipartFile(
+                                "f", "bad.txt", "text/plain", new byte[] {(byte) 0xC3, 0x28})))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("file_content_mismatch");
+
+        assertThatThrownBy(() -> service.upload(
+                        "sess_1",
+                        "u1",
+                        "k_truncated_utf8_md",
+                        new MockMultipartFile(
+                                "f", "bad.md", "text/markdown", new byte[] {(byte) 0xE4, (byte) 0xBD})))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("file_content_mismatch");
+
+        assertThatThrownBy(() -> service.upload(
+                        "sess_1",
+                        "u1",
+                        "k_bad_utf8_json",
+                        new MockMultipartFile(
+                                "f",
+                                "bad.json",
+                                "application/json",
+                                new byte[] {
+                                    '{', '"', 'a', '"', ':', '"', (byte) 0xC3, 0x28, '"', '}'
+                                })))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("file_content_mismatch");
+
+        assertThatThrownBy(() -> service.upload(
+                        "sess_1",
+                        "u1",
+                        "k_trailing_json",
+                        new MockMultipartFile(
+                                "f",
+                                "bad.json",
+                                "application/json",
+                                "{} {}".getBytes(StandardCharsets.UTF_8))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("file_content_mismatch");
+
+        assertThatThrownBy(() -> service.upload(
+                        "sess_1",
+                        "u1",
+                        "k_empty_json",
+                        new MockMultipartFile(
+                                "f", "bad.json", "application/json", new byte[0])))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("file_content_mismatch");
+    }
+
+    @Test
     void upload_publishesAllSupportedFormatsAndHandlesIdempotencyQuotaAndOrphanCleanup()
             throws Exception {
         withIsolatedPgAndMinio(
@@ -320,6 +378,54 @@ class SessionFileServiceTest {
                                     .map(o -> o.objectKey())
                                     .collect(Collectors.toSet());
                     assertThat(keysAfter).isEqualTo(keysBefore);
+                });
+    }
+
+    @Test
+    void uploadTextValidation_acceptsLargeJsonAndScalarJson() throws Exception {
+        withIsolatedPgAndMinio(
+                "file_stream",
+                ctx -> {
+                    seedUserAndSession(ctx.jdbc(), "u1", "sess_stream", DEFAULT_NOW);
+                    SessionFileService service = ctx.sessionFileService();
+
+                    byte[] scalar = "\"hello 你好\"".getBytes(StandardCharsets.UTF_8);
+                    assertThat(
+                                    service.upload(
+                                                    "sess_stream",
+                                                    "u1",
+                                                    "k_scalar_json",
+                                                    new MockMultipartFile(
+                                                            "f",
+                                                            "scalar.json",
+                                                            "application/json",
+                                                            scalar))
+                                            .mimeType())
+                            .isEqualTo("application/json");
+
+                    StringBuilder json = new StringBuilder("[");
+                    for (int i = 0; i < 300_000; i++) {
+                        if (i > 0) {
+                            json.append(',');
+                        }
+                        json.append("{\"id\":").append(i).append(",\"name\":\"你好\"}");
+                    }
+                    json.append(']');
+                    byte[] large = json.toString().getBytes(StandardCharsets.UTF_8);
+                    assertThat(large.length).isGreaterThan(8 * 1024 * 1024);
+
+                    assertThat(
+                                    service.upload(
+                                                    "sess_stream",
+                                                    "u1",
+                                                    "k_large_json",
+                                                    new MockMultipartFile(
+                                                            "f",
+                                                            "large.json",
+                                                            "application/json",
+                                                            large))
+                                            .sizeBytes())
+                            .isEqualTo((long) large.length);
                 });
     }
 

@@ -30,11 +30,12 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -707,23 +708,16 @@ public class KnowledgeDocumentService {
                 requestMapper.insertRequest(req);
         }
 
-        @SuppressWarnings("null")
         private Map<String, KnowledgeDocumentVersionEntity> loadLatestVersions(
                         List<KnowledgeDocumentEntity> docs) {
                 if (docs.isEmpty()) {
                         return Map.of();
                 }
                 List<String> docIds = docs.stream().map(KnowledgeDocumentEntity::getId).toList();
-                List<KnowledgeDocumentVersionEntity> all = versionMapper.selectList(
-                                new LambdaQueryWrapper<KnowledgeDocumentVersionEntity>()
-                                                .in(KnowledgeDocumentVersionEntity::getDocumentId, docIds)
-                                                .orderByDesc(KnowledgeDocumentVersionEntity::getCreatedAt)
-                                                .orderByDesc(KnowledgeDocumentVersionEntity::getId));
-                Map<String, KnowledgeDocumentVersionEntity> latest = new HashMap<>();
-                for (KnowledgeDocumentVersionEntity v : all) {
-                        latest.putIfAbsent(v.getDocumentId(), v);
-                }
-                return latest;
+                return versionMapper.findLatestVersions(docIds).stream()
+                                .collect(Collectors.toMap(
+                                                KnowledgeDocumentVersionEntity::getDocumentId,
+                                                Function.identity()));
         }
 
         private static String statusUrl(String baseId, String docId) {

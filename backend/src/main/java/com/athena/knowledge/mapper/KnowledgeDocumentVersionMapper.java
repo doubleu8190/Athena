@@ -1,9 +1,13 @@
 package com.athena.knowledge.mapper;
 
+import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Result;
+import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
@@ -36,6 +40,28 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
             LIMIT 1
             """)
     String findLatestVersionId(@Param("documentId") String documentId);
+
+    /**
+     * 批量查询各文档最新版本的元数据：按创建时间与 ID 倒序为每个文档保留首条，且不读取 source_text 大文本列。
+     */
+    @Select("""
+            <script>
+            SELECT DISTINCT ON (document_id)
+                id, document_id, owner_id, source_id, content_sha256, embedding_profile_id,
+                status, error_code, warnings, chunk_count, created_at, completed_at
+            FROM knowledge_document_versions
+            WHERE document_id IN
+                <foreach collection="documentIds" item="documentId" open="(" separator="," close=")">
+                    #{documentId}
+                </foreach>
+            ORDER BY document_id, created_at DESC, id DESC
+            </script>
+            """)
+    @Results({
+            @Result(column = "warnings", property = "warnings", typeHandler = StringListJsonbTypeHandler.class)
+    })
+    List<KnowledgeDocumentVersionEntity> findLatestVersions(
+            @Param("documentIds") List<String> documentIds);
 
     /**
      * 显式将版本推进到 ready 并清空 error_code。

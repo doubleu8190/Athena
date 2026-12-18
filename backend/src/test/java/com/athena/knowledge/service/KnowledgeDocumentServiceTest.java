@@ -8,6 +8,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.knowledge.KnowledgeIntegrationTestSupport;
+import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
@@ -20,9 +21,12 @@ import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -431,6 +435,117 @@ class KnowledgeDocumentServiceTest {
                                                     Integer.class,
                                                     "doc:" + docId))
                             .isEqualTo(1);
+                });
+    }
+
+    @Test
+    void listAndDetailLoadLatestVersionMetadataWithoutSourceText() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_doc_latest",
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "LatestKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    KnowledgeImportResponse docA =
+                            ctx.documentService()
+                                    .createTextDocument("u1", kb.id(), "Doc A", "A body", "latest_a");
+                    KnowledgeImportResponse docB =
+                            ctx.documentService()
+                                    .createTextDocument("u1", kb.id(), "Doc B", "B body", "latest_b");
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE knowledge_document_versions SET created_at ="
+                                            + " TIMESTAMPTZ '2026-01-01T00:00:00Z'"
+                                            + " WHERE document_id IN (?, ?)",
+                                    docA.documentId(),
+                                    docB.documentId());
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO knowledge_document_versions (id, document_id,"
+                                            + " owner_id, source_text, content_sha256,"
+                                            + " embedding_profile_id, status, error_code, warnings,"
+                                            + " chunk_count, created_at, completed_at) VALUES"
+                                            + " ('kver_latest_a_1', ?, 'u1', 'old A', 'sha-a1',"
+                                            + " 'profile', 'ready', NULL, '[]'::jsonb, 1,"
+                                            + " TIMESTAMPTZ '2026-01-02T00:00:00Z', NULL),"
+                                            + " ('kver_latest_a_2', ?, 'u1', 'new A', 'sha-a2',"
+                                            + " 'profile', 'failed', 'embedding_failed',"
+                                            + " '[\"ocr_low_confidence\"]'::jsonb, 7,"
+                                            + " TIMESTAMPTZ '2026-01-02T00:00:00Z',"
+                                            + " TIMESTAMPTZ '2026-01-02T00:00:01Z'),"
+                                            + " ('kver_latest_b_1', ?, 'u1', 'new B', 'sha-b1',"
+                                            + " 'profile', 'ready', NULL, '[]'::jsonb, 4,"
+                                            + " TIMESTAMPTZ '2026-01-04T00:00:00Z', NULL),"
+                                            + " ('kver_latest_b_2', ?, 'u1', 'old B', 'sha-b2',"
+                                            + " 'profile', 'ready', NULL, '[]'::jsonb, 2,"
+                                            + " TIMESTAMPTZ '2026-01-03T00:00:00Z', NULL)",
+                                    docA.documentId(),
+                                    docA.documentId(),
+                                    docB.documentId(),
+                                    docB.documentId());
+
+                    List<KnowledgeDocumentVersionEntity> latest =
+                            ctx.versionMapper()
+                                    .findLatestVersions(
+                                            List.of(docA.documentId(), docB.documentId()));
+                    assertThat(latest).hasSize(2);
+                    assertThat(latest).allSatisfy(v -> assertThat(v.getSourceText()).isNull());
+                    Map<String, KnowledgeDocumentVersionEntity> byDoc =
+                            latest.stream()
+                                    .collect(
+                                            Collectors.toMap(
+                                                    KnowledgeDocumentVersionEntity::getDocumentId,
+                                                    Function.identity()));
+                    KnowledgeDocumentVersionEntity latestA = byDoc.get(docA.documentId());
+                    assertThat(latestA.getId()).isEqualTo("kver_latest_a_2");
+                    assertThat(latestA.getStatus()).isEqualTo(DocumentState.FAILED);
+                    assertThat(latestA.getErrorCode()).isEqualTo("embedding_failed");
+                    assertThat(latestA.getWarnings()).containsExactly("ocr_low_confidence");
+                    assertThat(latestA.getChunkCount()).isEqualTo(7);
+                    assertThat(latestA.getCreatedAt())
+                            .isEqualTo(Instant.parse("2026-01-02T00:00:00Z"));
+                    assertThat(latestA.getCompletedAt())
+                            .isEqualTo(Instant.parse("2026-01-02T00:00:01Z"));
+                    KnowledgeDocumentVersionEntity latestB = byDoc.get(docB.documentId());
+                    assertThat(latestB.getId()).isEqualTo("kver_latest_b_1");
+                    assertThat(latestB.getChunkCount()).isEqualTo(4);
+
+                    KnowledgeDocumentListResponse list =
+                            ctx.documentService().listDocuments("u1", kb.id(), 1, 10);
+                    assertThat(list.items()).hasSize(2);
+                    KnowledgeDocumentResponse itemA =
+                            list.items().stream()
+                                    .filter(item -> item.id().equals(docA.documentId()))
+                                    .findFirst()
+                                    .orElseThrow();
+                    assertThat(itemA.latestVersion().id()).isEqualTo("kver_latest_a_2");
+                    assertThat(itemA.latestVersion().status())
+                            .isEqualTo(DocumentState.FAILED);
+                    assertThat(itemA.latestVersion().errorCode())
+                            .isEqualTo("embedding_failed");
+                    assertThat(itemA.latestVersion().warnings())
+                            .containsExactly("ocr_low_confidence");
+                    assertThat(itemA.latestVersion().chunkCount()).isEqualTo(7);
+                    KnowledgeDocumentResponse itemB =
+                            list.items().stream()
+                                    .filter(item -> item.id().equals(docB.documentId()))
+                                    .findFirst()
+                                    .orElseThrow();
+                    assertThat(itemB.latestVersion().id()).isEqualTo("kver_latest_b_1");
+                    assertThat(itemB.latestVersion().chunkCount()).isEqualTo(4);
+
+                    KnowledgeDocumentResponse detail =
+                            ctx.documentService().getDocument("u1", kb.id(), docB.documentId());
+                    assertThat(detail.latestVersion().id()).isEqualTo("kver_latest_b_1");
                 });
     }
 

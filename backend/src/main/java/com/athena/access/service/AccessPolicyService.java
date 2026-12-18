@@ -25,6 +25,10 @@ import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,17 +38,17 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -70,6 +74,7 @@ public class AccessPolicyService {
     static final Duration DEFAULT_SNAPSHOT_CACHE_TTL = Duration.ofSeconds(30);
     static final long DEFAULT_SNAPSHOT_CACHE_JITTER_MILLIS = 10_000L;
     static final int DEFAULT_SNAPSHOT_CACHE_MAX_ENTRIES = 10_000;
+    static final Duration DEFAULT_SNAPSHOT_CACHE_MISS_TTL = Duration.ofSeconds(5);
 
     private final UserMapper userMapper;
     private final DepartmentMapper departmentMapper;
@@ -174,22 +179,14 @@ public class AccessPolicyService {
     }
 
     /**
-     * 读取用户的角色、启用状态、活跃祖先部门与管辖子树（带短 TTL + 随机抖动本地缓存）。
+     * 读取用户的角色、启用状态、活跃祖先部门与管辖子树（带短 TTL + 随机抖动本地缓存，
+     * 同一用户并发未命中时合并为一次数据库加载，空结果以短 TTL 占位缓存）。
      */
     public UserAccessSnapshot getUserSnapshot(String userId) {
         if (userId == null || userId.isBlank()) {
             return null;
         }
-        String normalizedUserId = userId.trim();
-        UserAccessSnapshot cached = snapshotCache.get(normalizedUserId);
-        if (cached != null) {
-            return cached;
-        }
-        UserAccessSnapshot loaded = loadUserSnapshotFromDb(normalizedUserId);
-        if (loaded != null) {
-            snapshotCache.put(normalizedUserId, loaded);
-        }
-        return loaded;
+        return snapshotCache.get(userId.trim(), this::loadUserSnapshotFromDb);
     }
 
     /**
@@ -230,7 +227,7 @@ public class AccessPolicyService {
     }
 
     /**
-     * 返回当前实例权限快照缓存的命中、未命中、主动失效次数与当前条目数。
+     * 返回当前实例权限快照缓存的命中、未命中、淘汰与主动失效次数以及当前条目数。
      */
     public SnapshotCacheStats getSnapshotCacheStats() {
         return snapshotCache.stats();
@@ -1007,90 +1004,100 @@ public class AccessPolicyService {
     }
 
     static final class SnapshotCache {
-        private record Entry(UserAccessSnapshot snapshot, long expiresAtMillis) {
+        private record CachedSnapshot(UserAccessSnapshot snapshot) {
         }
 
-        private final Clock clock;
-        private final long baseTtlMillis;
-        private final long jitterMillis;
-        private final int maxEntries;
-        private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
-        private final AtomicLong hitCount = new AtomicLong();
-        private final AtomicLong missCount = new AtomicLong();
-        private final AtomicLong evictCount = new AtomicLong();
+        private final Cache<String, CachedSnapshot> cache;
+        private final long snapshotTtlNanos;
+        private final long jitterNanos;
+        private final long missTtlNanos;
+        private final AtomicLong invalidationCount = new AtomicLong();
 
         SnapshotCache(Clock clock, long baseTtlMillis, long jitterMillis, int maxEntries) {
-            this.clock = Objects.requireNonNull(clock, "clock");
-            this.baseTtlMillis = Math.max(1L, baseTtlMillis);
-            this.jitterMillis = Math.max(0L, jitterMillis);
-            this.maxEntries = Math.max(1, maxEntries);
+            this(
+                    clock,
+                    baseTtlMillis,
+                    jitterMillis,
+                    maxEntries,
+                    DEFAULT_SNAPSHOT_CACHE_MISS_TTL.toMillis());
         }
 
-        UserAccessSnapshot get(String userId) {
-            Entry entry = entries.get(userId);
-            if (entry == null) {
-                missCount.incrementAndGet();
-                return null;
-            }
-            if (clock.millis() >= entry.expiresAtMillis()) {
-                entries.remove(userId, entry);
-                missCount.incrementAndGet();
-                return null;
-            }
-            hitCount.incrementAndGet();
-            return entry.snapshot();
+        SnapshotCache(
+                Clock clock,
+                long baseTtlMillis,
+                long jitterMillis,
+                int maxEntries,
+                long missTtlMillis) {
+            Objects.requireNonNull(clock, "clock");
+            this.snapshotTtlNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, baseTtlMillis));
+            this.jitterNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0L, jitterMillis));
+            this.missTtlNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, missTtlMillis));
+            this.cache = Caffeine.newBuilder()
+                    .maximumSize(Math.max(1, maxEntries))
+                    .recordStats()
+                    .ticker(() -> TimeUnit.MILLISECONDS.toNanos(clock.millis()))
+                    .expireAfter(new SnapshotExpiry())
+                    .build();
         }
 
-        void put(String userId, UserAccessSnapshot snapshot) {
-            long now = clock.millis();
-            if (entries.size() >= maxEntries && !entries.containsKey(userId)) {
-                evictExpiredOrOldest(now);
-            }
-            long extraJitter = jitterMillis > 0L
-                    ? ThreadLocalRandom.current().nextLong(jitterMillis + 1L)
-                    : 0L;
-            entries.put(userId, new Entry(snapshot, now + baseTtlMillis + extraJitter));
+        UserAccessSnapshot get(String userId, Function<String, UserAccessSnapshot> loader) {
+            CachedSnapshot cached = cache.get(userId, id -> new CachedSnapshot(loader.apply(id)));
+            return cached.snapshot();
         }
 
         void evict(String userId) {
-            if (entries.remove(userId) != null) {
-                evictCount.incrementAndGet();
+            if (cache.asMap().remove(userId) != null) {
+                invalidationCount.incrementAndGet();
             }
         }
 
         void clear() {
-            int removed = entries.size();
-            entries.clear();
-            if (removed > 0) {
-                evictCount.addAndGet(removed);
+            cache.cleanUp();
+            long removed = cache.estimatedSize();
+            cache.invalidateAll();
+            cache.cleanUp();
+            if (removed > 0L) {
+                invalidationCount.addAndGet(removed);
             }
         }
 
         int size() {
-            return entries.size();
+            cache.cleanUp();
+            return (int) cache.estimatedSize();
         }
 
         SnapshotCacheStats stats() {
+            cache.cleanUp();
+            CacheStats stats = cache.stats();
             return new SnapshotCacheStats(
-                    hitCount.get(), missCount.get(), evictCount.get(), entries.size());
+                    stats.hitCount(),
+                    stats.missCount(),
+                    stats.evictionCount() + invalidationCount.get(),
+                    (int) cache.estimatedSize());
         }
 
-        private void evictExpiredOrOldest(long now) {
-            String oldestKey = null;
-            long oldestExpiry = Long.MAX_VALUE;
-            Iterator<Map.Entry<String, Entry>> it = entries.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<String, Entry> e = it.next();
-                long expiry = e.getValue().expiresAtMillis();
-                if (now >= expiry) {
-                    it.remove();
-                } else if (expiry < oldestExpiry) {
-                    oldestExpiry = expiry;
-                    oldestKey = e.getKey();
+        private final class SnapshotExpiry implements Expiry<String, CachedSnapshot> {
+            @Override
+            public long expireAfterCreate(String key, CachedSnapshot value, long currentTime) {
+                if (value.snapshot() == null) {
+                    return missTtlNanos;
                 }
+                long jitter = jitterNanos > 0L
+                        ? ThreadLocalRandom.current().nextLong(jitterNanos + 1L)
+                        : 0L;
+                return snapshotTtlNanos + jitter;
             }
-            if (entries.size() >= maxEntries && oldestKey != null) {
-                entries.remove(oldestKey);
+
+            @Override
+            public long expireAfterUpdate(
+                    String key, CachedSnapshot value, long currentTime, long currentDuration) {
+                return expireAfterCreate(key, value, currentTime);
+            }
+
+            @Override
+            public long expireAfterRead(
+                    String key, CachedSnapshot value, long currentTime, long currentDuration) {
+                return currentDuration;
             }
         }
     }

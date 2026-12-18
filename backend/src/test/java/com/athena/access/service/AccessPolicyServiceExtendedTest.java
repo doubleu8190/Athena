@@ -33,10 +33,20 @@ class AccessPolicyServiceExtendedTest {
             assertThat(service.getUserSnapshot(null)).isNull();
             assertThat(service.getUserSnapshot("  ")).isNull();
             assertThat(service.getUserSnapshot("u_missing")).isNull();
+            assertThat(service.getSnapshotCacheStats().misses()).isEqualTo(1L);
+            assertThat(service.getSnapshotCacheStats().size()).isEqualTo(1);
+            assertThat(service.getUserSnapshot("u_missing")).isNull();
+            assertThat(service.getSnapshotCacheStats().hits()).isEqualTo(1L);
 
             AccessPostgresTestSupport.seedUser(
                     ctx.jdbc(), "u_root", "root@example.com",
                     UserRole.SUPER_ADMIN, UserStatus.ACTIVE, now);
+            AccessPostgresTestSupport.seedUser(
+                    ctx.jdbc(), "u_missing", "missing@example.com",
+                    UserRole.MEMBER, UserStatus.ACTIVE, now);
+            assertThat(service.getUserSnapshot("u_missing")).isNull();
+            service.evictUserSnapshot("u_missing");
+            assertThat(service.getUserSnapshot("u_missing")).isNotNull();
             AccessPostgresTestSupport.seedUser(
                     ctx.jdbc(), "u_dis", "dis@example.com",
                     UserRole.MEMBER, UserStatus.DISABLED, now);

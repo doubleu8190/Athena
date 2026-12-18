@@ -75,7 +75,7 @@ public class MetricsConfig {
                     "access.snapshot.cache.evictions",
                     service,
                     svc -> (double) svc.getSnapshotCacheStats().evictions())
-                    .description("Total number of local access snapshot cache entries evicted explicitly")
+                    .description("Total number of local access snapshot cache entries evicted or invalidated")
                     .register(registry);
             Gauge.builder(
                     "access.snapshot.cache.size",

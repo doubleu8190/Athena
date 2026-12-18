@@ -642,7 +642,8 @@ public final class EvalIntegrationTestSupport {
                 MarkdownSkillParser markdownParser,
                 SkillPackageService packageService,
                 AccessPolicyService accessPolicyService,
-                ObjectStorageService objectStorageService) {
+                ObjectStorageService objectStorageService,
+                TransactionTemplate transactionTemplate) {
             return new SkillService(
                     skillMapper,
                     versionMapper,
@@ -650,7 +651,8 @@ public final class EvalIntegrationTestSupport {
                     markdownParser,
                     packageService,
                     accessPolicyService,
-                    objectStorageService);
+                    objectStorageService,
+                    transactionTemplate);
         }
 
         @Bean

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.AthenaProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.StorageProperties;
 import com.athena.knowledge.KnowledgeIntegrationTestSupport;
 import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
@@ -15,8 +16,10 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
 import com.athena.security.enums.UserRole;
+import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -556,6 +559,100 @@ class KnowledgeDocumentServiceTest {
                         }
                     }
                 });
+    }
+
+    @Test
+    void createFileDocument_uploadsOutsideTransactionAndCompensatesOnRollback() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_outside_tx",
+                false,
+                null,
+                ctx -> {
+                    String ownerId = "u_outside_" + UUID.randomUUID().toString().replace("-", "");
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), ownerId, UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            ownerId,
+                                            new KnowledgeBaseRequest(
+                                                    "OutsideTxKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    RecordingStorage storage = new RecordingStorage();
+                    KnowledgeDocumentService service =
+                            new KnowledgeDocumentService(
+                                    ctx.knowledgeService(),
+                                    ctx.sourceMapper(),
+                                    ctx.documentMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.jobMapper(),
+                                    ctx.requestMapper(),
+                                    storage,
+                                    ctx.documentParserService(),
+                                    ctx.embeddingClient(),
+                                    ctx.transactionTemplate(),
+                                    ctx.clock());
+
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE OR REPLACE FUNCTION fail_doc_insert_outside_tx()"
+                                            + " RETURNS trigger AS $$ BEGIN RAISE EXCEPTION"
+                                            + " 'simulated_db_failure'; END; $$ LANGUAGE plpgsql");
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE TRIGGER trg_fail_doc_insert_outside_tx BEFORE INSERT ON"
+                                            + " knowledge_documents FOR EACH ROW EXECUTE FUNCTION"
+                                            + " fail_doc_insert_outside_tx()");
+
+                    byte[] bytes = "outside tx content".getBytes(StandardCharsets.UTF_8);
+                    assertThatThrownBy(
+                                    () ->
+                                            service.createFileDocument(
+                                                    ownerId,
+                                                    kb.id(),
+                                                    "Outside Tx Doc",
+                                                    "outside.md",
+                                                    bytes,
+                                                    "req_outside_tx_1"))
+                            .isInstanceOf(RuntimeException.class);
+
+                    assertThat(storage.transactionActiveOnUpload).containsExactly(false);
+                    assertThat(storage.uploadedKeys).hasSize(1);
+                    assertThat(storage.deletedKeys).containsExactlyElementsOf(storage.uploadedKeys);
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT count(*) FROM knowledge_sources WHERE"
+                                                            + " owner_id = ?",
+                                                    Integer.class,
+                                                    ownerId))
+                            .isEqualTo(0);
+                });
+    }
+
+    private static final class RecordingStorage extends ObjectStorageService {
+        private final List<Boolean> transactionActiveOnUpload = new ArrayList<>();
+        private final List<String> uploadedKeys = new ArrayList<>();
+        private final List<String> deletedKeys = new ArrayList<>();
+
+        private RecordingStorage() {
+            super(StorageProperties.defaults());
+        }
+
+        @Override
+        public void putBytes(String key, byte[] content, String contentType) {
+            transactionActiveOnUpload.add(
+                    TransactionSynchronizationManager.isActualTransactionActive());
+            uploadedKeys.add(key);
+        }
+
+        @Override
+        public void delete(String key) {
+            deletedKeys.add(key);
+        }
     }
 
     @Test

@@ -1,9 +1,12 @@
 package com.athena.skill.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.athena.access.enums.VisibilityScope;
+import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
@@ -17,11 +20,16 @@ import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.athena.skill.entity.SkillVersionEntity;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class SkillServiceTest {
 
@@ -184,5 +192,176 @@ class SkillServiceTest {
                     // userDirectory 内部 buildSummaries 也应通过批量查询完整返回两条技能摘要
                     assertEquals(2, ctx.skillService().userDirectory(ownerAuth).items().size());
                 });
+    }
+
+    @Test
+    void packageImport_uploadsOutsideTransactionAndCompensatesOnPersistenceFailure() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_imp_otx",
+                null,
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_imp_otx", UserRole.SUPER_ADMIN, now);
+                    RecordingPackageService recordingPackageService =
+                            new RecordingPackageService(ctx.objectStorageService());
+                    SkillService service =
+                            new SkillService(
+                                    ctx.skillMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.executionMapper(),
+                                    ctx.markdownParser(),
+                                    recordingPackageService,
+                                    ctx.accessPolicyService(),
+                                    ctx.objectStorageService(),
+                                    transactionTemplate(ctx));
+                    byte[] zip =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            "---\nname: Outside Tx\ndescription: Desc\nslug: outside-tx\n---\nGuide"));
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE OR REPLACE FUNCTION fail_skill_insert_otx()"
+                                            + " RETURNS trigger AS $$ BEGIN RAISE EXCEPTION"
+                                            + " 'simulated_db_failure'; END; $$ LANGUAGE plpgsql");
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE TRIGGER trg_fail_skill_insert_otx BEFORE INSERT ON"
+                                            + " skills FOR EACH ROW EXECUTE FUNCTION"
+                                            + " fail_skill_insert_otx()");
+
+                    assertThatThrownBy(
+                                    () ->
+                                            service.importPackage(
+                                                    admin,
+                                                    zip,
+                                                    "otx_imp_1",
+                                                    "v1",
+                                                    "company",
+                                                    null,
+                                                    List.of()))
+                            .isInstanceOf(RuntimeException.class);
+
+                    assertThat(recordingPackageService.transactionActiveOnUpload)
+                            .containsExactly(false);
+                    assertThat(recordingPackageService.uploadedKeys).hasSize(1);
+                    assertThat(recordingPackageService.deletedKeys)
+                            .containsExactlyElementsOf(recordingPackageService.uploadedKeys);
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT count(*) FROM skills WHERE slug = ?",
+                                                    Integer.class,
+                                                    "outside-tx"))
+                            .isEqualTo(0);
+                });
+    }
+
+    @Test
+    void addAdminVersion_uploadsOutsideTransactionAndCompensatesOnPersistenceFailure()
+            throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_av_otx",
+                null,
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_av_otx", UserRole.SUPER_ADMIN, now);
+                    byte[] zip =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            "---\nname: Add Version\ndescription: Desc\nslug: add-version-otx\n---\nGuide"));
+                    SkillAdminDetailsResponse imported =
+                            ctx.skillService()
+                                    .importPackage(
+                                            admin,
+                                            zip,
+                                            "av_otx_imp",
+                                            "v1",
+                                            "company",
+                                            null,
+                                            List.of());
+                    RecordingPackageService recordingPackageService =
+                            new RecordingPackageService(ctx.objectStorageService());
+                    SkillService service =
+                            new SkillService(
+                                    ctx.skillMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.executionMapper(),
+                                    ctx.markdownParser(),
+                                    recordingPackageService,
+                                    ctx.accessPolicyService(),
+                                    ctx.objectStorageService(),
+                                    transactionTemplate(ctx));
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE OR REPLACE FUNCTION fail_skill_version_insert_otx()"
+                                            + " RETURNS trigger AS $$ BEGIN RAISE EXCEPTION"
+                                            + " 'simulated_db_failure'; END; $$ LANGUAGE plpgsql");
+                    ctx.jdbc()
+                            .execute(
+                                    "CREATE TRIGGER trg_fail_skill_version_insert_otx BEFORE INSERT"
+                                            + " ON skill_versions FOR EACH ROW EXECUTE FUNCTION"
+                                            + " fail_skill_version_insert_otx()");
+
+                    assertThatThrownBy(
+                                    () ->
+                                            service.addAdminVersion(
+                                                    admin,
+                                                    imported.id(),
+                                                    zip,
+                                                    "av_otx_1",
+                                                    "v2",
+                                                    true))
+                            .isInstanceOf(RuntimeException.class);
+
+                    assertThat(recordingPackageService.transactionActiveOnUpload)
+                            .containsExactly(false);
+                    assertThat(recordingPackageService.uploadedKeys).hasSize(1);
+                    assertThat(recordingPackageService.deletedKeys)
+                            .containsExactlyElementsOf(recordingPackageService.uploadedKeys);
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT count(*) FROM skill_versions WHERE"
+                                                            + " skill_id = ?",
+                                                    Integer.class,
+                                                    imported.id()))
+                            .isEqualTo(1);
+                    assertThat(ctx.skillMapper().selectById(imported.id()).getVersion())
+                            .isEqualTo(1);
+                });
+    }
+
+    private static TransactionTemplate transactionTemplate(SkillIntegrationTestSupport.SkillTestContext ctx) {
+        return new TransactionTemplate(
+                new DataSourceTransactionManager(
+                        Objects.requireNonNull(ctx.jdbc().getDataSource())));
+    }
+
+    private static final class RecordingPackageService extends SkillPackageService {
+        private final List<Boolean> transactionActiveOnUpload = new ArrayList<>();
+        private final List<String> uploadedKeys = new ArrayList<>();
+        private final List<String> deletedKeys = new ArrayList<>();
+
+        private RecordingPackageService(ObjectStorageService objectStorageService) {
+            super(objectStorageService, SkillProperties.defaults());
+        }
+
+        @Override
+        public void uploadPackage(String objectKey, byte[] zipBytes) {
+            transactionActiveOnUpload.add(
+                    TransactionSynchronizationManager.isActualTransactionActive());
+            uploadedKeys.add(objectKey);
+        }
+
+        @Override
+        public void deletePackageQuietly(String objectKey) {
+            deletedKeys.add(objectKey);
+        }
     }
 }

@@ -585,7 +585,8 @@ public final class ToolIntegrationTestSupport {
                 MarkdownSkillParser markdownParser,
                 SkillPackageService packageService,
                 AccessPolicyService accessPolicyService,
-                ObjectStorageService objectStorageService) {
+                ObjectStorageService objectStorageService,
+                TransactionTemplate transactionTemplate) {
             return new SkillService(
                     skillMapper,
                     versionMapper,
@@ -593,7 +594,8 @@ public final class ToolIntegrationTestSupport {
                     markdownParser,
                     packageService,
                     accessPolicyService,
-                    objectStorageService);
+                    objectStorageService,
+                    transactionTemplate);
         }
 
         @Bean

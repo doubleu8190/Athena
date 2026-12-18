@@ -501,6 +501,7 @@ public final class KnowledgeIntegrationTestSupport {
                 ObjectStorageService objectStorageService,
                 DocumentParserService documentParserService,
                 RemoteEmbeddingClient embeddingClient,
+                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new KnowledgeDocumentService(
                     knowledgeService,
@@ -512,6 +513,7 @@ public final class KnowledgeIntegrationTestSupport {
                     objectStorageService,
                     documentParserService,
                     embeddingClient,
+                    transactionTemplate,
                     clock);
         }
 

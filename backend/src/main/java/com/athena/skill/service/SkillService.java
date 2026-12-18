@@ -54,10 +54,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Skill 全生命周期应用服务：用户可见目录、个人 Markdown 技能、企业技能包与执行排查。
@@ -75,6 +82,27 @@ public class SkillService {
     private final SkillPackageService packageService;
     private final AccessPolicyService accessPolicyService;
     private final ObjectStorageService objectStorageService;
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    public SkillService(
+            SkillMapper skillMapper,
+            SkillVersionMapper versionMapper,
+            SkillExecutionMapper executionMapper,
+            MarkdownSkillParser markdownParser,
+            SkillPackageService packageService,
+            AccessPolicyService accessPolicyService,
+            ObjectStorageService objectStorageService,
+            TransactionTemplate transactionTemplate) {
+        this.skillMapper = skillMapper;
+        this.versionMapper = versionMapper;
+        this.executionMapper = executionMapper;
+        this.markdownParser = markdownParser;
+        this.packageService = packageService;
+        this.accessPolicyService = accessPolicyService;
+        this.objectStorageService = objectStorageService;
+        this.transactionTemplate = transactionTemplate;
+    }
 
     public SkillService(
             SkillMapper skillMapper,
@@ -84,13 +112,29 @@ public class SkillService {
             SkillPackageService packageService,
             AccessPolicyService accessPolicyService,
             ObjectStorageService objectStorageService) {
-        this.skillMapper = skillMapper;
-        this.versionMapper = versionMapper;
-        this.executionMapper = executionMapper;
-        this.markdownParser = markdownParser;
-        this.packageService = packageService;
-        this.accessPolicyService = accessPolicyService;
-        this.objectStorageService = objectStorageService;
+        this(
+                skillMapper,
+                versionMapper,
+                executionMapper,
+                markdownParser,
+                packageService,
+                accessPolicyService,
+                objectStorageService,
+                null);
+    }
+
+    @Autowired(required = false)
+    void setTransactionTemplate(TransactionTemplate transactionTemplate) {
+        if (this.transactionTemplate == null) {
+            this.transactionTemplate = transactionTemplate;
+        }
+    }
+
+    private <T> T executeWithTransaction(TransactionCallback<T> action) {
+        if (transactionTemplate == null) {
+            return action.doInTransaction(new SimpleTransactionStatus());
+        }
+        return transactionTemplate.execute(action);
     }
 
     /**
@@ -197,7 +241,6 @@ public class SkillService {
         return new SkillMarkdownParseResponse(draft.name(), draft.description(), draft.guide());
     }
 
-    @Transactional
     public SkillAdminDetailsResponse importPackage(
             AuthContext actor,
             byte[] zipBytes,
@@ -239,26 +282,47 @@ public class SkillService {
         String versionLabel = markdownParser.resolveVersionLabel(label, 1);
         String objectKey = "skills/" + skillId + "/" + versionId + ".zip";
 
-        // 上传 ZIP 至对象存储，若后续数据库写入失败则在 catch 中补偿删除
         packageService.uploadPackage(objectKey, zipBytes);
+        AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
         try {
-            SkillEntity skill = newAdminSkillEntity(
-                    skillId, pkg.slug(), resolvedVis, false, SkillFormat.PACKAGE, false, null, userId, now);
-            skillMapper.insert(skill);
-            SkillVersionEntity version = insertPackageVersion(
-                    versionId, skillId, 1, versionLabel, pkg, objectKey, userId,
-                    SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
-            skill.setCurrentVersionId(version.getId());
-            skillMapper.updateById(skill);
-            ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
-            return buildAdminDetails(skill);
-        } catch (RuntimeException e) {
-            packageService.deletePackageQuietly(objectKey);
+            return executeWithTransaction(status -> {
+                cleanupRegistered.set(registerRollbackCleanup(objectKey));
+                return persistImportedPackage(
+                        userId, normKey, pkg, resolvedVis, fingerprint, skillId, versionId,
+                        versionLabel, objectKey, now);
+            });
+        } catch (RuntimeException | Error e) {
+            if (!cleanupRegistered.get()) {
+                packageService.deletePackageQuietly(objectKey);
+            }
             if (e instanceof DataIntegrityViolationException) {
                 throw new DomainException(HttpStatus.CONFLICT, "skill_slug_conflict");
             }
             throw e;
         }
+    }
+
+    private SkillAdminDetailsResponse persistImportedPackage(
+            String userId,
+            String normKey,
+            ValidatedSkillPackage pkg,
+            ResolvedVisibilityConfig resolvedVis,
+            String fingerprint,
+            String skillId,
+            String versionId,
+            String versionLabel,
+            String objectKey,
+            Instant now) {
+        SkillEntity skill = newAdminSkillEntity(
+                skillId, pkg.slug(), resolvedVis, false, SkillFormat.PACKAGE, false, null, userId, now);
+        skillMapper.insert(skill);
+        SkillVersionEntity version = insertPackageVersion(
+                versionId, skillId, 1, versionLabel, pkg, objectKey, userId,
+                SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
+        skill.setCurrentVersionId(version.getId());
+        skillMapper.updateById(skill);
+        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
+        return buildAdminDetails(skill);
     }
 
     @Transactional
@@ -328,7 +392,6 @@ public class SkillService {
                 requireManageableAdminSkill(actor.user().id(), skillId));
     }
 
-    @Transactional
     public SkillAdminDetailsResponse addAdminVersion(
             AuthContext actor,
             String skillId,
@@ -349,6 +412,54 @@ public class SkillService {
                     requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
 
+        String versionId = Ids.newId("skillver");
+        String objectKey = "skills/" + skillId + "/" + versionId + ".zip";
+        Instant now = Instant.now();
+
+        packageService.uploadPackage(objectKey, zipBytes);
+        AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
+        try {
+            return executeWithTransaction(status -> {
+                cleanupRegistered.set(registerRollbackCleanup(objectKey));
+                return persistAddedPackageVersion(
+                        userId, skillId, versionId, objectKey, pkg, label, normKey,
+                        fingerprint, activate, now);
+            });
+        } catch (RuntimeException | Error e) {
+            if (!cleanupRegistered.get()) {
+                packageService.deletePackageQuietly(objectKey);
+            }
+            throw e;
+        }
+    }
+
+    private boolean registerRollbackCleanup(String objectKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return false;
+        }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                            packageService.deletePackageQuietly(objectKey);
+                        }
+                    }
+                });
+        return true;
+    }
+
+    private SkillAdminDetailsResponse persistAddedPackageVersion(
+            String userId,
+            String skillId,
+            String versionId,
+            String objectKey,
+            ValidatedSkillPackage pkg,
+            String label,
+            String normKey,
+            String fingerprint,
+            boolean activate,
+            Instant now) {
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
         if (skill.getFormat() != SkillFormat.PACKAGE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_format_mismatch");
@@ -356,29 +467,18 @@ public class SkillService {
         if (!skill.getSlug().equals(pkg.slug())) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_slug_mismatch");
         }
-
         int nextOrdinal = versionMapper.selectMaxOrdinal(skillId) + 1;
         String versionLabel = markdownParser.resolveVersionLabel(label, nextOrdinal);
-        String versionId = Ids.newId("skillver");
-        String objectKey = "skills/" + skillId + "/" + versionId + ".zip";
-        Instant now = Instant.now();
-
-        packageService.uploadPackage(objectKey, zipBytes);
-        try {
-            insertPackageVersion(
-                    versionId, skillId, nextOrdinal, versionLabel, pkg, objectKey, userId,
-                    SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skillId, now);
-            if (activate) {
-                skill.setCurrentVersionId(versionId);
-                skill.setVersion(skill.getVersion() + 1);
-                skill.setUpdatedAt(now);
-                skillMapper.updateById(skill);
-            }
-            return buildAdminDetails(skill);
-        } catch (RuntimeException e) {
-            packageService.deletePackageQuietly(objectKey);
-            throw e;
+        insertPackageVersion(
+                versionId, skillId, nextOrdinal, versionLabel, pkg, objectKey, userId,
+                SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skillId, now);
+        if (activate) {
+            skill.setCurrentVersionId(versionId);
+            skill.setVersion(skill.getVersion() + 1);
+            skill.setUpdatedAt(now);
+            skillMapper.updateById(skill);
         }
+        return buildAdminDetails(skill);
     }
 
     @Transactional

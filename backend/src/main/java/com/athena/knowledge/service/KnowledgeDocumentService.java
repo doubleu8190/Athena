@@ -34,14 +34,18 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 知识库文档导入、版本替换、重试、列表查询与原件下载服务。
@@ -63,6 +67,7 @@ public class KnowledgeDocumentService {
         private final ObjectStorageService objectStorageService;
         private final DocumentParserService documentParserService;
         private final RemoteEmbeddingClient embeddingClient;
+        private TransactionTemplate transactionTemplate;
         private final Clock clock;
 
         @Autowired
@@ -76,6 +81,7 @@ public class KnowledgeDocumentService {
                         ObjectStorageService objectStorageService,
                         DocumentParserService documentParserService,
                         RemoteEmbeddingClient embeddingClient,
+                        TransactionTemplate transactionTemplate,
                         Clock clock) {
                 this.knowledgeService = knowledgeService;
                 this.sourceMapper = sourceMapper;
@@ -85,22 +91,53 @@ public class KnowledgeDocumentService {
                 this.objectStorageService = objectStorageService;
                 this.documentParserService = documentParserService;
                 this.embeddingClient = embeddingClient;
+                this.transactionTemplate = transactionTemplate;
                 this.clock = clock;
+        }
+
+        public KnowledgeDocumentService(
+                        KnowledgeService knowledgeService,
+                        KnowledgeSourceMapper sourceMapper,
+                        KnowledgeDocumentMapper documentMapper,
+                        KnowledgeDocumentVersionMapper versionMapper,
+                        KnowledgeJobMapper jobMapper,
+                        KnowledgeRequestMapper requestMapper,
+                        ObjectStorageService objectStorageService,
+                        DocumentParserService documentParserService,
+                        RemoteEmbeddingClient embeddingClient,
+                        Clock clock) {
+                this(
+                                knowledgeService,
+                                sourceMapper,
+                                documentMapper,
+                                versionMapper,
+                                jobMapper,
+                                requestMapper,
+                                objectStorageService,
+                                documentParserService,
+                                embeddingClient,
+                                null,
+                                clock);
+        }
+
+        @Autowired(required = false)
+        void setTransactionTemplate(TransactionTemplate transactionTemplate) {
+                if (this.transactionTemplate == null) {
+                        this.transactionTemplate = transactionTemplate;
+                }
         }
 
         /**
          * 幂等创建文本文档并入队后台向量化任务。
          */
-        @Transactional(rollbackFor = Exception.class)
         public KnowledgeImportResponse createTextDocument(
                         String ownerId, String baseId, String title, String text, String requestKey) {
                 return importDocument(ownerId, baseId, null, title, text, null, null, requestKey);
         }
 
         /**
-         * 幂等上传文件创建文档：先无锁预检重放与配额，再写 MinIO knowledge/ 前缀，最后原子落库。
+         * 幂等上传文件创建文档：校验与幂等预检在事务外执行，MinIO 上传完成后仅将落库逻辑放入数据库事务。
          */
-        @Transactional(rollbackFor = Exception.class)
         public KnowledgeImportResponse createFileDocument(
                         String ownerId, String baseId, String title, String filename, byte[] content, String requestKey) {
                 return importDocument(ownerId, baseId, null, title, null, filename, content, requestKey);
@@ -109,7 +146,6 @@ public class KnowledgeDocumentService {
         /**
          * 幂等替换文本文档新版本（pending_version_id 存在时返回 409 document_update_in_progress）。
          */
-        @Transactional(rollbackFor = Exception.class)
         public KnowledgeImportResponse replaceTextDocument(
                         String ownerId, String baseId, String documentId, String text, String requestKey) {
                 return importDocument(ownerId, baseId, documentId, null, text, null, null, requestKey);
@@ -118,7 +154,6 @@ public class KnowledgeDocumentService {
         /**
          * 幂等上传文件替换文档新版本。
          */
-        @Transactional(rollbackFor = Exception.class)
         public KnowledgeImportResponse replaceFileDocument(
                         String ownerId, String baseId, String documentId, String filename, byte[] content, String requestKey) {
                 return importDocument(ownerId, baseId, documentId, null, null, filename, content, requestKey);
@@ -175,15 +210,52 @@ public class KnowledgeDocumentService {
         private KnowledgeImportResponse executeImport(
                         String owner, String baseId, String documentId, byte[] content,
                         boolean isReplace, boolean isFile, ImportPayload p) {
+                Instant now = clock.instant();
+                UploadedSource uploaded = isFile ? uploadFileSource(owner, p, content, now) : null;
+                AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
+                try {
+                        return executeWithTransaction(status -> {
+                                if (uploaded != null) {
+                                        cleanupRegistered.set(registerRollbackCleanup(
+                                                        uploaded.sourceId(), uploaded.storageKey()));
+                                }
+                                return persistImport(
+                                                owner, baseId, documentId, content, isReplace, isFile, p, uploaded, now);
+                        });
+                } catch (RuntimeException | Error ex) {
+                        if (uploaded != null && !cleanupRegistered.get()) {
+                                deleteUploadedObjectQuietly(uploaded.storageKey());
+                        }
+                        throw ex;
+                }
+        }
+
+        private <T> T executeWithTransaction(TransactionCallback<T> action) {
+                if (transactionTemplate == null) {
+                        return action.doInTransaction(new SimpleTransactionStatus());
+                }
+                return transactionTemplate.execute(action);
+        }
+
+        private KnowledgeImportResponse persistImport(
+                        String owner,
+                        String baseId,
+                        String documentId,
+                        byte[] content,
+                        boolean isReplace,
+                        boolean isFile,
+                        ImportPayload p,
+                        UploadedSource uploaded,
+                        Instant now) {
                 KnowledgeDocumentEntity existingDoc = isReplace
                                 ? lockVisibleDocumentForReplace(baseId, documentId) : null;
                 if (!isReplace || isFile) {
                         checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
                 }
-                Instant now = clock.instant();
-                String sourceId = isFile
-                                ? storeFileSource(owner, p.safeFilename(), p.mediaType(), content, p.digest(), now)
-                                : null;
+                if (uploaded != null) {
+                        insertSourceRow(owner, uploaded);
+                }
+                String sourceId = uploaded != null ? uploaded.sourceId() : null;
                 String verId = Ids.newId("kver");
                 String docId = isReplace ? existingDoc.getId() : Ids.newId("kdoc");
                 if (isReplace) {
@@ -195,6 +267,49 @@ public class KnowledgeDocumentService {
                 }
                 return new KnowledgeImportResponse(docId, verId, DocumentState.QUEUED,
                                 statusUrl(baseId, docId));
+        }
+
+        private UploadedSource uploadFileSource(
+                        String owner, ImportPayload p, byte[] content, Instant now) {
+                String sourceId = Ids.newId("ksrc");
+                String storageKey = buildSourceStorageKey(owner, sourceId, p.digest());
+                objectStorageService.putBytes(storageKey, content, p.mediaType());
+                return new UploadedSource(
+                                sourceId,
+                                storageKey,
+                                p.safeFilename(),
+                                p.mediaType(),
+                                content.length,
+                                p.digest(),
+                                now);
+        }
+
+        private static String buildSourceStorageKey(String owner, String sourceId, String sha256) {
+                String ownerScope = KnowledgeService.sha256Hex(owner.getBytes(StandardCharsets.UTF_8));
+                return "knowledge/" + ownerScope + "/" + sourceId + "/" + sha256.substring(0, 2) + "/" + sha256;
+        }
+
+        private void insertSourceRow(String owner, UploadedSource uploaded) {
+                KnowledgeSourceEntity src = new KnowledgeSourceEntity();
+                src.setId(uploaded.sourceId());
+                src.setOwnerId(owner);
+                src.setObjectKey(uploaded.storageKey());
+                src.setFilename(uploaded.safeFilename());
+                src.setMimeType(uploaded.mediaType());
+                src.setSizeBytes(uploaded.sizeBytes());
+                src.setContentSha256(uploaded.sha256());
+                src.setCreatedAt(uploaded.createdAt());
+                sourceMapper.insert(src);
+        }
+
+        private record UploadedSource(
+                        String sourceId,
+                        String storageKey,
+                        String safeFilename,
+                        String mediaType,
+                        int sizeBytes,
+                        String sha256,
+                        Instant createdAt) {
         }
 
         private record ImportPayload(
@@ -432,24 +547,15 @@ public class KnowledgeDocumentService {
                         String sha256,
                         Instant now) {
                 String sourceId = Ids.newId("ksrc");
-                String ownerScope = KnowledgeService.sha256Hex(owner.getBytes(StandardCharsets.UTF_8));
-                String storageKey = "knowledge/" + ownerScope + "/" + sourceId + "/" + sha256.substring(0, 2) + "/" + sha256;
+                String storageKey = buildSourceStorageKey(owner, sourceId, sha256);
                 objectStorageService.putBytes(storageKey, content, mediaType);
-                registerRollbackCleanup(sourceId, storageKey);
-
-                KnowledgeSourceEntity src = new KnowledgeSourceEntity();
-                src.setId(sourceId);
-                src.setOwnerId(owner);
-                src.setObjectKey(storageKey);
-                src.setFilename(safeFilename);
-                src.setMimeType(mediaType);
-                src.setSizeBytes(content.length);
-                src.setContentSha256(sha256);
-                src.setCreatedAt(now);
+                UploadedSource uploaded = new UploadedSource(
+                                sourceId, storageKey, safeFilename, mediaType, content.length, sha256, now);
+                boolean cleanupRegistered = registerRollbackCleanup(sourceId, storageKey);
                 try {
-                        sourceMapper.insert(src);
+                        insertSourceRow(owner, uploaded);
                 } catch (RuntimeException | Error ex) {
-                        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+                        if (!cleanupRegistered) {
                                 deleteUploadedObjectQuietly(storageKey);
                         }
                         throw ex;
@@ -457,9 +563,9 @@ public class KnowledgeDocumentService {
                 return sourceId;
         }
 
-        private void registerRollbackCleanup(String sourceId, String storageKey) {
+        private boolean registerRollbackCleanup(String sourceId, String storageKey) {
                 if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-                        return;
+                        return false;
                 }
                 TransactionSynchronizationManager.registerSynchronization(
                                 new TransactionSynchronization() {
@@ -468,6 +574,7 @@ public class KnowledgeDocumentService {
                                                 cleanupUploadedObjectAfterCompletion(status, sourceId, storageKey);
                                         }
                                 });
+                return true;
         }
 
         void cleanupUploadedObjectAfterCompletion(int status, String sourceId, String storageKey) {

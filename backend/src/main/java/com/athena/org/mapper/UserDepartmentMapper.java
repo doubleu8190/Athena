@@ -37,25 +37,5 @@ public interface UserDepartmentMapper extends BaseMapper<UserDepartmentEntity> {
     })
     void insertBatchInternal(@Param("rows") List<UserDepartmentEntity> rows);
 
-    class DepartmentUserCount {
-
-        private String departmentId;
-        private long userCount;
-
-        public String getDepartmentId() {
-            return departmentId;
-        }
-
-        public void setDepartmentId(String departmentId) {
-            this.departmentId = departmentId;
-        }
-
-        public long getUserCount() {
-            return userCount;
-        }
-
-        public void setUserCount(long userCount) {
-            this.userCount = userCount;
-        }
-    }
+    record DepartmentUserCount(String departmentId, long userCount) {}
 }

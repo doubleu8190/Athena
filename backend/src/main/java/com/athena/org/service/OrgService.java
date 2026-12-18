@@ -449,7 +449,7 @@ public class OrgService {
         Map<String, Long> counts = new HashMap<>();
         for (UserDepartmentMapper.DepartmentUserCount row :
                 userDepartmentMapper.countActiveUsersByDepartment()) {
-            counts.put(row.getDepartmentId(), row.getUserCount());
+            counts.put(row.departmentId(), row.userCount());
         }
         return counts;
     }

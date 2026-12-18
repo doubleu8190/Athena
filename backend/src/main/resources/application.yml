@@ -192,3 +192,24 @@ logging:
     # 后台 Worker 高频轮询 Mapper 固定为 INFO，避免开启 DEBUG 时每秒刷屏 SQL 日志
     com.athena.run.mapper: INFO
     com.athena.knowledge.mapper: INFO
+
+management:
+  server:
+    port: ${ATHENA_ACTUATOR_PORT:8001}
+    address: ${ATHENA_ACTUATOR_ADDRESS:127.0.0.1}
+  endpoints:
+    web:
+      exposure:
+        include: ${ATHENA_ACTUATOR_ENDPOINTS:health,info,prometheus}
+  endpoint:
+    prometheus:
+      access: unrestricted
+    health:
+      show-details: when_authorized
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}

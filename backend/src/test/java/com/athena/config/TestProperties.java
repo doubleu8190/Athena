@@ -551,6 +551,7 @@ public final class TestProperties {
         private int maxRpmPerModel;
         private long rateLimitLeaseMillis;
         private long rateLimitRenewIntervalMillis;
+        private boolean promptCacheKeyEnabled;
 
         private LlmBuilder(LlmProperties base) {
             this.defaultTriggerTokens = base.defaultTriggerTokens();
@@ -571,6 +572,7 @@ public final class TestProperties {
             this.maxRpmPerModel = base.maxRpmPerModel();
             this.rateLimitLeaseMillis = base.rateLimitLeaseMillis();
             this.rateLimitRenewIntervalMillis = base.rateLimitRenewIntervalMillis();
+            this.promptCacheKeyEnabled = base.promptCacheKeyEnabled();
         }
 
         public LlmBuilder defaultTriggerTokens(long defaultTriggerTokens) {
@@ -663,8 +665,13 @@ public final class TestProperties {
             return this;
         }
 
+        public LlmBuilder promptCacheKeyEnabled(boolean promptCacheKeyEnabled) {
+            this.promptCacheKeyEnabled = promptCacheKeyEnabled;
+            return this;
+        }
+
         public LlmProperties build() {
-            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis);
+            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled);
         }
     }
 

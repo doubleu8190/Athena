@@ -1,0 +1,32 @@
+groups:
+  - name: athena-memory-index
+    rules:
+      - alert: MemoryIndexWriteSustainedDrops
+        expr: increase(memory_index_write_dropped_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: memory-index
+        annotations:
+          summary: "记忆索引写队列持续发生背压丢弃 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 过去 5 分钟持续出现 memory_index_write_dropped_total 增长（当前增量 {{ $value }}），任务已登记后台对账补建。请排查 Qdrant/Embedding 写入延迟及 memory_index_pending_reindex 积压。"
+
+      - alert: MemoryIndexWriteDropBurst
+        expr: rate(memory_index_write_dropped_total[5m]) > 1
+        for: 2m
+        labels:
+          severity: critical
+          component: memory-index
+        annotations:
+          summary: "记忆索引写队列高频丢弃 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 记忆索引写队列丢弃速率超过 1/s（当前 {{ printf \"%.2f\" $value }}/s），可能影响记忆实时召回完整性，请立即检查 Qdrant 与 Embedding 服务健康状态。"
+
+      - alert: MemoryIndexWriteQueueNearCapacity
+        expr: memory_index_write_queue_depth > 400
+        for: 5m
+        labels:
+          severity: warning
+          component: memory-index
+        annotations:
+          summary: "记忆索引写队列接近容量上限 ({{ $labels.instance }})"
+          description: "实例 {{ $labels.instance }} 写队列深度持续超过 400（默认上限 512，当前 {{ $value }}），存在即将触发背压丢弃的风险。"

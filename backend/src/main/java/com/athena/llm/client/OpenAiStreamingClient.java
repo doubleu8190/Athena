@@ -6,6 +6,8 @@ import com.athena.llm.enums.ReasoningEffort;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.core.JsonNumber;
+import com.openai.core.JsonObject;
 import com.openai.core.JsonString;
 import com.openai.core.JsonValue;
 import com.openai.core.http.StreamResponse;
@@ -28,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -37,6 +40,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -45,6 +50,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class OpenAiStreamingClient {
+
+    private static final Logger log = LoggerFactory.getLogger(OpenAiStreamingClient.class);
 
     public static final int MAX_STREAM_CHUNKS = 65_536;
     public static final int MAX_TOOL_CALLS = 8;
@@ -58,6 +65,7 @@ public class OpenAiStreamingClient {
                 t.setDaemon(true);
                 return t;
             });
+    private static final ExecutorService WATCH_TASK_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final OkHttpClient httpClient;
     private final Duration cancelPollInterval;
@@ -126,7 +134,8 @@ public class OpenAiStreamingClient {
             Double topP,
             ReasoningEffort reasoningEffort,
             Boolean parallelToolCalls,
-            ResponseFormatJsonSchema responseFormat) {
+            ResponseFormatJsonSchema responseFormat,
+            String promptCacheKey) {
 
         public ChatCompletionRequest(
                 List<ChatMessage> messages,
@@ -138,11 +147,38 @@ public class OpenAiStreamingClient {
                 Integer totalTimeoutSeconds) {
             this(
                     messages, tools, toolChoice, maxTokens, temperature,
-                    timeoutSeconds, totalTimeoutSeconds, null, null, null, null);
+                    timeoutSeconds, totalTimeoutSeconds, null, null, null, null, null);
+        }
+
+        public ChatCompletionRequest(
+                List<ChatMessage> messages,
+                List<Map<String, Object>> tools,
+                String toolChoice,
+                Integer maxTokens,
+                Double temperature,
+                Integer timeoutSeconds,
+                Integer totalTimeoutSeconds,
+                Double topP,
+                ReasoningEffort reasoningEffort,
+                Boolean parallelToolCalls,
+                ResponseFormatJsonSchema responseFormat) {
+            this(
+                    messages, tools, toolChoice, maxTokens, temperature,
+                    timeoutSeconds, totalTimeoutSeconds, topP, reasoningEffort, parallelToolCalls, responseFormat,
+                    null);
         }
     }
 
-    public record UsageInfo(Integer inputTokens, Integer outputTokens, Integer totalTokens) {
+    public record UsageInfo(
+            Integer inputTokens,
+            Integer outputTokens,
+            Integer totalTokens,
+            Integer cachedInputTokens) {
+
+        public UsageInfo(Integer inputTokens, Integer outputTokens, Integer totalTokens) {
+            this(inputTokens, outputTokens, totalTokens, null);
+        }
+
         public boolean isComplete() {
             return inputTokens != null && outputTokens != null && totalTokens != null;
         }
@@ -314,23 +350,36 @@ public class OpenAiStreamingClient {
         }
     }
 
-    private ScheduledFuture<?> scheduleTotalTimeout(
+    static ScheduledFuture<?> scheduleTotalTimeout(
             int totalTimeoutSec,
+            AtomicBoolean totalTimedOut,
+            AtomicReference<Call> activeCallRef,
+            AtomicReference<StreamResponse<ChatCompletionChunk>> activeStreamRef) {
+        return scheduleTotalTimeoutMillis(
+                TimeUnit.SECONDS.toMillis(Math.max(1, totalTimeoutSec)),
+                totalTimedOut,
+                activeCallRef,
+                activeStreamRef);
+    }
+
+    static ScheduledFuture<?> scheduleTotalTimeoutMillis(
+            long totalTimeoutMillis,
             AtomicBoolean totalTimedOut,
             AtomicReference<Call> activeCallRef,
             AtomicReference<StreamResponse<ChatCompletionChunk>> activeStreamRef) {
         return WATCHDOG_EXECUTOR.schedule(
                 () -> {
                     totalTimedOut.set(true);
-                    abortActiveStream(activeCallRef, activeStreamRef);
+                    WATCH_TASK_EXECUTOR.execute(() -> abortActiveStream(activeCallRef, activeStreamRef));
                 },
-                totalTimeoutSec,
-                TimeUnit.SECONDS);
+                Math.max(1L, totalTimeoutMillis),
+                TimeUnit.MILLISECONDS);
     }
 
-    private ScheduledFuture<?> scheduleCancellationWatch(
+    static ScheduledFuture<?> scheduleCancellationWatch(
             BooleanSupplier cancellationCheck,
             Duration requestedCancelPollInterval,
+            Duration defaultCancelPollInterval,
             AtomicBoolean cancelled,
             AtomicReference<Call> activeCallRef,
             AtomicReference<StreamResponse<ChatCompletionChunk>> activeStreamRef) {
@@ -339,18 +388,45 @@ public class OpenAiStreamingClient {
         }
         Duration effectivePoll = requestedCancelPollInterval != null
                 ? requestedCancelPollInterval
-                : cancelPollInterval;
+                : defaultCancelPollInterval;
         long pollMs = Math.max(20L, effectivePoll.toMillis());
+        AtomicBoolean checkInFlight = new AtomicBoolean(false);
         return WATCHDOG_EXECUTOR.scheduleAtFixedRate(
                 () -> {
-                    if (!cancelled.get() && cancellationCheck.getAsBoolean()) {
-                        cancelled.set(true);
-                        abortActiveStream(activeCallRef, activeStreamRef);
+                    if (cancelled.get() || !checkInFlight.compareAndSet(false, true)) {
+                        return;
                     }
+                    WATCH_TASK_EXECUTOR.execute(() -> {
+                        try {
+                            if (!cancelled.get() && cancellationCheck.getAsBoolean()) {
+                                cancelled.set(true);
+                                abortActiveStream(activeCallRef, activeStreamRef);
+                            }
+                        } catch (Exception e) {
+                            log.warn("LLM stream cancellation check failed: err={}", e.getMessage());
+                        } finally {
+                            checkInFlight.set(false);
+                        }
+                    });
                 },
                 pollMs,
                 pollMs,
                 TimeUnit.MILLISECONDS);
+    }
+
+    private ScheduledFuture<?> scheduleCancellationWatch(
+            BooleanSupplier cancellationCheck,
+            Duration requestedCancelPollInterval,
+            AtomicBoolean cancelled,
+            AtomicReference<Call> activeCallRef,
+            AtomicReference<StreamResponse<ChatCompletionChunk>> activeStreamRef) {
+        return scheduleCancellationWatch(
+                cancellationCheck,
+                requestedCancelPollInterval,
+                cancelPollInterval,
+                cancelled,
+                activeCallRef,
+                activeStreamRef);
     }
 
     private StreamResult consumeStream(
@@ -500,6 +576,9 @@ public class OpenAiStreamingClient {
         if (req.toolChoice() != null && !req.toolChoice().isBlank()) {
             b.putAdditionalBodyProperty("tool_choice", JsonValue.from(req.toolChoice()));
         }
+        if (req.promptCacheKey() != null && !req.promptCacheKey().isBlank()) {
+            b.putAdditionalBodyProperty("prompt_cache_key", JsonValue.from(req.promptCacheKey().strip()));
+        }
         ResponseFormatJsonSchema rf = req.responseFormat();
         if (rf != null) {
             b.putAdditionalBodyProperty(
@@ -571,7 +650,27 @@ public class OpenAiStreamingClient {
         return new UsageInfo(
                 (int) usage.promptTokens(),
                 (int) usage.completionTokens(),
-                (int) usage.totalTokens());
+                (int) usage.totalTokens(),
+                extractCachedInputTokens(usage));
+    }
+
+    private static Integer extractCachedInputTokens(CompletionUsage usage) {
+        Integer typed = usage.promptTokensDetails()
+                .flatMap(CompletionUsage.PromptTokensDetails::cachedTokens)
+                .filter(n -> n >= 0L)
+                .map(Long::intValue)
+                .orElse(null);
+        if (typed != null) {
+            return typed;
+        }
+        JsonValue details = usage._allProperties().get("prompt_tokens_details");
+        if (details instanceof JsonObject obj) {
+            JsonValue cached = obj.values().get("cached_tokens");
+            if (cached instanceof JsonNumber num && num.value() != null && num.value().intValue() >= 0) {
+                return num.value().intValue();
+            }
+        }
+        return null;
     }
 
     static String normalizeBaseUrl(String raw) {

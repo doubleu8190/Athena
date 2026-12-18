@@ -15,13 +15,15 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +36,10 @@ import org.springframework.stereotype.Service;
 public class MemoryIndexService {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryIndexService.class);
+    static final int DEFAULT_SEARCH_QUEUE_CAPACITY = 64;
+    static final int DEFAULT_WRITE_QUEUE_CAPACITY = 512;
+    static final int DEFAULT_PENDING_REINDEX_MAX_SIZE = 10_000;
+    static final int DEFAULT_PENDING_PROJECT_DELETES_MAX_SIZE = 1_000;
 
     public record SearchCandidatesResult(List<String> memoryIds, boolean degraded) {
     }
@@ -44,22 +50,67 @@ public class MemoryIndexService {
     private record EmbeddingAttempt(float[] vector, boolean degraded) {
     }
 
+    private record PendingProjectDelete(String userId, String projectId) {
+    }
+
     private final MemoryQdrantClient qdrantClient;
     private final TextEmbeddingPort embeddingClient;
     private final SearchTextTokenizer tokenizer;
     private final ExecutorService searchExecutor;
-    private final ExecutorService writeExecutor;
+    private final ThreadPoolExecutor writeExecutor;
+    private final int pendingReindexMaxSize;
+    private final int pendingProjectDeletesMaxSize;
     private final ConcurrentHashMap<String, Long> memoryEpochs = new ConcurrentHashMap<>();
+    private final Set<String> pendingReindexIds = ConcurrentHashMap.newKeySet();
+    private final Set<PendingProjectDelete> pendingProjectDeletes = ConcurrentHashMap.newKeySet();
     private final AtomicLong memoryEpochSequence = new AtomicLong();
     private final AtomicLong projectEpoch = new AtomicLong();
+    private final AtomicLong writeDroppedTotal = new AtomicLong();
+    private final AtomicLong pendingOverflowDroppedTotal = new AtomicLong();
 
     public MemoryIndexService(
             MemoryQdrantClient qdrantClient,
             TextEmbeddingPort embeddingClient,
             SearchTextTokenizer tokenizer) {
+        this(
+                qdrantClient,
+                embeddingClient,
+                tokenizer,
+                DEFAULT_SEARCH_QUEUE_CAPACITY,
+                DEFAULT_WRITE_QUEUE_CAPACITY,
+                DEFAULT_PENDING_REINDEX_MAX_SIZE,
+                DEFAULT_PENDING_PROJECT_DELETES_MAX_SIZE);
+    }
+
+    MemoryIndexService(
+            MemoryQdrantClient qdrantClient,
+            TextEmbeddingPort embeddingClient,
+            SearchTextTokenizer tokenizer,
+            int searchQueueCapacity,
+            int writeQueueCapacity) {
+        this(
+                qdrantClient,
+                embeddingClient,
+                tokenizer,
+                searchQueueCapacity,
+                writeQueueCapacity,
+                DEFAULT_PENDING_REINDEX_MAX_SIZE,
+                DEFAULT_PENDING_PROJECT_DELETES_MAX_SIZE);
+    }
+
+    MemoryIndexService(
+            MemoryQdrantClient qdrantClient,
+            TextEmbeddingPort embeddingClient,
+            SearchTextTokenizer tokenizer,
+            int searchQueueCapacity,
+            int writeQueueCapacity,
+            int pendingReindexMaxSize,
+            int pendingProjectDeletesMaxSize) {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
         this.tokenizer = tokenizer;
+        this.pendingReindexMaxSize = Math.max(1, pendingReindexMaxSize);
+        this.pendingProjectDeletesMaxSize = Math.max(1, pendingProjectDeletesMaxSize);
         ThreadFactory searchFactory = runnable -> {
             Thread t = new Thread(runnable, "memory-search-worker");
             t.setDaemon(true);
@@ -70,9 +121,23 @@ public class MemoryIndexService {
             t.setDaemon(true);
             return t;
         };
-        this.searchExecutor = Executors.newFixedThreadPool(2, searchFactory);
-        // 单线程串行写队列，确保同一记忆的更新与删除严格按提交顺序执行
-        this.writeExecutor = Executors.newSingleThreadExecutor(writeFactory);
+        this.searchExecutor = new ThreadPoolExecutor(
+                2,
+                2,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(Math.max(1, searchQueueCapacity)),
+                searchFactory,
+                new ThreadPoolExecutor.AbortPolicy());
+        // 单线程有界串行写队列，确保同一记忆更新/删除有序执行并在下游阻塞时提供背压上限
+        this.writeExecutor = new ThreadPoolExecutor(
+                1,
+                1,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(Math.max(1, writeQueueCapacity)),
+                writeFactory,
+                new ThreadPoolExecutor.AbortPolicy());
     }
 
     @PreDestroy
@@ -83,6 +148,26 @@ public class MemoryIndexService {
 
     public int getTrackedMemoryEpochCount() {
         return memoryEpochs.size();
+    }
+
+    public long getWriteDroppedTotal() {
+        return writeDroppedTotal.get();
+    }
+
+    public long getPendingOverflowDroppedTotal() {
+        return pendingOverflowDroppedTotal.get();
+    }
+
+    public int getWriteQueueDepth() {
+        return writeExecutor.getQueue().size();
+    }
+
+    public int getPendingReindexCount() {
+        return pendingReindexIds.size();
+    }
+
+    public int getPendingProjectDeleteCount() {
+        return pendingProjectDeletes.size();
     }
 
     public long getMemoryEpoch(String memoryId) {
@@ -102,9 +187,13 @@ public class MemoryIndexService {
         long expectedProjectEpoch = projectEpoch.get();
         try {
             writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
+            pendingReindexIds.remove(snapshot.getId());
         } catch (RejectedExecutionException e) {
             releaseMemoryEpoch(snapshot.getId(), expectedEpoch);
-            throw e;
+            if (!writeExecutor.isShutdown()) {
+                recordPendingReindex(snapshot.getId());
+            }
+            handleWriteRejection("indexMemoryAsync memoryId=" + snapshot.getId(), e);
         }
     }
 
@@ -123,9 +212,13 @@ public class MemoryIndexService {
                     releaseMemoryEpoch(memoryId, expectedEpoch);
                 }
             });
+            pendingReindexIds.remove(memoryId);
         } catch (RejectedExecutionException e) {
             releaseMemoryEpoch(memoryId, expectedEpoch);
-            throw e;
+            if (!writeExecutor.isShutdown()) {
+                pendingReindexIds.remove(memoryId);
+            }
+            handleWriteRejection("deleteMemoryAsync memoryId=" + memoryId, e);
         }
     }
 
@@ -136,21 +229,83 @@ public class MemoryIndexService {
                 || projectId.isBlank()) {
             return;
         }
-        projectEpoch.incrementAndGet();
-        writeExecutor.execute(
-                () -> runDeleteWithRetry(
-                        "userId=" + userId + ", projectId=" + projectId,
-                        () -> qdrantClient.deleteByProject(userId, projectId)));
+        long bumpedEpoch = projectEpoch.incrementAndGet();
+        try {
+            writeExecutor.execute(
+                    () -> runDeleteWithRetry(
+                            "userId=" + userId + ", projectId=" + projectId,
+                            () -> qdrantClient.deleteByProject(userId, projectId)));
+        } catch (RejectedExecutionException e) {
+            // 仅在任务确实被队列接纳时保留 projectEpoch 递增，避免队列满拒收误伤排队中的写入任务
+            projectEpoch.compareAndSet(bumpedEpoch, bumpedEpoch - 1);
+            if (!writeExecutor.isShutdown()) {
+                recordPendingProjectDelete(userId, projectId);
+            }
+            handleWriteRejection(
+                    "deleteProjectMemoriesAsync userId=" + userId + ", projectId=" + projectId, e);
+        }
+    }
+
+    private void recordPendingReindex(String memoryId) {
+        if (pendingReindexIds.contains(memoryId)) {
+            return;
+        }
+        if (pendingReindexIds.size() >= pendingReindexMaxSize) {
+            long overflowTotal = pendingOverflowDroppedTotal.incrementAndGet();
+            log.warn(
+                    "memory_index_pending_overflow kind=reindex memory_id={} pending_size={} max_size={} overflow_dropped_total={}",
+                    memoryId,
+                    pendingReindexIds.size(),
+                    pendingReindexMaxSize,
+                    overflowTotal);
+            return;
+        }
+        pendingReindexIds.add(memoryId);
+    }
+
+    private void recordPendingProjectDelete(String userId, String projectId) {
+        PendingProjectDelete entry = new PendingProjectDelete(userId, projectId);
+        if (pendingProjectDeletes.contains(entry)) {
+            return;
+        }
+        if (pendingProjectDeletes.size() >= pendingProjectDeletesMaxSize) {
+            long overflowTotal = pendingOverflowDroppedTotal.incrementAndGet();
+            log.warn(
+                    "memory_index_pending_overflow kind=project_delete user_id={} project_id={} pending_size={} max_size={} overflow_dropped_total={}",
+                    userId,
+                    projectId,
+                    pendingProjectDeletes.size(),
+                    pendingProjectDeletesMaxSize,
+                    overflowTotal);
+            return;
+        }
+        pendingProjectDeletes.add(entry);
+    }
+
+    private void handleWriteRejection(String targetDesc, RejectedExecutionException e) {
+        if (writeExecutor.isShutdown()) {
+            throw e;
+        }
+        long dropped = writeDroppedTotal.incrementAndGet();
+        log.warn(
+                "memory_index_write_dropped target={} dropped_total={} queue_depth={} pending_reindex={} pending_project_deletes={}",
+                targetDesc,
+                dropped,
+                getWriteQueueDepth(),
+                pendingReindexIds.size(),
+                pendingProjectDeletes.size());
     }
 
     /**
-     * 分页扫描 Qdrant 记忆点并与 PostgreSQL 主存对账，清理孤儿向量点。
+     * 执行被背压丢弃的记忆索引补建/项目删除重放，并分页扫描 Qdrant 与 PostgreSQL 主存对账清理孤儿向量点。
      */
     public ReconcileResult reconcileOrphanVectors(
             UserMemoryMapper memoryMapper, int pageSize, int maxPages) {
         if (memoryMapper == null || pageSize <= 0 || maxPages <= 0) {
             return new ReconcileResult(0, 0);
         }
+        drainPendingProjectDeletes();
+        drainPendingReindexIds(memoryMapper, pageSize);
         int scanned = 0;
         int deletedOrphans = 0;
         String offset = null;
@@ -174,6 +329,54 @@ public class MemoryIndexService {
                     deletedOrphans);
         }
         return new ReconcileResult(scanned, deletedOrphans);
+    }
+
+    private void drainPendingProjectDeletes() {
+        if (pendingProjectDeletes.isEmpty()) {
+            return;
+        }
+        List<PendingProjectDelete> snapshot = new ArrayList<>(pendingProjectDeletes);
+        for (PendingProjectDelete pending : snapshot) {
+            if (pendingProjectDeletes.remove(pending)) {
+                deleteProjectMemoriesAsync(pending.userId(), pending.projectId());
+            }
+        }
+    }
+
+    private void drainPendingReindexIds(UserMemoryMapper memoryMapper, int batchSize) {
+        if (pendingReindexIds.isEmpty()) {
+            return;
+        }
+        List<String> batch = new ArrayList<>(Math.min(batchSize, pendingReindexIds.size()));
+        for (String id : pendingReindexIds) {
+            if (batch.size() >= batchSize) {
+                break;
+            }
+            if (pendingReindexIds.remove(id)) {
+                batch.add(id);
+            }
+        }
+        if (batch.isEmpty()) {
+            return;
+        }
+        List<UserMemoryEntity> existing = memoryMapper.selectList(
+                new QueryWrapper<UserMemoryEntity>()
+                        .in("id", batch)
+                        .isNull("eval_trial_id"));
+        Set<String> foundIds = new HashSet<>();
+        if (existing != null) {
+            for (UserMemoryEntity entity : existing) {
+                if (entity != null && entity.getId() != null) {
+                    foundIds.add(entity.getId());
+                    indexMemoryAsync(entity);
+                }
+            }
+        }
+        for (String id : batch) {
+            if (!foundIds.contains(id)) {
+                deleteMemoryAsync(id);
+            }
+        }
     }
 
     /**
@@ -222,7 +425,13 @@ public class MemoryIndexService {
     }
 
     void awaitPendingWritesForTest() throws Exception {
-        writeExecutor.submit(() -> null).get(5, TimeUnit.SECONDS);
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (writeExecutor.getActiveCount() > 0 || !writeExecutor.getQueue().isEmpty()) {
+            if (System.nanoTime() >= deadlineNanos) {
+                throw new TimeoutException("Timed out waiting for memory index write executor to drain");
+            }
+            Thread.sleep(10L);
+        }
     }
 
     void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {

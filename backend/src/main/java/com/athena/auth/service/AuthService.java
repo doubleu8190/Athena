@@ -1,5 +1,6 @@
 package com.athena.auth.service;
 
+import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.model.AuthModels;
@@ -75,6 +76,32 @@ public class AuthService implements Authenticator {
     private final AthenaProperties properties;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private final AccessPolicyService accessPolicyService;
+
+    public AuthService(
+            UserMapper userMapper,
+            AuthSessionMapper authSessionMapper,
+            OrgService orgService,
+            FeishuClient feishuClient,
+            OAuthStateStore oauthStateStore,
+            LoginRateLimiter rateLimiter,
+            Argon2PasswordHasher passwordHasher,
+            AthenaProperties properties,
+            TransactionTemplate transactionTemplate,
+            Clock clock) {
+        this(
+                userMapper,
+                authSessionMapper,
+                orgService,
+                feishuClient,
+                oauthStateStore,
+                rateLimiter,
+                passwordHasher,
+                properties,
+                transactionTemplate,
+                clock,
+                null);
+    }
 
     @Autowired
     public AuthService(
@@ -87,7 +114,8 @@ public class AuthService implements Authenticator {
             Argon2PasswordHasher passwordHasher,
             AthenaProperties properties,
             TransactionTemplate transactionTemplate,
-            Clock clock) {
+            Clock clock,
+            AccessPolicyService accessPolicyService) {
         this.userMapper = userMapper;
         this.authSessionMapper = authSessionMapper;
         this.orgService = orgService;
@@ -98,6 +126,7 @@ public class AuthService implements Authenticator {
         this.properties = properties;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
+        this.accessPolicyService = accessPolicyService;
     }
 
     /**
@@ -473,6 +502,7 @@ public class AuthService implements Authenticator {
         user.setRole(UserRole.SUPER_ADMIN);
         user.setUpdatedAt(clock.instant());
         userMapper.updateById(user);
+        evictUserSnapshotAfterCommit(user.getId());
         return toAuthUser(user);
     }
 
@@ -686,7 +716,15 @@ public class AuthService implements Authenticator {
         userMapper.updateById(existing);
         // 应急重置密码后强制吊销全部既有会话
         authSessionMapper.revokeAllByUserId(existing.getId(), now);
+        evictUserSnapshotAfterCommit(existing.getId());
         return new BootstrapSuperAdminResult(toAuthUser(existing), false);
+    }
+
+    private void evictUserSnapshotAfterCommit(String userId) {
+        if (accessPolicyService == null) {
+            return;
+        }
+        accessPolicyService.evictUserSnapshotAfterCommit(userId);
     }
 
     private UserEntity resolveUserForPromotion(String trimmedUserId, String trimmedEmail) {

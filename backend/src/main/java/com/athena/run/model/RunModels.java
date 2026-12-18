@@ -90,11 +90,12 @@ public final class RunModels {
             boolean complete,
             List<Map<String, Object>> attempts,
             Integer answerTokens,
-            Integer compressionTokens) {
+            Integer compressionTokens,
+            Integer cachedInputTokens) {
 
         public static RunUsageResponse fromUsage(RunUsage usage, boolean finalized) {
             if (usage == null || usage.isEmpty()) {
-                return new RunUsageResponse(null, null, null, false, List.of(), null, null);
+                return new RunUsageResponse(null, null, null, false, List.of(), null, null, null);
             }
             List<Map<String, Object>> attempts = usage.attempts() != null ? usage.attempts() : List.of();
             return new RunUsageResponse(
@@ -104,7 +105,8 @@ public final class RunModels {
                     finalized && Boolean.TRUE.equals(usage.complete()),
                     attempts,
                     toInt(usage.answerTokens()),
-                    toInt(usage.compressionTokens()));
+                    toInt(usage.compressionTokens()),
+                    toInt(usage.cachedInputTokens()));
         }
     }
 

@@ -1,5 +1,6 @@
 package com.athena.config;
 
+import com.athena.access.service.AccessPolicyService;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.run.service.RunStreamProtocol;
@@ -143,6 +144,115 @@ public class RedisStreamConfig {
         @Override
         public boolean isRunning() {
             return running.get();
+        }
+
+        @Override
+        public void destroy() {
+            stop();
+        }
+    }
+
+    @Bean
+    public AccessSnapshotPubSubRegistrar accessSnapshotPubSubRegistrar(
+            ObjectProvider<RedisConnectionFactory> connectionFactoryProvider,
+            ObjectProvider<AccessPolicyService> accessPolicyServiceProvider) {
+        RedisConnectionFactory connectionFactory = connectionFactoryProvider.getIfAvailable();
+        AccessPolicyService accessPolicyService = accessPolicyServiceProvider.getIfAvailable();
+        if (connectionFactory == null || accessPolicyService == null) {
+            return null;
+        }
+        return new AccessSnapshotPubSubRegistrar(connectionFactory, accessPolicyService);
+    }
+
+    public static final class AccessSnapshotPubSubRegistrar implements SmartLifecycle, DisposableBean {
+
+        private static final Logger log = LoggerFactory.getLogger(AccessSnapshotPubSubRegistrar.class);
+
+        private final RedisConnectionFactory connectionFactory;
+        private final AccessPolicyService accessPolicyService;
+        private final AtomicBoolean running = new AtomicBoolean(false);
+        private RedisMessageListenerContainer container;
+        private ExecutorService subscriptionExecutor;
+
+        public AccessSnapshotPubSubRegistrar(
+                RedisConnectionFactory connectionFactory,
+                AccessPolicyService accessPolicyService) {
+            this.connectionFactory = connectionFactory;
+            this.accessPolicyService = accessPolicyService;
+        }
+
+        @Override
+        public synchronized void start() {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            MessageListener listener = (message, pattern) -> handleMessage(message.getBody());
+            try {
+                subscriptionExecutor = Executors.newSingleThreadExecutor(r -> {
+                    Thread thread = new Thread(r, "athena-access-evict-sub");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+                container = new RedisMessageListenerContainer();
+                container.setConnectionFactory(connectionFactory);
+                container.setTaskExecutor(Runnable::run);
+                container.setSubscriptionExecutor(subscriptionExecutor);
+                container.setErrorHandler(err -> log.warn(
+                        "access_snapshot_pubsub_error err={}",
+                        err != null ? err.getMessage() : "unknown"));
+                container.addMessageListener(
+                        listener,
+                        ChannelTopic.of(AccessPolicyService.SNAPSHOT_EVICT_CHANNEL));
+                container.afterPropertiesSet();
+                container.start();
+            } catch (RuntimeException e) {
+                log.warn("access_snapshot_pubsub_start_failed err={}", e.getMessage());
+                stop();
+                throw e;
+            }
+        }
+
+        @Override
+        public synchronized void stop() {
+            if (!running.compareAndSet(true, false)
+                    && container == null
+                    && subscriptionExecutor == null) {
+                return;
+            }
+            if (container != null) {
+                try {
+                    container.stop();
+                } catch (Exception e) {
+                    log.debug("access_snapshot_pubsub_stop_failed err={}", e.getMessage());
+                }
+                try {
+                    container.destroy();
+                } catch (Exception e) {
+                    log.debug("access_snapshot_pubsub_destroy_failed err={}", e.getMessage());
+                }
+                container = null;
+            }
+            if (subscriptionExecutor != null) {
+                subscriptionExecutor.shutdownNow();
+                subscriptionExecutor = null;
+            }
+        }
+
+        @Override
+        public boolean isRunning() {
+            return running.get();
+        }
+
+        public void handleMessage(byte[] body) {
+            if (body == null || body.length == 0) {
+                return;
+            }
+            String payload = new String(body, StandardCharsets.UTF_8);
+            if (AccessPolicyService.EVICT_ALL_TOKEN.equals(payload)) {
+                accessPolicyService.evictLocalAllUserSnapshots();
+            } else {
+                accessPolicyService.evictLocalUserSnapshot(payload);
+            }
         }
 
         @Override

@@ -23,7 +23,8 @@ public record LlmProperties(
         @DefaultValue("15000") long rateLimitAcquireTimeoutMillis,
         @DefaultValue("0") int maxRpmPerModel,
         @DefaultValue("30000") long rateLimitLeaseMillis,
-        @DefaultValue("10000") long rateLimitRenewIntervalMillis) {
+        @DefaultValue("10000") long rateLimitRenewIntervalMillis,
+        @DefaultValue("false") boolean promptCacheKeyEnabled) {
 
     public static final long MIN_RATE_LIMIT_LEASE_MILLIS = 300L;
 
@@ -87,6 +88,6 @@ public record LlmProperties(
     public static LlmProperties defaults() {
         return new LlmProperties(
                 48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true,
-                16, 4, 15_000L, 0, 30_000L, 10_000L);
+                16, 4, 15_000L, 0, 30_000L, 10_000L, false);
     }
 }

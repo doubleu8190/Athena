@@ -378,7 +378,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     retryTerminalReconcile,
     runDetailsIsError,
     status,
-    streamEvents,
     streamNotice,
     terminalMessageFailure,
     transientUnfinished,

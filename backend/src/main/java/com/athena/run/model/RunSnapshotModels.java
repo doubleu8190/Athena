@@ -75,16 +75,41 @@ public final class RunSnapshotModels {
             Boolean complete,
             List<Map<String, Object>> attempts,
             Long answerTokens,
-            Long compressionTokens) {
+            Long compressionTokens,
+            Long cachedInputTokens) {
 
         public static final RunUsage EMPTY =
-                new RunUsage(null, null, null, null, null, null, null);
+                new RunUsage(null, null, null, null, null, null, null, null);
 
         public RunUsage {
             attempts = CommonUtils.copyNullableList(attempts);
         }
 
+        public RunUsage(
+                Long inputTokens,
+                Long outputTokens,
+                Long totalTokens,
+                Boolean complete,
+                List<Map<String, Object>> attempts,
+                Long answerTokens,
+                Long compressionTokens) {
+            this(
+                    inputTokens,
+                    outputTokens,
+                    totalTokens,
+                    complete,
+                    attempts,
+                    answerTokens,
+                    compressionTokens,
+                    null);
+        }
+
         public static RunUsage of(long inputTokens, long outputTokens, boolean complete) {
+            return of(inputTokens, outputTokens, null, complete);
+        }
+
+        public static RunUsage of(
+                long inputTokens, long outputTokens, Long cachedInputTokens, boolean complete) {
             return new RunUsage(
                     inputTokens,
                     outputTokens,
@@ -92,7 +117,8 @@ public final class RunSnapshotModels {
                     complete,
                     List.of(),
                     null,
-                    null);
+                    null,
+                    cachedInputTokens);
         }
 
         @JsonIgnore
@@ -103,7 +129,8 @@ public final class RunSnapshotModels {
                     && complete == null
                     && attempts == null
                     && answerTokens == null
-                    && compressionTokens == null;
+                    && compressionTokens == null
+                    && cachedInputTokens == null;
         }
     }
 

@@ -25,6 +25,7 @@ import com.athena.security.enums.UserStatus;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -32,15 +33,27 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 统一三层权限引擎应用服务：实时鉴权、可读资源过滤与可见性配置校验。
@@ -48,12 +61,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AccessPolicyService {
 
+    public static final String SNAPSHOT_EVICT_CHANNEL = "athena:access:snapshot:evict";
+    public static final String EVICT_ALL_TOKEN = "*";
+
+    private static final Logger log = LoggerFactory.getLogger(AccessPolicyService.class);
+
+    static final Duration DEFAULT_SNAPSHOT_CACHE_TTL = Duration.ofSeconds(30);
+    static final long DEFAULT_SNAPSHOT_CACHE_JITTER_MILLIS = 10_000L;
+    static final int DEFAULT_SNAPSHOT_CACHE_MAX_ENTRIES = 10_000;
+
     private final UserMapper userMapper;
     private final DepartmentMapper departmentMapper;
     private final UserDepartmentMapper userDepartmentMapper;
     private final DeptAdminScopeMapper deptAdminScopeMapper;
     private final ResourceVisibilityGrantMapper grantMapper;
     private final Clock clock;
+    private final SnapshotCache snapshotCache;
+    private final BiConsumer<String, String> evictionPublisher;
 
     public AccessPolicyService(
             UserMapper userMapper,
@@ -62,25 +86,201 @@ public class AccessPolicyService {
             DeptAdminScopeMapper deptAdminScopeMapper,
             ResourceVisibilityGrantMapper grantMapper,
             Clock clock) {
+        this(
+                userMapper,
+                departmentMapper,
+                userDepartmentMapper,
+                deptAdminScopeMapper,
+                grantMapper,
+                clock,
+                new SnapshotCache(
+                        clock,
+                        DEFAULT_SNAPSHOT_CACHE_TTL.toMillis(),
+                        DEFAULT_SNAPSHOT_CACHE_JITTER_MILLIS,
+                        DEFAULT_SNAPSHOT_CACHE_MAX_ENTRIES),
+                null);
+    }
+
+    @Autowired
+    public AccessPolicyService(
+            UserMapper userMapper,
+            DepartmentMapper departmentMapper,
+            UserDepartmentMapper userDepartmentMapper,
+            DeptAdminScopeMapper deptAdminScopeMapper,
+            ResourceVisibilityGrantMapper grantMapper,
+            Clock clock,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
+        this(
+                userMapper,
+                departmentMapper,
+                userDepartmentMapper,
+                deptAdminScopeMapper,
+                grantMapper,
+                clock,
+                new SnapshotCache(
+                        clock,
+                        DEFAULT_SNAPSHOT_CACHE_TTL.toMillis(),
+                        DEFAULT_SNAPSHOT_CACHE_JITTER_MILLIS,
+                        DEFAULT_SNAPSHOT_CACHE_MAX_ENTRIES),
+                createRedisEvictionPublisher(
+                        redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null));
+    }
+
+    AccessPolicyService(
+            UserMapper userMapper,
+            DepartmentMapper departmentMapper,
+            UserDepartmentMapper userDepartmentMapper,
+            DeptAdminScopeMapper deptAdminScopeMapper,
+            ResourceVisibilityGrantMapper grantMapper,
+            Clock clock,
+            SnapshotCache snapshotCache) {
+        this(
+                userMapper,
+                departmentMapper,
+                userDepartmentMapper,
+                deptAdminScopeMapper,
+                grantMapper,
+                clock,
+                snapshotCache,
+                null);
+    }
+
+    AccessPolicyService(
+            UserMapper userMapper,
+            DepartmentMapper departmentMapper,
+            UserDepartmentMapper userDepartmentMapper,
+            DeptAdminScopeMapper deptAdminScopeMapper,
+            ResourceVisibilityGrantMapper grantMapper,
+            Clock clock,
+            SnapshotCache snapshotCache,
+            BiConsumer<String, String> evictionPublisher) {
         this.userMapper = userMapper;
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
         this.deptAdminScopeMapper = deptAdminScopeMapper;
         this.grantMapper = grantMapper;
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.snapshotCache = Objects.requireNonNull(snapshotCache, "snapshotCache");
+        this.evictionPublisher = evictionPublisher;
+    }
+
+    private static BiConsumer<String, String> createRedisEvictionPublisher(
+            StringRedisTemplate redisTemplate) {
+        if (redisTemplate == null) {
+            return null;
+        }
+        return redisTemplate::convertAndSend;
     }
 
     /**
-     * 实时读取用户的角色、启用状态、活跃祖先部门与管辖子树。
+     * 读取用户的角色、启用状态、活跃祖先部门与管辖子树（带短 TTL + 随机抖动本地缓存）。
      */
-    @SuppressWarnings("null")
     public UserAccessSnapshot getUserSnapshot(String userId) {
         if (userId == null || userId.isBlank()) {
             return null;
         }
+        String normalizedUserId = userId.trim();
+        UserAccessSnapshot cached = snapshotCache.get(normalizedUserId);
+        if (cached != null) {
+            return cached;
+        }
+        UserAccessSnapshot loaded = loadUserSnapshotFromDb(normalizedUserId);
+        if (loaded != null) {
+            snapshotCache.put(normalizedUserId, loaded);
+        }
+        return loaded;
+    }
+
+    /**
+     * 主动失效指定用户的权限快照缓存，并在启用 Redis 时通过 Pub/Sub 广播至其余实例。
+     */
+    public void evictUserSnapshot(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        String normalized = userId.trim();
+        evictLocalUserSnapshot(normalized);
+        publishEviction(normalized);
+    }
+
+    /**
+     * 仅失效本机 JVM 内指定用户的权限快照缓存（供 Redis Pub/Sub 订阅回调使用，避免循环广播）。
+     */
+    public void evictLocalUserSnapshot(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        snapshotCache.evict(userId.trim());
+    }
+
+    /**
+     * 主动清空全部用户的权限快照缓存（用于部门树变动、批量组织同步等场景），并广播至其余实例。
+     */
+    public void evictAllUserSnapshots() {
+        evictLocalAllUserSnapshots();
+        publishEviction(EVICT_ALL_TOKEN);
+    }
+
+    /**
+     * 返回当前实例权限快照缓存的命中、未命中、主动失效次数与当前条目数。
+     */
+    public SnapshotCacheStats getSnapshotCacheStats() {
+        return snapshotCache.stats();
+    }
+
+    /**
+     * 仅清空本机 JVM 内全部用户的权限快照缓存（供 Redis Pub/Sub 订阅回调使用，避免循环广播）。
+     */
+    public void evictLocalAllUserSnapshots() {
+        snapshotCache.clear();
+    }
+
+    /**
+     * 在当前事务提交后失效指定用户的权限快照缓存（无活跃事务时立即执行）。
+     */
+    public void evictUserSnapshotAfterCommit(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        runAfterCommit(() -> evictUserSnapshot(userId));
+    }
+
+    /**
+     * 在当前事务提交后清空全部用户的权限快照缓存（无活跃事务时立即执行）。
+     */
+    public void evictAllUserSnapshotsAfterCommit() {
+        runAfterCommit(this::evictAllUserSnapshots);
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+            return;
+        }
+        action.run();
+    }
+
+    private void publishEviction(String payload) {
+        if (evictionPublisher == null) {
+            return;
+        }
+        try {
+            evictionPublisher.accept(SNAPSHOT_EVICT_CHANNEL, payload);
+        } catch (Exception e) {
+            log.warn("access_snapshot_evict_publish_failed payload={} err={}", payload, e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("null")
+    private UserAccessSnapshot loadUserSnapshotFromDb(String normalizedUserId) {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, userId.trim())
+                        .eq(UserEntity::getId, normalizedUserId)
                         .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             return null;
@@ -789,5 +989,101 @@ public class AccessPolicyService {
 
     private record ManagedDepartmentScope(Set<String> managedIds, Set<String> subtreeManagedIds) {
         static final ManagedDepartmentScope EMPTY = new ManagedDepartmentScope(Set.of(), Set.of());
+    }
+
+    public record SnapshotCacheStats(long hits, long misses, long evictions, int size) {
+        public double hitRate() {
+            long total = hits + misses;
+            return total == 0L ? 0.0 : (double) hits / total;
+        }
+    }
+
+    static final class SnapshotCache {
+        private record Entry(UserAccessSnapshot snapshot, long expiresAtMillis) {
+        }
+
+        private final Clock clock;
+        private final long baseTtlMillis;
+        private final long jitterMillis;
+        private final int maxEntries;
+        private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
+        private final AtomicLong hitCount = new AtomicLong();
+        private final AtomicLong missCount = new AtomicLong();
+        private final AtomicLong evictCount = new AtomicLong();
+
+        SnapshotCache(Clock clock, long baseTtlMillis, long jitterMillis, int maxEntries) {
+            this.clock = Objects.requireNonNull(clock, "clock");
+            this.baseTtlMillis = Math.max(1L, baseTtlMillis);
+            this.jitterMillis = Math.max(0L, jitterMillis);
+            this.maxEntries = Math.max(1, maxEntries);
+        }
+
+        UserAccessSnapshot get(String userId) {
+            Entry entry = entries.get(userId);
+            if (entry == null) {
+                missCount.incrementAndGet();
+                return null;
+            }
+            if (clock.millis() >= entry.expiresAtMillis()) {
+                entries.remove(userId, entry);
+                missCount.incrementAndGet();
+                return null;
+            }
+            hitCount.incrementAndGet();
+            return entry.snapshot();
+        }
+
+        void put(String userId, UserAccessSnapshot snapshot) {
+            long now = clock.millis();
+            if (entries.size() >= maxEntries && !entries.containsKey(userId)) {
+                evictExpiredOrOldest(now);
+            }
+            long extraJitter = jitterMillis > 0L
+                    ? ThreadLocalRandom.current().nextLong(jitterMillis + 1L)
+                    : 0L;
+            entries.put(userId, new Entry(snapshot, now + baseTtlMillis + extraJitter));
+        }
+
+        void evict(String userId) {
+            if (entries.remove(userId) != null) {
+                evictCount.incrementAndGet();
+            }
+        }
+
+        void clear() {
+            int removed = entries.size();
+            entries.clear();
+            if (removed > 0) {
+                evictCount.addAndGet(removed);
+            }
+        }
+
+        int size() {
+            return entries.size();
+        }
+
+        SnapshotCacheStats stats() {
+            return new SnapshotCacheStats(
+                    hitCount.get(), missCount.get(), evictCount.get(), entries.size());
+        }
+
+        private void evictExpiredOrOldest(long now) {
+            String oldestKey = null;
+            long oldestExpiry = Long.MAX_VALUE;
+            Iterator<Map.Entry<String, Entry>> it = entries.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Entry> e = it.next();
+                long expiry = e.getValue().expiresAtMillis();
+                if (now >= expiry) {
+                    it.remove();
+                } else if (expiry < oldestExpiry) {
+                    oldestExpiry = expiry;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (entries.size() >= maxEntries && oldestKey != null) {
+                entries.remove(oldestKey);
+            }
+        }
     }
 }

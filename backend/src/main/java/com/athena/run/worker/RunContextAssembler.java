@@ -375,12 +375,13 @@ public class RunContextAssembler {
 
     private String buildSystemPrompt(RunEntity run, SessionEntity session, PromptOptions options) {
         List<String> parts = new ArrayList<>();
+        // 全局静态规则连续前置，避免动态用户信息与技能目录打断跨用户 Prompt Caching 前缀。
         appendMainPromptText(parts, run, options);
+        parts.add(MEMORY_TOOL_GUIDANCE);
+        parts.add(SYSTEM_BOUNDARY_NOTICE);
         appendCurrentUserContext(parts, run.getOwnerId());
         ProjectEntity project = resolveActiveProject(session);
         appendSkillCatalogContext(parts, run, project, options);
-        parts.add(MEMORY_TOOL_GUIDANCE);
-        parts.add(SYSTEM_BOUNDARY_NOTICE);
         return String.join("\n\n", parts);
     }
 
@@ -1278,10 +1279,10 @@ public class RunContextAssembler {
 
     private List<SkillSnapshotItem> collectSkillSnapshotItems(
             RunEntity run, ProjectEntity project, Set<String> selectedIds) {
-        List<SkillSnapshotItem> skills = new ArrayList<>();
         RunSkillSnapshot snapshot = run.getSkillSnapshot();
         if (snapshot != null && snapshot.skills() != null) {
             addNonBlankIds(selectedIds, snapshot.selectedSkillIds());
+            List<SkillSnapshotItem> skills = new ArrayList<>();
             for (SkillSnapshotItem item : snapshot.skills()) {
                 if (item != null) {
                     skills.add(item);
@@ -1290,14 +1291,18 @@ public class RunContextAssembler {
             return skills;
         }
         if (run.getOwnerId() == null) {
-            return skills;
+            return List.of();
         }
         if (project != null) {
             addNonBlankIds(selectedIds, project.getDefaultSkillIds());
         }
-        List<SkillEntity> enabledSkills = skillService.listEnabledSkillsForUser(run.getOwnerId());
+        return loadEnabledSkillSnapshotItems(run.getOwnerId());
+    }
+
+    private List<SkillSnapshotItem> loadEnabledSkillSnapshotItems(String ownerId) {
+        List<SkillEntity> enabledSkills = skillService.listEnabledSkillsForUser(ownerId);
         if (enabledSkills.isEmpty()) {
-            return skills;
+            return List.of();
         }
         List<String> versionIds = new ArrayList<>(enabledSkills.size());
         for (SkillEntity s : enabledSkills) {
@@ -1306,6 +1311,7 @@ public class RunContextAssembler {
             }
         }
         Map<String, SkillVersionEntity> versionsById = skillService.getVersionEntitiesByIds(versionIds);
+        List<SkillSnapshotItem> skills = new ArrayList<>(enabledSkills.size());
         for (SkillEntity s : enabledSkills) {
             SkillVersionEntity ver = s.getCurrentVersionId() != null
                     ? versionsById.get(s.getCurrentVersionId())

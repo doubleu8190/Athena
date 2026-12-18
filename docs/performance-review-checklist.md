@@ -19,12 +19,12 @@
 | 8 | **P0** | 数据库查询效率 | `backend/src/main/java/com/athena/run/worker/RunContextAssembler.java:756-771` | 技能版本加载降级分支存在循环内 N+1 查询 | 已完成 |
 | 9 | **P0** | 连接池与批量操作 | `backend/src/main/java/com/athena/mcp/service/McpService.java:568-607`<br>`backend/src/main/java/com/athena/access/service/AccessPolicyService.java:277`<br>`backend/src/main/java/com/athena/org/service/OrgService.java:664-850` | 多处批量同步/授权场景采用循环逐条写库 | 已完成 |
 | 10 | **P1** | 前端渲染性能 | `frontend/src/features/chat/SessionChatPage.tsx:207-237` | `progressSlot` 依赖原始 `transientText`，流式每帧触发进度手风琴重渲染 | 已完成 |
-| 11 | **P1** | 前端渲染性能 | `frontend/src/features/chat/SessionChatPage.tsx:293-305` | `topAlertSlot` 误依赖未使用的 `streamEvents`，每次流事件冗余重建 | 待修复 |
-| 12 | **P1** | AI/LLM 并发控制 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java` | 缺乏按模型/Provider 维度的全局并发配额与速率限制 | 待修复 |
-| 13 | **P1** | AI/LLM 延迟控制 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:53-60, 297-315` | Watchdog 共享线程池仅 2 线程且执行可能查库的阻塞取消检查 | 待修复 |
-| 14 | **P1** | AI/LLM Token 成本 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:359-424`<br>`backend/src/main/java/com/athena/run/worker/RunContextAssembler.java:318-327` | 未透传 Prompt Caching 参数与统计；动态用户信息打断跨用户静态前缀 | 待修复 |
-| 15 | **P1** | 异步化与背压 | `backend/src/main/java/com/athena/memory/service/MemoryIndexService.java:71-73` | 记忆索引读写线程池使用无界队列，下游阻塞时实体快照无界堆积 | 待修复 |
-| 16 | **P1** | 缓存策略 | `backend/src/main/java/com/athena/access/service/AccessPolicyService.java:79-111` | 高频权限快照 `getUserSnapshot` 无缓存与失效机制 | 待修复 |
+| 11 | **P1** | 前端渲染性能 | `frontend/src/features/chat/SessionChatPage.tsx:293-305` | `topAlertSlot` 误依赖未使用的 `streamEvents`，每次流事件冗余重建 | 已完成 |
+| 12 | **P1** | AI/LLM 并发控制 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java` | 缺乏按模型/Provider 维度的全局并发配额与速率限制 | 已完成 |
+| 13 | **P1** | AI/LLM 延迟控制 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:53-60, 297-315` | Watchdog 共享线程池仅 2 线程且执行可能查库的阻塞取消检查 | 已完成 |
+| 14 | **P1** | AI/LLM Token 成本 | `backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:359-424`<br>`backend/src/main/java/com/athena/run/worker/RunContextAssembler.java:318-327` | 未透传 Prompt Caching 参数与统计；动态用户信息打断跨用户静态前缀 | 已完成 |
+| 15 | **P1** | 异步化与背压 | `backend/src/main/java/com/athena/memory/service/MemoryIndexService.java:71-73` | 记忆索引读写线程池使用无界队列，下游阻塞时实体快照无界堆积 | 已完成 |
+| 16 | **P1** | 缓存策略 | `backend/src/main/java/com/athena/access/service/AccessPolicyService.java:79-111` | 高频权限快照 `getUserSnapshot` 无缓存与失效机制 | 已完成 |
 | 17 | **P1** | 数据库查询效率 | `backend/src/main/java/com/athena/org/service/OrgService.java:420-455` | 部门人数统计全量拉表聚合；单用户部门查询全量加载全公司活跃部门 | 待修复 |
 | 18 | **P1** | 复杂度与热点路径 | `backend/src/main/java/com/athena/run/worker/RunContextAssembler.java:354, 678-693` | 上下文压缩循环内每轮重复查库加载项目指令与用户偏好 | 待修复 |
 | 19 | **P1** | 复杂度与热点路径 | `backend/src/main/java/com/athena/common/PromptBoundarySanitizer.java:122-136` | 上下文清洗热点方法每次调用动态执行 `Pattern.compile` | 待修复 |
@@ -88,32 +88,32 @@
   - **现象**：`progressSlot` 的 `useMemo` 依赖了原始字符串 `transientText`，而子组件仅消费布尔值 `hasAnswerText={Boolean(transientText)}`。流式输出期间每个 `text_delta` 动画帧都会生成新的 `progressSlot`，触发 40KB 的 `ExecutionProgressAccordion` 整棵子树无效重渲染。
   - **整改建议**：提前提取 `const hasAnswerText = Boolean(transientText)`，并将 `useMemo` 依赖由 `transientText` 改为 `hasAnswerText`。
 
-- [ ] **11. [前端渲染] `topAlertSlot` 误依赖未使用的 `streamEvents`**
+- [x] **11. [前端渲染] `topAlertSlot` 误依赖未使用的 `streamEvents`**
   - **位置**：`frontend/src/features/chat/SessionChatPage.tsx:293-305`
   - **现象**：`topAlertSlot` 的 `useMemo` 依赖数组中包含了内部未引用的 `streamEvents`，每次流事件到达均触发冗余重算。
   - **整改建议**：从依赖数组中移除 `streamEvents`。
 
-- [ ] **12. [AI/LLM 并发] 缺乏全局 LLM 并发配额与速率限制**
+- [x] **12. [AI/LLM 并发] 缺乏全局 LLM 并发配额与速率限制**
   - **位置**：`backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java`
   - **现象**：主 Agent 推理、子智能体、上下文压缩（`ContextEpisodeEngine`）、自动标题（`AutoTitleService`）与批量评测（`eval.max-concurrency: 4`）共用无配额限制的 LLM 客户端，高峰期易触发上游 429 限流并劣化首字延迟（TTFT）。
   - **整改建议**：按模型/Provider 维度引入全局并发信号量与 RPM/TPM 速率限制，并对非实时任务设置独立低优先级配额。
 
-- [ ] **13. [AI/LLM 延迟] LLM Watchdog 共享线程池仅 2 线程且执行阻塞检查**
+- [x] **13. [AI/LLM 延迟] LLM Watchdog 共享线程池仅 2 线程且执行阻塞检查**
   - **位置**：`backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:53-60, 297-315`
   - **现象**：全局 `WATCHDOG_EXECUTOR` 仅有 2 个线程，却承担所有流式请求的取消轮询（`cancellationCheck` 可能触发 DB 查询）与总超时检测。DB 响应变慢或连接池紧张时，2 线程阻塞会连带影响所有其他流式请求的超时与取消控制。
   - **整改建议**：将取消检测改为 Redis/内存事件通知，或将阻塞 DB 查询与 Watchdog 调度解耦。
 
-- [ ] **14. [AI/LLM 成本] Prompt Caching 未透传且动态信息打断静态前缀**
+- [x] **14. [AI/LLM 成本] Prompt Caching 未透传且动态信息打断静态前缀**
   - **位置**：`backend/src/main/java/com/athena/llm/client/OpenAiStreamingClient.java:359-424`、`backend/src/main/java/com/athena/run/worker/RunContextAssembler.java:318-327`
   - **现象**：请求体未透传 `prompt_cache_key`（OpenAI）或 `cache_control`（Anthropic 兼容端点），`UsageInfo` 未解析 `prompt_tokens_details.cached_tokens`；同时 `buildSystemPrompt` 将动态的登录用户信息和技能目录拼接在静态常量规则之前，打断跨用户静态前缀缓存复用。
   - **整改建议**：将所有全局静态规则前置，动态用户/技能信息后置或迁入 `reference_context`；客户端透传缓存参数并采集缓存命中指标。
 
-- [ ] **15. [异步化与背压] 记忆索引读写线程池使用无界队列**
+- [x] **15. [异步化与背压] 记忆索引读写线程池使用无界队列**
   - **位置**：`backend/src/main/java/com/athena/memory/service/MemoryIndexService.java:71-73`
   - **现象**：`searchExecutor`（`newFixedThreadPool(2)`）和 `writeExecutor`（`newSingleThreadExecutor()`）底层均使用容量为 `Integer.MAX_VALUE` 的 `LinkedBlockingQueue`，下游 Embedding/Qdrant 变慢时 `UserMemoryEntity` 快照会无界堆积。
   - **整改建议**：替换为有界 `ThreadPoolExecutor`，并配置明确的拒绝策略与后台对账兜底。
 
-- [ ] **16. [缓存策略] 高频权限快照 `getUserSnapshot` 无缓存**
+- [x] **16. [缓存策略] 高频权限快照 `getUserSnapshot` 无缓存**
   - **位置**：`backend/src/main/java/com/athena/access/service/AccessPolicyService.java:79-111`
   - **现象**：每次资源读写与列表过滤鉴权均实时执行 3–5 次数据库查询。
   - **整改建议**：在 Redis 或本地 Caffeine 中为 `UserAccessSnapshot` 增加短 TTL 缓存（如 30–60 秒 + 随机抖动防雪崩），并在组织/角色/授权变更时主动失效。

@@ -305,6 +305,16 @@ public class RunExecutor {
 
             StreamResult result = streamLlmRound(ctx, state, round);
             state.usage.record(result.usage());
+            if (result.usage() != null && result.usage().cachedInputTokens() != null) {
+                log.info(
+                        "llm_prompt_cache_usage run_id={} round={} model={} input_tokens={} cached_input_tokens={} output_tokens={}",
+                        state.runId,
+                        round + 1,
+                        ctx.modelProfile.model(),
+                        result.usage().inputTokens(),
+                        result.usage().cachedInputTokens(),
+                        result.usage().outputTokens());
+            }
             ctx.run.setUsage(state.usage.toRunUsage());
 
             // 在任何工具调用、挂起或终态之前保存已结束的主 Run 思考轮次。
@@ -345,7 +355,8 @@ public class RunExecutor {
                 modelOptions.topP(),
                 modelOptions.reasoningEffort(),
                 parallelToolCalls,
-                null);
+                null,
+                resolveEffectivePromptCacheKey(ctx.run, llmProperties));
 
         StreamListener listener = buildStreamListener(state, round);
         state.llmCallInFlight = true;
@@ -760,22 +771,65 @@ public class RunExecutor {
         return Math.min(configured, RunModels.MAX_LLM_REQUESTS_PER_RUN);
     }
 
+    static String resolveEffectivePromptCacheKey(RunEntity run, LlmProperties llmProperties) {
+        if (llmProperties == null || !llmProperties.promptCacheKeyEnabled()) {
+            return null;
+        }
+        return resolvePromptCacheKey(run);
+    }
+
+    static String resolvePromptCacheKey(RunEntity run) {
+        if (run == null) {
+            return null;
+        }
+        String rawKey;
+        if (!run.isSubagent()) {
+            String promptVersionId = run.getMainPromptVersionId();
+            String suffix = (promptVersionId != null && !promptVersionId.isBlank())
+                    ? promptVersionId.strip()
+                    : "default";
+            rawKey = "athena:main:" + suffix;
+        } else {
+            String profileId = run.getSubagentProfileId();
+            String slug = run.getSubagentSlug();
+            String suffix;
+            if (profileId != null && !profileId.isBlank()) {
+                suffix = profileId.strip();
+            } else if (slug != null && !slug.isBlank()) {
+                suffix = slug.strip();
+            } else {
+                suffix = "default";
+            }
+            rawKey = "athena:subagent:" + suffix;
+        }
+        return rawKey.length() > 64 ? rawKey.substring(0, 64) : rawKey;
+    }
+
     private static long resolveUsedRounds(RunEntity run) {
         return run.getLlmRequestCount() != null ? Math.max(0L, run.getLlmRequestCount()) : 0L;
     }
 
-    private static final class UsageAccumulator {
+    static final class UsageAccumulator {
 
         private long inputTokens;
         private long outputTokens;
+        private long cachedInputTokens;
+        private boolean hasCachedInputTokens;
         private boolean complete;
         private boolean hasRecordedUsage;
         private boolean dirty;
 
         private UsageAccumulator(
-                long inputTokens, long outputTokens, boolean complete, boolean hasRecordedUsage) {
+                long inputTokens,
+                long outputTokens,
+                long cachedInputTokens,
+                boolean hasCachedInputTokens,
+                boolean complete,
+                boolean hasRecordedUsage) {
             this.inputTokens = inputTokens;
             this.outputTokens = outputTokens;
+            this.cachedInputTokens = cachedInputTokens;
+            this.hasCachedInputTokens = hasCachedInputTokens;
             this.complete = complete;
             this.hasRecordedUsage = hasRecordedUsage;
             this.dirty = false;
@@ -784,13 +838,15 @@ public class RunExecutor {
         static UsageAccumulator fromRun(RunEntity run, long usedRounds) {
             RunUsage persisted = run != null ? run.getUsage() : null;
             if (persisted == null || persisted.isEmpty()) {
-                return new UsageAccumulator(0L, 0L, usedRounds == 0L, false);
+                return new UsageAccumulator(0L, 0L, 0L, false, usedRounds == 0L, false);
             }
             boolean hasNumbers = persisted.inputTokens() != null && persisted.outputTokens() != null;
             long input = persisted.inputTokens() != null ? Math.max(0L, persisted.inputTokens()) : 0L;
             long output = persisted.outputTokens() != null ? Math.max(0L, persisted.outputTokens()) : 0L;
+            boolean hasCached = persisted.cachedInputTokens() != null;
+            long cached = hasCached ? Math.max(0L, persisted.cachedInputTokens()) : 0L;
             boolean complete = hasNumbers && Boolean.TRUE.equals(persisted.complete());
-            return new UsageAccumulator(input, output, complete, true);
+            return new UsageAccumulator(input, output, cached, hasCached, complete, true);
         }
 
         void record(UsageInfo usage) {
@@ -799,6 +855,10 @@ public class RunExecutor {
                 outputTokens += Math.max(0L, usage.outputTokens());
             } else {
                 complete = false;
+            }
+            if (usage != null && usage.cachedInputTokens() != null) {
+                cachedInputTokens += Math.max(0L, usage.cachedInputTokens());
+                hasCachedInputTokens = true;
             }
             hasRecordedUsage = true;
             dirty = true;
@@ -820,7 +880,11 @@ public class RunExecutor {
         }
 
         RunUsage toRunUsage() {
-            return RunUsage.of(inputTokens, outputTokens, complete);
+            return RunUsage.of(
+                    inputTokens,
+                    outputTokens,
+                    hasCachedInputTokens ? cachedInputTokens : null,
+                    complete);
         }
     }
 

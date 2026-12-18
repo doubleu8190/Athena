@@ -1,5 +1,6 @@
 package com.athena.org.service;
 
+import com.athena.access.service.AccessPolicyService;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.org.client.FeishuClient;
@@ -68,6 +69,7 @@ public class OrgService {
     private final FeishuClient feishuClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private final AccessPolicyService accessPolicyService;
 
     private record OrgRelations(
             Map<String, List<UserDepartmentItem>> departments,
@@ -80,7 +82,6 @@ public class OrgService {
     private record EmployeeSyncResult(int upserted, int disabled, int sessionsRevoked) {
     }
 
-    @Autowired
     public OrgService(
             UserMapper userMapper,
             DepartmentMapper departmentMapper,
@@ -90,6 +91,29 @@ public class OrgService {
             FeishuClient feishuClient,
             TransactionTemplate transactionTemplate,
             Clock clock) {
+        this(
+                userMapper,
+                departmentMapper,
+                userDepartmentMapper,
+                deptAdminScopeMapper,
+                authSessionPort,
+                feishuClient,
+                transactionTemplate,
+                clock,
+                null);
+    }
+
+    @Autowired
+    public OrgService(
+            UserMapper userMapper,
+            DepartmentMapper departmentMapper,
+            UserDepartmentMapper userDepartmentMapper,
+            DeptAdminScopeMapper deptAdminScopeMapper,
+            AuthSessionPort authSessionPort,
+            FeishuClient feishuClient,
+            TransactionTemplate transactionTemplate,
+            Clock clock,
+            AccessPolicyService accessPolicyService) {
         this.userMapper = userMapper;
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
@@ -98,6 +122,7 @@ public class OrgService {
         this.feishuClient = feishuClient;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
+        this.accessPolicyService = accessPolicyService;
     }
 
     /**
@@ -215,6 +240,7 @@ public class OrgService {
         userMapper.updateById(target);
 
         replaceDeptAdminScopes(target.getId(), actor.user().id(), effectiveScopes, now);
+        evictUserSnapshotAfterCommit(target.getId());
         return buildSingleUserResponse(target);
     }
 
@@ -249,6 +275,7 @@ public class OrgService {
             // 停用账号必须同事务批量吊销全部未撤销会话，确保既有 Cookie 立即失效
             authSessionPort.revokeAllByUserId(target.getId(), now);
         }
+        evictUserSnapshotAfterCommit(target.getId());
 
         return buildSingleUserResponse(target);
     }
@@ -623,6 +650,7 @@ public class OrgService {
                 existingDepartments, now);
         int archived = archiveMissingDepartments(existingDepartments, syncedDepartments.keySet(), now);
         EmployeeSyncResult users = syncFeishuEmployees(merged, nonDeletedUsers, syncedDepartments, now);
+        evictAllUserSnapshotsAfterCommit();
         return new FeishuSyncResponse(
                 syncedDepartments.size(),
                 archived,
@@ -1039,6 +1067,20 @@ public class OrgService {
         if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
+    }
+
+    private void evictUserSnapshotAfterCommit(String userId) {
+        if (accessPolicyService == null) {
+            return;
+        }
+        accessPolicyService.evictUserSnapshotAfterCommit(userId);
+    }
+
+    private void evictAllUserSnapshotsAfterCommit() {
+        if (accessPolicyService == null) {
+            return;
+        }
+        accessPolicyService.evictAllUserSnapshotsAfterCommit();
     }
 
     private void ensureAnotherActiveSuperAdmin() {

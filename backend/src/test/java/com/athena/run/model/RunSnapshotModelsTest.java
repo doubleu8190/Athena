@@ -174,7 +174,15 @@ class RunSnapshotModelsTest {
         assertEquals(0, node.get("attempts").size());
         assertFalse(node.has("answer_tokens"));
         assertFalse(node.has("compression_tokens"));
+        assertFalse(node.has("cached_input_tokens"));
         assertFalse(node.has("empty"));
+
+        RunUsage withCached = RunUsage.of(100L, 40L, 80L, true);
+        String withCachedJson = mapper.writeValueAsString(withCached);
+        JsonNode withCachedNode = mapper.readTree(withCachedJson);
+        assertEquals(80L, withCachedNode.get("cached_input_tokens").asLong());
+        RunUsage restoredCached = mapper.readValue(withCachedJson, RunUsage.class);
+        assertEquals(withCached, restoredCached);
 
         RunUsage full =
                 new RunUsage(

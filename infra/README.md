@@ -2,7 +2,7 @@
 
 Athena 统一仓库的本地与测试基础设施编排目录，统一管理：
 - `postgres`（PostgreSQL 18 + pgvector 0.8.7，端口 `127.0.0.1:5432`）
-- `redis`（Redis 7.4.7，端口 `127.0.0.1:6379`）
+- `redis`（Redis 7.4.7，端口 `127.0.0.1:6379`，默认 `--maxmemory 512mb --maxmemory-policy volatile-lru`，可通过 `REDIS_MAXMEMORY`、`REDIS_MAXMEMORY_POLICY` 覆盖）
 - `minio` & `minio-init`（MinIO + 自动初始化桶，端口 `127.0.0.1:9000` / `9001`）
 - `sandbox-gateway` & `sandbox-runtime`（隔离沙盒编排网关，端口 `127.0.0.1:8090`）
 - `ocr`（独立无状态 PaddleOCR 识别服务，端口 `127.0.0.1:8095`，模型缓存挂载至 `../../docker_volume/athena/data/ocr-models`）

@@ -37,9 +37,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -65,6 +70,7 @@ class McpTransportClientTest {
 
     private HttpsServer httpsServer;
     private final AtomicReference<HttpHandler> activeHandler = new AtomicReference<>();
+    private final List<McpTransportClient> createdClients = new ArrayList<>();
     private OkHttpClient okHttpClient;
     private String rpcUrl;
 
@@ -156,6 +162,8 @@ class McpTransportClientTest {
 
     @AfterEach
     void tearDown() {
+        createdClients.forEach(McpTransportClient::close);
+        createdClients.clear();
         if (okHttpClient != null) {
             okHttpClient.dispatcher().executorService().shutdown();
             okHttpClient.connectionPool().evictAll();
@@ -165,13 +173,19 @@ class McpTransportClientTest {
         }
     }
 
+    private <T extends McpTransportClient> T track(T client) {
+        createdClients.add(client);
+        return client;
+    }
+
     private McpTransportClient newClient(Duration deadline, int maxResponseBytes) {
-        return new McpTransportClient(
-                Set.of("PATH"),
-                Map.of("PATH", "/usr/bin", "ATHENA_MCP_SECRET_KEY", "leak"),
-                okHttpClient,
-                deadline,
-                maxResponseBytes);
+        return track(
+                new McpTransportClient(
+                        Set.of("PATH"),
+                        Map.of("PATH", "/usr/bin", "ATHENA_MCP_SECRET_KEY", "leak"),
+                        okHttpClient,
+                        deadline,
+                        maxResponseBytes));
     }
 
     @Test
@@ -183,7 +197,7 @@ class McpTransportClientTest {
                         .stdioBaseEnvNames("PATH, LANG")
                         .build();
 
-        McpTransportClient client = new McpTransportClient(props, okHttpClient);
+        McpTransportClient client = track(new McpTransportClient(props, okHttpClient));
         assertEquals(Duration.ofSeconds(45), client.getDeadline());
         assertEquals(1024 * 1024, client.getMaxResponseBytes());
         assertEquals(Set.of("PATH", "LANG"), client.getAllowedStdioBaseEnvNames());
@@ -473,22 +487,23 @@ class McpTransportClientTest {
     @Test
     void stdioEnvironmentWhitelistBlocksAthenaSecretsAndPreservesServerCredentials() {
         McpTransportClient client =
-                new McpTransportClient(
-                        Set.of("PATH", "LANG", "ATHENA_MCP_SECRET_KEY"),
-                        Map.of(
-                                "PATH",
-                                "/usr/bin:/bin",
-                                "LANG",
-                                "en_US.UTF-8",
-                                "HOME",
-                                "/Users/secret",
-                                "ATHENA_MCP_SECRET_KEY",
-                                "super-master-key",
-                                "AWS_SECRET_ACCESS_KEY",
-                                "aws-leak"),
-                        okHttpClient,
-                        Duration.ofSeconds(5),
-                        1024 * 1024);
+                track(
+                        new McpTransportClient(
+                                Set.of("PATH", "LANG", "ATHENA_MCP_SECRET_KEY"),
+                                Map.of(
+                                        "PATH",
+                                        "/usr/bin:/bin",
+                                        "LANG",
+                                        "en_US.UTF-8",
+                                        "HOME",
+                                        "/Users/secret",
+                                        "ATHENA_MCP_SECRET_KEY",
+                                        "super-master-key",
+                                        "AWS_SECRET_ACCESS_KEY",
+                                        "aws-leak"),
+                                okHttpClient,
+                                Duration.ofSeconds(5),
+                                1024 * 1024));
 
         Map<String, String> env =
                 client.buildStdioEnvironment(Map.of("MCP_API_TOKEN", "server-token-123"));
@@ -513,12 +528,13 @@ class McpTransportClientTest {
                         + "done";
 
         McpTransportClient client =
-                new McpTransportClient(
-                        Set.of("PATH"),
-                        Map.of("PATH", "/bin:/usr/bin", "ATHENA_SECRET", "forbidden"),
-                        okHttpClient,
-                        Duration.ofSeconds(5),
-                        1024 * 1024);
+                track(
+                        new McpTransportClient(
+                                Set.of("PATH"),
+                                Map.of("PATH", "/bin:/usr/bin", "ATHENA_SECRET", "forbidden"),
+                                okHttpClient,
+                                Duration.ofSeconds(5),
+                                1024 * 1024));
 
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         List<DiscoveredMcpTool> tools = client.discover(config, Map.of("MY_SECRET", "val42"));
@@ -568,8 +584,9 @@ class McpTransportClientTest {
                         + "done";
 
         McpTransportClient client =
-                new McpTransportClient(
-                        Set.of(), Map.of(), okHttpClient, Duration.ofSeconds(5), 1024 * 1024);
+                track(
+                        new McpTransportClient(
+                                Set.of(), Map.of(), okHttpClient, Duration.ofSeconds(5), 1024 * 1024));
 
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         JsonNode callResult =
@@ -694,12 +711,13 @@ class McpTransportClientTest {
     @Test
     void stdioSupportsModernProtocolVersionsAndRejectsMissingOutputSchema() {
         McpTransportClient client =
-                new McpTransportClient(
-                        Set.of("PATH"),
-                        Map.of("PATH", "/bin:/usr/bin"),
-                        okHttpClient,
-                        Duration.ofSeconds(5),
-                        1024 * 1024);
+                track(
+                        new McpTransportClient(
+                                Set.of("PATH"),
+                                Map.of("PATH", "/bin:/usr/bin"),
+                                okHttpClient,
+                                Duration.ofSeconds(5),
+                                1024 * 1024));
 
         // 1. 2025-06-18 + 合法 outputSchema -> 正常发现
         String okScript =
@@ -732,6 +750,738 @@ class McpTransportClientTest {
                                 Map.of()));
         assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
         assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
+    }
+
+    private McpTransportClient newPoolClient(
+            AtomicLong ticker, McpSessionPoolProperties poolProperties) {
+        return track(
+                new McpTransportClient(
+                        Set.of("PATH"),
+                        Map.of("PATH", "/usr/bin:/bin"),
+                        okHttpClient,
+                        Duration.ofSeconds(5),
+                        TEST_MAX_RESPONSE_BYTES,
+                        poolProperties,
+                        ticker::get));
+    }
+
+    private static String initializeResultJson(String idJson, String protocolVersion) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":"
+                + idJson
+                + ",\"result\":{\"protocolVersion\":\""
+                + protocolVersion
+                + "\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"pool\",\"version\":\"1.0\"}}}";
+    }
+
+    private static String toolsListResultJson(String idJson) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":"
+                + idJson
+                + ",\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"回显\","
+                + "\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}";
+    }
+
+    private static String toolResultJson(String idJson, String text) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":"
+                + idJson
+                + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\""
+                + text
+                + "\"}]}}";
+    }
+
+    private static String pingResultJson(String idJson) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{}}";
+    }
+
+    @Test
+    void poolReusesHttpSessionAndIsolatesServersConfigsAndSecrets() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        List<String> toolSessions = Collections.synchronizedList(new ArrayList<>());
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "sess-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String session =
+                            String.valueOf(exchange.getRequestHeaders().getFirst("Mcp-Session-Id"));
+                    if ("tools/list".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolsListResultJson(idJson));
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        toolSessions.add(session);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                toolResultJson(idJson, "ok:" + session));
+                        return;
+                    }
+                    if ("ping".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", pingResultJson(idJson));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        Map<String, String> secrets = Map.of("Authorization", "Bearer srv-a");
+
+        List<DiscoveredMcpTool> tools = client.discover("srv-a", config, secrets);
+        assertEquals(1, tools.size());
+        assertEquals(1, initializeCount.get());
+        JsonNode first =
+                client.callTool(
+                        "srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5));
+        JsonNode second =
+                client.callTool(
+                        "srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok:sess-1", first.get("content").get(0).get("text").asText());
+        assertEquals("ok:sess-1", second.get("content").get(0).get("text").asText());
+        assertEquals(1, initializeCount.get());
+        assertEquals(List.of("sess-1", "sess-1"), toolSessions);
+        assertEquals(1, client.sessionCount());
+
+        JsonNode otherServer =
+                client.callTool(
+                        "srv-b", config, secrets, "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok:sess-2", otherServer.get("content").get(0).get("text").asText());
+        assertEquals(2, initializeCount.get());
+        assertEquals(2, client.sessionCount());
+
+        httpsServer.createContext(
+                "/rpc2",
+                exchange -> {
+                    HttpHandler handler = activeHandler.get();
+                    handler.handle(exchange);
+                });
+        StreamableHttpConfig otherConfig = new StreamableHttpConfig(rpcUrl.replace("/rpc", "/rpc2"));
+        assertEquals(1, client.discover("srv-a", otherConfig, secrets).size());
+        assertEquals(3, initializeCount.get());
+        assertEquals(2, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+
+        Map<String, String> rotatedSecrets = Map.of("Authorization", "Bearer srv-a-rotated");
+        JsonNode rotated =
+                client.callTool(
+                        "srv-a",
+                        otherConfig,
+                        rotatedSecrets,
+                        "echo",
+                        Map.of(),
+                        Duration.ofSeconds(5));
+        assertEquals("ok:sess-4", rotated.get("content").get(0).get("text").asText());
+        assertEquals(4, initializeCount.get());
+        assertEquals(2, client.sessionCount());
+        assertEquals(2, client.closedSessionCount());
+
+        client.close();
+        assertEquals(0, client.sessionCount());
+        assertEquals(4, client.closedSessionCount());
+    }
+
+    @Test
+    void poolSharesSessionAcrossConcurrentToolCalls() throws Exception {
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicInteger toolCallCount = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "conc-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        toolCallCount.incrementAndGet();
+                        sleepQuietly(40L);
+                        JsonNode node = MAPPER.readTree(body);
+                        String n = node.path("params").path("arguments").path("n").asText();
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                toolResultJson(idJson, "echo:" + n));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        int taskCount = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(taskCount);
+        CountDownLatch ready = new CountDownLatch(taskCount);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < taskCount; i++) {
+                int index = i;
+                futures.add(
+                        executor.submit(
+                                () -> {
+                                    ready.countDown();
+                                    start.await(5, TimeUnit.SECONDS);
+                                    JsonNode result =
+                                            client.callTool(
+                                                    "srv-concurrent",
+                                                    config,
+                                                    Map.of(),
+                                                    "echo",
+                                                    Map.of("n", index),
+                                                    Duration.ofSeconds(10));
+                                    return result.get("content").get(0).get("text").asText();
+                                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            for (int i = 0; i < taskCount; i++) {
+                assertEquals("echo:" + i, futures.get(i).get(10, TimeUnit.SECONDS));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(1, initializeCount.get());
+        assertEquals(taskCount, toolCallCount.get());
+        assertEquals(1, client.sessionCount());
+    }
+
+    @Test
+    void evictsIdleAndExpiredSessionsWithInjectableTicker() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "idle-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok"));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 10, 100, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        JsonNode first =
+                client.callTool(
+                        "srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok", first.get("content").get(0).get("text").asText());
+        assertEquals(1, client.sessionCount());
+        assertEquals(1, initializeCount.get());
+
+        ticker.addAndGet(Duration.ofSeconds(11).toNanos());
+        client.evictExpiredSessions();
+        assertEquals(0, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+
+        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(2, initializeCount.get());
+        assertEquals(1, client.sessionCount());
+        ticker.addAndGet(Duration.ofSeconds(101).toNanos());
+        client.evictExpiredSessions();
+        assertEquals(0, client.sessionCount());
+        assertEquals(2, client.closedSessionCount());
+
+        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(3, initializeCount.get());
+        assertEquals(1, client.sessionCount());
+    }
+
+    @Test
+    void enforcesMaxSessionsByEvictingOldestIdleSession() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "max-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok"));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 0, 0, 2, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        for (String serverId : List.of("srv-1", "srv-2", "srv-3")) {
+            ticker.addAndGet(Duration.ofSeconds(1).toNanos());
+            JsonNode result =
+                    client.callTool(
+                            serverId, config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+            assertEquals("ok", result.get("content").get(0).get("text").asText());
+        }
+        assertEquals(3, initializeCount.get());
+        assertEquals(2, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+
+        client.callTool("srv-1", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(4, initializeCount.get());
+        assertEquals(2, client.sessionCount());
+        assertEquals(2, client.closedSessionCount());
+        client.callTool("srv-3", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(4, initializeCount.get());
+    }
+
+    @Test
+    void rebuildsAndRetriesOnceWhenServerRejectsSession() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicBoolean rejectAll = new AtomicBoolean(false);
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "retry-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        String session =
+                                String.valueOf(
+                                        exchange.getRequestHeaders().getFirst("Mcp-Session-Id"));
+                        if (rejectAll.get() || "retry-1".equals(session)) {
+                            sendResponse(exchange, 404, "text/plain", "");
+                            return;
+                        }
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                toolResultJson(idJson, "ok:" + session));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        JsonNode result =
+                client.callTool(
+                        "srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok:retry-2", result.get("content").get(0).get("text").asText());
+        assertEquals(2, initializeCount.get());
+        assertEquals(1, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+
+        rejectAll.set(true);
+        int before = initializeCount.get();
+        DomainException ex =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                client.callTool(
+                                        "srv-retry",
+                                        config,
+                                        Map.of(),
+                                        "echo",
+                                        Map.of(),
+                                        Duration.ofSeconds(5)));
+        assertEquals("mcp_tool_protocol_failed", ex.getCode());
+        assertEquals(before + 1, initializeCount.get());
+        assertEquals(0, client.sessionCount());
+    }
+
+    @Test
+    void retriesInitializationFailureOnceWithFreshSession() {
+        AtomicInteger initializeAttempts = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeAttempts.incrementAndGet();
+                        if (n == 1) {
+                            exchange.close();
+                            return;
+                        }
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "init-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/list".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolsListResultJson(idJson));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        List<DiscoveredMcpTool> tools =
+                client.discover(
+                        "srv-init-retry",
+                        new StreamableHttpConfig(rpcUrl),
+                        Map.of());
+        assertEquals(1, tools.size());
+        assertEquals(2, initializeAttempts.get());
+        assertEquals(1, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+    }
+
+    @Test
+    void healthCheckPingsIdleSessionAndRebuildsWhenPingFails() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicInteger pingCount = new AtomicInteger();
+        AtomicBoolean failPing = new AtomicBoolean(false);
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "health-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("ping".equals(method)) {
+                        pingCount.incrementAndGet();
+                        if (failPing.get()) {
+                            sendResponse(exchange, 404, "text/plain", "");
+                            return;
+                        }
+                        sendResponse(exchange, 200, "application/json", pingResultJson(idJson));
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok"));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 5));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        assertEquals(
+                "ok",
+                client.callTool(
+                                "srv-health",
+                                config,
+                                Map.of(),
+                                "echo",
+                                Map.of(),
+                                Duration.ofSeconds(5))
+                        .get("content")
+                        .get(0)
+                        .get("text")
+                        .asText());
+        assertEquals(0, pingCount.get());
+
+        ticker.set(Duration.ofSeconds(6).toNanos());
+        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(1, pingCount.get());
+        assertEquals(1, initializeCount.get());
+
+        ticker.addAndGet(Duration.ofSeconds(1).toNanos());
+        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(1, pingCount.get());
+
+        failPing.set(true);
+        ticker.addAndGet(Duration.ofSeconds(6).toNanos());
+        JsonNode rebuilt =
+                client.callTool(
+                        "srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok", rebuilt.get("content").get(0).get("text").asText());
+        assertEquals(2, pingCount.get());
+        assertEquals(2, initializeCount.get());
+        assertEquals(1, client.sessionCount());
+        assertEquals(1, client.closedSessionCount());
+    }
+
+    @Test
+    void stdioPoolReusesSubprocessAndClosesItOnShutdown() throws Exception {
+        Path statusFile = Files.createTempFile("athena-mcp-pool-", ".log");
+        String script =
+                "echo started >> \"$1\"; "
+                        + "trap 'echo stopped >> \"$1\"; exit 0' TERM INT; "
+                        + "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"pool\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
+                        + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done; echo stopped >> \"$1\"";
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        try {
+            StdioConfig config =
+                    new StdioConfig(
+                            "/bin/sh",
+                            List.of("-c", script, "pool-test", statusFile.toString()),
+                            "/tmp");
+            Map<String, String> secrets = Map.of("MY_SECRET", "pool");
+            assertEquals(1, client.discover("srv-stdio", config, secrets).size());
+            JsonNode first =
+                    client.callTool(
+                            "srv-stdio",
+                            config,
+                            secrets,
+                            "echo",
+                            Map.of(),
+                            Duration.ofSeconds(5));
+            JsonNode second =
+                    client.callTool(
+                            "srv-stdio",
+                            config,
+                            secrets,
+                            "echo",
+                            Map.of(),
+                            Duration.ofSeconds(5));
+            assertEquals("ok:pool", first.get("content").get(0).get("text").asText());
+            assertEquals("ok:pool", second.get("content").get(0).get("text").asText());
+            assertEquals(1, client.sessionCount());
+            List<String> lines = Files.readAllLines(statusFile);
+            assertEquals(1, lines.stream().filter("started"::equals).count());
+            assertEquals(0, lines.stream().filter("stopped"::equals).count());
+
+            client.close();
+            assertEquals(0, client.sessionCount());
+            long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            boolean stopped = false;
+            while (System.nanoTime() < waitDeadline) {
+                List<String> current = Files.readAllLines(statusFile);
+                if (current.stream().anyMatch("stopped"::equals)) {
+                    stopped = true;
+                    break;
+                }
+                Thread.sleep(25L);
+            }
+            assertTrue(stopped, "关闭客户端后 stdio 子进程应被终止");
+        } finally {
+            client.close();
+            Files.deleteIfExists(statusFile);
+        }
+    }
+
+    @Test
+    void fingerprintCoversConfigAndSecretsWithoutExposingPlaintext() {
+        StreamableHttpConfig http = new StreamableHttpConfig("https://example.com/rpc");
+        Map<String, String> secrets = Map.of("Authorization", "Bearer secret-token-123");
+        String base = McpTransportClient.configFingerprint(http, secrets);
+        assertTrue(base.matches("[0-9a-f]{64}"));
+        assertFalse(base.contains("secret-token-123"));
+        assertFalse(base.contains("Authorization"));
+        assertEquals(base, McpTransportClient.configFingerprint(http, Map.of("Authorization", "Bearer secret-token-123")));
+        assertFalse(
+                base.equals(
+                        McpTransportClient.configFingerprint(
+                                http, Map.of("Authorization", "Bearer secret-token-456"))));
+        assertFalse(
+                base.equals(
+                        McpTransportClient.configFingerprint(
+                                http, Map.of("X-Api-Key", "Bearer secret-token-123"))));
+        assertFalse(
+                base.equals(
+                        McpTransportClient.configFingerprint(
+                                new StreamableHttpConfig("https://example.com/rpc2"), secrets)));
+
+        StdioConfig stdio = new StdioConfig("/bin/sh", List.of("-c", "run"), "/tmp");
+        String stdioBase = McpTransportClient.configFingerprint(stdio, Map.of());
+        assertEquals(
+                stdioBase,
+                McpTransportClient.configFingerprint(
+                        new StdioConfig("/bin/sh", List.of("-c", "run"), "/tmp"), Map.of()));
+        assertFalse(
+                stdioBase.equals(
+                        McpTransportClient.configFingerprint(
+                                new StdioConfig("/bin/sh", List.of("-c", "run2"), "/tmp"),
+                                Map.of())));
+        assertFalse(
+                stdioBase.equals(
+                        McpTransportClient.configFingerprint(
+                                new StdioConfig("/bin/bash", List.of("-c", "run"), "/tmp"),
+                                Map.of())));
+        assertFalse(
+                stdioBase.equals(
+                        McpTransportClient.configFingerprint(
+                                new StdioConfig("/bin/sh", List.of("-c", "run"), "/var"),
+                                Map.of())));
+        assertFalse(
+                stdioBase.equals(
+                        McpTransportClient.configFingerprint(
+                                stdio, Map.of("MY_SECRET", "value"))));
+        assertFalse(
+                McpTransportClient.configFingerprint(
+                                new StdioConfig("/bin/sh", List.of("-c", "run", "extra"), "/tmp"),
+                                Map.of())
+                        .equals(stdioBase));
+    }
+
+    @Test
+    void disabledPoolFallsBackToEphemeralClients() {
+        AtomicInteger initializeCount = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "eph-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok"));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        McpTransportClient client =
+                newPoolClient(
+                        new AtomicLong(), new McpSessionPoolProperties(false, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals(2, initializeCount.get());
+        assertEquals(0, client.sessionCount());
     }
 
     private static String readRequestBody(HttpExchange exchange) throws IOException {

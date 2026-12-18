@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.TextEmbeddingPort;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.QdrantProperties;
+import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.MemoryIntegrationTestSupport;
 import com.athena.memory.client.MemoryQdrantClient;
@@ -18,6 +20,11 @@ import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.enums.MemoryCategory;
 import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -157,8 +164,15 @@ class MemoryIndexServiceBackpressureTest {
                         assertTrue(qdrantClient.upsertedIds.contains("umem_2"));
 
                         // 真实 Postgres 回查：仅 umem_3 存活，umem_deleted 已不存在
-                        service.reconcileOrphanVectors(pg.memoryMapper(), 10, 1);
-                        service.awaitPendingWritesForTest();
+                        // 写队列容量有限，单次对账被拒的任务会重新登记，由后续对账轮次重放
+                        for (int pass = 0;
+                                pass < 6
+                                        && (service.getPendingReindexCount() > 0
+                                                || service.getPendingProjectDeleteCount() > 0);
+                                pass++) {
+                            service.reconcileOrphanVectors(pg.memoryMapper(), 10, 1);
+                            service.awaitPendingWritesForTest();
+                        }
 
                         assertEquals(0, service.getPendingReindexCount());
                         assertEquals(0, service.getPendingProjectDeleteCount());
@@ -215,12 +229,17 @@ class MemoryIndexServiceBackpressureTest {
             // 占满容量为 1 的等待队列
             Future<SearchCandidatesResult> f3 = callers.submit(
                     () -> service.searchCandidates("u1", null, null, null, null, "q3", 5, 2_000L));
-            Thread.sleep(50L);
+            long submitDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (service.getSearchSubmittedTotal() < 3 && System.nanoTime() < submitDeadlineNanos) {
+                Thread.sleep(10L);
+            }
+            assertEquals(3L, service.getSearchSubmittedTotal());
 
             // 第 4 个检索请求超出并发与等待上限，应直接降级（degraded=true）返回
             SearchCandidatesResult overflow = service.searchCandidates(
                     "u1", null, null, null, null, "q4", 5, 2_000L);
             assertTrue(overflow.degraded());
+            assertEquals(3L, service.getSearchSubmittedTotal());
 
             releaseSearch.countDown();
             f1.get(5, TimeUnit.SECONDS);
@@ -230,6 +249,125 @@ class MemoryIndexServiceBackpressureTest {
             releaseSearch.countDown();
             callers.shutdownNow();
             service.shutdown();
+        }
+    }
+
+    @Test
+    void searchExecutorRejectionReleasesAdmissionPermitWithoutSubmittingTask() {
+        RecordingQdrantClient qdrantClient = new RecordingQdrantClient();
+        TextEmbeddingPort embedding = new TextEmbeddingPort() {
+            @Override
+            public boolean isConfigured() {
+                return true;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                return List.of(new float[] {0.1f});
+            }
+        };
+        MemoryIndexService service = new MemoryIndexService(
+                qdrantClient, embedding, new ChineseTokenizer(), 1, 1, 4);
+        int initialPermits = service.getAvailableSearchAdmissionPermits();
+        service.shutdown();
+
+        SearchCandidatesResult result = service.searchCandidates(
+                "u1", null, null, null, null, "q", 5, 2_000L);
+
+        assertTrue(result.degraded());
+        assertEquals(0L, service.getSearchSubmittedTotal());
+        assertEquals(initialPermits, service.getAvailableSearchAdmissionPermits());
+    }
+
+    @Test
+    void searchTimeoutCancelsSlowHttpEmbeddingAndReleasesPermitsForNextCall() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        CountDownLatch slowEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/v1/embeddings", exchange -> {
+            int seq = requests.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            if (seq == 1) {
+                slowEntered.countDown();
+                try {
+                    releaseSlow.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] body = "{\"data\":[{\"index\":0,\"embedding\":[0.1,0.2,0.3]}]}"
+                    .getBytes(StandardCharsets.UTF_8);
+            try {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(body);
+                }
+            } catch (IOException ignored) {
+                // 首个请求超时取消后客户端已关闭连接
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        OkHttpClient http = new OkHttpClient.Builder().build();
+        try {
+            EmbeddingProperties props = TestProperties.embedding()
+                    .baseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
+                    .dimensions(3)
+                    .timeoutSeconds(30.0)
+                    .build();
+            RemoteEmbeddingClient remote = new RemoteEmbeddingClient(props, http);
+            // 忽略调用方预算，使 HTTP callTimeout 保持 30s，验证中断触发 call.cancel() 而非等待 callTimeout
+            TextEmbeddingPort embedding = new TextEmbeddingPort() {
+                @Override
+                public boolean isConfigured() {
+                    return remote.isConfigured();
+                }
+
+                @Override
+                public List<float[]> embed(List<String> texts) {
+                    return remote.embed(texts);
+                }
+            };
+            MemoryIndexService service = new MemoryIndexService(
+                    new RecordingQdrantClient(), embedding, new ChineseTokenizer(), 1, 1, 4);
+            try {
+                long firstStartedAt = System.nanoTime();
+                SearchCandidatesResult first = service.searchCandidates(
+                        "u1", null, null, null, null, "slow", 5, 200L);
+                long firstElapsedMs =
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - firstStartedAt);
+                assertTrue(first.degraded());
+                assertTrue(slowEntered.await(2, TimeUnit.SECONDS));
+                assertTrue(firstElapsedMs < 1_200L, "firstElapsedMs=" + firstElapsedMs);
+
+                long secondStartedAt = System.nanoTime();
+                SearchCandidatesResult second = service.searchCandidates(
+                        "u1", null, null, null, null, "fast", 5, 2_000L);
+                long secondElapsedMs =
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - secondStartedAt);
+                assertFalse(second.degraded());
+                assertTrue(secondElapsedMs < 1_500L, "secondElapsedMs=" + secondElapsedMs);
+                assertEquals(2, requests.get());
+
+                long permitDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                while (service.getAvailableSearchAdmissionPermits() < 2
+                        && System.nanoTime() < permitDeadlineNanos) {
+                    Thread.sleep(10L);
+                }
+                assertEquals(2, service.getAvailableSearchAdmissionPermits());
+            } finally {
+                releaseSlow.countDown();
+                service.shutdown();
+            }
+        } finally {
+            releaseSlow.countDown();
+            http.dispatcher().executorService().shutdown();
+            http.connectionPool().evictAll();
+            server.stop(0);
         }
     }
 

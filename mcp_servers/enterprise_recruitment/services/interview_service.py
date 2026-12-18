@@ -12,8 +12,16 @@ from mcp_servers.enterprise_recruitment.auth import (
     project_bgc,
     project_candidate,
 )
-from mcp_servers.enterprise_recruitment.clock import add_hours_iso, parse_iso_datetime
-from mcp_servers.enterprise_recruitment.db import RecruitmentDB, next_entity_id
+from mcp_servers.enterprise_recruitment.clock import (
+    add_hours_iso,
+    format_iso,
+    parse_iso_datetime,
+)
+from mcp_servers.enterprise_recruitment.db import (
+    RecruitmentDB,
+    next_entity_id,
+    replace_interview_interviewers,
+)
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
 from mcp_servers.enterprise_recruitment.services import (
     execute_read_tool,
@@ -38,44 +46,49 @@ def _intervals_overlap(s1: str, e1: str, s2: str, e2: str) -> bool:
     return ds1 < de2 and ds2 < de1
 
 
+def _normalize_timestamp(value: str | None, field_name: str) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return format_iso(parse_iso_datetime(value, field_name))
+
+
 def check_interview_rounds_complete(
     conn: sqlite3.Connection, application_id: str
 ) -> tuple[bool, dict[str, Any]]:
     """校验投递是否满足岗位要求的全部面试轮次与正向面评门禁（R10）。"""
-    app = conn.execute(
-        "SELECT * FROM applications WHERE application_id = ?", (application_id,)
+    app_req = conn.execute(
+        "SELECT a.application_id, r.required_interview_rounds_json "
+        "FROM applications a JOIN requisitions r ON a.req_id = r.req_id "
+        "WHERE a.application_id = ?",
+        (application_id,),
     ).fetchone()
-    if app is None:
+    if app_req is None:
         raise RecruitmentError(
             ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
         )
-    req = conn.execute(
-        "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
-    ).fetchone()
-    required_rounds: list[str] = json.loads(req["required_interview_rounds_json"])
-
-    interviews = conn.execute(
-        "SELECT * FROM interviews WHERE application_id = ? AND status = 'COMPLETED'",
+    required_rounds: list[str] = json.loads(app_req["required_interview_rounds_json"])
+    round_rows = conn.execute(
+        "SELECT i.round_type, i.interview_id, fb.recommendation "
+        "FROM interviews i "
+        "LEFT JOIN interview_feedbacks fb ON fb.interview_id = i.interview_id "
+        "WHERE i.application_id = ? AND i.status = 'COMPLETED'",
         (application_id,),
     ).fetchall()
-    iv_by_round: dict[str, list[sqlite3.Row]] = {}
-    for iv in interviews:
-        iv_by_round.setdefault(str(iv["round_type"]), []).append(iv)
+    round_types: set[str] = set()
+    recs_by_round: dict[str, list[str]] = {}
+    for row in round_rows:
+        rtype = str(row["round_type"])
+        round_types.add(rtype)
+        if row["recommendation"] is not None:
+            recs_by_round.setdefault(rtype, []).append(str(row["recommendation"]))
 
     missing_rounds: list[str] = []
     negative_rounds: list[str] = []
     for rtype in required_rounds:
-        ivs = iv_by_round.get(rtype, [])
-        if not ivs:
+        if rtype not in round_types:
             missing_rounds.append(rtype)
             continue
-        iv_ids = [iv["interview_id"] for iv in ivs]
-        placeholders = ",".join("?" for _ in iv_ids)
-        fbs = conn.execute(
-            f"SELECT recommendation FROM interview_feedbacks WHERE interview_id IN ({placeholders})",
-            iv_ids,
-        ).fetchall()
-        recs = [fb["recommendation"] for fb in fbs]
+        recs = recs_by_round.get(rtype, [])
         if "NO_HIRE" in recs or not any(r in ("HIRE", "STRONG_HIRE") for r in recs):
             negative_rounds.append(rtype)
 
@@ -99,42 +112,61 @@ def _check_schedule_conflicts(
     room_id: str | None,
     exclude_interview_id: str | None = None,
 ) -> None:
-    if parse_iso_datetime(end_at) <= parse_iso_datetime(start_at):
+    start_norm = format_iso(parse_iso_datetime(start_at, "start_at"))
+    end_norm = format_iso(parse_iso_datetime(end_at, "end_at"))
+    if parse_iso_datetime(end_norm) <= parse_iso_datetime(start_norm):
         raise RecruitmentError(
             ErrorCode.INVALID_PARAMETER, "面试结束时间必须晚于开始时间。"
         )
 
     # 1. 面试官槽位冲突与既有面试重叠
-    for emp_id in interviewer_ids:
+    unique_interviewers = list(dict.fromkeys(interviewer_ids))
+    if unique_interviewers:
+        placeholders = ",".join("?" for _ in unique_interviewers)
         slot_rows = conn.execute(
-            "SELECT slot_id, start_at, end_at, status, booked_interview_id FROM interviewer_slots "
-            "WHERE interviewer_id = ? AND status IN ('BOOKED', 'BLOCKED')",
-            (emp_id,),
+            f"SELECT interviewer_id, slot_id, start_at, end_at, status, booked_interview_id "
+            f"FROM interviewer_slots WHERE interviewer_id IN ({placeholders}) "
+            f"AND status IN ('BOOKED', 'BLOCKED') AND start_at < ? AND end_at > ? "
+            f"ORDER BY rowid ASC",
+            [*unique_interviewers, end_norm, start_norm],
         ).fetchall()
+        slots_by_interviewer: dict[str, list[sqlite3.Row]] = {}
         for slot in slot_rows:
-            if (
-                exclude_interview_id
-                and slot["booked_interview_id"] == exclude_interview_id
-            ):
-                continue
-            if _intervals_overlap(start_at, end_at, slot["start_at"], slot["end_at"]):
-                raise RecruitmentError(
-                    ErrorCode.SCHEDULE_CONFLICT,
-                    f"面试官 {emp_id} 在时段 {start_at}~{end_at} 存在已占用或屏蔽槽位（{slot['slot_id']}）。",
-                    {
-                        "conflict_type": "INTERVIEWER_SLOT",
-                        "interviewer_id": emp_id,
-                        "slot_id": slot["slot_id"],
-                    },
-                )
+            slots_by_interviewer.setdefault(str(slot["interviewer_id"]), []).append(slot)
+        for emp_id in interviewer_ids:
+            for slot in slots_by_interviewer.get(emp_id, ()):
+                if (
+                    exclude_interview_id
+                    and slot["booked_interview_id"] == exclude_interview_id
+                ):
+                    continue
+                if _intervals_overlap(
+                    start_norm, end_norm, slot["start_at"], slot["end_at"]
+                ):
+                    raise RecruitmentError(
+                        ErrorCode.SCHEDULE_CONFLICT,
+                        f"面试官 {emp_id} 在时段 {start_at}~{end_at} 存在已占用或屏蔽槽位（{slot['slot_id']}）。",
+                        {
+                            "conflict_type": "INTERVIEWER_SLOT",
+                            "interviewer_id": emp_id,
+                            "slot_id": slot["slot_id"],
+                        },
+                    )
 
-    active_ivs = conn.execute(
-        "SELECT interview_id, application_id, room_id, interviewer_ids_json, start_at, end_at "
-        "FROM interviews WHERE status NOT IN ('CANCELLED', 'CANDIDATE_NO_SHOW')"
-    ).fetchall()
+    active_sql = (
+        "SELECT i.interview_id, i.application_id, i.room_id, i.interviewer_ids_json, "
+        "i.start_at, i.end_at, a.candidate_id "
+        "FROM interviews i JOIN applications a ON a.application_id = i.application_id "
+        "WHERE i.status NOT IN ('CANCELLED', 'CANDIDATE_NO_SHOW') "
+        "AND i.start_at < ? AND i.end_at > ?"
+    )
+    active_params: list[Any] = [end_norm, start_norm]
+    if exclude_interview_id:
+        active_sql += " AND i.interview_id != ?"
+        active_params.append(exclude_interview_id)
+    active_sql += " ORDER BY i.rowid ASC"
+    active_ivs = conn.execute(active_sql, active_params).fetchall()
     for iv in active_ivs:
-        if exclude_interview_id and iv["interview_id"] == exclude_interview_id:
-            continue
         if not _intervals_overlap(start_at, end_at, iv["start_at"], iv["end_at"]):
             continue
         iv_emps = set(json.loads(iv["interviewer_ids_json"]))
@@ -159,11 +191,7 @@ def _check_schedule_conflicts(
                     "conflict_interview_id": iv["interview_id"],
                 },
             )
-        iv_app = conn.execute(
-            "SELECT candidate_id FROM applications WHERE application_id = ?",
-            (iv["application_id"],),
-        ).fetchone()
-        if iv_app is not None and iv_app["candidate_id"] == candidate_id:
+        if iv["candidate_id"] == candidate_id:
             raise RecruitmentError(
                 ErrorCode.SCHEDULE_CONFLICT,
                 f"候选人 {candidate_id} 在时段 {start_at}~{end_at} 已有其他面试 {iv['interview_id']}。",
@@ -191,13 +219,18 @@ def _check_conflict_of_interest(
         )
 
     cand_company = (cand_row["current_company"] or "").strip()
-    if not cand_company:
+    if not cand_company or not interviewer_ids:
         return
+    unique_interviewers = list(dict.fromkeys(interviewer_ids))
+    placeholders = ",".join("?" for _ in unique_interviewers)
+    emp_rows = conn.execute(
+        f"SELECT employee_id, prior_companies_json FROM employees "
+        f"WHERE employee_id IN ({placeholders})",
+        unique_interviewers,
+    ).fetchall()
+    employees = {str(row["employee_id"]): row for row in emp_rows}
     for emp_id in interviewer_ids:
-        emp = conn.execute(
-            "SELECT employee_id, prior_companies_json FROM employees WHERE employee_id = ?",
-            (emp_id,),
-        ).fetchone()
+        emp = employees.get(emp_id)
         if emp is None:
             raise RecruitmentError(ErrorCode.NOT_FOUND, f"面试官 {emp_id} 不存在。")
         prior_companies = set(json.loads(emp["prior_companies_json"]))
@@ -372,12 +405,22 @@ class InterviewService:
                     placeholders = ",".join("?" for _ in emps)
                     where.append(f"interviewer_id IN ({placeholders})")
                     params.extend(emps)
-                if start_at:
+                start_filter = _normalize_timestamp(start_at, "start_at")
+                end_filter = _normalize_timestamp(end_at, "end_at")
+                if (
+                    start_filter is not None
+                    and end_filter is not None
+                    and parse_iso_datetime(end_filter) <= parse_iso_datetime(start_filter)
+                ):
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER, "end_at 必须晚于 start_at。"
+                    )
+                if start_filter is not None:
                     where.append("start_at >= ?")
-                    params.append(start_at)
-                if end_at:
+                    params.append(start_filter)
+                if end_filter is not None:
                     where.append("end_at <= ?")
-                    params.append(end_at)
+                    params.append(end_filter)
                 slots = [
                     dict(r)
                     for r in conn.execute(
@@ -463,14 +506,16 @@ class InterviewService:
                 _check_conflict_of_interest(
                     conn, app_row=app, cand_row=cand, interviewer_ids=interviewer_ids
                 )
+                start_key = format_iso(parse_iso_datetime(start_at, "start_at"))
+                end_key = format_iso(parse_iso_datetime(end_at, "end_at"))
                 # R07 三维冲突校验
                 _check_schedule_conflicts(
                     conn,
                     application_id=application_id,
                     candidate_id=cand["candidate_id"],
                     interviewer_ids=interviewer_ids,
-                    start_at=start_at,
-                    end_at=end_at,
+                    start_at=start_key,
+                    end_at=end_key,
                     mode=mode_u,
                     room_id=room_id,
                 )
@@ -483,7 +528,7 @@ class InterviewService:
                 iv_id = next_entity_id(
                     conn, "interviews", "interview_id", "IV-2026-", width=3
                 )
-                feedback_due = add_hours_iso(end_at, 24.0)
+                feedback_due = add_hours_iso(end_key, 24.0)
                 conn.execute(
                     "INSERT INTO interviews "
                     "(interview_id, application_id, round_no, round_type, mode, room_id, interviewer_ids_json, "
@@ -497,17 +542,18 @@ class InterviewService:
                         mode_u,
                         room_id if mode_u == "ONSITE" else None,
                         json.dumps(interviewer_ids, ensure_ascii=False),
-                        start_at,
-                        end_at,
+                        start_key,
+                        end_key,
                         feedback_due,
                     ),
                 )
+                replace_interview_interviewers(conn, iv_id, interviewer_ids)
                 # 占用匹配的 AVAILABLE 槽位
                 for emp_id in interviewer_ids:
                     conn.execute(
                         "UPDATE interviewer_slots SET status = 'BOOKED', booked_interview_id = ? "
                         "WHERE interviewer_id = ? AND status = 'AVAILABLE' AND start_at < ? AND end_at > ?",
-                        (iv_id, emp_id, end_at, start_at),
+                        (iv_id, emp_id, end_key, start_key),
                     )
                 if app["stage"] in ("APPLIED", "SCREENING", "ASSESSMENT"):
                     conn.execute(
@@ -558,13 +604,15 @@ class InterviewService:
                 _check_conflict_of_interest(
                     conn, app_row=app, cand_row=cand, interviewer_ids=new_interviewers
                 )
+                start_key = format_iso(parse_iso_datetime(start_at, "start_at"))
+                end_key = format_iso(parse_iso_datetime(end_at, "end_at"))
                 _check_schedule_conflicts(
                     conn,
                     application_id=iv["application_id"],
                     candidate_id=cand["candidate_id"],
                     interviewer_ids=new_interviewers,
-                    start_at=start_at,
-                    end_at=end_at,
+                    start_at=start_key,
+                    end_at=end_key,
                     mode=new_mode,
                     room_id=new_room,
                     exclude_interview_id=interview_id,
@@ -575,13 +623,13 @@ class InterviewService:
                     "WHERE booked_interview_id = ?",
                     (interview_id,),
                 )
-                feedback_due = add_hours_iso(end_at, 24.0)
+                feedback_due = add_hours_iso(end_key, 24.0)
                 conn.execute(
                     "UPDATE interviews SET start_at = ?, end_at = ?, mode = ?, room_id = ?, "
                     "interviewer_ids_json = ?, status = 'SCHEDULED', feedback_due_at = ? WHERE interview_id = ?",
                     (
-                        start_at,
-                        end_at,
+                        start_key,
+                        end_key,
                         new_mode,
                         new_room if new_mode == "ONSITE" else None,
                         json.dumps(new_interviewers, ensure_ascii=False),
@@ -589,11 +637,14 @@ class InterviewService:
                         interview_id,
                     ),
                 )
+                replace_interview_interviewers(
+                    conn, interview_id, new_interviewers
+                )
                 for emp_id in new_interviewers:
                     conn.execute(
                         "UPDATE interviewer_slots SET status = 'BOOKED', booked_interview_id = ? "
                         "WHERE interviewer_id = ? AND status = 'AVAILABLE' AND start_at < ? AND end_at > ?",
-                        (interview_id, emp_id, end_at, start_at),
+                        (interview_id, emp_id, end_key, start_key),
                     )
                 iv_row = dict(
                     conn.execute(
@@ -680,40 +731,51 @@ class InterviewService:
         date_to: str | None = None,
     ) -> dict[str, Any]:
         status = optional_enum(status, INTERVIEW_STATUSES, "status")
+        date_from_key = _normalize_timestamp(date_from, "date_from")
+        date_to_key = _normalize_timestamp(date_to, "date_to")
+        if (
+            date_from_key is not None
+            and date_to_key is not None
+            and parse_iso_datetime(date_from_key) > parse_iso_datetime(date_to_key)
+        ):
+            raise RecruitmentError(
+                ErrorCode.INVALID_PARAMETER, "date_from 不能晚于 date_to。"
+            )
 
         def _run(
             conn: sqlite3.Connection, op: OperatorContext, _clock: str
         ) -> dict[str, Any]:
-            where = ["i.interviewer_ids_json LIKE ?"]
-            params: list[Any] = [f'%"{op.employee_id}"%']
+            where = ["ii.interviewer_id = ?"]
+            params: list[Any] = [op.employee_id]
             if status:
                 where.append("i.status = ?")
                 params.append(status)
-            if date_from:
+            if date_from_key is not None:
                 where.append("i.start_at >= ?")
-                params.append(date_from)
-            if date_to:
+                params.append(date_from_key)
+            if date_to_key is not None:
                 where.append("i.start_at <= ?")
-                params.append(date_to)
+                params.append(date_to_key)
             rows = conn.execute(
-                f"SELECT i.*, a.req_id, r.job_title, c.name AS candidate_name "
-                f"FROM interviews i "
+                f"SELECT i.*, a.req_id, r.job_title, c.name AS candidate_name, "
+                f"CASE WHEN fb.feedback_id IS NULL THEN 0 ELSE 1 END AS _my_feedback_submitted "
+                f"FROM interview_interviewers ii "
+                f"JOIN interviews i ON i.interview_id = ii.interview_id "
                 f"JOIN applications a ON i.application_id = a.application_id "
                 f"JOIN requisitions r ON a.req_id = r.req_id "
                 f"JOIN candidates c ON a.candidate_id = c.candidate_id "
-                f"WHERE {' AND '.join(where)} ORDER BY i.start_at ASC",
+                f"LEFT JOIN interview_feedbacks fb "
+                f"ON fb.interview_id = i.interview_id AND fb.interviewer_id = ii.interviewer_id "
+                f"WHERE {' AND '.join(where)} ORDER BY i.start_at ASC, i.interview_id ASC",
                 params,
             ).fetchall()
             items = []
             for r in rows:
                 d = dict(r)
+                submitted = bool(d.pop("_my_feedback_submitted"))
                 d["interviewer_ids"] = json.loads(d.pop("interviewer_ids_json"))
                 d["sla_overdue"] = bool(d["sla_overdue"])
-                fb = conn.execute(
-                    "SELECT feedback_id FROM interview_feedbacks WHERE interview_id = ? AND interviewer_id = ?",
-                    (d["interview_id"], op.employee_id),
-                ).fetchone()
-                d["my_feedback_submitted"] = fb is not None
+                d["my_feedback_submitted"] = submitted
                 items.append(d)
             return {"items": items, "total": len(items)}
 
@@ -887,7 +949,9 @@ class InterviewService:
                         ErrorCode.INVALID_PARAMETER,
                         "ADD 槽位必须提供 start_at 与 end_at。",
                     )
-                if parse_iso_datetime(end_at) <= parse_iso_datetime(start_at):
+                start_key = format_iso(parse_iso_datetime(start_at, "start_at"))
+                end_key = format_iso(parse_iso_datetime(end_at, "end_at"))
+                if parse_iso_datetime(end_key) <= parse_iso_datetime(start_key):
                     raise RecruitmentError(
                         ErrorCode.INVALID_PARAMETER, "end_at 必须晚于 start_at。"
                     )
@@ -897,7 +961,7 @@ class InterviewService:
                 conn.execute(
                     "INSERT INTO interviewer_slots (slot_id, interviewer_id, start_at, end_at, status, booked_interview_id) "
                     "VALUES (?, ?, ?, ?, 'AVAILABLE', NULL)",
-                    (new_id, op.employee_id, start_at, end_at),
+                    (new_id, op.employee_id, start_key, end_key),
                 )
                 row = dict(
                     conn.execute(

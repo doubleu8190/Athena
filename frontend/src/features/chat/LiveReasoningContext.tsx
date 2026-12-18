@@ -1,12 +1,20 @@
-import { createContext, useContext } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
+import { getLiveReasoningRounds, subscribeLiveReasoning } from "./liveReasoningStore";
 import type { ReasoningRound } from "./model";
 
-const EMPTY_LIVE_REASONING: readonly ReasoningRound[] = [];
-
-export const LiveReasoningContext =
-  createContext<readonly ReasoningRound[]>(EMPTY_LIVE_REASONING);
-
-export function useLiveReasoning(): readonly ReasoningRound[] {
-  return useContext(LiveReasoningContext);
+export function useLiveReasoning(
+  sessionId: string,
+  runId: string | null,
+): readonly ReasoningRound[] {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      subscribeLiveReasoning(sessionId, runId, listener),
+    [runId, sessionId],
+  );
+  const getSnapshot = useCallback(
+    () => getLiveReasoningRounds(sessionId, runId),
+    [runId, sessionId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

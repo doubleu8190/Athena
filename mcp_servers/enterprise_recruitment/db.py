@@ -1,12 +1,15 @@
-"""SQLite WAL 持久化底座、28 张表 Schema DDL、事务管理、幂等缓存与确定性快照导出。"""
+"""SQLite WAL 持久化底座、28 张业务表与面试官关联索引表 Schema DDL、事务管理、幂等缓存与确定性快照导出。"""
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
 import sqlite3
 import tempfile
+import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,6 +20,8 @@ from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentErro
 BASELINE_CLOCK_ISO = "2026-11-24T09:00:00+08:00"
 BASELINE_VERSION = "1.0.0"
 COMPANY_NAME = "Athena"
+
+_MAX_CACHED_CONNECTIONS = 8
 
 ALL_TABLES: tuple[str, ...] = (
     "system_meta",
@@ -334,6 +339,12 @@ CREATE TABLE IF NOT EXISTS interviews (
     sla_overdue INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS interview_interviewers (
+    interview_id TEXT NOT NULL REFERENCES interviews(interview_id),
+    interviewer_id TEXT NOT NULL,
+    PRIMARY KEY (interview_id, interviewer_id)
+);
+
 CREATE TABLE IF NOT EXISTS interview_feedbacks (
     feedback_id TEXT PRIMARY KEY,
     interview_id TEXT NOT NULL REFERENCES interviews(interview_id),
@@ -479,6 +490,8 @@ CREATE INDEX IF NOT EXISTS idx_interviews_start_status
     ON interviews(start_at, status);
 CREATE INDEX IF NOT EXISTS idx_interviews_app
     ON interviews(application_id);
+CREATE INDEX IF NOT EXISTS idx_interview_interviewers_interviewer
+    ON interview_interviewers(interviewer_id, interview_id);
 CREATE INDEX IF NOT EXISTS idx_approval_nodes_assignee_decision
     ON approval_nodes(assignee_id, decision);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_entity
@@ -490,6 +503,190 @@ CREATE INDEX IF NOT EXISTS idx_offers_app_latest
 CREATE INDEX IF NOT EXISTS idx_ownerships_cand_status
     ON agency_ownerships(candidate_id, status);
 """
+
+
+class _CachedConnection:
+    __slots__ = ("connection", "identity", "generation")
+
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        identity: tuple[int, int],
+        generation: int,
+    ) -> None:
+        self.connection = connection
+        self.identity = identity
+        self.generation = generation
+
+
+def _close_quietly(connection: sqlite3.Connection) -> None:
+    try:
+        connection.close()
+    except Exception:
+        pass
+
+
+class _ThreadConnectionState:
+    __slots__ = ("pid", "entries")
+
+    def __init__(self) -> None:
+        self.pid = os.getpid()
+        self.entries: OrderedDict[Path, _CachedConnection] = OrderedDict()
+
+    def close_path(self, path: Path) -> None:
+        entry = self.entries.pop(path, None)
+        if entry is not None:
+            _close_quietly(entry.connection)
+
+    def close_all(self) -> None:
+        entries = list(self.entries.values())
+        self.entries.clear()
+        for entry in entries:
+            _close_quietly(entry.connection)
+
+    def __del__(self) -> None:
+        try:
+            self.close_all()
+        except Exception:
+            pass
+
+
+_STATE_LOCK = threading.RLock()
+_INITIALIZED: dict[Path, tuple[int, int, int]] = {}
+_PATH_GENERATIONS: dict[Path, int] = {}
+_THREAD_LOCAL = threading.local()
+
+
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return None
+    return (stat_result.st_dev, stat_result.st_ino)
+
+
+def _get_thread_state() -> _ThreadConnectionState:
+    state = getattr(_THREAD_LOCAL, "state", None)
+    if not isinstance(state, _ThreadConnectionState) or state.pid != os.getpid():
+        state = _ThreadConnectionState()
+        _THREAD_LOCAL.state = state
+    return state
+
+
+def _close_current_thread_connections() -> None:
+    state = getattr(_THREAD_LOCAL, "state", None)
+    if isinstance(state, _ThreadConnectionState) and state.pid == os.getpid():
+        state.close_all()
+
+
+def _reset_globals_after_fork() -> None:
+    global _STATE_LOCK, _THREAD_LOCAL
+    _STATE_LOCK = threading.RLock()
+    _THREAD_LOCAL = threading.local()
+    _INITIALIZED.clear()
+    _PATH_GENERATIONS.clear()
+
+
+atexit.register(_close_current_thread_connections)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_globals_after_fork)
+
+
+def replace_interview_interviewers(
+    conn: sqlite3.Connection, interview_id: str, interviewer_ids: list[str]
+) -> None:
+    """按面试场次同步面试官关联表，JSON 字段保持兼容。"""
+    conn.execute(
+        "DELETE FROM interview_interviewers WHERE interview_id = ?",
+        (interview_id,),
+    )
+    rows: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for emp_id in interviewer_ids:
+        key = str(emp_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append((interview_id, key))
+    if rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO interview_interviewers (interview_id, interviewer_id) "
+            "VALUES (?, ?)",
+            rows,
+        )
+
+
+def sync_all_interview_interviewers(conn: sqlite3.Connection) -> None:
+    """从 interviews.interviewer_ids_json 全量重建面试官关联表。"""
+    conn.execute("DELETE FROM interview_interviewers")
+    interview_rows = conn.execute(
+        "SELECT interview_id, interviewer_ids_json FROM interviews"
+    ).fetchall()
+    associations: list[tuple[str, str]] = []
+    for row in interview_rows:
+        raw = row[1]
+        if not raw:
+            continue
+        try:
+            interviewer_ids = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(interviewer_ids, list):
+            continue
+        seen: set[str] = set()
+        for emp_id in interviewer_ids:
+            key = str(emp_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            associations.append((row[0], key))
+    if associations:
+        conn.executemany(
+            "INSERT OR IGNORE INTO interview_interviewers (interview_id, interviewer_id) "
+            "VALUES (?, ?)",
+            associations,
+        )
+
+
+def _ensure_association_schema(conn: sqlite3.Connection) -> None:
+    table_row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'interview_interviewers'"
+    ).fetchone()
+    index_row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+        "AND name = 'idx_interview_interviewers_interviewer'"
+    ).fetchone()
+    if table_row is not None and index_row is not None:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        table_exists = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'interview_interviewers'"
+            ).fetchone()
+            is not None
+        )
+        if not table_exists:
+            conn.execute(
+                "CREATE TABLE interview_interviewers ("
+                "interview_id TEXT NOT NULL REFERENCES interviews(interview_id), "
+                "interviewer_id TEXT NOT NULL, "
+                "PRIMARY KEY (interview_id, interviewer_id))"
+            )
+        sync_all_interview_interviewers(conn)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_interview_interviewers_interviewer "
+            "ON interview_interviewers(interviewer_id, interview_id)"
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+        raise
 
 
 def resolve_db_path(cli_state_file: str | None) -> Path:
@@ -543,121 +740,200 @@ class RecruitmentDB:
         return self._db_path
 
     def connect(self) -> sqlite3.Connection:
-        """创建已启用 WAL、外键和 busy_timeout 的连接（手动管理事务）。"""
+        """创建独立的已启用 WAL、外键和 busy_timeout 的连接（调用方负责关闭）。"""
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self._db_path), timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
+        except Exception:
+            _close_quietly(conn)
+            raise
+        return conn
+
+    def close(self) -> None:
+        """关闭当前线程缓存的数据库连接。"""
+        state = _get_thread_state()
+        state.close_path(self._db_path)
+
+    def _invalidate_thread_connection(self) -> None:
+        state = _get_thread_state()
+        state.close_path(self._db_path)
+
+    def _thread_connection(self) -> sqlite3.Connection:
+        path = self._db_path
+        state = _get_thread_state()
+        identity = _file_identity(path)
+        with _STATE_LOCK:
+            generation = _PATH_GENERATIONS.get(path, 0)
+        entry = state.entries.get(path)
+        if (
+            entry is not None
+            and identity is not None
+            and entry.identity == identity
+            and entry.generation == generation
+        ):
+            state.entries.move_to_end(path)
+            return entry.connection
+        if entry is not None:
+            state.close_path(path)
+        with _STATE_LOCK:
+            stale_paths = [
+                cached_path
+                for cached_path in list(state.entries)
+                if _file_identity(cached_path) is None
+            ]
+            for stale_path in stale_paths:
+                state.close_path(stale_path)
+            while len(state.entries) >= _MAX_CACHED_CONNECTIONS:
+                oldest_path = next(iter(state.entries))
+                state.close_path(oldest_path)
+        conn = self.connect()
+        stored_identity = _file_identity(path) or identity
+        if stored_identity is not None:
+            state.entries[path] = _CachedConnection(conn, stored_identity, generation)
         return conn
 
     def ensure_initialized(self) -> None:
         """若数据库尚未初始化，则原子创建基线库。"""
-        if self._db_path.is_file() and self._db_path.stat().st_size > 0:
-            conn = self.connect()
-            try:
-                row = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='system_meta'"
-                ).fetchone()
-                if row is not None:
-                    meta = conn.execute(
-                        "SELECT value FROM system_meta WHERE key='baseline_version'"
+        path = self._db_path
+        with _STATE_LOCK:
+            identity = _file_identity(path)
+            cached = _INITIALIZED.get(path)
+            if (
+                cached is not None
+                and identity is not None
+                and cached == (os.getpid(), identity[0], identity[1])
+            ):
+                return
+            if identity is not None:
+                try:
+                    file_size = path.stat().st_size
+                except OSError:
+                    file_size = 0
+                if file_size > 0:
+                    conn = self._thread_connection()
+                    row = conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='system_meta'"
                     ).fetchone()
-                    if meta is not None:
-                        return
-            finally:
-                conn.close()
-        self.reset_to_baseline()
+                    if row is not None:
+                        meta = conn.execute(
+                            "SELECT value FROM system_meta WHERE key='baseline_version'"
+                        ).fetchone()
+                        if meta is not None:
+                            _ensure_association_schema(conn)
+                            current_identity = _file_identity(path)
+                            if current_identity is not None:
+                                _INITIALIZED[path] = (
+                                    os.getpid(),
+                                    current_identity[0],
+                                    current_identity[1],
+                                )
+                            return
+            self.reset_to_baseline()
 
     def reset_to_baseline(self) -> dict[str, Any]:
         """在同目录构建全新基线 SQLite 文件后原子替换，并清理残留 WAL/SHM 文件。"""
         from mcp_servers.enterprise_recruitment.seed_data import seed_baseline_database
 
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_fd, tmp_name = tempfile.mkstemp(
-            dir=str(self._db_path.parent),
-            prefix=f".{self._db_path.name}.",
-            suffix=".tmp",
-        )
-        os.close(tmp_fd)
-        tmp_path = Path(tmp_name)
-        try:
-            conn = sqlite3.connect(str(tmp_path), timeout=10.0, isolation_level=None)
-            conn.row_factory = sqlite3.Row
+        path = self._db_path
+        with _STATE_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_fd, tmp_name = tempfile.mkstemp(
+                dir=str(path.parent),
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+            )
+            os.close(tmp_fd)
+            tmp_path = Path(tmp_name)
             try:
-                conn.execute("PRAGMA journal_mode = DELETE;")
-                conn.execute("PRAGMA synchronous = FULL;")
-                conn.execute("PRAGMA foreign_keys = ON;")
-                conn.executescript(SCHEMA_DDL)
-                conn.execute("BEGIN IMMEDIATE;")
-                seed_baseline_database(conn)
-                conn.execute("COMMIT;")
-            except Exception:
+                conn = sqlite3.connect(str(tmp_path), timeout=10.0, isolation_level=None)
+                conn.row_factory = sqlite3.Row
                 try:
-                    conn.execute("ROLLBACK;")
-                except sqlite3.Error:
-                    pass
-                raise
-            finally:
-                conn.close()
+                    conn.execute("PRAGMA journal_mode = DELETE;")
+                    conn.execute("PRAGMA synchronous = FULL;")
+                    conn.execute("PRAGMA foreign_keys = ON;")
+                    conn.executescript(SCHEMA_DDL)
+                    conn.execute("BEGIN IMMEDIATE;")
+                    seed_baseline_database(conn)
+                    conn.execute("COMMIT;")
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK;")
+                    except sqlite3.Error:
+                        pass
+                    raise
+                finally:
+                    conn.close()
 
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(f"{self._db_path}{suffix}")
-                if sidecar.exists():
-                    sidecar.unlink(missing_ok=True)
-            os.replace(tmp_path, self._db_path)
-            tmp_path = None  # type: ignore[assignment]
+                self._invalidate_thread_connection()
+                _INITIALIZED.pop(path, None)
+                _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
+                for suffix in ("-wal", "-shm"):
+                    sidecar = Path(f"{path}{suffix}")
+                    if sidecar.exists():
+                        sidecar.unlink(missing_ok=True)
+                os.replace(tmp_path, path)
+                tmp_path = None  # type: ignore[assignment]
 
-            # 切换为 WAL 模式
-            conn2 = self.connect()
-            try:
+                identity = _file_identity(path)
+                if identity is not None:
+                    _INITIALIZED[path] = (os.getpid(), identity[0], identity[1])
+                conn2 = self._thread_connection()
                 clock_row = conn2.execute(
                     "SELECT value FROM system_meta WHERE key='virtual_clock_iso'"
                 ).fetchone()
                 clock_iso = str(clock_row[0]) if clock_row else BASELINE_CLOCK_ISO
+                return {
+                    "ok": True,
+                    "status": "reset",
+                    "state_file": str(path),
+                    "virtual_clock": clock_iso,
+                    "baseline_version": BASELINE_VERSION,
+                    "company_name": COMPANY_NAME,
+                }
             finally:
-                conn2.close()
-            return {
-                "ok": True,
-                "status": "reset",
-                "state_file": str(self._db_path),
-                "virtual_clock": clock_iso,
-                "baseline_version": BASELINE_VERSION,
-                "company_name": COMPANY_NAME,
-            }
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
 
     @contextmanager
     def read_connection(self) -> Iterator[sqlite3.Connection]:
-        """获取只读上下文连接。"""
+        """获取线程复用的只读上下文连接。"""
         self.ensure_initialized()
-        conn = self.connect()
+        conn = self._thread_connection()
         try:
             yield conn
         finally:
-            conn.close()
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
 
     @contextmanager
     def write_transaction(self) -> Iterator[sqlite3.Connection]:
-        """获取 BEGIN IMMEDIATE 原子写事务上下文。"""
+        """在线程复用连接上获取 BEGIN IMMEDIATE 原子写事务上下文。"""
         self.ensure_initialized()
-        conn = self.connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            yield conn
-            conn.execute("COMMIT;")
-        except Exception:
+        conn = self._thread_connection()
+        if conn.in_transaction:
             try:
                 conn.execute("ROLLBACK;")
             except sqlite3.Error:
                 pass
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn
+            conn.execute("COMMIT;")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
             raise
-        finally:
-            conn.close()
 
     def get_virtual_clock(self, conn: sqlite3.Connection) -> str:
         """读取库内虚拟时钟 ISO 字符串。"""

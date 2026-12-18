@@ -12,6 +12,7 @@ import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchema;
 import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.athena.auth.model.AuthModels;
 import com.athena.auth.model.AuthModels.AuthProvidersResponse;
 import com.athena.auth.model.AuthModels.IssuedAuthResult;
 import com.athena.auth.model.AuthModels.MockUserListResponse;
@@ -26,8 +27,10 @@ import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.web.DomainException;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -251,6 +254,113 @@ class AuthServiceTest {
                             .hasMessage("admin_required")
                             .extracting(e -> ((DomainException) e).getStatus())
                             .isEqualTo(HttpStatus.FORBIDDEN);
+                });
+    }
+
+    @Test
+    void authenticateAndVerifySessionUserUseSingleJoinAndPreserveInactiveSemantics()
+            throws Exception {
+        withIsolatedSchema(
+                "auth_join_path",
+                props -> props.setSessionTtlSeconds(3600),
+                null,
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    seedUser(
+                            ctx.jdbc(),
+                            "usr_join",
+                            "join@corp.com",
+                            "argon2id_test_placeholder",
+                            "Join User",
+                            UserRole.DEPT_ADMIN,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            DEFAULT_NOW);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET avatar_url = ?, job_title = ? WHERE id = ?",
+                                    "https://avatar.example/join",
+                                    "Engineer",
+                                    "usr_join");
+                    String rawToken = "join-path-token";
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO auth_sessions (id, user_id, token_sha256,"
+                                            + " expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                                    "ses_join",
+                                    "usr_join",
+                                    AuthModels.sha256Hex(rawToken),
+                                    Timestamp.from(now.plusSeconds(3600)),
+                                    Timestamp.from(now));
+
+                    ctx.statementCounter().reset();
+                    AuthContext auth = ctx.authService().authenticate(rawToken);
+                    assertThat(auth).isNotNull();
+                    assertThat(auth.sessionId()).isEqualTo("ses_join");
+                    assertThat(auth.user().id()).isEqualTo("usr_join");
+                    assertThat(auth.user().email()).isEqualTo("join@corp.com");
+                    assertThat(auth.user().displayName()).isEqualTo("Join User");
+                    assertThat(auth.user().role()).isEqualTo(UserRole.DEPT_ADMIN);
+                    assertThat(auth.user().status()).isEqualTo(UserStatus.ACTIVE);
+                    assertThat(auth.user().authProvider()).isEqualTo(AuthProvider.LOCAL);
+                    assertThat(auth.user().avatarUrl()).isEqualTo("https://avatar.example/join");
+                    assertThat(auth.user().jobTitle()).isEqualTo("Engineer");
+                    assertThat(ctx.statementCounter().count()).isEqualTo(1L);
+                    assertThat(
+                                    ctx.statementCounter()
+                                            .count(
+                                                    "com.athena.auth.mapper.AuthSessionMapper"
+                                                            + ".findActiveSessionUserByTokenHash"))
+                            .isEqualTo(1L);
+
+                    ctx.statementCounter().reset();
+                    AuthUser verified =
+                            ctx.authService().verifyActiveSessionUser("usr_join", "ses_join");
+                    assertThat(verified).isNotNull();
+                    assertThat(verified.id()).isEqualTo("usr_join");
+                    assertThat(verified.role()).isEqualTo(UserRole.DEPT_ADMIN);
+                    assertThat(ctx.statementCounter().count()).isEqualTo(1L);
+                    assertThat(
+                                    ctx.statementCounter()
+                                            .count(
+                                                    "com.athena.auth.mapper.AuthSessionMapper"
+                                                            + ".findActiveSessionUserByUserIdAndSessionId"))
+                            .isEqualTo(1L);
+
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE auth_sessions SET revoked_at = ? WHERE id = ?",
+                                    Timestamp.from(now),
+                                    "ses_join");
+                    assertThat(ctx.authService().authenticate(rawToken)).isNull();
+                    assertThat(ctx.authService().verifyActiveSessionUser("usr_join", "ses_join"))
+                            .isNull();
+
+                    ctx.jdbc()
+                            .update("UPDATE auth_sessions SET revoked_at = NULL WHERE id = ?", "ses_join");
+                    ctx.jdbc().update("UPDATE users SET status = 'disabled' WHERE id = ?", "usr_join");
+                    assertThat(ctx.authService().authenticate(rawToken)).isNull();
+                    assertThat(ctx.authService().verifyActiveSessionUser("usr_join", "ses_join"))
+                            .isNull();
+
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET status = 'active', deleted_at = ? WHERE id = ?",
+                                    Timestamp.from(now),
+                                    "usr_join");
+                    assertThat(ctx.authService().authenticate(rawToken)).isNull();
+                    assertThat(ctx.authService().verifyActiveSessionUser("usr_join", "ses_join"))
+                            .isNull();
+
+                    ctx.jdbc().update("UPDATE users SET deleted_at = NULL WHERE id = ?", "usr_join");
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE auth_sessions SET expires_at = ? WHERE id = ?",
+                                    Timestamp.from(now),
+                                    "ses_join");
+                    assertThat(ctx.authService().authenticate(rawToken)).isNull();
+                    assertThat(ctx.authService().verifyActiveSessionUser("usr_join", "ses_join"))
+                            .isNull();
                 });
     }
 

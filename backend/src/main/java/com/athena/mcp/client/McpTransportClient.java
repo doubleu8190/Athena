@@ -20,21 +20,28 @@ import io.modelcontextprotocol.client.transport.ServerParameters;
 import io.modelcontextprotocol.client.transport.StdioClientTransport;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpClientTransport;
+import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpTransportSessionNotFoundException;
 import io.modelcontextprotocol.spec.ProtocolVersions;
 import java.io.EOFException;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.channels.ClosedChannelException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,7 +49,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+import jakarta.annotation.PreDestroy;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import okhttp3.OkHttpClient;
@@ -63,6 +75,9 @@ public class McpTransportClient {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final JacksonMcpJsonMapper MCP_JSON_MAPPER = new JacksonMcpJsonMapper(JSON_MAPPER);
+    private static final Duration POOL_REQUEST_TIMEOUT = Duration.ofHours(24);
+    private static final Duration HEALTH_CHECK_TIMEOUT = Duration.ofSeconds(2);
+    private static final Duration CLOSE_TIMEOUT = Duration.ofMillis(500);
 
     private final Set<String> allowedStdioBaseEnvNames;
     private final Map<String, String> stdioBaseEnvironment;
@@ -70,16 +85,33 @@ public class McpTransportClient {
     private final Duration deadline;
     // 仅作用于 Streamable HTTP 响应体上限；Stdio 子进程传输不适用该限制
     private final int maxResponseBytes;
+    private final McpSessionPoolProperties poolProperties;
+    private final LongSupplier ticker;
+    private final long idleTimeoutNanos;
+    private final long ttlNanos;
+    private final long healthCheckIntervalNanos;
+    private final ConcurrentHashMap<SessionKey, SessionHandle> sessions = new ConcurrentHashMap<>();
+    private final AtomicLong closedSessionCounter = new AtomicLong();
+    private volatile boolean closed;
 
     @Autowired
-    public McpTransportClient(McpProperties mcpProperties, OkHttpClient okHttpClient) {
+    public McpTransportClient(
+            McpProperties mcpProperties,
+            OkHttpClient okHttpClient,
+            McpSessionPoolProperties poolProperties) {
         this(
                 parseAllowedEnvNames(
                         mcpProperties != null ? mcpProperties.stdioBaseEnvNames() : null),
                 System.getenv(),
                 okHttpClient,
                 resolveDeadline(mcpProperties),
-                resolveMaxResponseBytes(mcpProperties));
+                resolveMaxResponseBytes(mcpProperties),
+                poolProperties != null ? poolProperties : McpSessionPoolProperties.defaults(),
+                System::nanoTime);
+    }
+
+    public McpTransportClient(McpProperties mcpProperties, OkHttpClient okHttpClient) {
+        this(mcpProperties, okHttpClient, McpSessionPoolProperties.defaults());
     }
 
     McpTransportClient(
@@ -88,6 +120,24 @@ public class McpTransportClient {
             OkHttpClient okHttpClient,
             Duration deadline,
             int maxResponseBytes) {
+        this(
+                allowedStdioBaseEnvNames,
+                hostEnvironment,
+                okHttpClient,
+                deadline,
+                maxResponseBytes,
+                McpSessionPoolProperties.defaults(),
+                System::nanoTime);
+    }
+
+    McpTransportClient(
+            Set<String> allowedStdioBaseEnvNames,
+            Map<String, String> hostEnvironment,
+            OkHttpClient okHttpClient,
+            Duration deadline,
+            int maxResponseBytes,
+            McpSessionPoolProperties poolProperties,
+            LongSupplier ticker) {
         this.allowedStdioBaseEnvNames = Set.copyOf(allowedStdioBaseEnvNames);
         this.stdioBaseEnvironment = filterBaseEnvironment(this.allowedStdioBaseEnvNames, hostEnvironment);
         this.customSslContext = extractSslContext(okHttpClient);
@@ -96,6 +146,13 @@ public class McpTransportClient {
             throw new IllegalArgumentException("maxResponseBytes must be positive");
         }
         this.maxResponseBytes = maxResponseBytes;
+        this.poolProperties =
+                Objects.requireNonNull(poolProperties, "poolProperties must not be null");
+        this.ticker = Objects.requireNonNull(ticker, "ticker must not be null");
+        this.idleTimeoutNanos = Duration.ofSeconds(poolProperties.idleTimeoutSeconds()).toNanos();
+        this.ttlNanos = Duration.ofSeconds(poolProperties.ttlSeconds()).toNanos();
+        this.healthCheckIntervalNanos =
+                Duration.ofSeconds(poolProperties.healthCheckIntervalSeconds()).toNanos();
     }
 
     public Duration getDeadline() {
@@ -193,7 +250,18 @@ public class McpTransportClient {
      * 在单一 deadline 内连接远端 MCP Server 并发现全部工具定义。
      */
     public List<DiscoveredMcpTool> discover(McpServerConfig config, Map<String, String> secrets) {
-        return withInitializedClient(config, secrets, deadline, true, McpTransportClient::collectDiscoveredTools);
+        return discover(null, config, secrets);
+    }
+
+    public List<DiscoveredMcpTool> discover(
+            String serverId, McpServerConfig config, Map<String, String> secrets) {
+        return withPooledClient(
+                serverId,
+                config,
+                secrets,
+                deadline,
+                true,
+                McpTransportClient::collectDiscoveredTools);
     }
 
     private static List<DiscoveredMcpTool> collectDiscoveredTools(
@@ -231,9 +299,20 @@ public class McpTransportClient {
             String remoteName,
             Map<String, Object> arguments,
             Duration timeout) {
+        return callTool(null, config, secrets, remoteName, arguments, timeout);
+    }
+
+    public JsonNode callTool(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            String remoteName,
+            Map<String, Object> arguments,
+            Duration timeout) {
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        return withInitializedClient(
+        return withPooledClient(
+                serverId,
                 config,
                 secrets,
                 effectiveTimeout,
@@ -256,7 +335,7 @@ public class McpTransportClient {
         T execute(McpAsyncClient client, long deadlineNanos);
     }
 
-    private <T> T withInitializedClient(
+    private <T> T withEphemeralClient(
             McpServerConfig config,
             Map<String, String> secrets,
             Duration timeout,
@@ -264,18 +343,18 @@ public class McpTransportClient {
             ClientOperation<T> operation) {
         Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         long deadlineNanos = System.nanoTime() + timeout.toNanos();
-        McpAsyncClient client = null;
+        BuiltClient built = null;
         try {
-            client = buildClient(config, safeSecrets, timeout);
-            awaitWithinDeadline(client.initialize(), deadlineNanos, discovery);
-            return operation.execute(client, deadlineNanos);
+            built = buildClient(config, safeSecrets, timeout);
+            awaitWithinDeadline(built.client().initialize(), deadlineNanos, discovery);
+            return operation.execute(built.client(), deadlineNanos);
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
             throw mapTransportException(e, discovery);
         } finally {
-            if (client != null) {
-                client.close();
+            if (built != null) {
+                closeClientResources(built, true);
             }
         }
     }
@@ -297,23 +376,32 @@ public class McpTransportClient {
         }
     }
 
-    private McpAsyncClient buildClient(
+    private BuiltClient buildClient(
             McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-        McpClientTransport transport;
-        if (config instanceof StreamableHttpConfig httpConfig) {
-            transport = buildStreamableHttpTransport(httpConfig, secrets, timeout);
-        } else if (config instanceof StdioConfig stdioConfig) {
-            transport = buildStdioTransport(stdioConfig, secrets);
-        } else {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        McpClientTransport transport = null;
+        try {
+            if (config instanceof StreamableHttpConfig httpConfig) {
+                transport = buildStreamableHttpTransport(httpConfig, secrets, timeout);
+            } else if (config instanceof StdioConfig stdioConfig) {
+                transport = buildStdioTransport(stdioConfig, secrets);
+            } else {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+            }
+            McpAsyncClient client = McpClient.async(transport)
+                    .requestTimeout(timeout)
+                    .initializationTimeout(timeout)
+                    .jsonSchemaValidator(
+                            (schema, obj) -> io.modelcontextprotocol.json.schema.JsonSchemaValidator
+                                    .ValidationResponse.asValid(null))
+                    .build();
+            return new BuiltClient(client, transport);
+        } catch (RuntimeException e) {
+            if (transport != null) {
+                closeTransportOnly(transport);
+            }
+            throw e;
         }
-        return McpClient.async(transport)
-                .requestTimeout(timeout)
-                .initializationTimeout(timeout)
-                .jsonSchemaValidator(
-                        (schema, obj) -> io.modelcontextprotocol.json.schema.JsonSchemaValidator.ValidationResponse
-                                .asValid(null))
-                .build();
     }
 
     private McpClientTransport buildStreamableHttpTransport(
@@ -379,6 +467,382 @@ public class McpTransportClient {
                 return pb;
             }
         };
+    }
+
+    private <T> T withPooledClient(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            Duration timeout,
+            boolean discovery,
+            ClientOperation<T> operation) {
+        if (!poolProperties.enabled()) {
+            return withEphemeralClient(config, secrets, timeout, discovery, operation);
+        }
+        Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        SessionKey key = new SessionKey(serverId, configFingerprint(config, safeSecrets));
+        PooledAttempt<T> first =
+                attemptPooledCall(key, config, safeSecrets, deadlineNanos, discovery, operation);
+        if (first.failure() == null) {
+            return first.result();
+        }
+        if (!first.retryable()) {
+            throw mapAttemptFailure(first.failure(), discovery);
+        }
+        PooledAttempt<T> second =
+                attemptPooledCall(key, config, safeSecrets, deadlineNanos, discovery, operation);
+        if (second.failure() == null) {
+            return second.result();
+        }
+        throw mapAttemptFailure(second.failure(), discovery);
+    }
+
+    private <T> PooledAttempt<T> attemptPooledCall(
+            SessionKey key,
+            McpServerConfig config,
+            Map<String, String> safeSecrets,
+            long deadlineNanos,
+            boolean discovery,
+            ClientOperation<T> operation) {
+        SessionHandle handle = null;
+        boolean initialized = false;
+        try {
+            handle = acquireSession(key, config, safeSecrets, ticker.getAsLong());
+            initializeSession(handle, deadlineNanos, discovery);
+            initialized = true;
+            healthCheck(handle, deadlineNanos, discovery);
+            T result = operation.execute(handle.client, deadlineNanos);
+            return new PooledAttempt<>(result, null, false);
+        } catch (Error error) {
+            throw error;
+        } catch (Throwable raw) {
+            boolean retryable = handle != null
+                    && handleAttemptFailure(
+                            key, handle, initialized, raw, deadlineNanos, discovery);
+            return new PooledAttempt<>(null, raw, retryable);
+        } finally {
+            if (handle != null) {
+                releaseSession(handle);
+            }
+        }
+    }
+
+    private boolean handleAttemptFailure(
+            SessionKey key,
+            SessionHandle handle,
+            boolean initialized,
+            Throwable raw,
+            long deadlineNanos,
+            boolean discovery) {
+        boolean withinBudget = System.nanoTime() < deadlineNanos;
+        if (!initialized) {
+            invalidateSession(key, handle);
+            return withinBudget && isRetryableInitializeFailure(raw);
+        }
+        if (raw instanceof SessionUnhealthyException) {
+            invalidateSession(key, handle);
+            return withinBudget;
+        }
+        if (isTimeoutFailure(raw)) {
+            invalidateSession(key, handle);
+            return false;
+        }
+        if (isSessionInvalidFailure(raw)) {
+            invalidateSession(key, handle);
+            return withinBudget;
+        }
+        if (shouldInvalidateAfterOperation(raw)) {
+            invalidateSession(key, handle);
+        }
+        return false;
+    }
+
+    private static DomainException mapAttemptFailure(Throwable raw, boolean discovery) {
+        if (raw instanceof DomainException domainException) {
+            return domainException;
+        }
+        return mapTransportException(raw, discovery);
+    }
+
+    private void initializeSession(
+            SessionHandle handle, long deadlineNanos, boolean discovery) {
+        if (handle.isInitialized()) {
+            return;
+        }
+        awaitWithinDeadline(handle.client.initialize(), deadlineNanos, discovery);
+        handle.markInitialized();
+    }
+
+    private void healthCheck(SessionHandle handle, long deadlineNanos, boolean discovery) {
+        long now = ticker.getAsLong();
+        if (!handle.shouldHealthCheck(now, healthCheckIntervalNanos)) {
+            return;
+        }
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+            throw timeoutException(discovery);
+        }
+        long healthDeadline = System.nanoTime() + Math.min(remaining, HEALTH_CHECK_TIMEOUT.toNanos());
+        try {
+            awaitWithinDeadline(handle.client.ping(), healthDeadline, false);
+        } catch (Exception e) {
+            if (isTimeoutFailure(e) && System.nanoTime() >= deadlineNanos) {
+                throw e instanceof DomainException de ? de : timeoutException(discovery);
+            }
+            if (isMcpMethodNotFound(e)) {
+                handle.markPingUnsupported();
+                return;
+            }
+            if (hasCause(e, McpError.class)) {
+                return;
+            }
+            throw new SessionUnhealthyException(e);
+        }
+    }
+
+    private SessionHandle acquireSession(
+            SessionKey key,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            long nowNanos) {
+        evictExpiredSessions(nowNanos);
+        evictOtherServerConfigs(key);
+        List<SessionHandle> toClose = new ArrayList<>();
+        SessionHandle acquired;
+        try {
+            acquired = sessions.compute(
+                    key,
+                    (ignored, existing) -> {
+                        if (existing != null
+                                && existing.tryAcquireIfUsable(
+                                        nowNanos, idleTimeoutNanos, ttlNanos)) {
+                            return existing;
+                        }
+                        if (existing != null && existing.retire()) {
+                            toClose.add(existing);
+                        }
+                        BuiltClient built = buildClient(config, secrets, POOL_REQUEST_TIMEOUT);
+                        // 池化管理会话失效与重建，禁用 SDK 在后台自动重初始化同一客户端
+                        built.transport().setExceptionHandler(error -> {});
+                        return new SessionHandle(built, nowNanos);
+                    });
+        } finally {
+            closeHandles(toClose);
+        }
+        enforceMaxSessions(key);
+        return acquired;
+    }
+
+    private void evictOtherServerConfigs(SessionKey key) {
+        String serverId = key.serverId();
+        if (serverId == null) {
+            return;
+        }
+        List<SessionHandle> toClose = new ArrayList<>();
+        for (Map.Entry<SessionKey, SessionHandle> entry : sessions.entrySet()) {
+            SessionKey existingKey = entry.getKey();
+            if (serverId.equals(existingKey.serverId())
+                    && !key.equals(existingKey)
+                    && sessions.remove(existingKey, entry.getValue())
+                    && entry.getValue().retire()) {
+                toClose.add(entry.getValue());
+            }
+        }
+        closeHandles(toClose);
+    }
+
+    private void evictExpiredSessions(long nowNanos) {
+        List<SessionHandle> toClose = new ArrayList<>();
+        for (Map.Entry<SessionKey, SessionHandle> entry : sessions.entrySet()) {
+            SessionHandle handle = entry.getValue();
+            if (!handle.isExpired(nowNanos, idleTimeoutNanos, ttlNanos)) {
+                continue;
+            }
+            if (sessions.remove(entry.getKey(), handle) && handle.retire()) {
+                toClose.add(handle);
+            }
+        }
+        closeHandles(toClose);
+    }
+
+    private void enforceMaxSessions(SessionKey keepKey) {
+        if (sessions.size() <= poolProperties.maxSessions()) {
+            return;
+        }
+        List<Map.Entry<SessionKey, SessionHandle>> candidates =
+                new ArrayList<>(sessions.entrySet());
+        candidates.sort(
+                (left, right) ->
+                        Long.compare(
+                                left.getValue().lastUsedNanos(),
+                                right.getValue().lastUsedNanos()));
+        List<SessionHandle> toClose = new ArrayList<>();
+        for (Map.Entry<SessionKey, SessionHandle> entry : candidates) {
+            if (sessions.size() <= poolProperties.maxSessions()) {
+                break;
+            }
+            if (entry.getKey().equals(keepKey) || !entry.getValue().retireIfIdle()) {
+                continue;
+            }
+            sessions.remove(entry.getKey(), entry.getValue());
+            toClose.add(entry.getValue());
+        }
+        closeHandles(toClose);
+    }
+
+    private void invalidateSession(SessionKey key, SessionHandle handle) {
+        sessions.remove(key, handle);
+        if (handle.retire()) {
+            closeResources(handle);
+        }
+    }
+
+    private void releaseSession(SessionHandle handle) {
+        if (handle.releaseAndCheckClose(ticker.getAsLong())) {
+            closeResources(handle);
+        }
+    }
+
+    private void closeHandles(List<SessionHandle> handles) {
+        for (SessionHandle handle : handles) {
+            closeResources(handle);
+        }
+    }
+
+    private void closeResources(SessionHandle handle) {
+        closeClientResources(new BuiltClient(handle.client, handle.transport), true);
+        closedSessionCounter.incrementAndGet();
+    }
+
+    private static void closeClientResources(BuiltClient built, boolean graceful) {
+        McpAsyncClient client = built.client();
+        if (graceful) {
+            try {
+                client.closeGracefully().onErrorResume(e -> Mono.empty()).block(CLOSE_TIMEOUT);
+            } catch (Exception ignored) {
+                // 关闭超时或服务端已不可达时继续执行硬关闭
+            }
+        }
+        try {
+            client.close();
+        } catch (Exception ignored) {
+            // 传输可能已关闭，继续释放底层资源
+        }
+        closeJdkHttpClient(built.transport());
+    }
+
+    private static void closeTransportOnly(McpClientTransport transport) {
+        try {
+            transport.close();
+        } catch (Exception ignored) {
+            // 构建失败时尽力关闭已创建的传输
+        }
+        closeJdkHttpClient(transport);
+    }
+
+    private static void closeJdkHttpClient(McpClientTransport transport) {
+        if (!(transport instanceof HttpClientStreamableHttpTransport)) {
+            return;
+        }
+        try {
+            Field field =
+                    HttpClientStreamableHttpTransport.class.getDeclaredField("httpClient");
+            field.setAccessible(true);
+            Object value = field.get(transport);
+            if (value instanceof HttpClient httpClient) {
+                httpClient.shutdownNow();
+                httpClient.awaitTermination(Duration.ofMillis(200));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // SDK 内部字段不可用时仍保留传输层关闭结果
+        }
+    }
+
+    @PreDestroy
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        List<SessionHandle> handles = new ArrayList<>();
+        for (SessionKey key : new ArrayList<>(sessions.keySet())) {
+            SessionHandle handle = sessions.remove(key);
+            if (handle != null && handle.closeNow()) {
+                handles.add(handle);
+            }
+        }
+        closeHandles(handles);
+    }
+
+    int sessionCount() {
+        return sessions.size();
+    }
+
+    long closedSessionCount() {
+        return closedSessionCounter.get();
+    }
+
+    void evictExpiredSessions() {
+        evictExpiredSessions(ticker.getAsLong());
+    }
+
+    static String configFingerprint(McpServerConfig config, Map<String, String> secrets) {
+        if (config == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        }
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        digestField(digest, "transport", config.transport().name());
+        if (config instanceof StreamableHttpConfig httpConfig) {
+            digestField(digest, "url", httpConfig.url());
+        } else if (config instanceof StdioConfig stdioConfig) {
+            digestStdioConfig(digest, stdioConfig);
+        } else {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        }
+        digestSecrets(digest, secrets != null ? secrets : Map.of());
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void digestStdioConfig(MessageDigest digest, StdioConfig config) {
+        digestField(digest, "command", config.command());
+        digestField(digest, "args-count", Integer.toString(config.args().size()));
+        for (String arg : config.args()) {
+            digestField(digest, "arg", arg);
+        }
+        digestField(digest, "cwd", config.cwd());
+    }
+
+    private static void digestSecrets(MessageDigest digest, Map<String, String> secrets) {
+        Map<String, String> sorted = new TreeMap<>(secrets);
+        digestField(digest, "secrets-count", Integer.toString(sorted.size()));
+        for (Map.Entry<String, String> entry : sorted.entrySet()) {
+            digestField(digest, "secret-key", entry.getKey());
+            digestField(digest, "secret-value", entry.getValue());
+        }
+    }
+
+    private static void digestField(MessageDigest digest, String name, String value) {
+        digest.update(name.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) '=');
+        if (value == null) {
+            digest.update((byte) 0);
+            return;
+        }
+        digest.update((byte) 1);
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update((byte) (bytes.length >>> 24));
+        digest.update((byte) (bytes.length >>> 16));
+        digest.update((byte) (bytes.length >>> 8));
+        digest.update((byte) bytes.length);
+        digest.update(bytes);
     }
 
     static DomainException mapTransportException(Throwable ex, boolean discovery) {
@@ -501,6 +965,252 @@ public class McpTransportClient {
         return new DomainException(
                 HttpStatus.BAD_GATEWAY,
                 discovery ? "mcp_discovery_transient_failed" : "mcp_tool_transient_failed");
+    }
+
+    private static boolean isRetryableInitializeFailure(Throwable raw) {
+        for (Throwable cur = raw; cur != null; cur = cur.getCause()) {
+            if (cur instanceof DomainException
+                    || cur instanceof McpError
+                    || cur instanceof McpHttpClientTransportAuthorizationException
+                    || cur instanceof SocketTimeoutException
+                    || cur instanceof TimeoutException) {
+                return false;
+            }
+            String message = cur.getMessage();
+            if (message == null) {
+                continue;
+            }
+            String lower = message.toLowerCase(Locale.ROOT);
+            if (lower.contains("timeout")
+                    || lower.contains("timed out")
+                    || isRedirectMessage(message, lower)
+                    || isAuthDeniedMessage(lower)
+                    || isOversizedMessage(lower)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSessionInvalidFailure(Throwable raw) {
+        for (Throwable cur = raw; cur != null; cur = cur.getCause()) {
+            if (cur instanceof DomainException) {
+                return false;
+            }
+            if (cur instanceof McpTransportSessionNotFoundException
+                    || cur instanceof ClosedChannelException
+                    || cur instanceof EOFException) {
+                return true;
+            }
+            if (messageIndicatesSessionInvalid(cur.getMessage())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean messageIndicatesSessionInvalid(String message) {
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        return lower.contains("session not found")
+                || lower.contains("session expired")
+                || lower.contains("session id not found")
+                || lower.contains("invalid session")
+                || lower.contains("transport closed")
+                || lower.contains("client is closed")
+                || lower.contains("connection closed")
+                || lower.contains("connection reset")
+                || lower.contains("broken pipe");
+    }
+
+    private static boolean isTimeoutFailure(Throwable raw) {
+        for (Throwable cur = raw; cur != null; cur = cur.getCause()) {
+            if (cur instanceof DomainException domainException) {
+                if (domainException.getStatus() == HttpStatus.GATEWAY_TIMEOUT
+                        || (domainException.getCode() != null
+                                && domainException.getCode().contains("timeout"))) {
+                    return true;
+                }
+                continue;
+            }
+            if (cur instanceof SocketTimeoutException || cur instanceof TimeoutException) {
+                return true;
+            }
+            String message = cur.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase(Locale.ROOT);
+                if (lower.contains("timed out") || lower.contains("timeout")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean shouldInvalidateAfterOperation(Throwable raw) {
+        if (raw instanceof DomainException) {
+            return false;
+        }
+        return !hasCause(raw, McpError.class);
+    }
+
+    private static boolean isMcpMethodNotFound(Throwable raw) {
+        for (Throwable cur = raw; cur != null; cur = cur.getCause()) {
+            if (cur instanceof McpError mcpError
+                    && mcpError.getJsonRpcError() != null
+                    && mcpError.getJsonRpcError().code() == -32601) {
+                return true;
+            }
+            String message = cur.getMessage();
+            if (message != null && message.toLowerCase(Locale.ROOT).contains("method not found")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasCause(Throwable raw, Class<? extends Throwable> type) {
+        for (Throwable cur = raw; cur != null; cur = cur.getCause()) {
+            if (type.isInstance(cur)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class SessionUnhealthyException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        SessionUnhealthyException(Throwable cause) {
+            super("MCP session health check failed", cause);
+        }
+    }
+
+    private record BuiltClient(McpAsyncClient client, McpClientTransport transport) {
+    }
+
+    private record PooledAttempt<T>(T result, Throwable failure, boolean retryable) {
+    }
+
+    private record SessionKey(String serverId, String fingerprint) {
+        @Override
+        public String toString() {
+            return "SessionKey[serverId=" + serverId + ", fingerprint=<redacted>]";
+        }
+    }
+
+    private static final class SessionHandle {
+        private final McpAsyncClient client;
+        private final McpClientTransport transport;
+        private final long createdAtNanos;
+        private long lastUsedNanos;
+        private int activeUses;
+        private volatile boolean initialized;
+        private volatile boolean pingUnsupported;
+        private boolean retired;
+        private boolean closed;
+
+        SessionHandle(BuiltClient built, long nowNanos) {
+            this.client = built.client();
+            this.transport = built.transport();
+            this.createdAtNanos = nowNanos;
+            this.lastUsedNanos = nowNanos;
+            this.activeUses = 1;
+        }
+
+        synchronized boolean tryAcquireIfUsable(long nowNanos, long idleNanos, long ttlNanos) {
+            if (retired || closed) {
+                return false;
+            }
+            if (ttlNanos > 0 && nowNanos - createdAtNanos >= ttlNanos) {
+                return false;
+            }
+            if (activeUses == 0 && idleNanos > 0 && nowNanos - lastUsedNanos >= idleNanos) {
+                return false;
+            }
+            activeUses++;
+            return true;
+        }
+
+        void markInitialized() {
+            initialized = true;
+        }
+
+        boolean isInitialized() {
+            return initialized;
+        }
+
+        void markPingUnsupported() {
+            pingUnsupported = true;
+        }
+
+        synchronized boolean shouldHealthCheck(long nowNanos, long intervalNanos) {
+            return !retired
+                    && !closed
+                    && intervalNanos > 0
+                    && initialized
+                    && !pingUnsupported
+                    && activeUses == 1
+                    && nowNanos - lastUsedNanos >= intervalNanos;
+        }
+
+        synchronized boolean isExpired(long nowNanos, long idleNanos, long ttlNanos) {
+            if (closed) {
+                return true;
+            }
+            if (ttlNanos > 0 && nowNanos - createdAtNanos >= ttlNanos) {
+                return true;
+            }
+            return idleNanos > 0 && activeUses == 0 && nowNanos - lastUsedNanos >= idleNanos;
+        }
+
+        synchronized long lastUsedNanos() {
+            return lastUsedNanos;
+        }
+
+        synchronized boolean retire() {
+            if (closed) {
+                return false;
+            }
+            retired = true;
+            if (activeUses == 0) {
+                closed = true;
+                return true;
+            }
+            return false;
+        }
+
+        synchronized boolean retireIfIdle() {
+            if (closed || activeUses > 0) {
+                return false;
+            }
+            retired = true;
+            closed = true;
+            return true;
+        }
+
+        synchronized boolean releaseAndCheckClose(long nowNanos) {
+            lastUsedNanos = nowNanos;
+            if (activeUses > 0) {
+                activeUses--;
+            }
+            if (retired && activeUses == 0 && !closed) {
+                closed = true;
+                return true;
+            }
+            return false;
+        }
+
+        synchronized boolean closeNow() {
+            retired = true;
+            if (closed) {
+                return false;
+            }
+            closed = true;
+            return true;
+        }
     }
 
     static DiscoveredMcpTool convertTool(McpSchema.Tool tool) {

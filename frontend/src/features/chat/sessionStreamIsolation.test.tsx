@@ -187,7 +187,7 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     sessionFilesSpy.mockClear();
     virtualizerSpy.mockClear();
 
-    // 推理增量由独立的 LiveReasoningContext 驱动进度条，每 80ms 合批后也不重渲染虚拟消息列表。
+    // 推理增量由外部 store 驱动进度条订阅点，每 80ms 合批后不重渲染 SessionWorkbench 与虚拟消息列表。
     act(() => {
       source.emit("reasoning_delta", {
         payload: { delta_sequence: 1, round_no: 1, text: "先分析约束" },
@@ -200,6 +200,7 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     expect(projectDirectorySpy).not.toHaveBeenCalled();
     expect(publicSkillsSpy).not.toHaveBeenCalled();
     expect(userModelsSpy).not.toHaveBeenCalled();
+    expect(sessionFilesSpy).not.toHaveBeenCalled();
     sessionFilesSpy.mockClear();
 
     // 连续推送 3 个独立动画帧的 text_delta，验证每次 transientText 更新都不会击穿兄弟组件 memo。

@@ -244,7 +244,12 @@ public class McpToolProvider implements ToolProvider {
                 remainingTimeout -> {
                     Duration callTimeout = resolveCallTimeout(configuredTimeout, allowRetry, remainingTimeout);
                     JsonNode resultNode = mcpTransportClient.callTool(
-                            config, secrets, tool.getRemoteName(), args, callTimeout);
+                            tool.getServerId(),
+                            config,
+                            secrets,
+                            tool.getRemoteName(),
+                            args,
+                            callTimeout);
                     return buildMcpExecutionResult(tool, resultNode);
                 });
     }

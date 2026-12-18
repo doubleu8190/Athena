@@ -94,16 +94,41 @@ describe("流式 Markdown 分块", () => {
     expect(splitMarkdownBlocks("")).toEqual([""]);
   });
 
-  it("原始 HTML 块与引用式链接定义退化为整篇解析", () => {
-    const html = "<div>\n\n内容\n</div>";
-    expect(splitMarkdownBlocks(html)).toEqual([html]);
+  it("行首 HTML、自动链接与引用式链接定义不再退化为整篇解析", () => {
+    expect(splitMarkdownBlocks("<div>\n\n内容\n</div>")).toEqual([
+      "<div>\n\n",
+      "内容\n</div>",
+    ]);
 
     const reference = "[参考]: https://example.com\n\n[参考]";
-    expect(splitMarkdownBlocks(reference)).toEqual([reference]);
+    expect(splitMarkdownBlocks(reference)).toEqual([
+      "[参考]: https://example.com\n\n",
+      "[参考]",
+    ]);
 
     const htmlAfterParagraph = "前\n\n<div>\n\n后";
     expect(splitMarkdownBlocks(htmlAfterParagraph)).toEqual([
-      htmlAfterParagraph,
+      "前\n\n",
+      "<div>\n\n",
+      "后",
+    ]);
+
+    expect(splitMarkdownBlocks("前\n\n<br>\n\n后")).toEqual([
+      "前\n\n",
+      "<br>\n\n",
+      "后",
+    ]);
+    expect(splitMarkdownBlocks("前\n\n<https://example.com>\n\n后")).toEqual([
+      "前\n\n",
+      "<https://example.com>\n\n",
+      "后",
+    ]);
+
+    const script = "前\n\n<script>\n\nconst x = 1;\n\n</script>\n\n后";
+    expect(splitMarkdownBlocks(script)).toEqual([
+      "前\n\n",
+      "<script>\n\nconst x = 1;\n\n</script>\n\n",
+      "后",
     ]);
 
     const htmlInFence = "前\n\n```html\n<div>\n\n代码\n```\n\n后";

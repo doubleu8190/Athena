@@ -14,7 +14,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { copyTextToClipboard } from "../lib/clipboard";
-import { splitMarkdownBlocks } from "../lib/markdownBlocks";
+import { prepareMarkdownBlocks } from "../lib/markdownBlocks";
 import { toast } from "./Toast";
 
 const COPY_FEEDBACK_MS = 2_000;
@@ -221,7 +221,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   const deferredText = useDeferredValue(text);
   const renderedText = streaming ? deferredText : text;
   const blocks = useMemo(
-    () => (streaming ? splitMarkdownBlocks(renderedText) : [renderedText]),
+    () => (streaming ? prepareMarkdownBlocks(renderedText) : [renderedText]),
     [renderedText, streaming],
   );
   return (

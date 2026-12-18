@@ -2,10 +2,20 @@ const BLANK_LINE = /^[ \t]*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const LIST_ITEM_START = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/;
-const HTML_BLOCK_START = /^ {0,3}</;
 const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
-const REFERENCE_DEFINITION =
-  /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?\[[^\]\n]+\]:/;
+const TOP_LEVEL_REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)[^\]\n]+\]:/;
+const FOOTNOTE_SYNTAX = /\[\^[^\]\n]+\]/;
+
+const RAW_HTML_BLOCKS: ReadonlyArray<{ start: RegExp; close: RegExp }> = [
+  {
+    start: /^ {0,3}<(?:script|pre|style|textarea)(?:[ \t>]|$)/i,
+    close: /<\/(?:script|pre|style|textarea)>/i,
+  },
+  { start: /^ {0,3}<!--/, close: /-->/ },
+  { start: /^ {0,3}<\?/, close: /\?>/ },
+  { start: /^ {0,3}<![A-Za-z]/, close: />/ },
+  { start: /^ {0,3}<!\[CDATA\[/, close: /\]\]>/ },
+];
 
 interface OpenFence {
   character: string;
@@ -110,10 +120,19 @@ function closesContainerFence(
   );
 }
 
+function openingRawHtmlBlock(line: string): RegExp | null {
+  for (const block of RAW_HTML_BLOCKS) {
+    if (block.start.test(line) && !block.close.test(line)) {
+      return block.close;
+    }
+  }
+  return null;
+}
+
 /**
  * 将累积的流式 Markdown 切分为可独立渲染的块，已确认的块在后续追加时保持文本不变。
- * 仅在空行之后、且后续行不会延续上一块（列表项、缩进延续、未闭合围栏、HTML 块、
- * 引用式链接定义）时切分，保证分块渲染与整篇渲染的 DOM 一致。
+ * 仅在空行之后、且后续行不会延续上一块（列表项、缩进延续、未闭合围栏、未闭合 HTML 块）
+ * 时切分，保证分块渲染与整篇渲染的 DOM 一致。
  */
 export function splitMarkdownBlocks(text: string): string[] {
   const boundaries: number[] = [];
@@ -124,6 +143,7 @@ export function splitMarkdownBlocks(text: string): string[] {
   let listIndent = 0;
   let indentedCode = false;
   let pendingBoundary: number | null = null;
+  let rawHtmlBlockClose: RegExp | null = null;
   let lineStart = 0;
 
   while (lineStart < text.length) {
@@ -164,14 +184,18 @@ export function splitMarkdownBlocks(text: string): string[] {
       pendingBoundary = null;
     }
 
-    if (BLANK_LINE.test(line)) {
-      pendingBoundary ??= lineStart;
+    if (rawHtmlBlockClose) {
+      if (rawHtmlBlockClose.test(line)) {
+        rawHtmlBlockClose = null;
+      }
       lineStart = nextLineStart;
       continue;
     }
 
-    if (HTML_BLOCK_START.test(line) || REFERENCE_DEFINITION.test(line)) {
-      return [text];
+    if (BLANK_LINE.test(line)) {
+      pendingBoundary ??= lineStart;
+      lineStart = nextLineStart;
+      continue;
     }
 
     if (pendingBoundary !== null) {
@@ -188,6 +212,7 @@ export function splitMarkdownBlocks(text: string): string[] {
       pendingBoundary = null;
     }
 
+    rawHtmlBlockClose = openingRawHtmlBlock(line);
     const startsListItem = LIST_ITEM_START.test(line);
     if (startsListItem) {
       inList = true;
@@ -221,4 +246,45 @@ export function splitMarkdownBlocks(text: string): string[] {
   }
   blocks.push(text.slice(blockStart));
   return blocks.filter((block) => block.length > 0);
+}
+
+interface ReferenceDefinitionScan {
+  definitions: string[];
+  definitionOnly: boolean;
+}
+
+function scanLeadingReferenceDefinitions(block: string): ReferenceDefinitionScan {
+  const lines = block.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  let index = 0;
+  while (index < lines.length && BLANK_LINE.test(lines[index])) {
+    index += 1;
+  }
+  const definitions: string[] = [];
+  while (index < lines.length && TOP_LEVEL_REFERENCE_DEFINITION.test(lines[index])) {
+    definitions.push(lines[index]);
+    index += 1;
+  }
+  while (index < lines.length && BLANK_LINE.test(lines[index])) {
+    index += 1;
+  }
+  return { definitions, definitionOnly: definitions.length > 0 && index === lines.length };
+}
+
+export function prepareMarkdownBlocks(text: string): string[] {
+  // 引用定义可影响前后所有块，脚注编号与尾注位置依赖整篇范围。
+  if (FOOTNOTE_SYNTAX.test(text)) {
+    return [text];
+  }
+  const blocks = splitMarkdownBlocks(text);
+  const scans = blocks.map(scanLeadingReferenceDefinitions);
+  const definitions = scans.flatMap((scan) => scan.definitions);
+  if (definitions.length === 0) {
+    return blocks;
+  }
+  const renderBlocks = blocks.filter((_, index) => !scans[index].definitionOnly);
+  if (renderBlocks.length === 0) {
+    return [text];
+  }
+  const definitionPrefix = `${definitions.join("\n")}\n\n`;
+  return renderBlocks.map((block) => `${definitionPrefix}${block}`);
 }

@@ -2,28 +2,85 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-const MARKDOWN_PACKAGES = new Set(["react-markdown", "remark-gfm"]);
+const MARKDOWN_PACKAGES = new Set([
+  "@ungap/structured-clone",
+  "@types/debug",
+  "@types/estree",
+  "@types/estree-jsx",
+  "@types/hast",
+  "@types/mdast",
+  "@types/ms",
+  "@types/unist",
+  "bail",
+  "ccount",
+  "character-entities",
+  "character-entities-html4",
+  "character-entities-legacy",
+  "character-reference-invalid",
+  "comma-separated-tokens",
+  "debug",
+  "decode-named-character-reference",
+  "dequal",
+  "devlop",
+  "escape-string-regexp",
+  "extend",
+  "html-url-attributes",
+  "inline-style-parser",
+  "is-alphabetical",
+  "is-alphanumerical",
+  "is-decimal",
+  "is-hexadecimal",
+  "is-plain-obj",
+  "longest-streak",
+  "markdown-table",
+  "ms",
+  "parse-entities",
+  "property-information",
+  "react-markdown",
+  "remark-gfm",
+  "space-separated-tokens",
+  "stringify-entities",
+  "style-to-object",
+  "trim-lines",
+  "trough",
+  "zwitch",
+]);
 const MARKDOWN_PACKAGE_PREFIXES = [
   "character-entities",
-  "decode-named-character-reference",
+  "estree-util-",
   "hast-",
   "mdast-",
   "micromark",
-  "property-information",
   "remark-",
-  "space-separated-tokens",
   "unified",
   "unist-",
   "vfile",
 ];
+const RADIX_PACKAGES = new Set([
+  "aria-hidden",
+  "detect-node-es",
+  "get-nonce",
+  "react-remove-scroll",
+  "react-remove-scroll-bar",
+  "react-style-singleton",
+  "tslib",
+  "use-callback-ref",
+  "use-sidecar",
+]);
+const RADIX_PACKAGE_PREFIXES = ["@floating-ui/", "@radix-ui/"];
 
 function packageNameFromModuleId(moduleId: string): string | null {
-  const marker = "/node_modules/";
-  const markerIndex = moduleId.lastIndexOf(marker);
-  if (markerIndex === -1) {
+  const normalized = moduleId.replace(/\\/g, "/");
+  const marker = "node_modules/";
+  let markerIndex = normalized.lastIndexOf(`/${marker}`);
+  if (markerIndex >= 0) {
+    markerIndex += 1;
+  } else if (normalized.startsWith(marker)) {
+    markerIndex = 0;
+  } else {
     return null;
   }
-  const packagePath = moduleId.slice(markerIndex + marker.length);
+  const packagePath = normalized.slice(markerIndex + marker.length);
   const segments = packagePath.split("/");
   if (segments[0]?.startsWith("@")) {
     return segments.length >= 2 ? `${segments[0]}/${segments[1]}` : null;
@@ -46,11 +103,17 @@ function vendorChunkName(moduleId: string): string | undefined {
   ) {
     return "react-vendor";
   }
-  if (packageName.startsWith("@radix-ui/")) {
+  if (
+    RADIX_PACKAGES.has(packageName) ||
+    RADIX_PACKAGE_PREFIXES.some((prefix) => packageName.startsWith(prefix))
+  ) {
     return "radix-ui";
   }
   if (packageName.startsWith("@tanstack/")) {
     return "query";
+  }
+  if (packageName === "lucide-react") {
+    return "icons";
   }
   if (
     MARKDOWN_PACKAGES.has(packageName) ||

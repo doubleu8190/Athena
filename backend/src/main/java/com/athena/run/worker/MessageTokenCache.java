@@ -45,6 +45,9 @@ public final class MessageTokenCache {
             int remaining = nextOccurrences.getOrDefault(entry.getKey(), 0);
             if (remaining < entry.getValue()) {
                 totalTokens -= tokenCount(entry.getKey()) * (entry.getValue() - remaining);
+                if (remaining == 0) {
+                    tokensByMessage.remove(entry.getKey());
+                }
             }
         }
     }

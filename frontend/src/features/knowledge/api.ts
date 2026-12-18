@@ -72,7 +72,11 @@ export async function listAllKnowledgeBases(): Promise<KnowledgeBase[]> {
       pageSize: DIRECTORY_PAGE_SIZE,
     });
     bases.push(...result.items);
-    if (result.items.length < DIRECTORY_PAGE_SIZE) {
+    const total = (result as KnowledgeBaseListResponse & { total?: unknown }).total;
+    if (
+      result.items.length < DIRECTORY_PAGE_SIZE ||
+      (typeof total === "number" && bases.length >= total)
+    ) {
       break;
     }
   }

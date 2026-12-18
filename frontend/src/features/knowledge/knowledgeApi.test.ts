@@ -69,6 +69,25 @@ describe("知识库 API 契约", () => {
     );
   });
 
+  it("响应包含 total 且列表已完整时提前终止翻页", async () => {
+    const items = Array.from({ length: 100 }, (_, index) => ({
+      ...KNOWLEDGE_BASE_A,
+      id: `knowledge-directory-${index}`,
+    }));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse({
+        ...knowledgeListResponse(items, 1, 100),
+        total: 100,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const bases = await listAllKnowledgeBases();
+
+    expect(bases).toHaveLength(100);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("覆盖知识库 CRUD 和文档分页路径", async () => {
     const document = makeKnowledgeDocument({ id: "document-1" });
     const fetchMock = vi

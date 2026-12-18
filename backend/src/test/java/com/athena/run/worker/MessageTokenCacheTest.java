@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.TokenCounter;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +93,22 @@ class MessageTokenCacheTest {
         assertEquals(callsBeforeRemove, counting.countCalls);
         assertEquals(
                 ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, "o200k_base"), remaining);
+    }
+
+    @Test
+    void releasesTokenCountKeysForRemovedMessages() throws Exception {
+        MessageTokenCache cache = new MessageTokenCache(tokenCounter, "o200k_base");
+        List<ChatMessage> messages = sampleMessages();
+        cache.countMessages(messages);
+
+        ChatMessage removed = messages.remove(3);
+        cache.countMessages(messages);
+
+        Field field = MessageTokenCache.class.getDeclaredField("tokensByMessage");
+        field.setAccessible(true);
+        Map<?, ?> cachedCounts = (Map<?, ?>) field.get(cache);
+        assertTrue(!cachedCounts.containsKey(removed));
+        assertTrue(cachedCounts.size() == messages.size());
     }
 
     @Test

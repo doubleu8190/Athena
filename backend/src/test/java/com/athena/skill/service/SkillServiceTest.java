@@ -25,6 +25,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -337,6 +343,139 @@ class SkillServiceTest {
                 });
     }
 
+    @Test
+    void addAdminVersion_rejectsMismatchedFormatBeforeUpload() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_preflight",
+                null,
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_av_pre", UserRole.SUPER_ADMIN, now);
+                    SkillAdminDetailsResponse markdown =
+                            ctx.skillService()
+                                    .createAdminMarkdown(
+                                            admin,
+                                            new com.athena.skill.model.SkillModels
+                                                    .AdminSkillMarkdownCreateRequest(
+                                                    "Markdown",
+                                                    "Desc",
+                                                    "Guide",
+                                                    VisibilityScope.COMPANY,
+                                                    null,
+                                                    null,
+                                                    "markdown-preflight",
+                                                    true,
+                                                    false,
+                                                    null),
+                                            "md_preflight");
+                    RecordingPackageService recordingPackageService =
+                            new RecordingPackageService(ctx.objectStorageService());
+                    SkillService service =
+                            new SkillService(
+                                    ctx.skillMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.executionMapper(),
+                                    ctx.markdownParser(),
+                                    recordingPackageService,
+                                    ctx.accessPolicyService(),
+                                    ctx.objectStorageService(),
+                                    transactionTemplate(ctx));
+                    byte[] zip =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            "---\nname: Package\ndescription: Desc\nslug: package-preflight\n---\nGuide"));
+
+                    assertThatThrownBy(
+                                    () ->
+                                            service.addAdminVersion(
+                                                    admin,
+                                                    markdown.id(),
+                                                    zip,
+                                                    "av_preflight",
+                                                    "v2",
+                                                    true))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_format_mismatch");
+                    assertThat(recordingPackageService.uploadedKeys).isEmpty();
+                    assertThat(recordingPackageService.deletedKeys).isEmpty();
+                });
+    }
+
+    @Test
+    void importPackage_concurrentSameKeyReturnsReplayAndCleansExtraUpload()
+            throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_svc_concurrent",
+                null,
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_con_imp", UserRole.SUPER_ADMIN, now);
+                    CountDownLatch bothUploaded = new CountDownLatch(2);
+                    ConcurrentRecordingPackageService recordingPackageService =
+                            new ConcurrentRecordingPackageService(
+                                    ctx.objectStorageService(), bothUploaded);
+                    SkillService service =
+                            new SkillService(
+                                    ctx.skillMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.executionMapper(),
+                                    ctx.markdownParser(),
+                                    recordingPackageService,
+                                    ctx.accessPolicyService(),
+                                    ctx.objectStorageService(),
+                                    transactionTemplate(ctx));
+                    byte[] zip =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            "---\nname: Concurrent\ndescription: Desc\nslug: concurrent-import\n---\nGuide"));
+                    ExecutorService executor = Executors.newFixedThreadPool(2);
+                    try {
+                        Future<SkillAdminDetailsResponse> first =
+                                executor.submit(
+                                        () ->
+                                                service.importPackage(
+                                                        admin,
+                                                        zip,
+                                                        "same_import_key",
+                                                        "v1",
+                                                        "company",
+                                                        null,
+                                                        List.of()));
+                        Future<SkillAdminDetailsResponse> second =
+                                executor.submit(
+                                        () ->
+                                                service.importPackage(
+                                                        admin,
+                                                        zip,
+                                                        "same_import_key",
+                                                        "v1",
+                                                        "company",
+                                                        null,
+                                                        List.of()));
+                        SkillAdminDetailsResponse firstResponse = first.get(30, TimeUnit.SECONDS);
+                        SkillAdminDetailsResponse secondResponse = second.get(30, TimeUnit.SECONDS);
+                        assertThat(secondResponse.id()).isEqualTo(firstResponse.id());
+                        assertThat(recordingPackageService.uploadedKeys).hasSize(2);
+                        assertThat(recordingPackageService.deletedKeys).hasSize(1);
+                        assertThat(
+                                        ctx.jdbc()
+                                                .queryForObject(
+                                                        "SELECT count(*) FROM skills WHERE slug ="
+                                                                + " 'concurrent-import'",
+                                                        Integer.class))
+                                .isEqualTo(1);
+                    } finally {
+                        executor.shutdownNow();
+                    }
+                });
+    }
+
     private static TransactionTemplate transactionTemplate(SkillIntegrationTestSupport.SkillTestContext ctx) {
         return new TransactionTemplate(
                 new DataSourceTransactionManager(
@@ -357,6 +496,34 @@ class SkillServiceTest {
             transactionActiveOnUpload.add(
                     TransactionSynchronizationManager.isActualTransactionActive());
             uploadedKeys.add(objectKey);
+        }
+
+        @Override
+        public void deletePackageQuietly(String objectKey) {
+            deletedKeys.add(objectKey);
+        }
+    }
+
+    private static final class ConcurrentRecordingPackageService extends SkillPackageService {
+        private final CountDownLatch bothUploaded;
+        private final List<String> uploadedKeys = new CopyOnWriteArrayList<>();
+        private final List<String> deletedKeys = new CopyOnWriteArrayList<>();
+
+        private ConcurrentRecordingPackageService(
+                ObjectStorageService objectStorageService, CountDownLatch bothUploaded) {
+            super(objectStorageService, SkillProperties.defaults());
+            this.bothUploaded = bothUploaded;
+        }
+
+        @Override
+        public void uploadPackage(String objectKey, byte[] zipBytes) {
+            uploadedKeys.add(objectKey);
+            bothUploaded.countDown();
+            try {
+                bothUploaded.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         @Override

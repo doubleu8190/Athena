@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -175,11 +176,17 @@ public class KnowledgeDocumentService {
                 knowledgeService.requireManageableBase(owner, baseId);
                 ImportPayload payload = prepareImportPayload(
                                 baseId, documentId, title, text, filename, content, requestKey, isReplace, isFile);
-                // 先检查幂等重放与配额，避免写入孤儿对象到 MinIO
+                // 先检查幂等重放、替换目标与配额，避免写入孤儿对象到 MinIO
                 KnowledgeImportResponse replay = checkIdempotentReplay(
                                 owner, baseId, payload.op(), payload.key(), payload.requestHash());
                 if (replay != null) {
                         return replay;
+                }
+                if (isReplace) {
+                        requireReplaceableDocument(baseId, documentId);
+                }
+                if (!isReplace || isFile) {
+                        checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
                 }
                 return executeImport(owner, baseId, documentId, content, isReplace, isFile, payload);
         }
@@ -213,29 +220,30 @@ public class KnowledgeDocumentService {
                         boolean isReplace, boolean isFile, ImportPayload p) {
                 Instant now = clock.instant();
                 UploadedSource uploaded = isFile ? uploadFileSource(owner, p, content, now) : null;
+                AtomicBoolean uploadUsed = new AtomicBoolean(false);
                 AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
                 try {
-                        return executeWithTransaction(status -> {
-                                if (uploaded != null) {
-                                        cleanupRegistered.set(registerRollbackCleanup(
-                                                        uploaded.sourceId(), uploaded.storageKey()));
-                                }
-                                return persistImport(
-                                                owner, baseId, documentId, content, isReplace, isFile, p, uploaded, now);
-                        });
+                        KnowledgeImportResponse response = executeWithTransaction(status ->
+                                persistImport(
+                                        owner, baseId, documentId, content, isReplace, isFile, p,
+                                        uploaded, now, uploadUsed, cleanupRegistered));
+                        if (uploaded != null && !uploadUsed.get()) {
+                                deleteUploadedObjectQuietly(uploaded.storageKey());
+                        }
+                        return response;
                 } catch (RuntimeException | Error ex) {
                         if (uploaded != null && !cleanupRegistered.get()) {
                                 deleteUploadedObjectQuietly(uploaded.storageKey());
                         }
+                        if (ex instanceof DataIntegrityViolationException) {
+                                KnowledgeImportResponse replay = checkIdempotentReplay(
+                                                owner, baseId, p.op(), p.key(), p.requestHash());
+                                if (replay != null) {
+                                        return replay;
+                                }
+                        }
                         throw ex;
                 }
-        }
-
-        private <T> T executeWithTransaction(TransactionCallback<T> action) {
-                if (transactionTemplate == null) {
-                        return action.doInTransaction(new SimpleTransactionStatus());
-                }
-                return transactionTemplate.execute(action);
         }
 
         private KnowledgeImportResponse persistImport(
@@ -247,13 +255,31 @@ public class KnowledgeDocumentService {
                         boolean isFile,
                         ImportPayload p,
                         UploadedSource uploaded,
-                        Instant now) {
-                KnowledgeDocumentEntity existingDoc = isReplace
-                                ? lockVisibleDocumentForReplace(baseId, documentId) : null;
+                        Instant now,
+                        AtomicBoolean uploadUsed,
+                        AtomicBoolean cleanupRegistered) {
+                KnowledgeImportResponse replay = checkIdempotentReplay(
+                                owner, baseId, p.op(), p.key(), p.requestHash());
+                if (replay != null) {
+                        return replay;
+                }
+                KnowledgeDocumentEntity existingDoc = null;
+                if (isReplace) {
+                        existingDoc = documentMapper.lockActiveById(documentId);
+                        replay = checkIdempotentReplay(
+                                        owner, baseId, p.op(), p.key(), p.requestHash());
+                        if (replay != null) {
+                                return replay;
+                        }
+                        validateReplaceableDocument(existingDoc, baseId);
+                }
                 if (!isReplace || isFile) {
                         checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
                 }
                 if (uploaded != null) {
+                        uploadUsed.set(true);
+                        cleanupRegistered.set(registerRollbackCleanup(
+                                        uploaded.sourceId(), uploaded.storageKey()));
                         insertSourceRow(owner, uploaded);
                 }
                 String sourceId = uploaded != null ? uploaded.sourceId() : null;
@@ -261,13 +287,23 @@ public class KnowledgeDocumentService {
                 String docId = isReplace ? existingDoc.getId() : Ids.newId("kdoc");
                 if (isReplace) {
                         appendVersionAndJob(
-                                        owner, existingDoc, verId, sourceId, p.normalizedText(), p.digest(), p.op(), p.key(), p.requestHash(), now);
+                                        owner, existingDoc, verId, sourceId, p.normalizedText(),
+                                        p.digest(), p.op(), p.key(), p.requestHash(), now);
                 } else {
                         insertDocumentAndVersionAndJob(
-                                        owner, baseId, docId, verId, p.normalizedTitle(), sourceId, p.normalizedText(), p.digest(), p.op(), p.key(), p.requestHash(), now);
+                                        owner, baseId, docId, verId, p.normalizedTitle(), sourceId,
+                                        p.normalizedText(), p.digest(), p.op(), p.key(),
+                                        p.requestHash(), now);
                 }
-                return new KnowledgeImportResponse(docId, verId, DocumentState.QUEUED,
-                                statusUrl(baseId, docId));
+                return new KnowledgeImportResponse(
+                                docId, verId, DocumentState.QUEUED, statusUrl(baseId, docId));
+        }
+
+        private <T> T executeWithTransaction(TransactionCallback<T> action) {
+                if (transactionTemplate == null) {
+                        return action.doInTransaction(new SimpleTransactionStatus());
+                }
+                return transactionTemplate.execute(action);
         }
 
         private UploadedSource uploadFileSource(
@@ -603,9 +639,16 @@ public class KnowledgeDocumentService {
                 }
         }
 
-        private KnowledgeDocumentEntity lockVisibleDocumentForReplace(String baseId, String documentId) {
-                KnowledgeDocumentEntity doc = documentMapper.lockActiveById(documentId);
+        private void requireReplaceableDocument(String baseId, String documentId) {
+                validateReplaceableDocument(documentMapper.selectById(documentId), baseId);
+        }
+
+        private KnowledgeDocumentEntity validateReplaceableDocument(
+                        KnowledgeDocumentEntity doc, String baseId) {
                 if (doc == null || !baseId.equals(doc.getKnowledgeBaseId())) {
+                        throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
+                }
+                if (doc.getDeletedAt() != null) {
                         throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
                 }
                 if (doc.getPendingVersionId() != null) {

@@ -25,6 +25,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -748,6 +754,138 @@ class KnowledgeDocumentServiceTest {
                 });
     }
 
+    @Test
+    void replaceFileDocument_validatesTargetBeforeUpload() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_preflight",
+                false,
+                null,
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_pre", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u_pre",
+                                            new KnowledgeBaseRequest(
+                                                    "PreflightKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    KnowledgeImportResponse initial =
+                            ctx.documentService()
+                                    .createTextDocument(
+                                            "u_pre", kb.id(), "Doc", "Initial", "pre_init");
+                    RecordingStorage storage = new RecordingStorage();
+                    KnowledgeDocumentService service =
+                            new KnowledgeDocumentService(
+                                    ctx.knowledgeService(),
+                                    ctx.sourceMapper(),
+                                    ctx.documentMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.jobMapper(),
+                                    ctx.requestMapper(),
+                                    storage,
+                                    ctx.documentParserService(),
+                                    ctx.embeddingClient(),
+                                    ctx.transactionTemplate(),
+                                    ctx.clock());
+
+                    assertThatThrownBy(
+                                    () ->
+                                            service.replaceFileDocument(
+                                                    "u_pre",
+                                                    kb.id(),
+                                                    initial.documentId(),
+                                                    "v2.md",
+                                                    "new".getBytes(StandardCharsets.UTF_8),
+                                                    "pre_replace"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("document_update_in_progress");
+                    assertThat(storage.uploadedKeys).isEmpty();
+                    assertThat(storage.deletedKeys).isEmpty();
+                });
+    }
+
+    @Test
+    void concurrentFileImportsWithSameKeyReplayAndCleanExtraUpload() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedFullStack(
+                "kb_doc_concurrent",
+                false,
+                null,
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(), "u_con", UserRole.MEMBER, ctx.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            ctx.knowledgeService()
+                                    .createBase(
+                                            "u_con",
+                                            new KnowledgeBaseRequest(
+                                                    "ConcurrentKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    CountDownLatch bothUploaded = new CountDownLatch(2);
+                    ConcurrentRecordingStorage storage =
+                            new ConcurrentRecordingStorage(bothUploaded);
+                    KnowledgeDocumentService service =
+                            new KnowledgeDocumentService(
+                                    ctx.knowledgeService(),
+                                    ctx.sourceMapper(),
+                                    ctx.documentMapper(),
+                                    ctx.versionMapper(),
+                                    ctx.jobMapper(),
+                                    ctx.requestMapper(),
+                                    storage,
+                                    ctx.documentParserService(),
+                                    ctx.embeddingClient(),
+                                    ctx.transactionTemplate(),
+                                    ctx.clock());
+                    ExecutorService executor = Executors.newFixedThreadPool(2);
+                    try {
+                        byte[] bytes = "concurrent content".getBytes(StandardCharsets.UTF_8);
+                        Future<KnowledgeImportResponse> first =
+                                executor.submit(
+                                        () ->
+                                                service.createFileDocument(
+                                                        "u_con",
+                                                        kb.id(),
+                                                        "Concurrent",
+                                                        "concurrent.md",
+                                                        bytes,
+                                                        "same_key"));
+                        Future<KnowledgeImportResponse> second =
+                                executor.submit(
+                                        () ->
+                                                service.createFileDocument(
+                                                        "u_con",
+                                                        kb.id(),
+                                                        "Concurrent",
+                                                        "concurrent.md",
+                                                        bytes,
+                                                        "same_key"));
+                        KnowledgeImportResponse firstResponse = first.get(30, TimeUnit.SECONDS);
+                        KnowledgeImportResponse secondResponse = second.get(30, TimeUnit.SECONDS);
+                        assertThat(secondResponse.documentId())
+                                .isEqualTo(firstResponse.documentId());
+                        assertThat(secondResponse.versionId()).isEqualTo(firstResponse.versionId());
+                        assertThat(storage.uploadedKeys).hasSize(2);
+                        assertThat(storage.deletedKeys).hasSize(1);
+                        assertThat(
+                                        ctx.jdbc()
+                                                .queryForObject(
+                                                        "SELECT count(*) FROM knowledge_documents"
+                                                                + " WHERE owner_id = 'u_con'",
+                                                        Integer.class))
+                                .isEqualTo(1);
+                    } finally {
+                        executor.shutdownNow();
+                    }
+                });
+    }
+
     private static final class RecordingStorage extends ObjectStorageService {
         private final List<Boolean> transactionActiveOnUpload = new ArrayList<>();
         private final List<String> uploadedKeys = new ArrayList<>();
@@ -762,6 +900,33 @@ class KnowledgeDocumentServiceTest {
             transactionActiveOnUpload.add(
                     TransactionSynchronizationManager.isActualTransactionActive());
             uploadedKeys.add(key);
+        }
+
+        @Override
+        public void delete(String key) {
+            deletedKeys.add(key);
+        }
+    }
+
+    private static final class ConcurrentRecordingStorage extends ObjectStorageService {
+        private final CountDownLatch bothUploaded;
+        private final List<String> uploadedKeys = new CopyOnWriteArrayList<>();
+        private final List<String> deletedKeys = new CopyOnWriteArrayList<>();
+
+        private ConcurrentRecordingStorage(CountDownLatch bothUploaded) {
+            super(StorageProperties.defaults());
+            this.bothUploaded = bothUploaded;
+        }
+
+        @Override
+        public void putBytes(String key, byte[] content, String contentType) {
+            uploadedKeys.add(key);
+            bothUploaded.countDown();
+            try {
+                bothUploaded.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         @Override

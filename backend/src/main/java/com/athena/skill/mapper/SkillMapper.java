@@ -87,4 +87,37 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
             </script>
             """)
     List<SkillEntity> selectEnabledReadable(@Param("criteria") ReadableResourceCriteria criteria);
+
+    /**
+     * 按统一权限引擎的管理条件查询当前管理员可管理的公司级与部门级技能。
+     */
+    @Select("""
+            <script>
+            SELECT *
+            FROM skills
+            WHERE deleted_at IS NULL
+              AND (
+                <choose>
+                  <when test="criteria.superAdmin">
+                    visibility_scope IN ('company', 'department')
+                  </when>
+                  <otherwise>
+                    visibility_scope = 'department'
+                    <if test="criteria.deptAdmin and !criteria.managedDepartmentIds.isEmpty()">
+                      AND owner_department_id IN
+                      <foreach collection="criteria.managedDepartmentIds" item="managedDeptId"
+                               open="(" separator="," close=")">
+                        #{managedDeptId}
+                      </foreach>
+                    </if>
+                    <if test="!criteria.deptAdmin or criteria.managedDepartmentIds.isEmpty()">
+                      AND FALSE
+                    </if>
+                  </otherwise>
+                </choose>
+              )
+            ORDER BY slug ASC, id ASC
+            </script>
+            """)
+    List<SkillEntity> selectManageableAdmin(@Param("criteria") ReadableResourceCriteria criteria);
 }

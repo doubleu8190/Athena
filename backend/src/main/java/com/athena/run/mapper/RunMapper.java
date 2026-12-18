@@ -2,6 +2,7 @@ package com.athena.run.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -60,6 +61,19 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("cursorCreatedAt") Instant cursorCreatedAt,
                         @Param("cursorId") String cursorId,
                         @Param("limitPlusOne") int limitPlusOne);
+
+        @Select("<script>"
+                        + "SELECT id FROM runs "
+                        + "WHERE session_id = #{sessionId} AND depth > 0 "
+                        + "AND id IN "
+                        + "<foreach collection='runIds' item='runId'"
+                        + " open='(' separator=',' close=')'>#{runId}</foreach> "
+                        + "LIMIT #{limit}"
+                        + "</script>")
+        List<String> selectSubagentRunIds(
+                        @Param("sessionId") String sessionId,
+                        @Param("runIds") Collection<String> runIds,
+                        @Param("limit") int limit);
 
         /**
          * 查询会话最新一条主 Run（用于重试前置校验）。

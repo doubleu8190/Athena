@@ -2,6 +2,7 @@ package com.athena.org.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.groups.Tuple.tuple;
 
 import com.athena.org.OrgPostgresTestSupport;
 import com.athena.org.entity.DepartmentEntity;
@@ -20,6 +21,7 @@ import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.web.DomainException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -167,6 +169,133 @@ class OrgServiceTest {
                     DepartmentListResponse resp = ctx.orgService().listDepartments(actor, false);
                     assertThat(resp.items()).hasSize(1);
                     assertThat(resp.items().get(0).userCount()).isZero();
+                });
+    }
+
+    @Test
+    void listDepartments_groupsActiveMembersByDepartmentExcludingDisabledAndDeletedUsers()
+            throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_svc_depts_group",
+                ctx -> {
+                    AuthContext actor =
+                            OrgPostgresTestSupport.seedActiveSuperAdmin(
+                                    ctx, "usr_super", "ses_super");
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_ops",
+                            "ext_ops",
+                            null,
+                            "运营部",
+                            "/dept_ops/",
+                            1,
+                            DepartmentStatus.ACTIVE);
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_sales",
+                            "ext_sales",
+                            null,
+                            "销售部",
+                            "/dept_sales/",
+                            2,
+                            DepartmentStatus.ACTIVE);
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_history",
+                            "ext_history",
+                            null,
+                            "历史部门",
+                            "/dept_history/",
+                            3,
+                            DepartmentStatus.ARCHIVED);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_a",
+                            "a@corp.com",
+                            "甲",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_b",
+                            "b@corp.com",
+                            "乙",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_disabled",
+                            "disabled@corp.com",
+                            "停用",
+                            UserRole.MEMBER,
+                            UserStatus.DISABLED,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_deleted",
+                            "deleted@corp.com",
+                            "已删除",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_history",
+                            "history@corp.com",
+                            "历史成员",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET deleted_at = ? WHERE id = ?",
+                                    Timestamp.from(ctx.clock().instant()),
+                                    "usr_deleted");
+
+                    OrgPostgresTestSupport.seedUserDepartment(ctx, "usr_a", "dept_ops", true);
+                    OrgPostgresTestSupport.seedUserDepartment(ctx, "usr_a", "dept_sales", false);
+                    OrgPostgresTestSupport.seedUserDepartment(ctx, "usr_b", "dept_ops", true);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_disabled", "dept_ops", true);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_deleted", "dept_sales", true);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_deleted", "dept_history", true);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_history", "dept_history", true);
+
+                    DepartmentListResponse activeOnly =
+                            ctx.orgService().listDepartments(actor, false);
+                    assertThat(activeOnly.items())
+                            .extracting(item -> item.id(), item -> item.userCount())
+                            .containsExactly(
+                                    tuple("dept_ops", 2L), tuple("dept_sales", 1L));
+
+                    DepartmentListResponse withArchived =
+                            ctx.orgService().listDepartments(actor, true);
+                    assertThat(withArchived.items())
+                            .extracting(item -> item.id(), item -> item.userCount())
+                            .containsExactly(
+                                    tuple("dept_history", 1L),
+                                    tuple("dept_ops", 2L),
+                                    tuple("dept_sales", 1L));
                 });
     }
 
@@ -594,6 +723,91 @@ class OrgServiceTest {
                     assertThat(allAccounts)
                             .extracting(OrgUserResponse::id)
                             .containsExactlyInAnyOrder("mock_fin_admin", "usr_local");
+                });
+    }
+
+    @Test
+    void getUserOrgMembership_returnsOnlyActiveDepartmentsAndScopes() throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_svc_membership_active",
+                ctx -> {
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_primary",
+                            "ext_primary",
+                            null,
+                            "主部门",
+                            "/dept_primary/",
+                            1,
+                            DepartmentStatus.ACTIVE);
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_secondary",
+                            "ext_secondary",
+                            null,
+                            "兼岗部门",
+                            "/dept_secondary/",
+                            2,
+                            DepartmentStatus.ACTIVE);
+                    OrgPostgresTestSupport.seedDepartment(
+                            ctx,
+                            "dept_archived",
+                            "ext_archived",
+                            null,
+                            "撤销部门",
+                            "/dept_archived/",
+                            3,
+                            DepartmentStatus.ARCHIVED);
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_multi",
+                            "multi@corp.com",
+                            "多部门主管",
+                            UserRole.DEPT_ADMIN,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_multi", "dept_primary", true);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_multi", "dept_secondary", false);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_multi", "dept_archived", false);
+                    OrgPostgresTestSupport.seedDeptAdminScope(
+                            ctx, "usr_multi", "dept_primary", true);
+                    OrgPostgresTestSupport.seedDeptAdminScope(
+                            ctx, "usr_multi", "dept_secondary", false);
+                    OrgPostgresTestSupport.seedDeptAdminScope(
+                            ctx, "usr_multi", "dept_archived", true);
+
+                    UserOrgMembership membership =
+                            ctx.orgService().getUserOrgMembership("usr_multi");
+                    assertThat(membership.departments())
+                            .extracting(item -> item.id(), item -> item.primaryDepartment())
+                            .containsExactly(
+                                    tuple("dept_primary", true), tuple("dept_secondary", false));
+                    assertThat(membership.managedDepartmentIds())
+                            .containsExactly("dept_primary", "dept_secondary");
+
+                    OrgPostgresTestSupport.seedUser(
+                            ctx,
+                            "usr_archived_only",
+                            "archived@corp.com",
+                            "仅撤销部门",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            null,
+                            null,
+                            null);
+                    OrgPostgresTestSupport.seedUserDepartment(
+                            ctx, "usr_archived_only", "dept_archived", true);
+                    UserOrgMembership archivedOnly =
+                            ctx.orgService().getUserOrgMembership("usr_archived_only");
+                    assertThat(archivedOnly.departments()).isEmpty();
+                    assertThat(archivedOnly.managedDepartmentIds()).isEmpty();
                 });
     }
 

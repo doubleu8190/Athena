@@ -20,6 +20,11 @@ class OcrBackend(Protocol):
     def recognize_image(self, image: Image.Image) -> list[OcrTextLine]: ...
 
 
+def _close_images(images: list[Image.Image]) -> None:
+    for image in images:
+        image.close()
+
+
 def _normalize_bbox(raw_poly: Any) -> list[list[float]]:
     points: list[list[float]] = []
     if raw_poly is None:
@@ -123,8 +128,10 @@ class OcrEngine:
         self._executor.shutdown(wait=False)
 
     async def recognize_images(self, images: list[Image.Image]) -> list[list[OcrTextLine]]:
-        """在并发信号量保护下，将一组图片提交到独立线程池执行推理。"""
-        if not self.is_ready or self._backend is None:
+        """在并发信号量保护下，将一组图片提交到独立线程池执行推理并接管其释放。"""
+        backend = self._backend
+        if not self.is_ready or backend is None:
+            _close_images(images)
             raise OcrApiError(503, "ocr_engine_not_ready", "OCR 引擎尚未就绪")
 
         try:
@@ -133,17 +140,25 @@ class OcrEngine:
                 timeout=self._settings.queue_timeout_seconds,
             )
         except TimeoutError as exc:
+            _close_images(images)
             raise OcrApiError(503, "ocr_busy", "OCR 服务并发队列已满，请稍后重试") from exc
+        except BaseException:
+            _close_images(images)
+            raise
 
-        backend = self._backend
+        submitted = False
         released_via_callback = False
         try:
             loop = asyncio.get_running_loop()
 
             def _run_batch() -> list[list[OcrTextLine]]:
-                return [backend.recognize_image(img) for img in images]
+                try:
+                    return [backend.recognize_image(img) for img in images]
+                finally:
+                    _close_images(images)
 
             fut = loop.run_in_executor(self._executor, _run_batch)
+            submitted = True
             # 绑定线程池任务完成后再释放信号量，避免超时后信号量计数与线程池真实负载脱节
             fut.add_done_callback(lambda _: self._semaphore.release())
             released_via_callback = True
@@ -158,5 +173,7 @@ class OcrEngine:
         except Exception as exc:
             raise OcrApiError(500, "ocr_internal_error", f"OCR 推理执行失败: {exc}") from exc
         finally:
+            if not submitted:
+                _close_images(images)
             if not released_via_callback:
                 self._semaphore.release()

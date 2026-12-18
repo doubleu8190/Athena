@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024
+
 
 def _parse_bool(raw: str | None, default: bool) -> bool:
     if raw is None or not raw.strip():
@@ -43,7 +45,7 @@ class OcrSettings:
     max_concurrency: int = 2
     queue_timeout_seconds: float = 30.0
     request_timeout_seconds: float = 120.0
-    max_file_bytes: int = 20 * 1024 * 1024
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     max_pages_per_request: int = 20
     max_image_pixels: int = 40_000_000
     rate_limit_per_minute: int = 60
@@ -86,7 +88,7 @@ class OcrSettings:
                 os.getenv("OCR_REQUEST_TIMEOUT_SECONDS"), 120.0, minimum=1.0
             ),
             max_file_bytes=_parse_int(
-                os.getenv("OCR_MAX_FILE_BYTES"), 20 * 1024 * 1024, minimum=1024
+                os.getenv("OCR_MAX_FILE_BYTES"), DEFAULT_MAX_FILE_BYTES, minimum=1024
             ),
             max_pages_per_request=_parse_int(
                 os.getenv("OCR_MAX_PAGES_PER_REQUEST"), 20, minimum=1

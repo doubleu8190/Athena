@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
+
+from PIL import Image
 
 from athena_ocr.config import OcrSettings
 from athena_ocr.engine import OcrEngine
@@ -56,11 +59,10 @@ async def recognize_bytes(
     file_type = detect_file_type(filename, content)
 
     if file_type == "image":
-        image = open_validated_image(content, settings.max_image_pixels)
-        try:
-            batch_lines = await engine.recognize_images([image])
-        finally:
-            image.close()
+        image = await asyncio.to_thread(
+            open_validated_image, content, settings.max_image_pixels
+        )
+        batch_lines = await engine.recognize_images([image])
 
         lines = batch_lines[0] if batch_lines else []
         page_text = "\n".join(line.text for line in lines if line.text)
@@ -84,7 +86,8 @@ async def recognize_bytes(
         )
 
     # PDF 按页检测文本：有足够文本的页直接复用，稀疏页统一批量送入 OCR 推理
-    total_pages, rendered_pages = inspect_and_render_pdf(
+    total_pages, rendered_pages = await asyncio.to_thread(
+        inspect_and_render_pdf,
         content,
         pages_spec=pages_spec,
         max_pages=settings.max_pages_per_request,
@@ -94,20 +97,14 @@ async def recognize_bytes(
         max_pixels=settings.max_image_pixels,
     )
 
-    ocr_indices: list[int] = [
-        idx for idx, item in enumerate(rendered_pages) if item.image is not None
-    ]
-    ocr_images = [
-        rendered_pages[idx].image
-        for idx in ocr_indices
-        if rendered_pages[idx].image is not None
-    ]
+    ocr_indices: list[int] = []
+    ocr_images: list[Image.Image] = []
+    for idx, item in enumerate(rendered_pages):
+        if item.image is not None:
+            ocr_indices.append(idx)
+            ocr_images.append(item.image)
 
-    try:
-        recognized_batches = await engine.recognize_images(ocr_images) if ocr_images else []
-    finally:
-        for img in ocr_images:
-            img.close()
+    recognized_batches = await engine.recognize_images(ocr_images) if ocr_images else []
 
     ocr_result_map = {
         ocr_indices[pos]: lines for pos, lines in enumerate(recognized_batches)

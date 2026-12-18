@@ -1,8 +1,11 @@
 import { Check, Copy } from "lucide-react";
 import {
+  Fragment,
   isValidElement,
   memo,
+  useDeferredValue,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -11,6 +14,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { copyTextToClipboard } from "../lib/clipboard";
+import { splitMarkdownBlocks } from "../lib/markdownBlocks";
 import { toast } from "./Toast";
 
 const COPY_FEEDBACK_MS = 2_000;
@@ -188,25 +192,46 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
+// 单个 Markdown 块的渲染结果按块文本记忆化：流式追加时已闭合块不再重新解析 AST 或重建节点。
+const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+  return (
+    <ReactMarkdown
+      components={MARKDOWN_COMPONENTS}
+      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+      skipHtml
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 export interface MarkdownContentProps {
   className?: string;
+  /** 流式输出期间启用分块记忆化，仅重新解析末尾活跃块。 */
+  streaming?: boolean;
   text: string;
 }
 
 // 记忆化渲染安全 Markdown，文本与样式未变时跳过昂贵的 AST 解析与子树比对。
 export const MarkdownContent = memo(function MarkdownContent({
   className,
+  streaming = false,
   text,
 }: MarkdownContentProps) {
+  const deferredText = useDeferredValue(text);
+  const renderedText = streaming ? deferredText : text;
+  const blocks = useMemo(
+    () => (streaming ? splitMarkdownBlocks(renderedText) : [renderedText]),
+    [renderedText, streaming],
+  );
   return (
     <div className={`markdown-content${className ? ` ${className}` : ""}`}>
-      <ReactMarkdown
-        components={MARKDOWN_COMPONENTS}
-        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-        skipHtml
-      >
-        {text}
-      </ReactMarkdown>
+      {blocks.map((block, index) => (
+        <Fragment key={index}>
+          <MarkdownBlock text={block} />
+          {index < blocks.length - 1 ? "\n" : null}
+        </Fragment>
+      ))}
     </div>
   );
 });

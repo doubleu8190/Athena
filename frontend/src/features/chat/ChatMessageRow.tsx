@@ -210,7 +210,7 @@ export const TransientMessageRow = memo(
             </Badge>
           </header>
           <div className="pl-8">
-            <MarkdownContent text={text} />
+            <MarkdownContent streaming text={text} />
             {unfinished ? (
               <p className="mt-2 text-xs text-text-tertiary">
                 该未完成内容仅保留在当前页面，刷新后不承诺恢复。

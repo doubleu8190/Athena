@@ -125,3 +125,71 @@ describe("安全 Markdown", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("流式 Markdown 分块渲染", () => {
+  const documents: Array<[string, string]> = [
+    [
+      "混合 Block 文档",
+      [
+        "## 标题",
+        "",
+        "第一段 **加粗** 文本。",
+        "",
+        "- 列表一",
+        "",
+        "  延续段落",
+        "",
+        "- 列表二",
+        "",
+        "> 引用第一段",
+        ">",
+        "> 引用第二段",
+        "",
+        "```typescript",
+        "const a = 1;",
+        "",
+        "const b = 2;",
+        "```",
+        "",
+        "| 名称 | 值 |",
+        "| --- | --- |",
+        "| 甲 | 1 |",
+        "",
+        "    缩进代码第一行",
+        "",
+        "    缩进代码第二行",
+        "",
+        "结尾段落 [外链](https://example.com)。",
+      ].join("\n"),
+    ],
+    [
+      "GFM 任务列表与删除线",
+      "- [ ] 待办\n- [x] 已成\n\n~~删除~~ 文本\n\n- 另一列表\n\n结束",
+    ],
+    ["Setext 标题", "标题\n---\n\n正文"],
+    ["引用内的列表", "> - 甲\n> - 乙\n\n正文"],
+    ["未闭合围栏代码块", "开场\n\n```js\nconst a = 1;\n\nconst b = 2;"],
+    ["原始 HTML 回退", "<div>\n\n内容\n</div>\n\n段落"],
+    ["引用式链接回退", "[参考]: https://example.com\n\n[参考] 链接"],
+    ["列表内未闭合围栏", "- ```\n   \n\ntext <em>inline</em>"],
+    [
+      "列表内围栏结束后紧接新围栏",
+      "    ```\n[链接](https://example.com)\n- ```\n````\n\n[foo]",
+    ],
+    ["缩进代码后的有序列表标记", "    ```\n    - 深层\n\n2. 第二"],
+    [
+      "顺序错位的容器围栏",
+      "2. 第二\n> ```\n  ```\n> - 列表\n  \n```\ntext <em>inline</em>",
+    ],
+    ["CRLF 空行切分", "第一段\r\n\r\n- 甲\r\n\r\n- 乙\r\n\r\n尾段"],
+  ];
+
+  it.each(documents)("%s 与整篇渲染 DOM 一致", (_name, document) => {
+    const full = render(<MarkdownContent text={document} />);
+    const expected = full.container.innerHTML;
+    full.unmount();
+
+    const streaming = render(<MarkdownContent streaming text={document} />);
+    expect(streaming.container.innerHTML).toBe(expected);
+  });
+});

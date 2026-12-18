@@ -12,6 +12,7 @@ import com.athena.knowledge.client.LocalHttpTestServer.CapturedRequest;
 import com.athena.knowledge.client.LocalHttpTestServer.StubResponse;
 import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -164,5 +165,28 @@ class RemoteEmbeddingClientTest {
                 assertThrows(EmbeddingException.class, () -> client.embed(List.of("c")));
         assertEquals("embedding_upstream_unavailable", timeoutEx.getCode());
         assertTrue(timeoutEx.isRetryable());
+    }
+
+    @Test
+    void embedHonorsCallerTimeoutBudgetBelowConfiguredTimeout() {
+        EmbeddingProperties props =
+                TestProperties.embedding()
+                        .baseUrl(server.url("/v1"))
+                        .dimensions(3)
+                        .timeoutSeconds(5.0)
+                        .build();
+        RemoteEmbeddingClient client = new RemoteEmbeddingClient(props, okHttpClient);
+        server.enqueue(
+                StubResponse.delayedOkJson(
+                        "{\"data\":[{\"index\":0,\"embedding\":[0.1,0.2,0.3]}]}", 1_000));
+
+        long startedAt = System.nanoTime();
+        EmbeddingException ex = assertThrows(
+                EmbeddingException.class, () -> client.embed(List.of("slow"), 150L));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        assertEquals("embedding_upstream_unavailable", ex.getCode());
+        assertTrue(ex.isRetryable());
+        assertTrue(elapsedMs < 900L, "elapsed=" + elapsedMs);
     }
 }

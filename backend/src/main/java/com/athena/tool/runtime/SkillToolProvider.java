@@ -137,6 +137,13 @@ public class SkillToolProvider implements ToolProvider {
                         return List.of();
                 }
                 Set<String> selectedSkillIds = run.selectedSkillIds();
+                List<String> versionIds = new ArrayList<>(visibleSkills.size());
+                for (SkillEntity skill : visibleSkills) {
+                        if (skill.getCurrentVersionId() != null && !skill.getCurrentVersionId().isBlank()) {
+                                versionIds.add(skill.getCurrentVersionId());
+                        }
+                }
+                Map<String, SkillVersionEntity> versionsById = skillService.getVersionEntitiesByIds(versionIds);
                 StringBuilder skillHint = new StringBuilder("加载已启用技能的操作指南。可用技能: ");
                 boolean hasPackage = false;
                 boolean hasScripts = false;
@@ -145,7 +152,8 @@ public class SkillToolProvider implements ToolProvider {
                         if (i > 0) {
                                 skillHint.append("；");
                         }
-                        SkillVersionEntity ver = skillService.getVersionEntity(skill.getCurrentVersionId());
+                        String versionId = skill.getCurrentVersionId();
+                        SkillVersionEntity ver = versionId != null ? versionsById.get(versionId) : null;
                         SkillManifest manifest = ver != null ? ver.getManifest() : null;
                         appendSkillHintEntry(skillHint, skill, manifest, selectedSkillIds);
                         if (skill.getFormat() == SkillFormat.PACKAGE) {
@@ -584,12 +592,24 @@ public class SkillToolProvider implements ToolProvider {
                 if (currentRun == null || currentRun.inputFileIds().isEmpty()) {
                         return List.of();
                 }
-                List<Map<String, Object>> items = new ArrayList<>();
+                List<String> fileIds = new ArrayList<>();
                 for (String fileId : currentRun.inputFileIds()) {
-                        if (fileId == null || fileId.isBlank()) {
-                                continue;
+                        if (fileId != null && !fileId.isBlank()) {
+                                fileIds.add(fileId);
                         }
-                        items.add(buildSafeInputFileItem(currentRun.sessionId(), fileId));
+                }
+                if (fileIds.isEmpty()) {
+                        return List.of();
+                }
+                Map<String, SessionFileEntity> filesById = new LinkedHashMap<>();
+                for (SessionFileEntity file : sessionFileMapper.selectByIds(fileIds.stream().distinct().toList())) {
+                        if (file != null && file.getId() != null) {
+                                filesById.putIfAbsent(file.getId(), file);
+                        }
+                }
+                List<Map<String, Object>> items = new ArrayList<>(fileIds.size());
+                for (String fileId : fileIds) {
+                        items.add(buildSafeInputFileItem(currentRun.sessionId(), fileId, filesById.get(fileId)));
                 }
                 return List.copyOf(items);
         }
@@ -681,8 +701,7 @@ public class SkillToolProvider implements ToolProvider {
                 }
         }
 
-        private Map<String, Object> buildSafeInputFileItem(String sessionId, String fileId) {
-                SessionFileEntity file = sessionFileMapper.selectById(fileId);
+        private Map<String, Object> buildSafeInputFileItem(String sessionId, String fileId, SessionFileEntity file) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 if (file != null && Objects.equals(file.getSessionId(), sessionId)) {
                         item.put("file_id", file.getId());

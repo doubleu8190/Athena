@@ -1272,6 +1272,17 @@ class AthenaToolExecutionBridgeTest {
                                                     "notes.csv",
                                                     "text/csv",
                                                     "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8)));
+                    SessionFileResponse summaryUploaded =
+                            env.sessionFileService()
+                                    .upload(
+                                            "sess_1",
+                                            "usr_1",
+                                            "idem_proj_summary",
+                                            new MockMultipartFile(
+                                                    "file",
+                                                    "summary.md",
+                                                    "text/markdown",
+                                                    "# 摘要\n".getBytes(StandardCharsets.UTF_8)));
 
                     String skillMd =
                             """
@@ -1308,7 +1319,7 @@ class AthenaToolExecutionBridgeTest {
                                     0,
                                     Set.of(),
                                     Set.of(),
-                                    List.of(uploaded.id()),
+                                    List.of(uploaded.id(), summaryUploaded.id()),
                                     null,
                                     null);
 
@@ -1359,8 +1370,9 @@ class AthenaToolExecutionBridgeTest {
 
                     List<Map<String, Object>> inputFiles =
                             (List<Map<String, Object>>) proj.get("input_files");
-                    assertEquals(1, inputFiles.size());
+                    assertEquals(2, inputFiles.size());
                     assertEquals("notes.csv", inputFiles.get(0).get("filename"));
+                    assertEquals("summary.md", inputFiles.get(1).get("filename"));
 
                     List<Map<String, Object>> paramSummary =
                             (List<Map<String, Object>>) proj.get("parameter_summary");
@@ -1441,6 +1453,21 @@ class AthenaToolExecutionBridgeTest {
                                             "SKILL.md", skillMd,
                                             "scripts/audit_hr_payroll.py", "print('ok')\n",
                                             "references/policy.md", "年假结转制度"));
+                    String financeSkillMd =
+                            """
+                            ---
+                            name: 财务对账
+                            slug: finance-reconcile
+                            description: 核对支付流水与账务凭证
+                            ---
+                            # 财务对账指南
+                            """;
+                    importAndEnablePackageSkill(
+                            env,
+                            admin,
+                            "idem_finance_reconcile",
+                            false,
+                            Map.of("SKILL.md", financeSkillMd));
 
                     seedSubagent(
                             env,
@@ -1478,6 +1505,9 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(skillLoadDesc.contains("HR月度合规审计"));
                     assertTrue(skillLoadDesc.contains("执行发薪合规核验并提交发薪批次"));
                     assertTrue(skillLoadDesc.contains("[项目默认/已选]"));
+                    assertTrue(skillLoadDesc.contains("finance-reconcile"));
+                    assertTrue(skillLoadDesc.contains("财务对账"));
+                    assertTrue(skillLoadDesc.contains("核对支付流水与账务凭证"));
 
                     String dispatchDesc = (String) byName.get("dispatch_subagents").get("description");
                     assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));

@@ -71,6 +71,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -130,7 +131,16 @@ public class RunContextAssembler {
     public record AssembledContext(
             List<ChatMessage> messages,
             int executionPrefixEndIndex,
-            MidRunCompressionState midRunState) {
+            MidRunCompressionState midRunState,
+            int toolsTokens,
+            LlmCompressionPolicyVersionEntity compressionPolicy) {
+
+        public AssembledContext(
+                List<ChatMessage> messages,
+                int executionPrefixEndIndex,
+                MidRunCompressionState midRunState) {
+            this(messages, executionPrefixEndIndex, midRunState, 0, null);
+        }
     }
 
     private final ProjectMapper projectMapper;
@@ -245,12 +255,26 @@ public class RunContextAssembler {
             boolean hasRecallTool) {
         boolean subagentRun = run.isSubagent();
         long currentEpoch = run.effectiveEpoch(1L);
+        String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
+        int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
+        LlmCompressionPolicyVersionEntity compressionPolicy = loadCompressionPolicy(run);
         AssembledContext restored = tryRestoreFromSnapshot(run, subagentRun, currentEpoch, hasRecallTool);
         if (restored != null) {
-            return restored;
+            return new AssembledContext(
+                    restored.messages(),
+                    restored.executionPrefixEndIndex(),
+                    restored.midRunState(),
+                    toolsTokens,
+                    compressionPolicy);
         }
-        List<ChatMessage> messages = buildInitialMessages(run, runtime, session, options, tools, eventListener);
-        return new AssembledContext(messages, resolveExecutionPrefixEndIndex(messages), MidRunCompressionState.empty());
+        List<ChatMessage> messages = buildInitialMessages(
+                run, runtime, session, options, tools, eventListener, toolsTokens, compressionPolicy);
+        return new AssembledContext(
+                messages,
+                resolveExecutionPrefixEndIndex(messages),
+                MidRunCompressionState.empty(),
+                toolsTokens,
+                compressionPolicy);
     }
 
     private AssembledContext tryRestoreFromSnapshot(
@@ -355,6 +379,26 @@ public class RunContextAssembler {
             PromptOptions options,
             List<Map<String, Object>> tools,
             CompressionEventListener eventListener) {
+        if (run.isSubagent()) {
+            return buildInitialMessages(
+                    run, runtime, session, options, tools, eventListener, 0, null);
+        }
+        String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
+        int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
+        LlmCompressionPolicyVersionEntity compressionPolicy = loadCompressionPolicy(run);
+        return buildInitialMessages(
+                run, runtime, session, options, tools, eventListener, toolsTokens, compressionPolicy);
+    }
+
+    private List<ChatMessage> buildInitialMessages(
+            RunEntity run,
+            RuntimeModelProfile runtime,
+            SessionEntity session,
+            PromptOptions options,
+            List<Map<String, Object>> tools,
+            CompressionEventListener eventListener,
+            int toolsTokens,
+            LlmCompressionPolicyVersionEntity compressionPolicy) {
         String runId = run.getId();
         if (run.isSubagent()) {
             String systemPrompt = run.getSubagentSystemPrompt() != null
@@ -365,7 +409,8 @@ public class RunContextAssembler {
         PromptSources sources = loadPromptSources(run, session);
         String systemPrompt = buildSystemPrompt(run, options, sources.activeProject());
         List<ChatMessage> messages = buildContextMessagesWithCompression(
-                run, runtime, session, systemPrompt, options, tools, eventListener, sources);
+                run, runtime, session, systemPrompt, options, tools, eventListener,
+                sources, toolsTokens, compressionPolicy);
         appendPersistedExecutionMessagesAfter(runId, messages, false, 0L, Set.of(), true);
         return messages;
     }
@@ -399,7 +444,14 @@ public class RunContextAssembler {
             RunEntity run, RuntimeModelProfile runtime, SessionEntity session, String systemPrompt) {
         return buildContextMessagesWithCompression(
                 run, runtime, session, systemPrompt, PromptOptions.DEFAULT, List.of(),
-                CompressionEventListener.NOOP, loadPromptSources(run, session));
+                CompressionEventListener.NOOP, loadPromptSources(run, session), 0,
+                loadCompressionPolicy(run));
+    }
+
+    private LlmCompressionPolicyVersionEntity loadCompressionPolicy(RunEntity run) {
+        return modelProfileService != null
+                ? modelProfileService.getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
+                : null;
     }
 
     private List<ChatMessage> buildContextMessagesWithCompression(
@@ -410,7 +462,9 @@ public class RunContextAssembler {
             PromptOptions options,
             List<Map<String, Object>> tools,
             CompressionEventListener eventListener,
-            PromptSources sources) {
+            PromptSources sources,
+            int toolsTokens,
+            LlmCompressionPolicyVersionEntity policy) {
         String sessionId = run.getSessionId();
         SessionContextLedgerEntity latestLedgerEntity = ledgerMapper.selectLatestBySessionId(sessionId);
         WorkingStateLedger ledger = latestLedgerEntity != null
@@ -426,9 +480,6 @@ public class RunContextAssembler {
         String pinnedMemoryContext = loadPinnedMemorySection(run, activeProject);
 
         String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
-        int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
-        LlmCompressionPolicyVersionEntity policy = modelProfileService
-                .getCompressionPolicyEntity(run.getCompressionPolicyVersionId());
         BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy, llmProperties);
         CompressionEventListener listener = eventListener != null ? eventListener : CompressionEventListener.NOOP;
 
@@ -436,19 +487,22 @@ public class RunContextAssembler {
                 latestLedgerEntity, ledger, new ArrayList<>(activeEpisodes),
                 partitionIntoTurns(history), new HashMap<>(), null);
         working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
-        int totalTokens = countContextTokens(systemPrompt, working, toolsTokens, encoding);
+        ContextTokenCounter contextTokenCounter = new ContextTokenCounter(encoding);
+        int totalTokens = contextTokenCounter.countContextTokens(systemPrompt, working, toolsTokens);
 
         if (policy != null && working.turns.size() > 1 && totalTokens > budget.effectiveTriggerTokens()) {
             Map<String, List<RunToolCallEntity>> callsByRunId = loadToolCallsByRunId(history);
             totalTokens = compressToTargetLevel(
                     run, session, systemPrompt, options, pinnedMemoryContext, callsByRunId,
-                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources);
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources,
+                    contextTokenCounter);
         }
 
         if (totalTokens > budget.hardInputLimitTokens()) {
             applyHardLimitGuard(
                     run, session, systemPrompt, options, pinnedMemoryContext,
-                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources);
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens, sources,
+                    contextTokenCounter);
         }
 
         return assembleAppendOnlyMessages(systemPrompt, working);
@@ -626,14 +680,15 @@ public class RunContextAssembler {
             CompressionEventListener listener,
             WorkingState working,
             int tokensBefore,
-            PromptSources sources) {
+            PromptSources sources,
+            ContextTokenCounter contextTokenCounter) {
         long startMs = System.currentTimeMillis();
         listener.onCompressionStarted("cross_turn", "episode_v2", tokensBefore, budget.effectiveTriggerTokens());
 
         RuntimeModelProfile compProfile = modelProfileService.resolveRuntimeCredentials(
                 policy.getCompressionModelProfileId());
-        int keepStartTurnIdx = computeRecentKeepStartTurnIndex(
-                working.turns, budget.recentBudgetTokens(), encoding);
+        int keepStartTurnIdx = contextTokenCounter.computeRecentKeepStartTurnIndex(
+                working.turns, budget.recentBudgetTokens());
         if (keepStartTurnIdx <= 0) {
             keepStartTurnIdx = Math.max(1, working.turns.size() - 1);
         }
@@ -671,7 +726,7 @@ public class RunContextAssembler {
             }
 
             working.referenceText = renderRef(working, pinnedMemoryContext, options, sources);
-            currentTokens = countContextTokens(systemPrompt, working, toolsTokens, encoding);
+            currentTokens = contextTokenCounter.countContextTokens(systemPrompt, working, toolsTokens);
         }
 
         if (!newlyCreated.isEmpty()) {
@@ -699,7 +754,8 @@ public class RunContextAssembler {
             CompressionEventListener listener,
             WorkingState working,
             int tokensBefore,
-            PromptSources sources) {
+            PromptSources sources,
+            ContextTokenCounter contextTokenCounter) {
         long startMs = System.currentTimeMillis();
         RuntimeModelProfile compProfile = policy != null
                 ? modelProfileService.resolveRuntimeCredentials(policy.getCompressionModelProfileId())
@@ -707,7 +763,7 @@ public class RunContextAssembler {
         CompressionStats[] guardStats = { CompressionStats.empty() };
 
         int guardLevel = ContextEpisodeEngine.enforceHardLimitGuard(
-                () -> countContextTokens(systemPrompt, working, toolsTokens, encoding),
+                () -> contextTokenCounter.countContextTokens(systemPrompt, working, toolsTokens),
                 budget.hardInputLimitTokens(),
                 () -> {
                     if (compProfile == null) {
@@ -742,7 +798,7 @@ public class RunContextAssembler {
                 () -> offloadOldestEpisodeBody(pinnedMemoryContext, options, working, sources),
                 () -> truncateLargestKeptMessage(working));
 
-        int tokensAfter = countContextTokens(systemPrompt, working, toolsTokens, encoding);
+        int tokensAfter = contextTokenCounter.countContextTokens(systemPrompt, working, toolsTokens);
         completeCompressionEvent(
                 run, "cross_turn", "hard_limit_guard", tokensBefore, tokensAfter,
                 budget, startMs, true, guardStats[0], guardLevel, listener);
@@ -947,57 +1003,83 @@ public class RunContextAssembler {
         return result;
     }
 
-    private int countContextTokens(
-            String systemPrompt,
-            WorkingState working,
-            int toolsTokens,
-            String encoding) {
-        int total = toolsTokens + tokenCounter.countTokens(systemPrompt, encoding);
-        List<ConversationMessageEntity> flat = flattenTurns(working.turns);
-        if (working.referenceText != null && !working.referenceText.isBlank()) {
-            total += tokenCounter.countMessageTokens("user", working.referenceText, encoding);
-            if (needsReferenceContextAck(flat)) {
-                total += tokenCounter.countMessageTokens("assistant", REFERENCE_CONTEXT_ACK, encoding);
-            }
-        }
-        for (ConversationMessageEntity m : flat) {
-            String text = working.truncatedOverrides.getOrDefault(
-                    m.getId(), MessageModels.extractText(m.getParts()));
-            total += tokenCounter.countMessageTokens(m.getRole() != null ? m.getRole().value() : null, text, encoding);
-        }
-        return total;
-    }
+    private final class ContextTokenCounter {
 
-    /** 从倒数第二轮向前按 recentBudgetTokens 保留完整轮次，无条件保留最新 1 轮。 */
-    private int computeRecentKeepStartTurnIndex(
-            List<List<ConversationMessageEntity>> turns,
-            int recentBudgetTokens,
-            String encoding) {
-        if (turns.size() <= 1) {
-            return 0;
-        }
-        int used = 0;
-        int keepStart = turns.size() - 1;
-        for (int i = turns.size() - 2; i >= 0; i--) {
-            int turnTokens = countTurnTokens(turns.get(i), encoding);
-            if (used + turnTokens > recentBudgetTokens) {
-                break;
-            }
-            used += turnTokens;
-            keepStart = i;
-        }
-        return keepStart;
-    }
+        private final String encoding;
+        private final IdentityHashMap<ConversationMessageEntity, CachedMessageTokens> messageCache = new IdentityHashMap<>();
+        private String cachedSystemPrompt;
+        private int cachedSystemPromptTokens;
+        private String cachedReferenceText;
+        private int cachedReferenceTextTokens;
 
-    private int countTurnTokens(List<ConversationMessageEntity> turn, String encoding) {
-        int sum = 0;
-        for (ConversationMessageEntity m : turn) {
-            sum += tokenCounter.countMessageTokens(
-                    m.getRole() != null ? m.getRole().value() : null,
-                    MessageModels.extractText(m.getParts()),
-                    encoding);
+        private ContextTokenCounter(String encoding) {
+            this.encoding = encoding;
         }
-        return sum;
+
+        private int countContextTokens(String systemPrompt, WorkingState working, int toolsTokens) {
+            if (!Objects.equals(cachedSystemPrompt, systemPrompt)) {
+                cachedSystemPrompt = systemPrompt;
+                cachedSystemPromptTokens = tokenCounter.countTokens(systemPrompt, encoding);
+            }
+            int total = toolsTokens + cachedSystemPromptTokens;
+            List<ConversationMessageEntity> flat = flattenTurns(working.turns);
+            if (working.referenceText != null && !working.referenceText.isBlank()) {
+                if (!Objects.equals(cachedReferenceText, working.referenceText)) {
+                    cachedReferenceText = working.referenceText;
+                    cachedReferenceTextTokens =
+                            tokenCounter.countMessageTokens("user", working.referenceText, encoding);
+                }
+                total += cachedReferenceTextTokens;
+                if (needsReferenceContextAck(flat)) {
+                    total += tokenCounter.countMessageTokens("assistant", REFERENCE_CONTEXT_ACK, encoding);
+                }
+            }
+            for (ConversationMessageEntity message : flat) {
+                total += messageTokens(message, working.truncatedOverrides.get(message.getId()));
+            }
+            return total;
+        }
+
+        private int messageTokens(ConversationMessageEntity message, String truncatedText) {
+            CachedMessageTokens cached = messageCache.get(message);
+            if (cached != null && Objects.equals(cached.truncatedText(), truncatedText)) {
+                return cached.tokens();
+            }
+            String text = truncatedText != null ? truncatedText : MessageModels.extractText(message.getParts());
+            String role = message.getRole() != null ? message.getRole().value() : null;
+            int tokens = tokenCounter.countMessageTokens(role, text, encoding);
+            messageCache.put(message, new CachedMessageTokens(truncatedText, tokens));
+            return tokens;
+        }
+
+        /** 从倒数第二轮向前按 recentBudgetTokens 保留完整轮次，无条件保留最新 1 轮。 */
+        private int computeRecentKeepStartTurnIndex(
+                List<List<ConversationMessageEntity>> turns, int recentBudgetTokens) {
+            if (turns.size() <= 1) {
+                return 0;
+            }
+            int used = 0;
+            int keepStart = turns.size() - 1;
+            for (int i = turns.size() - 2; i >= 0; i--) {
+                int turnTokens = countTurnTokens(turns.get(i));
+                if (used + turnTokens > recentBudgetTokens) {
+                    break;
+                }
+                used += turnTokens;
+                keepStart = i;
+            }
+            return keepStart;
+        }
+
+        private int countTurnTokens(List<ConversationMessageEntity> turn) {
+            int sum = 0;
+            for (ConversationMessageEntity message : turn) {
+                sum += messageTokens(message, null);
+            }
+            return sum;
+        }
+
+        private record CachedMessageTokens(String truncatedText, int tokens) { }
     }
 
     @SuppressWarnings("null")

@@ -85,6 +85,27 @@ public final class MidRunContextCompactor {
             CompressionEventListener eventListener,
             MidRunCompressionState initialState,
             Map<String, String> rawToolOutputsMemory) {
+        return compactIfNeeded(
+                run, runtime, policy, llmProperties, messages, prefixEndIndex, tools, toolsTokens,
+                tokenCounter, contextAssembler, eventListener, initialState, rawToolOutputsMemory,
+                new MessageTokenCache(tokenCounter, ContextBudgetCalculator.resolveEncoding(runtime)));
+    }
+
+    public static MidRunCompressionState compactIfNeeded(
+            RunEntity run,
+            RuntimeModelProfile runtime,
+            LlmCompressionPolicyVersionEntity policy,
+            LlmProperties llmProperties,
+            List<ChatMessage> messages,
+            int prefixEndIndex,
+            List<Map<String, Object>> tools,
+            int toolsTokens,
+            TokenCounter tokenCounter,
+            RunContextAssembler contextAssembler,
+            CompressionEventListener eventListener,
+            MidRunCompressionState initialState,
+            Map<String, String> rawToolOutputsMemory,
+            MessageTokenCache messageTokenCache) {
         MidRunCompressionState currentState = initialState != null ? initialState : MidRunCompressionState.empty();
         if (run == null || runtime == null || messages == null || tokenCounter == null) {
             return currentState;
@@ -92,7 +113,10 @@ public final class MidRunContextCompactor {
         LlmProperties props = llmProperties != null ? llmProperties : LlmProperties.defaults();
         String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
         BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy, props);
-        int totalTokens = countTotalTokens(messages, toolsTokens, tokenCounter, encoding);
+        MessageTokenCache tokenCache = messageTokenCache != null
+                ? messageTokenCache
+                : new MessageTokenCache(tokenCounter, encoding);
+        int totalTokens = countTotalTokens(messages, toolsTokens, tokenCache);
         if (totalTokens <= budget.effectiveTriggerTokens()) {
             return currentState;
         }
@@ -103,7 +127,7 @@ public final class MidRunContextCompactor {
                 Math.max(0, Math.min(prefixEndIndex, messages.size())),
                 hasGetToolCallResultTool(tools), toolsTokens, tokenCounter, encoding,
                 contextAssembler, eventListener != null ? eventListener : CompressionEventListener.NOOP,
-                rawOutputs);
+                rawOutputs, tokenCache);
 
         totalTokens = runMicrocompactStep(ctx, totalTokens);
         if (totalTokens <= budget.effectiveTargetTokens()) {
@@ -127,7 +151,7 @@ public final class MidRunContextCompactor {
         if (!cleared) {
             return totalTokens;
         }
-        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCache());
         RunContextAssembler.logCompressionEvent(
                 ctx.run(), "mid_run", "micro_fold", totalTokens, afterTokens,
                 ctx.budget(), Math.max(0L, System.currentTimeMillis() - startMs), false, 0, 0, null, 0);
@@ -171,7 +195,7 @@ public final class MidRunContextCompactor {
         String rendered = CompressionModels.renderMidRunEpisodes(nextState.ledger(), nextState.activeEpisodes());
         replaceRangeWithExecutionSummary(ctx.messages(), ctx.safePrefixEnd(), keepStartIdx, rendered);
 
-        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCache());
         boolean fallbackUsed = chunkRes.stats().extractiveFallbackCount() > 0;
         RunContextAssembler.completeCompressionEvent(
                 ctx.run(), "mid_run", "episode_v2", totalTokens, afterTokens,
@@ -192,7 +216,7 @@ public final class MidRunContextCompactor {
         CompressionStats[] guardStats = { CompressionStats.empty() };
 
         int guardLevel = ContextEpisodeEngine.enforceHardLimitGuard(
-                () -> countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding()),
+                () -> countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCache()),
                 ctx.budget().hardInputLimitTokens(),
                 () -> forceFoldMidRunEpisodes(ctx, state, mutableEpisodes, compProfile, guardStats),
                 () -> {
@@ -209,7 +233,7 @@ public final class MidRunContextCompactor {
 
         MidRunCompressionState updatedState = new MidRunCompressionState(
                 state.compactedThroughRound(), state.ledger(), mutableEpisodes);
-        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCache());
         RunContextAssembler.completeCompressionEvent(
                 ctx.run(), "mid_run", "hard_limit_guard", tokensBefore, afterTokens,
                 ctx.budget(), startMs, true, guardStats[0], guardLevel, ctx.listener());
@@ -415,8 +439,8 @@ public final class MidRunContextCompactor {
     }
 
     private static int countTotalTokens(
-            List<ChatMessage> messages, int toolsTokens, TokenCounter tokenCounter, String encoding) {
-        return toolsTokens + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
+            List<ChatMessage> messages, int toolsTokens, MessageTokenCache tokenCache) {
+        return toolsTokens + tokenCache.countMessages(messages);
     }
 
     record ToolRoundSpan(int startIdx, int endExclusive) {
@@ -488,7 +512,8 @@ public final class MidRunContextCompactor {
             String encoding,
             RunContextAssembler contextAssembler,
             CompressionEventListener listener,
-            Map<String, String> rawOutputs) {
+            Map<String, String> rawOutputs,
+            MessageTokenCache tokenCache) {
     }
 
     private record AutocompactOutcome(boolean succeeded, int totalTokens, MidRunCompressionState state) {

@@ -287,24 +287,23 @@ public final class ContextEpisodeEngine {
         };
         int[] maxIters = { 8, 64, 64, 128 };
         int highestLevel = 0;
-        for (int i = 0; i < steps.length && totalTokensSupplier.getAsInt() > hardInputLimitTokens; i++) {
-            if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, steps[i], maxIters[i])) {
+        int totalTokens = totalTokensSupplier.getAsInt();
+        for (int i = 0; i < steps.length && totalTokens > hardInputLimitTokens; i++) {
+            boolean applied = false;
+            for (int iteration = 0;
+                    steps[i] != null && iteration < maxIters[i] && totalTokens > hardInputLimitTokens;
+                    iteration++) {
+                if (!steps[i].getAsBoolean()) {
+                    break;
+                }
+                applied = true;
+                totalTokens = totalTokensSupplier.getAsInt();
+            }
+            if (applied) {
                 highestLevel = i + 1;
             }
         }
         return highestLevel;
-    }
-
-    private static boolean runGuardLevel(
-            IntSupplier totalTokensSupplier, int limit, BooleanSupplier step, int maxIterations) {
-        boolean applied = false;
-        for (int i = 0; step != null && i < maxIterations && totalTokensSupplier.getAsInt() > limit; i++) {
-            if (!step.getAsBoolean()) {
-                break;
-            }
-            applied = true;
-        }
-        return applied;
     }
 
     private static List<List<TurnSlice>> groupTurnsIntoChunks(List<TurnSlice> turns, int chunkMaxTokens) {

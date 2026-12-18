@@ -30,6 +30,16 @@ class MidRunContextCompactorTest {
 
     private final TokenCounter tokenCounter = new TokenCounter();
 
+    private static final class CountingTokenCounter extends TokenCounter {
+        private int countCalls;
+
+        @Override
+        public int countTokens(String text, String tokenizerEncoding) {
+            countCalls++;
+            return super.countTokens(text, tokenizerEncoding);
+        }
+    }
+
     private static RuntimeModelProfile runtime(int window, int maxOut) {
         return new RuntimeModelProfile(
                 "llmprof_1",
@@ -396,5 +406,70 @@ class MidRunContextCompactorTest {
                     assertEquals(4, updated.activeEpisodes().get(0).endRound());
                     ctx.openAiServer().assertLastRequestStrictJsonSchema();
                 });
+    }
+
+    @Test
+    void reusesMessageTokenCacheAcrossRoundsAndCountsOnlyChangedMessages() {
+        CountingTokenCounter counting = new CountingTokenCounter();
+        MessageTokenCache cache = new MessageTokenCache(counting, TokenizerEncoding.O200K_BASE.value());
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(ChatMessage.ofText("system", "sys"));
+        messages.add(ChatMessage.ofText("user", "analyze"));
+        appendToolRound(messages, "call_1", "short result");
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(128_000, 4_000),
+                policy("llmprof_comp", 48_000L),
+                null,
+                messages,
+                2,
+                List.of(),
+                0,
+                counting,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null,
+                cache);
+        int callsAfterFirstCheck = counting.countCalls;
+        assertEquals(
+                ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, "o200k_base"),
+                cache.totalTokens());
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(128_000, 4_000),
+                policy("llmprof_comp", 48_000L),
+                null,
+                messages,
+                2,
+                List.of(),
+                0,
+                counting,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null,
+                cache);
+        assertEquals(callsAfterFirstCheck, counting.countCalls);
+
+        appendToolRound(messages, "call_2", "second result");
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(128_000, 4_000),
+                policy("llmprof_comp", 48_000L),
+                null,
+                messages,
+                2,
+                List.of(),
+                0,
+                counting,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null,
+                cache);
+        assertEquals(callsAfterFirstCheck + 5, counting.countCalls);
     }
 }

@@ -168,16 +168,13 @@ public class RunExecutor {
             state.midRunState = assembled.midRunState() != null
                     ? assembled.midRunState()
                     : MidRunCompressionState.empty();
-            int toolsTokens = ContextBudgetCalculator.countToolsTokens(
-                    tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
-            LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
-                    ? contextAssembler.getModelProfileService()
-                            .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
-                    : null;
             ToolFailureCircuitBreaker circuitBreaker = ToolFailureCircuitBreaker.from(toolRetryPolicy);
+            MessageTokenCache messageTokenCache = new MessageTokenCache(
+                    contextAssembler.getTokenCounter(), ContextBudgetCalculator.resolveEncoding(modelProfile));
             LoopContext loopCtx = new LoopContext(
-                    run, modelProfile, compressionPolicy, assembled.messages(), assembled.executionPrefixEndIndex(),
-                    tools, toolsTokens, hasRecallTool, compressionListener, circuitBreaker, options);
+                    run, modelProfile, assembled.compressionPolicy(), assembled.messages(),
+                    assembled.executionPrefixEndIndex(), tools, assembled.toolsTokens(), hasRecallTool,
+                    compressionListener, circuitBreaker, messageTokenCache, options);
             LoopOutcome outcome = runLlmRounds(loopCtx, state);
             if (outcome.aborted()) {
                 return;
@@ -287,7 +284,8 @@ public class RunExecutor {
             state.midRunState = MidRunContextCompactor.compactIfNeeded(
                     ctx.run, ctx.modelProfile, ctx.compressionPolicy, llmProperties, ctx.messages,
                     ctx.executionPrefixEndIndex, ctx.tools, ctx.toolsTokens, contextAssembler.getTokenCounter(),
-                    contextAssembler, ctx.compressionListener, state.midRunState, state.rawToolOutputs);
+                    contextAssembler, ctx.compressionListener, state.midRunState, state.rawToolOutputs,
+                    ctx.messageTokenCache);
 
             // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
             int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
@@ -936,6 +934,7 @@ public class RunExecutor {
             boolean hasRecallTool,
             CompressionEventListener compressionListener,
             ToolFailureCircuitBreaker circuitBreaker,
+            MessageTokenCache messageTokenCache,
             RunExecutionOptions options) {
     }
 

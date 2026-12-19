@@ -6,7 +6,7 @@ Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识
 
 - **对话与运行** — 接入兼容 OpenAI Chat Completions 的模型，支持流式正文和思考、工具调用、上下文压缩及用量记录。RunWorker 从 PostgreSQL 队列领取任务，通过租约和执行代次控制状态写入。SSE 使用 Redis Streams 缓存增量，支持断线续传和从持久化快照恢复。
 - **项目与会话** — 支持项目指令、默认技能、关联知识库，以及会话附件与生成文件的预览和下载。个人偏好页可管理手动记录和通过 `save_user_memory` 保存的记忆。
-- **工具与权限** — 管理员可配置模型、MCP Server、工具审批、系统提示词、Skill 和 Subagent。会话可在等待用户输入或工具审批后继续运行。
+- **工具与权限** — 管理员可配置模型、MCP Server、工具审批、系统提示词、Skill 和 Subagent。主对话只负责需求澄清、子智能体调度与结果汇总，不直接调用业务工具；MCP、知识库、Skill 与沙盒工具仅能授权给子智能体。会话可在等待用户输入或工具审批后继续运行。
 - **知识库** — 文档由 KnowledgeWorker 异步解析、切片并索引。Qdrant 执行 BM25、向量检索和 RRF 融合，Java 负责 Jieba 分词、调用 Embedding 和 Rerank 服务以及组装上下文。PostgreSQL 保存文档版本和切片，MinIO/S3 保存原文件。
 
 ## 仓库结构

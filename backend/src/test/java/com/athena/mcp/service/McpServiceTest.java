@@ -371,7 +371,6 @@ class McpServiceTest {
                         String originalId = surviving.getId();
                         String originalFunctionName = surviving.getFunctionName();
                         surviving.setRequiresApproval(true);
-                        surviving.setBoundToMainAgent(true);
                         surviving.setDisplayName("审批请假");
                         surviving.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
                         surviving.setParameterLabels(Map.of("employee", "员工"));
@@ -405,7 +404,6 @@ class McpServiceTest {
                         assertEquals(originalId, updated.getId());
                         assertEquals(originalFunctionName, updated.getFunctionName());
                         assertTrue(updated.getRequiresApproval());
-                        assertTrue(updated.getBoundToMainAgent());
                         assertEquals("审批请假", updated.getDisplayName());
                         assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", updated.getApprovalSummaryTemplate());
                         assertEquals(Map.of("employee", "员工"), updated.getParameterLabels());
@@ -415,10 +413,9 @@ class McpServiceTest {
                         McpToolEntity added =
                                 afterTools.stream()
                                         .filter(t -> "list_holidays".equals(t.getRemoteName()))
-                                        .findFirst()
-                                        .orElseThrow();
+                                .findFirst()
+                                .orElseThrow();
                         assertFalse(added.getRequiresApproval());
-                        assertFalse(added.getBoundToMainAgent());
                     });
         } finally {
             Files.deleteIfExists(toolsFile);
@@ -802,7 +799,6 @@ class McpServiceTest {
                             entity.setInputSchema(Map.of("type", "object"));
                             entity.setOutputSchema(Map.of("type", "object"));
                             entity.setRequiresApproval(i % 2 == 0);
-                            entity.setBoundToMainAgent(false);
                             entity.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                             entity.setParameterLabels(Map.of("q", "查询词"));
                             entity.setResultLabels(Map.of("ok", "结果"));

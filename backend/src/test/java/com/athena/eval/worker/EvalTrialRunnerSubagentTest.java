@@ -468,7 +468,6 @@ class EvalTrialRunnerSubagentTest {
         child.setEvalTrialId(parent.getEvalTrialId());
         child.setModelProfileId(parent.getModelProfileId());
         child.setMainPromptVersionId(parent.getMainPromptVersionId());
-        child.setCompressionPromptVersionId(parent.getCompressionPromptVersionId());
         child.setContextCutoffSequence(0L);
         child.setEventSequence(0L);
         child.setExecutionEpoch(1L);

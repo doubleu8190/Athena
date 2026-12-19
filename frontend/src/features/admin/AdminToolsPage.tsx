@@ -42,9 +42,7 @@ import {
   useAdminTools,
   useAllMcpServers,
   useBatchUpdateToolApprovalMutation,
-  useBatchUpdateToolMainAgentBindingMutation,
   useUpdateToolApprovalForRow,
-  useUpdateToolMainAgentBindingForRow,
 } from "./hooks";
 import type { AdminTool } from "./model";
 
@@ -58,9 +56,7 @@ export function AdminToolsPage() {
   const tools = useAdminTools({ page, pageSize: PAGE_SIZE, serverId });
   const mcpServers = useAllMcpServers();
   const policy = useUpdateToolApprovalForRow();
-  const mainAgentBinding = useUpdateToolMainAgentBindingForRow();
   const batchMutation = useBatchUpdateToolApprovalMutation();
-  const batchMainAgentMutation = useBatchUpdateToolMainAgentBindingMutation();
   const [selectedToolIds, setSelectedToolIds] = useState<string[]>([]);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [editingToolId, setEditingToolId] = useState<string | null>(null);
@@ -104,14 +100,11 @@ export function AdminToolsPage() {
 
   const controlsLocked =
     policy.isPending ||
-    mainAgentBinding.isPending ||
-    batchMutation.isPending ||
-    batchMainAgentMutation.isPending;
+    batchMutation.isPending;
 
   const goToPage = (nextPage: number) => {
     setSelectedToolIds([]);
     policy.reset();
-    mainAgentBinding.reset();
     setBatchError(null);
     const next: Record<string, string> = {};
     if (nextPage > 1) {
@@ -126,7 +119,6 @@ export function AdminToolsPage() {
   const handleServerFilterChange = (nextValue: string) => {
     setSelectedToolIds([]);
     policy.reset();
-    mainAgentBinding.reset();
     setBatchError(null);
     if (nextValue === ALL_SERVERS_VALUE) {
       setSearchParams({}, { replace: true });
@@ -154,15 +146,8 @@ export function AdminToolsPage() {
   };
 
   const handleToggleApproval = (tool: AdminTool) => {
-    mainAgentBinding.reset();
     setBatchError(null);
     policy.update(tool);
-  };
-
-  const handleToggleMainAgentBinding = (tool: AdminTool) => {
-    policy.reset();
-    setBatchError(null);
-    mainAgentBinding.update(tool);
   };
 
   const handleBatchApproval = async (requiresApproval: boolean) => {
@@ -170,34 +155,12 @@ export function AdminToolsPage() {
       return;
     }
     policy.reset();
-    mainAgentBinding.reset();
     setBatchError(null);
     try {
       await batchMutation.mutateAsync({
         identityEpoch: getAuthIdentityEpoch(),
         input: {
           requires_approval: requiresApproval,
-          tool_ids: visibleSelectedIds,
-        },
-      });
-      setSelectedToolIds([]);
-    } catch (error) {
-      setBatchError(adminErrorMessage(error));
-    }
-  };
-
-  const handleBatchMainAgentBinding = async (boundToMainAgent: boolean) => {
-    if (visibleSelectedIds.length === 0 || controlsLocked) {
-      return;
-    }
-    policy.reset();
-    mainAgentBinding.reset();
-    setBatchError(null);
-    try {
-      await batchMainAgentMutation.mutateAsync({
-        identityEpoch: getAuthIdentityEpoch(),
-        input: {
-          bound_to_main_agent: boundToMainAgent,
           tool_ids: visibleSelectedIds,
         },
       });
@@ -218,7 +181,7 @@ export function AdminToolsPage() {
         <div className={PAGE_HEADING_COPY_CLASS}>
           <h1 className={PAGE_TITLE_CLASS}>工具管理</h1>
           <p className={PAGE_DESC_CLASS}>
-            管理后端已注册 MCP 工具的主 Agent 绑定关系、审批开关、批量策略与业务展示信息。
+            管理后端已注册 MCP 工具的审批开关、批量策略与业务展示信息。MCP 工具仅可由子智能体调用，主对话不直接调用。
           </p>
         </div>
       </header>
@@ -329,24 +292,6 @@ export function AdminToolsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 disabled={visibleSelectedIds.length === 0 || controlsLocked}
-                onClick={() => void handleBatchMainAgentBinding(true)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                批量绑定主 Agent
-              </Button>
-              <Button
-                disabled={visibleSelectedIds.length === 0 || controlsLocked}
-                onClick={() => void handleBatchMainAgentBinding(false)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                批量解绑主 Agent
-              </Button>
-              <Button
-                disabled={visibleSelectedIds.length === 0 || controlsLocked}
                 onClick={() => void handleBatchApproval(true)}
                 size="sm"
                 type="button"
@@ -372,23 +317,17 @@ export function AdminToolsPage() {
                 {`审批策略保存失败，界面已恢复服务端原状态。${adminErrorMessage(policy.error)}`}
               </InlineAlert>
             </div>
-          ) : mainAgentBinding.error ? (
-            <div className="mb-4">
-              <InlineAlert size="compact" variant="danger">
-                {`主 Agent 绑定保存失败，界面已恢复服务端原状态。${adminErrorMessage(mainAgentBinding.error)}`}
-              </InlineAlert>
-            </div>
           ) : batchError ? (
             <div className="mb-4">
               <InlineAlert size="compact" variant="danger">
                 {`批量操作保存失败。${batchError}`}
               </InlineAlert>
             </div>
-          ) : policy.isPending || mainAgentBinding.isPending ? (
+          ) : policy.isPending ? (
             <p className={cn(NOTICE_BRAND_CLASS, "mb-3")} role="status">
               正在逐项保存工具配置，其他开关暂时锁定…
             </p>
-          ) : batchMutation.isPending || batchMainAgentMutation.isPending ? (
+          ) : batchMutation.isPending ? (
             <p className={cn(NOTICE_BRAND_CLASS, "mb-3")} role="status">
               正在批量保存工具配置，控件暂时锁定…
             </p>
@@ -447,14 +386,6 @@ export function AdminToolsPage() {
                             {tool.display_name.trim()}
                           </Badge>
                         ) : null}
-                        <Badge
-                          className="rounded-full"
-                          variant={tool.bound_to_main_agent ? "brand" : "neutral"}
-                        >
-                          {tool.bound_to_main_agent
-                            ? "已绑定主 Agent"
-                            : "未绑定主 Agent"}
-                        </Badge>
                         <Badge
                           className="rounded-full"
                           variant={tool.requires_approval ? "warning" : "success"}
@@ -546,20 +477,6 @@ export function AdminToolsPage() {
                   </div>
 
                   <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-border-subtle pt-2.5 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0.5">
-                    <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
-                      <Switch
-                        aria-label={`${tool.function_name} 绑定主 Agent`}
-                        checked={tool.bound_to_main_agent}
-                        disabled={controlsLocked}
-                        onCheckedChange={() => handleToggleMainAgentBinding(tool)}
-                      />
-                      <small className="text-xs text-text-tertiary">
-                        {mainAgentBinding.isPending &&
-                        mainAgentBinding.pendingToolId === tool.tool_id
-                          ? "正在保存"
-                          : "绑定主 Agent"}
-                      </small>
-                    </div>
                     <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
                       <Switch
                         aria-label={`${tool.function_name} 需要审批`}

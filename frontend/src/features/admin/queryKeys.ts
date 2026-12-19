@@ -91,7 +91,6 @@ export const adminKeys = {
       query.page,
       query.pageSize,
       query.serverId ?? null,
-      query.boundToMainAgent ?? null,
     ] as const,
   toolsAll: () => ["admin", "tools"] as const,
   subagents: (query: AdminPageQuery) =>
@@ -110,4 +109,3 @@ export const adminKeys = {
   orgDepartments: (includeArchived = false) =>
     ["admin", "org", "departments", includeArchived] as const,
 };
-

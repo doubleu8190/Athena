@@ -179,8 +179,8 @@ class SubagentRoundPgIntegrationTest {
             RunEntity parent = fixture.runs().claimNextQueuedRun(
                     "worker_old", NOW, NOW.plusSeconds(20), NOW.plusSeconds(60));
             var round = new StreamResult("", "", List.of(
-                    new MergedToolCall("regular", "record_effect", "{\"value\":19}"),
-                    new MergedToolCall("approval", "approve_effect", "{\"value\":20}")),
+                    new MergedToolCall("regular", "memory_search", "{\"value\":19}"),
+                    new MergedToolCall("approval", "memory_delete", "{\"value\":20}")),
                     "tool_calls", null);
 
             assertThat(fixture.tools().executeRound(
@@ -214,8 +214,8 @@ class SubagentRoundPgIntegrationTest {
                 null, "session", "parent", ExecutionMessageRole.ASSISTANT,
                 List.of(MessagePart.toolCalls(List.of(
                         OpenAiToolCall.function("dispatch", "dispatch_subagents", "{}"),
-                        OpenAiToolCall.function("deferred", "record_effect", "{\"value\":19}"),
-                        OpenAiToolCall.function("interrupted", "record_effect", "{\"value\":20}")))),
+                        OpenAiToolCall.function("deferred", "memory_search", "{\"value\":19}"),
+                        OpenAiToolCall.function("interrupted", "memory_search", "{\"value\":20}")))),
                 null, null, NOW);
         SubagentEntity subagent = new SubagentEntity();
         subagent.setId("subagent");
@@ -227,8 +227,8 @@ class SubagentRoundPgIntegrationTest {
         return fixture.coordinator().dispatchSubRuns(parent, 1L,
                 List.of(new PendingSubagentDispatch(
                         toolCall("dispatch", "dispatch_subagents", messageId, 1L), prepared)),
-                List.of(toolCall("deferred", "record_effect", messageId, 2L),
-                        toolCall("interrupted", "record_effect", messageId, 3L)));
+                List.of(toolCall("deferred", "memory_search", messageId, 2L),
+                        toolCall("interrupted", "memory_search", messageId, 3L)));
     }
 
     private static RunToolCallEntity toolCall(String id, String name, String messageId, long ordinal) {
@@ -307,7 +307,7 @@ class SubagentRoundPgIntegrationTest {
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, null, llmProperties, transactions);
+                    null, null, clock, null, null, null, null, llmProperties, transactions);
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,
@@ -381,14 +381,14 @@ class SubagentRoundPgIntegrationTest {
 
         @Override
         public boolean supports(String name) {
-            return "record_effect".equals(name) || "approve_effect".equals(name);
+            return "memory_search".equals(name) || "memory_delete".equals(name);
         }
 
         @Override
         public PreparedToolCall prepare(
                 ToolRunView run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
             return PreparedToolCall.ready(
-                    context.toolName(), "test_tool", "builtin", "approve_effect".equals(context.toolName()), false,
+                    context.toolName(), "test_tool", "builtin", "memory_delete".equals(context.toolName()), false,
                     ToolExecutionBridge.ToolInterceptTarget.BUILTIN, Map.of(), null,
                     (execution, timeout) -> {
                         jdbc.update("INSERT INTO tool_effects(call_id) VALUES (?)", execution.protocolToolCallId());

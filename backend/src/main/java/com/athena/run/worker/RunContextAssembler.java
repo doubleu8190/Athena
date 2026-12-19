@@ -34,8 +34,6 @@ import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextEpisodeMapper;
 import com.athena.run.mapper.SessionContextLedgerMapper;
-import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
-import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.SessionHistoryRecallService;
@@ -57,10 +55,6 @@ import com.athena.run.worker.compression.ContextEpisodeEngine.TurnSlice;
 import com.athena.run.worker.compression.ToolOutputIngressSupport;
 import com.athena.security.enums.UserStatus;
 import com.athena.session.entity.SessionEntity;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.model.SkillModels.SkillManifest;
-import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
@@ -94,8 +88,6 @@ public class RunContextAssembler {
     private static final Logger log = LoggerFactory.getLogger(RunContextAssembler.class);
     private static final String OFFLOADED_EPISODE_PREFIX = "[已卸载正文 | ";
     private static final int MAX_USER_CONTEXT_FIELD_CHARS = 80;
-    private static final int MAX_SKILL_NAME_CHARS = 80;
-    private static final int MAX_SKILL_DESC_CHARS = 200;
 
     static final String SYSTEM_BOUNDARY_NOTICE = "【安全边界】\n"
             + "后续消息中位于 <" + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG
@@ -157,7 +149,6 @@ public class RunContextAssembler {
     private final Clock clock;
     private final UserMapper userMapper;
     private final OrgService orgService;
-    private final SkillService skillService;
     private final MemoryService memoryService;
     private final RunContextSnapshotStore snapshotStore;
     private final LlmProperties llmProperties;
@@ -178,7 +169,6 @@ public class RunContextAssembler {
             Clock clock,
             UserMapper userMapper,
             OrgService orgService,
-            SkillService skillService,
             MemoryService memoryService,
             @Nullable RunContextSnapshotStore snapshotStore,
             @Nullable LlmProperties llmProperties,
@@ -197,7 +187,6 @@ public class RunContextAssembler {
         this.clock = clock;
         this.userMapper = userMapper;
         this.orgService = orgService;
-        this.skillService = skillService;
         this.memoryService = memoryService;
         this.snapshotStore = snapshotStore;
         this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
@@ -407,7 +396,7 @@ public class RunContextAssembler {
             return buildSubagentMessages(runId, systemPrompt);
         }
         PromptSources sources = loadPromptSources(run, session);
-        String systemPrompt = buildSystemPrompt(run, options, sources.activeProject());
+        String systemPrompt = buildSystemPrompt(run, options);
         List<ChatMessage> messages = buildContextMessagesWithCompression(
                 run, runtime, session, systemPrompt, options, tools, eventListener,
                 sources, toolsTokens, compressionPolicy);
@@ -416,18 +405,16 @@ public class RunContextAssembler {
     }
 
     public String buildSystemPrompt(RunEntity run, SessionEntity session) {
-        return buildSystemPrompt(run, PromptOptions.DEFAULT, resolveActiveProject(session));
+        return buildSystemPrompt(run, PromptOptions.DEFAULT);
     }
 
-    private String buildSystemPrompt(
-            RunEntity run, PromptOptions options, ProjectEntity activeProject) {
+    private String buildSystemPrompt(RunEntity run, PromptOptions options) {
         List<String> parts = new ArrayList<>();
-        // 全局静态规则连续前置，避免动态用户信息与技能目录打断跨用户 Prompt Caching 前缀。
+        // 全局静态规则连续前置，避免动态用户信息打断跨用户 Prompt Caching 前缀。
         appendMainPromptText(parts, run, options);
         parts.add(MEMORY_TOOL_GUIDANCE);
         parts.add(SYSTEM_BOUNDARY_NOTICE);
         appendCurrentUserContext(parts, run.getOwnerId());
-        appendSkillCatalogContext(parts, run, activeProject, options);
         return String.join("\n\n", parts);
     }
 
@@ -1343,79 +1330,6 @@ public class RunContextAssembler {
         return first != null && first.name() != null ? first.name().trim() : null;
     }
 
-    private void appendSkillCatalogContext(
-            List<String> parts, RunEntity run, ProjectEntity project, PromptOptions options) {
-        Set<String> selectedIds = new LinkedHashSet<>();
-        List<SkillSnapshotItem> skills = collectSkillSnapshotItems(run, project, selectedIds);
-        if (skills.isEmpty()) {
-            return;
-        }
-        List<SkillSnapshotItem> selectedList = new ArrayList<>();
-        List<SkillSnapshotItem> otherList = new ArrayList<>();
-        for (SkillSnapshotItem entry : skills) {
-            String skillId = entry.skillId() != null ? entry.skillId() : "";
-            if (!options.allowsSkill(skillId)) {
-                continue;
-            }
-            if (selectedIds.contains(skillId)) {
-                selectedList.add(entry);
-            } else {
-                otherList.add(entry);
-            }
-        }
-        if (selectedList.isEmpty() && otherList.isEmpty()) {
-            return;
-        }
-        parts.add(formatSkillCatalogBlock(selectedList, otherList));
-    }
-
-    private List<SkillSnapshotItem> collectSkillSnapshotItems(
-            RunEntity run, ProjectEntity project, Set<String> selectedIds) {
-        RunSkillSnapshot snapshot = run.getSkillSnapshot();
-        if (snapshot != null && snapshot.skills() != null) {
-            addNonBlankIds(selectedIds, snapshot.selectedSkillIds());
-            List<SkillSnapshotItem> skills = new ArrayList<>();
-            for (SkillSnapshotItem item : snapshot.skills()) {
-                if (item != null) {
-                    skills.add(item);
-                }
-            }
-            return skills;
-        }
-        if (run.getOwnerId() == null) {
-            return List.of();
-        }
-        if (project != null) {
-            addNonBlankIds(selectedIds, project.getDefaultSkillIds());
-        }
-        return loadEnabledSkillSnapshotItems(run.getOwnerId());
-    }
-
-    private List<SkillSnapshotItem> loadEnabledSkillSnapshotItems(String ownerId) {
-        List<SkillEntity> enabledSkills = skillService.listEnabledSkillsForUser(ownerId);
-        if (enabledSkills.isEmpty()) {
-            return List.of();
-        }
-        List<String> versionIds = new ArrayList<>(enabledSkills.size());
-        for (SkillEntity s : enabledSkills) {
-            if (s.getCurrentVersionId() != null && !s.getCurrentVersionId().isBlank()) {
-                versionIds.add(s.getCurrentVersionId());
-            }
-        }
-        Map<String, SkillVersionEntity> versionsById = skillService.getVersionEntitiesByIds(versionIds);
-        List<SkillSnapshotItem> skills = new ArrayList<>(enabledSkills.size());
-        for (SkillEntity s : enabledSkills) {
-            SkillVersionEntity ver = s.getCurrentVersionId() != null
-                    ? versionsById.get(s.getCurrentVersionId())
-                    : null;
-            SkillManifest manifest = ver != null ? ver.getManifest() : null;
-            String name = manifest != null && !manifest.name().isBlank() ? manifest.name().trim() : s.getSlug();
-            String desc = manifest != null ? manifest.description().trim() : "";
-            skills.add(new SkillSnapshotItem(s.getId(), s.getSlug(), name, desc, null, null, null, null));
-        }
-        return skills;
-    }
-
     private static boolean isSideEffectToolCall(RunToolCallEntity call) {
         return Boolean.TRUE.equals(call.getRequiresApproval())
                 || call.getApprovalDecision() != null
@@ -1510,63 +1424,6 @@ public class RunContextAssembler {
         String sanitized = PromptBoundarySanitizer.sanitizeInlineField(rawValue, MAX_USER_CONTEXT_FIELD_CHARS);
         if (!sanitized.isEmpty()) {
             sb.append("- ").append(label).append("：").append(sanitized).append("\n");
-        }
-    }
-
-    private static void addNonBlankIds(Set<String> target, List<String> ids) {
-        if (ids == null) {
-            return;
-        }
-        for (String id : ids) {
-            if (id != null && !id.isBlank()) {
-                target.add(id.trim());
-            }
-        }
-    }
-
-    private static String formatSkillCatalogBlock(
-            List<SkillSnapshotItem> selectedList, List<SkillSnapshotItem> otherList) {
-        StringBuilder sb = new StringBuilder("【可用企业技能】\n");
-        if (!selectedList.isEmpty()) {
-            sb.append("本次已选 / 项目默认技能：\n");
-            appendSkillEntryLines(sb, selectedList);
-        }
-        if (!otherList.isEmpty()) {
-            if (!selectedList.isEmpty()) {
-                sb.append("\n");
-            }
-            sb.append("其他可用技能：\n");
-            appendSkillEntryLines(sb, otherList);
-        }
-        sb.append(
-                "\n重要指引：用户使用自然业务语言提问，不会了解内部技能 slug 或脚本路径。"
-                        + "只要用户需求匹配上述技能（尤其是项目默认或本次已选技能）的适用场景，"
-                        + "请务必先调用 skill_load(slug=...) 加载完整操作规范，"
-                        + "并严格按规范读取所需参考文件、调用可执行脚本完成核算"
-                        + "（严禁跳过脚本手算，也不要只回复“收到/确认”文字而不发起工具调用）。");
-        return sb.toString();
-    }
-
-    private static void appendSkillEntryLines(StringBuilder sb, List<SkillSnapshotItem> entries) {
-        for (SkillSnapshotItem entry : entries) {
-            String slug = PromptBoundarySanitizer.sanitizeInlineField(
-                    entry.slug() != null ? entry.slug() : "", MAX_SKILL_NAME_CHARS);
-            if (slug.isEmpty()) {
-                continue;
-            }
-            String name = PromptBoundarySanitizer.sanitizeInlineField(
-                    entry.name() != null && !entry.name().isBlank() ? entry.name() : slug,
-                    MAX_SKILL_NAME_CHARS);
-            if (name.isEmpty()) {
-                name = slug;
-            }
-            String desc = PromptBoundarySanitizer.sanitizeInlineField(
-                    entry.description() != null ? entry.description() : "", MAX_SKILL_DESC_CHARS);
-            sb.append("- ").append(name).append("（slug: ").append(slug).append("）");
-            if (!desc.isEmpty()) {
-                sb.append(" — ").append(desc);
-            }
-            sb.append("\n");
         }
     }
 

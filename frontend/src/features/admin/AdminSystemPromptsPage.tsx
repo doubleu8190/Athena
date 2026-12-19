@@ -71,7 +71,7 @@ export function AdminSystemPromptsPage() {
         <div className={PAGE_HEADING_COPY_CLASS}>
           <h1 className={PAGE_TITLE_CLASS}>系统提示词</h1>
           <p className={PAGE_DESC_CLASS}>
-            管理主对话的全局纯文本系统提示词。保存会创建不可变版本并立即供后续新任务使用，已有任务继续使用创建时固定的版本。
+            管理主对话的全局纯文本系统提示词。主对话负责需求澄清、子智能体调度与结果汇总，不直接调用业务工具。保存会创建不可变版本并立即供后续新任务使用，已有任务继续使用创建时固定的版本。
           </p>
         </div>
       </header>

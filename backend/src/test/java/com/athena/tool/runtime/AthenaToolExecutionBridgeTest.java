@@ -93,7 +93,6 @@ class AthenaToolExecutionBridgeTest {
         tool.setFunctionName(functionName);
         tool.setDescription(description);
         tool.setRequiresApproval(requiresApproval);
-        tool.setBoundToMainAgent(true);
         tool.setSideEffectLevel(sideEffectLevel);
         tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
         tool.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
@@ -209,8 +208,9 @@ class AthenaToolExecutionBridgeTest {
                                     .toList();
 
                     assertTrue(names.contains("memory_save"));
-                    assertTrue(names.contains("mcp__crm_query_customer"));
-                    assertTrue(names.contains("skill_load"));
+                    assertFalse(names.contains("mcp__crm_query_customer"));
+                    assertFalse(names.contains("skill_load"));
+                    assertFalse(names.contains("knowledge_search"));
                     assertTrue(names.contains("dispatch_subagents"));
 
                     PreparedToolCall builtinIns =
@@ -244,10 +244,46 @@ class AthenaToolExecutionBridgeTest {
                                                     "{}",
                                                     null,
                                                     ToolOptions.DEFAULT));
-                    assertTrue(mcpIns.requiresApproval());
-                    assertTrue(mcpIns.isValid());
-                    assertEquals("tool_1", mcpIns.toolId());
-                    assertEquals("mcp", mcpIns.toolKind());
+                    assertFalse(mcpIns.isValid());
+                    assertEquals(
+                            "main_agent_business_tool_forbidden",
+                            mcpIns.validationError().errorCode());
+
+                    ToolRunView subagentRun =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of("tool_1"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
+                    List<String> subagentNames =
+                            env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList();
+                    assertTrue(subagentNames.contains("mcp__crm_query_customer"));
+                    assertFalse(subagentNames.contains("skill_load"));
+                    assertFalse(subagentNames.contains("memory_save"));
+
+                    PreparedToolCall subagentMcpIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            subagentRun,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_meta_sm",
+                                                    "mcp__crm_query_customer",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(subagentMcpIns.requiresApproval());
+                    assertTrue(subagentMcpIns.isValid());
+                    assertEquals("tool_1", subagentMcpIns.toolId());
+                    assertEquals("mcp", subagentMcpIns.toolKind());
                 });
     }
 
@@ -757,7 +793,20 @@ class AthenaToolExecutionBridgeTest {
                                                     "hello".getBytes(StandardCharsets.UTF_8)));
 
                     ToolRunView runView =
-                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of(
+                                            "builtin_knowledge_search",
+                                            "builtin_session_file_list",
+                                            "builtin_session_file_read",
+                                            "builtin_session_history_search",
+                                            "builtin_tool_call_result_get"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
                     List<Map<String, Object>> tools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
                     Map<String, Map<String, Object>> schemaByName = new LinkedHashMap<>();
@@ -1316,8 +1365,11 @@ class AthenaToolExecutionBridgeTest {
                             new ToolRunView(
                                     "usr_1",
                                     "sess_1",
-                                    0,
-                                    Set.of(),
+                                    1,
+                                    Set.of(
+                                            "builtin_skill_load",
+                                            "builtin_skill_read_resource",
+                                            "builtin_skill_execute"),
                                     Set.of(),
                                     List.of(uploaded.id(), summaryUploaded.id()),
                                     null,
@@ -1480,8 +1532,11 @@ class AthenaToolExecutionBridgeTest {
                             new ToolRunView(
                                     "usr_1",
                                     "sess_1",
-                                    0,
-                                    Set.of(),
+                                    1,
+                                    Set.of(
+                                            "builtin_skill_load",
+                                            "builtin_skill_read_resource",
+                                            "builtin_skill_execute"),
                                     Set.of(skill.id()),
                                     List.of(),
                                     null,
@@ -1498,7 +1553,7 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(byName.containsKey("skill_load"));
                     assertTrue(byName.containsKey("skill_read_resource"));
                     assertTrue(byName.containsKey("skill_execute"));
-                    assertTrue(byName.containsKey("dispatch_subagents"));
+                    assertFalse(byName.containsKey("dispatch_subagents"));
 
                     String skillLoadDesc = (String) byName.get("skill_load").get("description");
                     assertTrue(skillLoadDesc.contains("hr-monthly-compliance-audit"));
@@ -1509,7 +1564,15 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(skillLoadDesc.contains("财务对账"));
                     assertTrue(skillLoadDesc.contains("核对支付流水与账务凭证"));
 
-                    String dispatchDesc = (String) byName.get("dispatch_subagents").get("description");
+                    ToolRunView mainView =
+                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    String dispatchDesc =
+                            env.bridge().listToolsForRun(mainView, ToolOptions.DEFAULT).stream()
+                                    .filter(t -> "dispatch_subagents"
+                                            .equals(((Map<?, ?>) t.get("function")).get("name")))
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("description"))
+                                    .findFirst()
+                                    .orElseThrow();
                     assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));
                     assertTrue(dispatchDesc.contains("离职风控审计专员"));
                     assertTrue(dispatchDesc.contains("核验离职审批与社保停保闭环"));
@@ -1538,7 +1601,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     @Test
-    void sandboxExecuteSupportsDiscoveryApprovalExecutionAndSubagentFiltering() throws Exception {
+    void sandboxExecuteStaysOffMainAgentAndHonorsSubagentWhitelist() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_sbx",
                 props -> {
@@ -1558,12 +1621,28 @@ class AthenaToolExecutionBridgeTest {
                             env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
                                     .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                                     .toList();
-                    assertTrue(rootNames.contains("sandbox_execute"));
+                    assertFalse(rootNames.contains("sandbox_execute"));
+
+                    ToolRunView subWithSandbox =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of("builtin_sandbox_execute"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
+                    assertTrue(
+                            env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList()
+                                    .contains("sandbox_execute"));
 
                     PreparedToolCall ins =
                             env.bridge()
                                     .prepareToolCall(
-                                            rootRun,
+                                            subWithSandbox,
                                             new ToolExecutionContext(
                                                     "run_1",
                                                     "sess_1",
@@ -1581,7 +1660,7 @@ class AthenaToolExecutionBridgeTest {
                     ToolExecutionResult execRes =
                             env.bridge()
                                     .executeToolCall(
-                                            rootRun,
+                                            subWithSandbox,
                                             new ToolExecutionContext(
                                                     "run_1",
                                                     "sess_1",
@@ -1625,22 +1704,6 @@ class AthenaToolExecutionBridgeTest {
                                                     ToolOptions.DEFAULT))
                                     .validationError()
                                     .errorCode());
-
-                    ToolRunView subWithSandbox =
-                            new ToolRunView(
-                                    "usr_1",
-                                    "sess_1",
-                                    1,
-                                    Set.of("builtin_sandbox_execute"),
-                                    Set.of(),
-                                    List.of(),
-                                    null,
-                                    null);
-                    assertTrue(
-                            env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                                    .toList()
-                                    .contains("sandbox_execute"));
                     assertTrue(
                             env.bridge()
                                     .prepareToolCall(
@@ -1659,7 +1722,7 @@ class AthenaToolExecutionBridgeTest {
                     // 隔离运行时不可用时自动隐藏并拒绝调用
                     env.sandboxClient().setIsolatedAvailable(false);
                     assertFalse(
-                            env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
+                            env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
                                     .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                                     .toList()
                                     .contains("sandbox_execute"));
@@ -1667,7 +1730,7 @@ class AthenaToolExecutionBridgeTest {
                             "sandbox_isolation_required",
                             env.bridge()
                                     .prepareToolCall(
-                                            rootRun,
+                                            subWithSandbox,
                                             new ToolExecutionContext(
                                                     "run_1",
                                                     "sess_1",
@@ -1727,7 +1790,15 @@ class AthenaToolExecutionBridgeTest {
                             null);
 
                     ToolRunView runView =
-                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of("tool_hr_terminate"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
                     List<Map<String, Object>> exposedTools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
                     Map<String, Object> hrToolDef =
@@ -1748,7 +1819,7 @@ class AthenaToolExecutionBridgeTest {
                     ToolExecutionResult res =
                             env.bridge()
                                     .executeToolCall(
-                                            null,
+                                            runView,
                                             new ToolExecutionContext(
                                                     "run_hr",
                                                     "sess_1",
@@ -2126,7 +2197,6 @@ class AthenaToolExecutionBridgeTest {
                     badScTool.setFunctionName("mcp__bad_sc");
                     badScTool.setDescription("Bad Structured");
                     badScTool.setRequiresApproval(false);
-                    badScTool.setBoundToMainAgent(true);
                     badScTool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                     badScTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     badScTool.setOutputSchema(Map.of(
@@ -2146,7 +2216,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     @Test
-    void unboundMainAgentMcpToolBlockedForMainAgentButAllowedForSubagentAndEvalRespectsBinding()
+    void mainAgentNeverGetsMcpToolsWhileSubagentWhitelistStillWorks()
             throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "bridge_main_agent_binding",
@@ -2163,32 +2233,28 @@ class AthenaToolExecutionBridgeTest {
                             true,
                             ToolIntegrationTestSupport.stdioMcpCallArgs(
                                     "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"ok\":true}}"));
-                    McpToolEntity boundTool = seedMcpTool(
+                    seedMcpTool(
                             env,
-                            "mt_bound",
+                            "mt_one",
                             "srv_bind",
-                            "bound_op",
-                            "mcp__bound_op",
-                            "Bound Op",
+                            "one_op",
+                            "mcp__one_op",
+                            "One Op",
                             false,
                             ToolSideEffectLevel.READ_ONLY,
                             Map.of("type", "object", "properties", Map.of()),
                             null);
-                    McpToolEntity unboundTool = seedMcpTool(
+                    seedMcpTool(
                             env,
-                            "mt_unbound",
+                            "mt_two",
                             "srv_bind",
-                            "unbound_op",
-                            "mcp__unbound_op",
-                            "Unbound Op",
+                            "two_op",
+                            "mcp__two_op",
+                            "Two Op",
                             false,
                             ToolSideEffectLevel.READ_ONLY,
                             Map.of("type", "object", "properties", Map.of()),
                             null);
-                    unboundTool.setBoundToMainAgent(false);
-                    unboundTool.setParameterLabels(Map.of());
-                    unboundTool.setResultLabels(Map.of());
-                    env.mcpToolMapper().updateById(unboundTool);
 
                     ToolRunView mainRun = new ToolRunView(
                             "usr_1", "s_1", 0, Set.of(), Set.of(), List.of(), null, null);
@@ -2196,8 +2262,8 @@ class AthenaToolExecutionBridgeTest {
                             .stream()
                             .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
                             .toList();
-                    assertTrue(mainToolNames.contains(boundTool.getFunctionName()));
-                    assertFalse(mainToolNames.contains(unboundTool.getFunctionName()));
+                    assertFalse(mainToolNames.contains("mcp__one_op"));
+                    assertFalse(mainToolNames.contains("mcp__two_op"));
 
                     ToolOptions evalOptions = new ToolOptions(
                             null, Set.of("srv_bind"), null, RetrievalOptions.DEFAULT, null);
@@ -2205,29 +2271,32 @@ class AthenaToolExecutionBridgeTest {
                             .stream()
                             .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
                             .toList();
-                    assertTrue(evalToolNames.contains(boundTool.getFunctionName()));
-                    assertFalse(evalToolNames.contains(unboundTool.getFunctionName()));
+                    assertFalse(evalToolNames.contains("mcp__one_op"));
+                    assertFalse(evalToolNames.contains("mcp__two_op"));
 
-                    PreparedToolCall mainUnboundCall = env.bridge().prepareToolCall(
+                    PreparedToolCall mainMcpCall = env.bridge().prepareToolCall(
                             mainRun,
                             new ToolExecutionContext(
-                                    "r_main", "s_1", "usr_1", "c_main", "mcp__unbound_op", "{}", null,
+                                    "r_main", "s_1", "usr_1", "c_main", "mcp__one_op", "{}", null,
                                     ToolOptions.DEFAULT));
-                    assertFalse(mainUnboundCall.isValid());
-                    assertEquals("tool_unavailable", mainUnboundCall.validationError().errorCode());
+                    assertFalse(mainMcpCall.isValid());
+                    assertEquals(
+                            "main_agent_business_tool_forbidden",
+                            mainMcpCall.validationError().errorCode());
 
                     ToolRunView subagentRun = new ToolRunView(
-                            "usr_1", "s_1", 1, Set.of("mt_unbound"), Set.of(), List.of(), null, null);
+                            "usr_1", "s_1", 1, Set.of("mt_two"), Set.of(), List.of(), null, null);
                     List<String> subagentToolNames = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
                             .stream()
                             .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
                             .toList();
-                    assertTrue(subagentToolNames.contains(unboundTool.getFunctionName()));
+                    assertFalse(subagentToolNames.contains("mcp__one_op"));
+                    assertTrue(subagentToolNames.contains("mcp__two_op"));
 
                     ToolExecutionResult subagentResult = env.bridge().executeToolCall(
                             subagentRun,
                             new ToolExecutionContext(
-                                    "r_sub", "s_1", "usr_1", "c_sub", "mcp__unbound_op", "{}", null,
+                                    "r_sub", "s_1", "usr_1", "c_sub", "mcp__two_op", "{}", null,
                                     ToolOptions.DEFAULT));
                     assertTrue(subagentResult.success());
                 });

@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 class RunContextAssemblerExtendedTest {
 
     @Test
-    void skillCatalog_compressionAndToolArgsResolution() throws Exception {
+    void mainPromptOmitsSkillCatalog_compressionAndToolArgsResolution() throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_asm_ext",
                 ctx -> {
@@ -50,7 +50,7 @@ class RunContextAssemblerExtendedTest {
                     // 1. 技能目录渲染（本次已选 + 其他可用技能）
                     SessionEntity session = ctx.sessionMapper().selectById("ses_1");
                     RunEntity run = ctx.runMapper().selectById("run_1");
-                    run.setMainPromptVersionId("sysprompt_main_initial");
+                    run.setMainPromptVersionId("sysprompt_main_v2");
                     run.setContextCutoffSequence(10L);
                     run.setSkillSnapshot(
                             new RunSkillSnapshot(
@@ -77,10 +77,10 @@ class RunContextAssemblerExtendedTest {
                                                     null))));
                     String prompt = ctx.contextAssembler().buildSystemPrompt(run, session);
                     assertThat(prompt)
-                            .contains("发薪检查")
-                            .contains("税务助手")
-                            .contains("本次已选")
-                            .contains("其他可用技能");
+                            .contains("dispatch_subagents")
+                            .doesNotContain("发薪检查")
+                            .doesNotContain("税务助手")
+                            .doesNotContain("可用企业技能");
 
                     // 2. 触发上下文压缩并持久化到 session_context_ledgers 与 session_context_episodes
                     ctx.jdbc()

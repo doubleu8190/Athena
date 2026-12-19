@@ -39,7 +39,6 @@ public final class ToolModels {
             String serverId,
             String remoteName,
             boolean requiresApproval,
-            boolean boundToMainAgent,
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
@@ -56,13 +55,6 @@ public final class ToolModels {
     }
 
     public record AdminToolBatchApprovalResponse(
-            int updatedCount, List<AdminToolResponse> items) {
-    }
-
-    public record ToolBatchMainAgentBindingRequest(List<String> toolIds, Boolean boundToMainAgent) {
-    }
-
-    public record AdminToolBatchMainAgentBindingResponse(
             int updatedCount, List<AdminToolResponse> items) {
     }
 
@@ -94,8 +86,6 @@ public final class ToolModels {
     public record ToolMetadataPatch(
             boolean requiresApprovalSet,
             Boolean requiresApproval,
-            boolean boundToMainAgentSet,
-            Boolean boundToMainAgent,
             boolean sideEffectLevelSet,
             ToolSideEffectLevel sideEffectLevel,
             boolean displayNameSet,
@@ -109,105 +99,8 @@ public final class ToolModels {
             boolean resultLabelsSet,
             Map<String, String> resultLabels) {
 
-        public ToolMetadataPatch(
-                boolean requiresApprovalSet,
-                Boolean requiresApproval,
-                boolean sideEffectLevelSet,
-                ToolSideEffectLevel sideEffectLevel,
-                boolean displayNameSet,
-                String displayName,
-                boolean approvalSummaryTemplateSet,
-                String approvalSummaryTemplate,
-                boolean resultSummaryTemplateSet,
-                String resultSummaryTemplate,
-                boolean parameterLabelsSet,
-                Map<String, String> parameterLabels,
-                boolean resultLabelsSet,
-                Map<String, String> resultLabels) {
-            this(
-                    requiresApprovalSet,
-                    requiresApproval,
-                    false,
-                    null,
-                    sideEffectLevelSet,
-                    sideEffectLevel,
-                    displayNameSet,
-                    displayName,
-                    approvalSummaryTemplateSet,
-                    approvalSummaryTemplate,
-                    resultSummaryTemplateSet,
-                    resultSummaryTemplate,
-                    parameterLabelsSet,
-                    parameterLabels,
-                    resultLabelsSet,
-                    resultLabels);
-        }
-
-        public ToolMetadataPatch(
-                boolean requiresApprovalSet,
-                Boolean requiresApproval,
-                boolean sideEffectLevelSet,
-                ToolSideEffectLevel sideEffectLevel,
-                boolean displayNameSet,
-                String displayName,
-                boolean approvalSummaryTemplateSet,
-                String approvalSummaryTemplate,
-                boolean parameterLabelsSet,
-                Map<String, String> parameterLabels,
-                boolean resultLabelsSet,
-                Map<String, String> resultLabels) {
-            this(
-                    requiresApprovalSet,
-                    requiresApproval,
-                    false,
-                    null,
-                    sideEffectLevelSet,
-                    sideEffectLevel,
-                    displayNameSet,
-                    displayName,
-                    approvalSummaryTemplateSet,
-                    approvalSummaryTemplate,
-                    false,
-                    null,
-                    parameterLabelsSet,
-                    parameterLabels,
-                    resultLabelsSet,
-                    resultLabels);
-        }
-
-        public ToolMetadataPatch(
-                boolean requiresApprovalSet,
-                Boolean requiresApproval,
-                boolean displayNameSet,
-                String displayName,
-                boolean approvalSummaryTemplateSet,
-                String approvalSummaryTemplate,
-                boolean parameterLabelsSet,
-                Map<String, String> parameterLabels,
-                boolean resultLabelsSet,
-                Map<String, String> resultLabels) {
-            this(
-                    requiresApprovalSet,
-                    requiresApproval,
-                    false,
-                    null,
-                    false,
-                    null,
-                    displayNameSet,
-                    displayName,
-                    approvalSummaryTemplateSet,
-                    approvalSummaryTemplate,
-                    false,
-                    null,
-                    parameterLabelsSet,
-                    parameterLabels,
-                    resultLabelsSet,
-                    resultLabels);
-        }
-
         private static final Set<String> ALLOWED_FIELDS = Set.of(
                 "requires_approval",
-                "bound_to_main_agent",
                 "side_effect_level",
                 "display_name",
                 "approval_summary_template",
@@ -224,11 +117,6 @@ public final class ToolModels {
             boolean requiresApprovalSet = body.has("requires_approval");
             Boolean requiresApproval = requiresApprovalSet
                     ? StrictJsonNodes.requireBoolean(body.get("requires_approval"), "mcp_request_invalid")
-                    : null;
-
-            boolean boundToMainAgentSet = body.has("bound_to_main_agent");
-            Boolean boundToMainAgent = boundToMainAgentSet
-                    ? StrictJsonNodes.requireBoolean(body.get("bound_to_main_agent"), "mcp_request_invalid")
                     : null;
 
             boolean sideEffectLevelSet = body.has("side_effect_level");
@@ -264,8 +152,6 @@ public final class ToolModels {
             return new ToolMetadataPatch(
                     requiresApprovalSet,
                     requiresApproval,
-                    boundToMainAgentSet,
-                    boundToMainAgent,
                     sideEffectLevelSet,
                     sideEffectLevel,
                     displayNameSet,
@@ -293,9 +179,8 @@ public final class ToolModels {
             }
         }
 
-        public boolean hasUpdates() {
+    public boolean hasUpdates() {
             return requiresApprovalSet
-                    || boundToMainAgentSet
                     || sideEffectLevelSet
                     || displayNameSet
                     || approvalSummaryTemplateSet
@@ -315,7 +200,6 @@ public final class ToolModels {
                 row.getServerId(),
                 row.getRemoteName(),
                 Boolean.TRUE.equals(row.getRequiresApproval()),
-                Boolean.TRUE.equals(row.getBoundToMainAgent()),
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),

@@ -1158,91 +1158,6 @@ describe("管理工具页 - 智能生成审批摘要模板", () => {
     ).toBeInTheDocument();
   });
 
-  it("单条切换绑定主 Agent 开关失败时回滚，批量绑定/解绑调用 batch-main-agent-binding", async () => {
-    let toolsList = [
-      makeAdminTool({ ...TOOL_A, bound_to_main_agent: false }),
-      makeAdminTool({ ...TOOL_B, bound_to_main_agent: false }),
-    ];
-    const patchGate = deferred<Response>();
-    let batchBindingBody: Record<string, unknown> | null = null;
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = requestUrl(input);
-        const method = (init?.method ?? "GET").toUpperCase();
-        if (url.pathname === "/api/v1/auth/me") {
-          return jsonResponse(TEST_ADMIN);
-        }
-        if (url.pathname === "/api/v1/admin/mcp/servers") {
-          return jsonResponse(listResponse([makeMcpServer({ id: "mcp-1", name: "HR 服务" })], 1, 100, 1));
-        }
-        if (url.pathname === "/api/v1/admin/tools" && method === "GET") {
-          return jsonResponse(listResponse(toolsList, 1, 20, 2));
-        }
-        if (
-          url.pathname === `/api/v1/admin/tools/${TOOL_A.tool_id}` &&
-          method === "PATCH"
-        ) {
-          return await patchGate.promise;
-        }
-        if (
-          url.pathname === "/api/v1/admin/tools/batch-main-agent-binding" &&
-          method === "PATCH"
-        ) {
-          batchBindingBody = JSON.parse(String(init?.body ?? "{}")) as Record<
-            string,
-            unknown
-          >;
-          const nextBound = Boolean(batchBindingBody.bound_to_main_agent);
-          toolsList = toolsList.map((item) => ({
-            ...item,
-            bound_to_main_agent: nextBound,
-          }));
-          return jsonResponse({
-            items: toolsList,
-            updated_count: toolsList.length,
-          });
-        }
-        throw new Error(`Unexpected request: ${method} ${url}`);
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderApp("/admin/tools");
-
-    const bindSwitchA = await screen.findByRole("switch", {
-      name: `${TOOL_A.function_name} 绑定主 Agent`,
-    });
-    expect(bindSwitchA).toHaveAttribute("aria-checked", "false");
-
-    await user.click(bindSwitchA);
-    await waitFor(() => {
-      expect(bindSwitchA).toHaveAttribute("aria-checked", "true");
-    });
-
-    patchGate.resolve(
-      jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422),
-    );
-    expect(
-      await screen.findByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(bindSwitchA).toHaveAttribute("aria-checked", "false");
-    });
-
-    await user.click(screen.getByRole("checkbox", { name: "全选当前页工具" }));
-    await user.click(screen.getByRole("button", { name: "批量绑定主 Agent" }));
-
-    await waitFor(() => {
-      expect(bindSwitchA).toHaveAttribute("aria-checked", "true");
-    });
-    expect(batchBindingBody).toEqual({
-      bound_to_main_agent: true,
-      tool_ids: [TOOL_A.tool_id, TOOL_B.tool_id],
-    });
-  });
-
   it("支持按 MCP 服务筛选工具列表", async () => {
     const requestedServerIds: Array<string | null> = [];
     vi.stubGlobal(
@@ -1316,12 +1231,6 @@ describe("管理工具页 - 智能生成审批摘要模板", () => {
         ) {
           return jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422);
         }
-        if (
-          url.pathname === "/api/v1/admin/tools/batch-main-agent-binding" &&
-          method === "PATCH"
-        ) {
-          return jsonResponse({ detail: "mcp_tool_policy_invalid" }, 422);
-        }
         throw new Error(`Unexpected request: ${method} ${url}`);
       }),
     );
@@ -1332,9 +1241,6 @@ describe("管理工具页 - 智能生成审批摘要模板", () => {
     const approvalSwitchA = await screen.findByRole("switch", {
       name: `${TOOL_A.function_name} 需要审批`,
     });
-    const bindSwitchA = screen.getByRole("switch", {
-      name: `${TOOL_A.function_name} 绑定主 Agent`,
-    });
 
     // 1. 切换审批开关失败，显示审批策略错误
     await user.click(approvalSwitchA);
@@ -1342,21 +1248,12 @@ describe("管理工具页 - 智能生成审批摘要模板", () => {
       await screen.findByText(/审批策略保存失败，界面已恢复服务端原状态/),
     ).toBeInTheDocument();
 
-    // 2. 切换主 Agent 绑定开关失败，旧审批错误被清除并展示绑定错误
-    await user.click(bindSwitchA);
-    expect(
-      await screen.findByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/审批策略保存失败，界面已恢复服务端原状态/),
-    ).not.toBeInTheDocument();
-
-    // 3. 批量操作失败，旧绑定错误被清除并展示批量错误
+    // 2. 批量审批失败，旧审批错误被清除并展示批量错误
     await user.click(screen.getByRole("checkbox", { name: "全选当前页工具" }));
-    await user.click(screen.getByRole("button", { name: "批量绑定主 Agent" }));
+    await user.click(screen.getByRole("button", { name: "批量开启审批" }));
     expect(await screen.findByText(/批量操作保存失败/)).toBeInTheDocument();
     expect(
-      screen.queryByText(/主 Agent 绑定保存失败，界面已恢复服务端原状态/),
+      screen.queryByText(/审批策略保存失败，界面已恢复服务端原状态/),
     ).not.toBeInTheDocument();
   });
 

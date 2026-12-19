@@ -137,6 +137,22 @@ class AthenaToolExecutionBridgeExtendedTest {
                             new ToolRunView(
                                     "u1",
                                     "s1",
+                                    1,
+                                    Set.of(
+                                            "builtin_skill_load",
+                                            "builtin_skill_read_resource",
+                                            "builtin_skill_execute",
+                                            "mt_1",
+                                            "mt_2",
+                                            "mt_3"),
+                                    Set.of(),
+                                    List.of(f1.id(), "f_missing"),
+                                    null,
+                                    null);
+                    ToolRunView mainRunView =
+                            new ToolRunView(
+                                    "u1",
+                                    "s1",
                                     0,
                                     Set.of(),
                                     Set.of(),
@@ -240,8 +256,14 @@ class AthenaToolExecutionBridgeExtendedTest {
                             new ToolRunView(
                                     "u1",
                                     "s1",
-                                    0,
-                                    Set.of(),
+                                    1,
+                                    Set.of(
+                                            "builtin_skill_load",
+                                            "builtin_skill_read_resource",
+                                            "builtin_skill_execute",
+                                            "mt_1",
+                                            "mt_2",
+                                            "mt_3"),
                                     Set.of(),
                                     List.of(f1.id()),
                                     null,
@@ -279,7 +301,7 @@ class AthenaToolExecutionBridgeExtendedTest {
                     assertThat(
                                     env.bridge()
                                             .executeToolCall(
-                                                    runView,
+                                                    mainRunView,
                                                     ctx(
                                                             "r1",
                                                             "s1",
@@ -318,7 +340,6 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolOk.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolOk.setOutputSchema(Map.of("type", "object", "properties", Map.of("k", Map.of("type", "integer"))));
                     mcpToolOk.setRequiresApproval(false);
-                    mcpToolOk.setBoundToMainAgent(true);
                     mcpToolOk.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                     mcpToolOk.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolOk);
@@ -357,7 +378,6 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolErr.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setRequiresApproval(false);
-                    mcpToolErr.setBoundToMainAgent(true);
                     mcpToolErr.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolErr.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolErr);
@@ -392,7 +412,6 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolBroken.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setRequiresApproval(false);
-                    mcpToolBroken.setBoundToMainAgent(true);
                     mcpToolBroken.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolBroken.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolBroken);

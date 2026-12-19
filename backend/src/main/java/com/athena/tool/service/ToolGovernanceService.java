@@ -12,7 +12,6 @@ import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
-import com.athena.tool.model.ToolModels.ToolBatchMainAgentBindingRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.tool.model.ToolModels.ToolSummaryTemplateGenerateResponse;
 import com.athena.web.DomainException;
@@ -23,8 +22,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -35,8 +32,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class ToolGovernanceService {
-
-    private static final Logger log = LoggerFactory.getLogger(ToolGovernanceService.class);
 
     private final McpServerMapper serverMapper;
     private final McpToolMapper toolMapper;
@@ -59,19 +54,19 @@ public class ToolGovernanceService {
     }
 
     /**
-     * 管理员：分页读取全部未软删 Server 名下的工具来源、主 Agent 绑定与审批配置投影。
+     * 管理员：分页读取全部未软删 Server 名下的工具来源与审批配置投影。
      */
     @SuppressWarnings("null")
     public AdminToolListResponse listAdminTools(AuthContext actor, int page, int pageSize) {
-        return listAdminTools(actor, page, pageSize, null, null);
+        return listAdminTools(actor, page, pageSize, null);
     }
 
     /**
-     * 管理员：按可选 server_id 与主 Agent 绑定状态筛选并分页读取未软删 Server 名下的工具。
+     * 管理员：按可选 server_id 分页读取未软删 Server 名下的工具。
      */
     @SuppressWarnings("null")
     public AdminToolListResponse listAdminTools(
-            AuthContext actor, int page, int pageSize, String serverId, Boolean boundToMainAgent) {
+            AuthContext actor, int page, int pageSize, String serverId) {
         requireSuperAdmin(actor);
         validatePage(page, pageSize);
 
@@ -98,20 +93,17 @@ public class ToolGovernanceService {
             }
             targetServerIds = activeServers.stream().map(McpServerEntity::getId).toList();
         }
-        ToolPage toolPage = loadToolsPage(targetServerIds, boundToMainAgent, page, pageSize);
+        ToolPage toolPage = loadToolsPage(targetServerIds, page, pageSize);
         List<AdminToolResponse> items = toolPage.rows().stream().map(ToolModels::toAdminResponse).toList();
         return new AdminToolListResponse(items, toolPage.total(), page, pageSize);
     }
 
     @SuppressWarnings("null")
     private ToolPage loadToolsPage(
-            List<String> serverIds, Boolean boundToMainAgent, int page, int pageSize) {
+            List<String> serverIds, int page, int pageSize) {
         long offset = (long) (page - 1) * pageSize;
         LambdaQueryWrapper<McpToolEntity> countQuery = new LambdaQueryWrapper<McpToolEntity>()
                 .in(McpToolEntity::getServerId, serverIds);
-        if (boundToMainAgent != null) {
-            countQuery.eq(McpToolEntity::getBoundToMainAgent, boundToMainAgent);
-        }
         Long total = toolMapper.selectCount(countQuery);
         long totalCount = total != null ? total : 0L;
         if (totalCount == 0L || offset >= totalCount) {
@@ -119,9 +111,6 @@ public class ToolGovernanceService {
         }
         LambdaQueryWrapper<McpToolEntity> listQuery = new LambdaQueryWrapper<McpToolEntity>()
                 .in(McpToolEntity::getServerId, serverIds);
-        if (boundToMainAgent != null) {
-            listQuery.eq(McpToolEntity::getBoundToMainAgent, boundToMainAgent);
-        }
         listQuery.orderByAsc(McpToolEntity::getCreatedAt)
                 .orderByAsc(McpToolEntity::getId)
                 .last("LIMIT " + pageSize + " OFFSET " + offset);
@@ -164,7 +153,7 @@ public class ToolGovernanceService {
         validateMetadataUpdateRequest(toolId, patch);
         NormalizedMetadataPatch normalized = normalizeMetadataPatch(patch);
 
-        AdminToolResponse updated = transactionTemplate.execute(
+        return transactionTemplate.execute(
                 status -> {
                     requireAdminInTransaction(actor);
                     McpToolEntity locked = toolMapper.selectActiveByIdForUpdate(toolId);
@@ -175,14 +164,6 @@ public class ToolGovernanceService {
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);
                 });
-        if (patch.boundToMainAgentSet()) {
-            log.info(
-                    "mcp_tool_main_agent_binding_updated actor_id={} tool_id={} bound_to_main_agent={}",
-                    actor.user().id(),
-                    updated.toolId(),
-                    updated.boundToMainAgent());
-        }
-        return updated;
     }
 
     /**
@@ -261,9 +242,6 @@ public class ToolGovernanceService {
         if (patch.requiresApprovalSet() && patch.requiresApproval() == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
         }
-        if (patch.boundToMainAgentSet() && patch.boundToMainAgent() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
     }
 
     private static NormalizedMetadataPatch normalizeMetadataPatch(ToolMetadataPatch patch) {
@@ -322,9 +300,6 @@ public class ToolGovernanceService {
         if (patch.requiresApprovalSet()) {
             locked.setRequiresApproval(patch.requiresApproval());
         }
-        if (patch.boundToMainAgentSet()) {
-            locked.setBoundToMainAgent(patch.boundToMainAgent());
-        }
         if (patch.sideEffectLevelSet()) {
             locked.setSideEffectLevel(normalized.sideEffectLevel());
         }
@@ -361,32 +336,6 @@ public class ToolGovernanceService {
                 orderedIds,
                 row -> row.setRequiresApproval(requiresApproval),
                 () -> toolMapper.updateApprovalByIds(orderedIds, requiresApproval));
-    }
-
-    /**
-     * 管理员：单事务原子批量切换 1..100 个工具的主 Agent 绑定状态，事务内复核超管会话并按 ID 排序加行锁；任一工具缺失则整批回滚。
-     */
-    public List<AdminToolResponse> batchUpdateToolMainAgentBinding(
-            AuthContext actor, ToolBatchMainAgentBindingRequest request) {
-        requireSuperAdmin(actor);
-        if (request == null || request.boundToMainAgent() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-        List<String> orderedIds = validateBatchToolIds(request.toolIds());
-        boolean boundToMainAgent = request.boundToMainAgent();
-        List<AdminToolResponse> updated =
-                batchUpdateToolsInTx(
-                        actor,
-                        orderedIds,
-                        row -> row.setBoundToMainAgent(boundToMainAgent),
-                        () -> toolMapper.updateMainAgentBindingByIds(orderedIds, boundToMainAgent));
-        log.info(
-                "mcp_tool_main_agent_binding_batch_updated actor_id={} updated_count={} bound_to_main_agent={} tool_ids={}",
-                actor.user().id(),
-                updated.size(),
-                boundToMainAgent,
-                orderedIds);
-        return updated;
     }
 
     private List<AdminToolResponse> batchUpdateToolsInTx(

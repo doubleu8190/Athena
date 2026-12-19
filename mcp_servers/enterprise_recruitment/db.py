@@ -617,7 +617,7 @@ def _close_quietly(connection: sqlite3.Connection) -> None:
 
 
 class _ThreadConnectionState:
-    __slots__ = ("pid", "entries")
+    __slots__ = ("pid", "entries", "__weakref__")
 
     def __init__(self) -> None:
         self.pid = os.getpid()

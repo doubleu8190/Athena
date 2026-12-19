@@ -36,15 +36,10 @@ export type AdminToolBatchApprovalInput =
   ApiSchemas["ToolBatchApprovalRequest"];
 export type AdminToolBatchApprovalResponse =
   ApiSchemas["AdminToolBatchApprovalResponse"];
-export type AdminToolBatchMainAgentBindingInput =
-  ApiSchemas["ToolBatchMainAgentBindingRequest"];
-export type AdminToolBatchMainAgentBindingResponse =
-  ApiSchemas["AdminToolBatchMainAgentBindingResponse"];
 export type AdminToolSummaryTemplateGenerateResponse =
   ApiSchemas["ToolSummaryTemplateGenerateResponse"];
 
 export interface AdminToolsQuery extends AdminPageQuery {
-  boundToMainAgent?: boolean;
   serverId?: string;
 }
 

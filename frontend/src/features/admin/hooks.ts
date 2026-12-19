@@ -12,7 +12,6 @@ import {
 } from "../../shared/api/client";
 import {
   batchUpdateAdminToolApproval,
-  batchUpdateAdminToolMainAgentBinding,
   createMcpServer,
   createModelProfile,
   createSubagent,
@@ -47,13 +46,11 @@ import {
   updateModelProfile,
   updateSubagent,
   updateToolApprovalPolicy,
-  updateToolMainAgentBinding,
 } from "./api";
 import type {
   AdminPageQuery,
   AdminTool,
   AdminToolBatchApprovalInput,
-  AdminToolBatchMainAgentBindingInput,
   AdminToolListResponse,
   AdminToolUpdateInput,
   AdminToolsQuery,
@@ -497,12 +494,6 @@ interface ToolApprovalMutationVariables {
   toolId: string;
 }
 
-interface ToolMainAgentBindingMutationVariables {
-  boundToMainAgent: boolean;
-  identityEpoch: number;
-  toolId: string;
-}
-
 function useOptimisticToolToggleMutation<
   TVariables extends { identityEpoch: number; toolId: string },
 >({
@@ -618,42 +609,6 @@ export function useUpdateToolApprovalForRow(): {
       mutation.mutate({
         identityEpoch: getAuthIdentityEpoch(),
         requiresApproval: !tool.requires_approval,
-        toolId: tool.tool_id,
-      });
-    },
-  };
-}
-
-export function useUpdateToolMainAgentBindingMutation() {
-  return useOptimisticToolToggleMutation<ToolMainAgentBindingMutationVariables>(
-    {
-      applyOptimistic: (tool, { boundToMainAgent }) => ({
-        ...tool,
-        bound_to_main_agent: boundToMainAgent,
-      }),
-      mutateTool: ({ boundToMainAgent, toolId }) =>
-        updateToolMainAgentBinding(toolId, boundToMainAgent),
-    },
-  );
-}
-
-export function useUpdateToolMainAgentBindingForRow(): {
-  error: unknown;
-  isPending: boolean;
-  pendingToolId: string | null;
-  reset: () => void;
-  update: (tool: AdminTool) => void;
-} {
-  const mutation = useUpdateToolMainAgentBindingMutation();
-  return {
-    error: mutation.error,
-    isPending: mutation.isPending,
-    pendingToolId: mutation.variables?.toolId ?? null,
-    reset: mutation.reset,
-    update: (tool) => {
-      mutation.mutate({
-        boundToMainAgent: !tool.bound_to_main_agent,
-        identityEpoch: getAuthIdentityEpoch(),
         toolId: tool.tool_id,
       });
     },
@@ -783,13 +738,6 @@ export function useBatchUpdateToolApprovalMutation() {
     AdminToolBatchApprovalInput,
     Awaited<ReturnType<typeof batchUpdateAdminToolApproval>>
   >(batchUpdateAdminToolApproval);
-}
-
-export function useBatchUpdateToolMainAgentBindingMutation() {
-  return useBatchToolUpdateMutation<
-    AdminToolBatchMainAgentBindingInput,
-    Awaited<ReturnType<typeof batchUpdateAdminToolMainAgentBinding>>
-  >(batchUpdateAdminToolMainAgentBinding);
 }
 
 // ---------------- Subagent 管理 Hooks ----------------

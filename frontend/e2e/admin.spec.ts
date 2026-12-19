@@ -170,7 +170,6 @@ test("工具管理页支持按 MCP 服务筛选并更新列表与查询参数", 
   );
   fixtures.tools.push({
     approval_summary_template: null,
-    bound_to_main_agent: false,
     description: "查询客户档案信息",
     display_name: "客户档案查询",
     function_name: "mcp__cccccccccccccccccccccccccccccccc",
@@ -218,86 +217,6 @@ test("工具管理页支持按 MCP 服务筛选并更新列表与查询参数", 
   await expect(page.getByText("后端返回 2 个工具")).toBeVisible();
   await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeVisible();
   await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
-});
-
-test("工具管理页支持单条与批量切换主 Agent 绑定", async ({ page }) => {
-  fixtures.tools.push({
-    approval_summary_template: null,
-    bound_to_main_agent: false,
-    description: "查询客户档案信息",
-    display_name: "客户档案查询",
-    function_name: "mcp__cccccccccccccccccccccccccccccccc",
-    input_schema: { type: "object" },
-    output_schema: { type: "object" },
-    parameter_labels: {},
-    remote_name: "crm_customer_query",
-    requires_approval: false,
-    result_labels: {},
-    server_id: "mcp-crm",
-    tool_id: "tool-crm",
-  });
-
-  await page.goto("/admin/tools");
-  const switchE2e = page.getByRole("switch", {
-    name: /mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee 绑定主 Agent/,
-  });
-  const switchCrm = page.getByRole("switch", {
-    name: /mcp__cccccccccccccccccccccccccccccccc 绑定主 Agent/,
-  });
-  await expect(switchE2e).toHaveAttribute("aria-checked", "false");
-  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
-
-  // 1. 单条开关切换主 Agent 绑定
-  const singlePatchPromise = page.waitForRequest(
-    (request) =>
-      request.method() === "PATCH" &&
-      new URL(request.url()).pathname === "/api/v1/admin/tools/tool-e2e",
-  );
-  await switchE2e.click();
-  expect((await singlePatchPromise).postDataJSON()).toEqual({
-    bound_to_main_agent: true,
-  });
-  await expect(switchE2e).toHaveAttribute("aria-checked", "true");
-  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
-
-  // 2. 全选当前页并批量绑定主 Agent
-  const selectAll = page.getByRole("checkbox", { name: "全选当前页工具" });
-  await selectAll.click();
-  await expect(page.getByText("已选 2 项")).toBeVisible();
-
-  const batchBindPromise = page.waitForRequest(
-    (request) =>
-      request.method() === "PATCH" &&
-      new URL(request.url()).pathname ===
-        "/api/v1/admin/tools/batch-main-agent-binding",
-  );
-  await page.getByRole("button", { name: "批量绑定主 Agent" }).click();
-  expect((await batchBindPromise).postDataJSON()).toEqual({
-    bound_to_main_agent: true,
-    tool_ids: ["tool-e2e", "tool-crm"],
-  });
-  await expect(switchE2e).toHaveAttribute("aria-checked", "true");
-  await expect(switchCrm).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByText("已选 0 项")).toBeVisible();
-
-  // 3. 全选当前页并批量解绑主 Agent
-  await selectAll.click();
-  await expect(page.getByText("已选 2 项")).toBeVisible();
-
-  const batchUnbindPromise = page.waitForRequest(
-    (request) =>
-      request.method() === "PATCH" &&
-      new URL(request.url()).pathname ===
-        "/api/v1/admin/tools/batch-main-agent-binding",
-  );
-  await page.getByRole("button", { name: "批量解绑主 Agent" }).click();
-  expect((await batchUnbindPromise).postDataJSON()).toEqual({
-    bound_to_main_agent: false,
-    tool_ids: ["tool-e2e", "tool-crm"],
-  });
-  await expect(switchE2e).toHaveAttribute("aria-checked", "false");
-  await expect(switchCrm).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByText("已选 0 项")).toBeVisible();
 });
 
 test("编辑审批摘要模板提交 Thymeleaf 条件与循环表达式", async ({ page }) => {

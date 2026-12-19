@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ToolControllerTest {
 
     @Test
-    void allSixEndpointsMatchContract() throws Exception {
+    void allAdminToolEndpointsMatchContract() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPg(
                 "tool_ctrl_it",
                 ctx -> {
@@ -83,17 +83,16 @@ class ToolControllerTest {
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
                             .andExpect(status().isNotFound());
 
-                    // 2. GET /api/v1/admin/tools（含 server_id 与 bound_to_main_agent 筛选）
+                    // 2. GET /api/v1/admin/tools（含 server_id 筛选）
                     mvc.perform(
                                     get("/api/v1/admin/tools")
                                             .param("server_id", "mcp_1")
-                                            .param("bound_to_main_agent", "false")
                                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
                             .andExpect(status().isOk())
                             .andExpect(header().string("Cache-Control", "no-store"))
                             .andExpect(jsonPath("$.items[0].function_name").value("mcp__1"))
-                            .andExpect(jsonPath("$.items[0].bound_to_main_agent").value(false));
+                            .andExpect(jsonPath("$.items[0].bound_to_main_agent").doesNotExist());
 
                     // 3. GET /api/v1/admin/tools/{tool_id}
                     mvc.perform(
@@ -102,7 +101,7 @@ class ToolControllerTest {
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth))
                             .andExpect(status().isOk())
                             .andExpect(header().string("Cache-Control", "no-store"))
-                            .andExpect(jsonPath("$.bound_to_main_agent").value(false))
+                            .andExpect(jsonPath("$.bound_to_main_agent").doesNotExist())
                             .andExpect(
                                     jsonPath("$.parameter_labels.customer_id").value("客户编号"))
                             .andExpect(jsonPath("$.result_labels.name").value("客户名称"));
@@ -122,22 +121,7 @@ class ToolControllerTest {
                             .andExpect(jsonPath("$.items[0].tool_id").value("tool_1"))
                             .andExpect(jsonPath("$.items[0].requires_approval").value(true));
 
-                    // 5. PATCH /api/v1/admin/tools/batch-main-agent-binding
-                    mvc.perform(
-                                    patch("/api/v1/admin/tools/batch-main-agent-binding")
-                                            .requestAttr(
-                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
-                                            .contentType(MediaType.APPLICATION_JSON)
-                                            .content(
-                                                    "{\"tool_ids\": [\"tool_1\"],"
-                                                            + " \"bound_to_main_agent\": true}"))
-                            .andExpect(status().isOk())
-                            .andExpect(header().string("Cache-Control", "no-store"))
-                            .andExpect(jsonPath("$.updated_count").value(1))
-                            .andExpect(jsonPath("$.items[0].tool_id").value("tool_1"))
-                            .andExpect(jsonPath("$.items[0].bound_to_main_agent").value(true));
-
-                    // 6. PATCH /api/v1/admin/tools/{tool_id}
+                    // 5. PATCH /api/v1/admin/tools/{tool_id}
                     mvc.perform(
                                     patch("/api/v1/admin/tools/tool_1")
                                             .requestAttr(
@@ -145,13 +129,12 @@ class ToolControllerTest {
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
                                                     "{\"requires_approval\": true,"
-                                                            + " \"bound_to_main_agent\": false,"
                                                             + " \"display_name\": \"查询客户信息\","
                                                             + " \"result_summary_template\": \"客户：[(${fmt(result['name'])})]\"}"))
                             .andExpect(status().isOk())
                             .andExpect(header().string("Cache-Control", "no-store"))
                             .andExpect(jsonPath("$.requires_approval").value(true))
-                            .andExpect(jsonPath("$.bound_to_main_agent").value(false))
+                            .andExpect(jsonPath("$.bound_to_main_agent").doesNotExist())
                             .andExpect(
                                     jsonPath("$.result_summary_template")
                                             .value("客户：[(${fmt(result['name'])})]"));
@@ -159,7 +142,7 @@ class ToolControllerTest {
     }
 
     @Test
-    void mainAgentBindingRejectsNonSuperAdminAndNullPayload() throws Exception {
+    void removedMainAgentBindingEndpointAndFieldAreRejected() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPg(
                 "tool_ctrl_binding_err",
                 ctx -> {
@@ -171,14 +154,6 @@ class ToolControllerTest {
                                     "ses_sa",
                                     UserRole.SUPER_ADMIN,
                                     "SA001",
-                                    now);
-                    AuthContext member =
-                            ToolIntegrationTestSupport.seedUserWithSession(
-                                    ctx.jdbc(),
-                                    "usr_mem",
-                                    "ses_mem",
-                                    UserRole.MEMBER,
-                                    "MEM001",
                                     now);
 
                     McpServerEntity server = new McpServerEntity();
@@ -208,19 +183,6 @@ class ToolControllerTest {
 
                     MockMvc mvc = ctx.mockMvc();
 
-                    // 非超管调用批量主 Agent 绑定返回 403
-                    mvc.perform(
-                                    patch("/api/v1/admin/tools/batch-main-agent-binding")
-                                            .requestAttr(
-                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
-                                                    member)
-                                            .contentType(MediaType.APPLICATION_JSON)
-                                            .content(
-                                                    "{\"tool_ids\": [\"tool_1\"],"
-                                                            + " \"bound_to_main_agent\": true}"))
-                            .andExpect(status().isForbidden());
-
-                    // 批量主 Agent 绑定传入 bound_to_main_agent: null 返回 422
                     mvc.perform(
                                     patch("/api/v1/admin/tools/batch-main-agent-binding")
                                             .requestAttr(
@@ -229,10 +191,9 @@ class ToolControllerTest {
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
                                                     "{\"tool_ids\": [\"tool_1\"],"
-                                                            + " \"bound_to_main_agent\": null}"))
+                                                            + " \"bound_to_main_agent\": true}"))
                             .andExpect(status().isUnprocessableEntity());
 
-                    // 单条 PATCH 传入 bound_to_main_agent: null 返回 422
                     mvc.perform(
                                     patch("/api/v1/admin/tools/tool_1")
                                             .requestAttr(

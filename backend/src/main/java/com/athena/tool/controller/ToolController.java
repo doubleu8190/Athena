@@ -2,11 +2,9 @@ package com.athena.tool.controller;
 
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.tool.model.ToolModels.AdminToolBatchApprovalResponse;
-import com.athena.tool.model.ToolModels.AdminToolBatchMainAgentBindingResponse;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
-import com.athena.tool.model.ToolModels.ToolBatchMainAgentBindingRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.tool.model.ToolModels.ToolSummaryTemplateGenerateResponse;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,14 +40,12 @@ public class ToolController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize,
-            @RequestParam(name = "server_id", required = false) String serverId,
-            @RequestParam(name = "bound_to_main_agent", required = false) Boolean boundToMainAgent) {
+            @RequestParam(name = "server_id", required = false) String serverId) {
         AdminToolListResponse resp = toolGovernanceService.listAdminTools(
                 AuthPrecheckFilter.requireAuth(request, "authentication_required"),
                 page,
                 pageSize,
-                serverId,
-                boundToMainAgent);
+                serverId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
     }
 
@@ -72,19 +68,6 @@ public class ToolController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(new AdminToolBatchApprovalResponse(items.size(), items));
-    }
-
-    /**
-     * 单事务原子批量切换目标 MCP 工具的主 Agent 绑定状态，任一工具不存在则整批回滚。
-     */
-    @PatchMapping("/api/v1/admin/tools/batch-main-agent-binding")
-    public ResponseEntity<AdminToolBatchMainAgentBindingResponse> batchUpdateMainAgentBinding(
-            HttpServletRequest request, @RequestBody ToolBatchMainAgentBindingRequest body) {
-        List<AdminToolResponse> items = toolGovernanceService.batchUpdateToolMainAgentBinding(
-                AuthPrecheckFilter.requireAuth(request, "authentication_required"), body);
-        return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
-                .body(new AdminToolBatchMainAgentBindingResponse(items.size(), items));
     }
 
     /**

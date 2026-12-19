@@ -24,6 +24,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .venv/
+e2e/
 
 # Env & Secrets
 .env

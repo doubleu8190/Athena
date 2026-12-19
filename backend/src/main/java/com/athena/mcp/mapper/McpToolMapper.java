@@ -121,26 +121,6 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         @Param("ids") List<String> ids,
                         @Param("requiresApproval") boolean requiresApproval);
 
-        default int updateMainAgentBindingByIds(List<String> ids, boolean boundToMainAgent) {
-                if (ids == null || ids.isEmpty()) {
-                        return 0;
-                }
-                return updateMainAgentBindingByIdsInternal(ids, boundToMainAgent);
-        }
-
-        @Update({
-                        "<script>",
-                        "UPDATE mcp_tools SET bound_to_main_agent = #{boundToMainAgent} ",
-                        "WHERE id IN ",
-                        "<foreach collection='ids' item='id' open='(' separator=',' close=')'>",
-                        "#{id}",
-                        "</foreach>",
-                        "</script>"
-        })
-        int updateMainAgentBindingByIdsInternal(
-                        @Param("ids") List<String> ids,
-                        @Param("boundToMainAgent") boolean boundToMainAgent);
-
         default void insertBatch(List<McpToolEntity> rows) {
                 if (rows == null || rows.isEmpty()) {
                         return;
@@ -155,7 +135,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "<script>",
                         "INSERT INTO mcp_tools (",
                         "id, server_id, remote_name, function_name, description, ",
-                        "input_schema, output_schema, requires_approval, bound_to_main_agent, ",
+                        "input_schema, output_schema, requires_approval, ",
                         "side_effect_level, display_name, approval_summary_template, result_summary_template, ",
                         "parameter_labels, result_labels, created_at",
                         ") VALUES ",
@@ -163,7 +143,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "(#{row.id}, #{row.serverId}, #{row.remoteName}, #{row.functionName}, #{row.description}, ",
                         "#{row.inputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, ",
                         "#{row.outputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, ",
-                        "#{row.requiresApproval}, #{row.boundToMainAgent}, #{row.sideEffectLevel}, ",
+                        "#{row.requiresApproval}, #{row.sideEffectLevel}, ",
                         "#{row.displayName}, #{row.approvalSummaryTemplate}, #{row.resultSummaryTemplate}, ",
                         "#{row.parameterLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",
                         "#{row.resultLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",

@@ -68,7 +68,6 @@ interface McpFixture {
 
 interface ToolFixture {
   approval_summary_template: string | null;
-  bound_to_main_agent: boolean;
   description: string;
   display_name: string | null;
   input_schema: Record<string, unknown>;
@@ -192,7 +191,6 @@ export async function installAdminFixtures(
         parameter_labels: { query: "检索关键词" },
         remote_name: "knowledge_search",
         requires_approval: false,
-        bound_to_main_agent: false,
         result_labels: {},
         server_id: "mcp-e2e",
         tool_id: "tool-e2e",
@@ -355,19 +353,9 @@ export async function installAdminFixtures(
       method === "GET"
     ) {
       const serverId = url.searchParams.get("server_id")?.trim() || null;
-      const boundParam = url.searchParams.get("bound_to_main_agent");
-      const filtered = state.tools.filter((tool) => {
-        if (serverId && tool.server_id !== serverId) {
-          return false;
-        }
-        if (boundParam === "true" && !tool.bound_to_main_agent) {
-          return false;
-        }
-        if (boundParam === "false" && tool.bound_to_main_agent) {
-          return false;
-        }
-        return true;
-      });
+      const filtered = state.tools.filter(
+        (tool) => !serverId || tool.server_id === serverId,
+      );
       return json(route, {
         items: filtered,
         page: Number(url.searchParams.get("page") ?? 1),
@@ -415,28 +403,6 @@ export async function installAdminFixtures(
       method === "GET"
     ) {
       return json(route, { items: [] });
-    }
-    if (
-      path === "/api/v1/admin/tools/batch-main-agent-binding" &&
-      method === "PATCH"
-    ) {
-      const body = request.postDataJSON() as {
-        bound_to_main_agent: boolean;
-        tool_ids: string[];
-      };
-      const idSet = new Set(body.tool_ids);
-      state.tools = state.tools.map((tool) =>
-        idSet.has(tool.tool_id)
-          ? { ...tool, bound_to_main_agent: body.bound_to_main_agent }
-          : tool,
-      );
-      const updated = body.tool_ids
-        .map((id) => state.tools.find((tool) => tool.tool_id === id))
-        .filter((tool): tool is ToolFixture => Boolean(tool));
-      return json(route, {
-        items: updated,
-        updated_count: updated.length,
-      });
     }
     if (
       path.startsWith("/api/v1/admin/tools/") &&

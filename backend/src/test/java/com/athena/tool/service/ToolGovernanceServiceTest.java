@@ -24,7 +24,6 @@ import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
-import com.athena.tool.model.ToolModels.ToolBatchMainAgentBindingRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -389,8 +388,7 @@ class ToolGovernanceServiceTest {
     }
 
     @Test
-    void listAdminToolsFiltersByServerIdAndMainAgentBindingAndSupportsBatchBinding()
-            throws Exception {
+    void listAdminToolsFiltersByServerIdAndValidatesServerIdBoundary() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPg(
                 "tool_gov_binding",
                 ctx -> {
@@ -408,188 +406,37 @@ class ToolGovernanceServiceTest {
                     seedTool(ctx, "tool_2", "mcp_2", "r2", "mcp__2", "工具2", "描述2", false);
 
                     AdminToolListResponse byServer =
-                            ctx.toolGovernanceService()
-                                    .listAdminTools(admin, 1, 20, "mcp_1", null);
+                            ctx.toolGovernanceService().listAdminTools(admin, 1, 20, "mcp_1");
                     assertEquals(1L, byServer.total());
                     assertEquals("tool_1", byServer.items().get(0).toolId());
-                    assertFalse(byServer.items().get(0).boundToMainAgent());
 
-                    List<AdminToolResponse> bound =
-                            ctx.toolGovernanceService()
-                                    .batchUpdateToolMainAgentBinding(
-                                            admin,
-                                            new ToolBatchMainAgentBindingRequest(
-                                                    List.of("tool_1"), true));
-                    assertEquals(1, bound.size());
-                    assertTrue(bound.get(0).boundToMainAgent());
-
-                    AdminToolListResponse boundOnly =
-                            ctx.toolGovernanceService()
-                                    .listAdminTools(admin, 1, 20, null, true);
-                    assertEquals(1L, boundOnly.total());
-                    assertEquals("tool_1", boundOnly.items().get(0).toolId());
+                    AdminToolListResponse missingServer =
+                            ctx.toolGovernanceService().listAdminTools(admin, 1, 20, "mcp_missing");
+                    assertEquals(0L, missingServer.total());
+                    assertTrue(missingServer.items().isEmpty());
 
                     AdminToolListResponse tooLongServerId =
-                            ctx.toolGovernanceService()
-                                    .listAdminTools(admin, 1, 20, "a".repeat(65), null);
+                            ctx.toolGovernanceService().listAdminTools(admin, 1, 20, "a".repeat(65));
                     assertEquals(0L, tooLongServerId.total());
                     assertTrue(tooLongServerId.items().isEmpty());
 
                     AdminToolListResponse controlCharServerId =
-                            ctx.toolGovernanceService()
-                                    .listAdminTools(admin, 1, 20, "mcp_1\u0000", null);
+                            ctx.toolGovernanceService().listAdminTools(admin, 1, 20, "mcp_1\u0000");
                     assertEquals(0L, controlCharServerId.total());
                     assertTrue(controlCharServerId.items().isEmpty());
-
-                    DomainException rollbackEx =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(
-                                                            admin,
-                                                            new ToolBatchMainAgentBindingRequest(
-                                                                    List.of("tool_2", "missing"),
-                                                                    true)));
-                    assertEquals("mcp_tool_not_found", rollbackEx.getCode());
-                    assertFalse(
-                            Boolean.TRUE.equals(
-                                    ctx.mcpToolMapper().selectById("tool_2").getBoundToMainAgent()));
                 });
     }
 
     @Test
-    void batchUpdateMainAgentBindingAndSinglePatchEnforceAuthAndValidationBoundaries()
-            throws Exception {
-        ToolIntegrationTestSupport.withIsolatedPg(
-                "tool_gov_binding_boundary",
-                ctx -> {
-                    AuthContext admin =
-                            ToolIntegrationTestSupport.seedUserWithSession(
-                                    ctx.jdbc(),
-                                    "usr_sa",
-                                    "ses_sa",
-                                    UserRole.SUPER_ADMIN,
-                                    "SA001",
-                                    ctx.clock().instant());
-                    AuthContext member =
-                            ToolIntegrationTestSupport.seedUserWithSession(
-                                    ctx.jdbc(),
-                                    "usr_mem",
-                                    "ses_mem",
-                                    UserRole.MEMBER,
-                                    "MEM001",
-                                    ctx.clock().instant());
-                    seedServer(ctx, "mcp_1", "服务1", VisibilityScope.COMPANY, true);
-                    seedTool(ctx, "tool_1", "mcp_1", "r1", "mcp__1", "工具1", "描述1", false);
-
-                    // 1. 非超管调用批量主 Agent 绑定返回 403
-                    DomainException forbidden =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(
-                                                            member,
-                                                            new ToolBatchMainAgentBindingRequest(
-                                                                    List.of("tool_1"), true)));
-                    assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatus());
-                    assertEquals("mcp_admin_required", forbidden.getCode());
-                    assertFalse(
-                            Boolean.TRUE.equals(
-                                    ctx.mcpToolMapper().selectById("tool_1").getBoundToMainAgent()));
-
-                    // 2. 批量绑定 boundToMainAgent 为 null 或非法参数返回 422
-                    DomainException nullFlag =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(
-                                                            admin,
-                                                            new ToolBatchMainAgentBindingRequest(
-                                                                    List.of("tool_1"), null)));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, nullFlag.getStatus());
-                    assertEquals("mcp_tool_policy_invalid", nullFlag.getCode());
-
-                    DomainException nullRequest =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(admin, null));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, nullRequest.getStatus());
-                    assertEquals("mcp_tool_policy_invalid", nullRequest.getCode());
-
-                    DomainException emptyIds =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(
-                                                            admin,
-                                                            new ToolBatchMainAgentBindingRequest(
-                                                                    List.of(), true)));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, emptyIds.getStatus());
-                    assertEquals("mcp_tool_policy_invalid", emptyIds.getCode());
-
-                    DomainException duplicateIds =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .batchUpdateToolMainAgentBinding(
-                                                            admin,
-                                                            new ToolBatchMainAgentBindingRequest(
-                                                                    List.of("tool_1", "tool_1"),
-                                                                    true)));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, duplicateIds.getStatus());
-                    assertEquals("mcp_tool_policy_invalid", duplicateIds.getCode());
-
-                    // 3. 单条 PATCH 传入 bound_to_main_agent: null 在 JSON 解析与服务校验两层均返回 422
-                    DomainException jsonNullBinding =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ToolMetadataPatch.fromJsonNode(
-                                                    MAPPER.readTree(
-                                                            "{\"bound_to_main_agent\": null}")));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, jsonNullBinding.getStatus());
-                    assertEquals("mcp_request_invalid", jsonNullBinding.getCode());
-
-                    ToolMetadataPatch directNullBindingPatch =
-                            new ToolMetadataPatch(
-                                    false,
-                                    null,
-                                    true,
-                                    null,
-                                    false,
-                                    null,
-                                    false,
-                                    null,
-                                    false,
-                                    null,
-                                    false,
-                                    null,
-                                    false,
-                                    null,
-                                    false,
-                                    null);
-                    DomainException serviceNullBinding =
-                            assertThrows(
-                                    DomainException.class,
-                                    () ->
-                                            ctx.toolGovernanceService()
-                                                    .updateToolMetadata(
-                                                            admin,
-                                                            "tool_1",
-                                                            directNullBindingPatch));
-                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, serviceNullBinding.getStatus());
-                    assertEquals("mcp_tool_policy_invalid", serviceNullBinding.getCode());
-                    assertFalse(
-                            Boolean.TRUE.equals(
-                                    ctx.mcpToolMapper().selectById("tool_1").getBoundToMainAgent()));
-                });
+    void toolMetadataRejectsRemovedMainAgentBindingField() throws Exception {
+        DomainException removedBinding =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                ToolMetadataPatch.fromJsonNode(
+                                        MAPPER.readTree("{\"bound_to_main_agent\": true}")));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, removedBinding.getStatus());
+        assertEquals("mcp_request_invalid", removedBinding.getCode());
     }
 
     @Test

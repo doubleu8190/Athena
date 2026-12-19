@@ -13,10 +13,8 @@ import com.athena.auth.model.AuthModels.UserResponse;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.org.client.FeishuClient;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
-import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.org.service.OrgService;
@@ -35,20 +33,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 企业身份认证核心服务：本地应急登录、飞书原生 SSO、非生产 Mock 快捷登录与会话生命周期管理。
+ * 企业身份认证核心服务：本地账号登录、非生产 Mock 快捷登录与会话生命周期管理。
  */
 @Service
 @Primary
@@ -62,21 +57,15 @@ public class AuthService implements Authenticator {
     private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(15);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-    public record FeishuCallbackResult(IssuedAuthResult issued, String returnTo) {
-    }
-
     public record BootstrapSuperAdminResult(AuthUser user, boolean created) {
     }
 
     private final UserMapper userMapper;
     private final AuthSessionMapper authSessionMapper;
     private final OrgService orgService;
-    private final FeishuClient feishuClient;
-    private final OAuthStateStore oauthStateStore;
     private final LoginRateLimiter rateLimiter;
     private final Argon2PasswordHasher passwordHasher;
     private final AthenaProperties properties;
-    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final AccessPolicyService accessPolicyService;
 
@@ -84,23 +73,17 @@ public class AuthService implements Authenticator {
             UserMapper userMapper,
             AuthSessionMapper authSessionMapper,
             OrgService orgService,
-            FeishuClient feishuClient,
-            OAuthStateStore oauthStateStore,
             LoginRateLimiter rateLimiter,
             Argon2PasswordHasher passwordHasher,
             AthenaProperties properties,
-            TransactionTemplate transactionTemplate,
             Clock clock) {
         this(
                 userMapper,
                 authSessionMapper,
                 orgService,
-                feishuClient,
-                oauthStateStore,
                 rateLimiter,
                 passwordHasher,
                 properties,
-                transactionTemplate,
                 clock,
                 null);
     }
@@ -110,23 +93,17 @@ public class AuthService implements Authenticator {
             UserMapper userMapper,
             AuthSessionMapper authSessionMapper,
             OrgService orgService,
-            FeishuClient feishuClient,
-            OAuthStateStore oauthStateStore,
             LoginRateLimiter rateLimiter,
             Argon2PasswordHasher passwordHasher,
             AthenaProperties properties,
-            TransactionTemplate transactionTemplate,
             Clock clock,
             AccessPolicyService accessPolicyService) {
         this.userMapper = userMapper;
         this.authSessionMapper = authSessionMapper;
         this.orgService = orgService;
-        this.feishuClient = feishuClient;
-        this.oauthStateStore = oauthStateStore;
         this.rateLimiter = rateLimiter;
         this.passwordHasher = passwordHasher;
         this.properties = properties;
-        this.transactionTemplate = transactionTemplate;
         this.clock = clock;
         this.accessPolicyService = accessPolicyService;
     }
@@ -149,16 +126,7 @@ public class AuthService implements Authenticator {
             public int revokeAllByUserId(String userId, Instant now) {
                 return authSessionMapper.revokeAllByUserId(userId, now);
             }
-
-            @Override
-            public int revokeAllByUserIds(Collection<String> userIds, Instant now) {
-                return authSessionMapper.revokeAllByUserIds(userIds, now);
-            }
         };
-    }
-
-    public boolean isFeishuEnabled() {
-        return feishuClient.isEnabled();
     }
 
     public boolean isMockEnabled() {
@@ -166,7 +134,7 @@ public class AuthService implements Authenticator {
     }
 
     public AuthProvidersResponse getProviders() {
-        return new AuthProvidersResponse(isFeishuEnabled(), true, isMockEnabled());
+        return new AuthProvidersResponse(true, isMockEnabled());
     }
 
     /**
@@ -210,7 +178,7 @@ public class AuthService implements Authenticator {
     }
 
     /**
-     * 本地应急账号邮箱密码登录；未知账号或非本地账号均执行 dummyHash 防时序枚举。
+     * 本地账号邮箱密码登录；未知账号或非本地账号均执行 dummyHash 防时序枚举。
      */
     @SuppressWarnings("null")
     public IssuedAuthResult login(
@@ -259,58 +227,6 @@ public class AuthService implements Authenticator {
             return;
         }
         authSessionMapper.revokeByTokenSha256(AuthModels.sha256Hex(token), clock.instant());
-    }
-
-    /**
-     * 校验站内回跳路径并签发一次性 OAuth state，返回飞书授权跳转地址。
-     */
-    public String buildFeishuAuthorizeUrl(String returnTo) {
-        if (!isFeishuEnabled()) {
-            throw new DomainException(HttpStatus.CONFLICT, "feishu_not_enabled");
-        }
-        String safeReturnTo = OAuthStateStore.validateSafeReturnTo(returnTo);
-        String state = oauthStateStore.issue("feishu", safeReturnTo);
-        return feishuClient.buildAuthorizeUrl(state);
-    }
-
-    /**
-     * 原子消费一次性 state、换取飞书用户身份、同步本地记录并签发会话。
-     */
-    public FeishuCallbackResult handleFeishuCallback(String code, String state) {
-        if (!isFeishuEnabled()) {
-            throw new DomainException(HttpStatus.CONFLICT, "feishu_not_enabled");
-        }
-        if (code == null || code.isBlank() || state == null || state.isBlank()) {
-            throw new DomainException(HttpStatus.BAD_REQUEST, "invalid_oauth_callback");
-        }
-
-        // 先原子消费 state，防止上游失败时存在重放窗口
-        OAuthStateStore.StatePayload payload = oauthStateStore.consume(state, "feishu");
-        if (payload == null) {
-            throw new DomainException(HttpStatus.BAD_REQUEST, "invalid_oauth_state");
-        }
-        String safeReturnTo = OAuthStateStore.validateSafeReturnTo(payload.returnTo());
-
-        FeishuUserIdentity identity = feishuClient.exchangeCodeForUser(code);
-        Instant now = clock.instant();
-        int sessionTtlSeconds = Math.toIntExact(properties.getSessionTtlSeconds());
-        String rawToken = generateRandomToken();
-        String tokenHash = AuthModels.sha256Hex(rawToken);
-        Instant expiresAt = now.plusSeconds(sessionTtlSeconds);
-
-        // 使用编程式事务确保禁用账号的会话吊销操作能正常提交，不被异常回滚
-        UserEntity syncedUser = transactionTemplate.execute(
-                status -> upsertFeishuUserAndSession(identity, tokenHash, now, expiresAt));
-
-        if (syncedUser == null) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "user_disabled");
-        }
-        IssuedAuthResult issued = new IssuedAuthResult(
-                toAuthUser(syncedUser),
-                rawToken,
-                expiresAt,
-                sessionTtlSeconds);
-        return new FeishuCallbackResult(issued, safeReturnTo);
     }
 
     /**
@@ -452,7 +368,7 @@ public class AuthService implements Authenticator {
     }
 
     /**
-     * 离线运维 CLI 专用：幂等创建或重置本地应急 super_admin 账号（重置密码时自动撤销其全部历史会话）。
+     * 离线运维 CLI 专用：幂等创建或重置本地 super_admin 账号（重置密码时自动撤销其全部历史会话）。
      */
     @Transactional(rollbackFor = Exception.class)
     public BootstrapSuperAdminResult bootstrapSuperAdmin(
@@ -598,77 +514,12 @@ public class AuthService implements Authenticator {
         return normalized;
     }
 
-    private static String normalizeOptionalDisplayName(String displayName) {
-        if (displayName == null) {
-            return null;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < displayName.length();) {
-            int cp = displayName.codePointAt(i);
-            if (Character.getType(cp) != Character.CONTROL) {
-                sb.appendCodePoint(cp);
-            }
-            i += Character.charCount(cp);
-        }
-        String sanitized = sb.toString().strip();
-        if (sanitized.isEmpty()) {
-            return null;
-        }
-        return sanitized.length() > MAX_DISPLAY_NAME_LENGTH
-                ? sanitized.substring(0, MAX_DISPLAY_NAME_LENGTH)
-                : sanitized;
-    }
-
     private static String normalizeClientKey(String clientKey) {
         if (clientKey == null || clientKey.isBlank()) {
             return "unknown";
         }
         String trimmed = clientKey.trim();
         return trimmed.length() > 128 ? trimmed.substring(0, 128) : trimmed;
-    }
-
-    private static void applyFeishuProfileUpdates(
-            UserEntity existing,
-            FeishuUserIdentity identity,
-            Predicate<String> emailAvailable,
-            Instant now) {
-        if (identity.unionId() != null) {
-            existing.setExternalUnionId(identity.unionId());
-        }
-        if (identity.openId() != null) {
-            existing.setExternalOpenId(identity.openId());
-        }
-        String safeName = normalizeOptionalDisplayName(identity.name());
-        if (safeName != null) {
-            existing.setDisplayName(safeName);
-        }
-        String safeEmail = CommonUtils.normalizeOptionalEmail(identity.email());
-        if (safeEmail != null && emailAvailable.test(safeEmail)) {
-            existing.setEmail(safeEmail);
-        }
-        if (identity.avatarUrl() != null) {
-            existing.setAvatarUrl(identity.avatarUrl());
-        }
-        if (identity.employeeNo() != null) {
-            existing.setEmployeeNo(identity.employeeNo());
-        }
-        if (identity.jobTitle() != null) {
-            existing.setJobTitle(identity.jobTitle());
-        }
-        existing.setLastSyncedAt(now);
-        existing.setUpdatedAt(now);
-    }
-
-    private static UserEntity buildNewFeishuUser(
-            FeishuUserIdentity identity, Predicate<String> emailAvailable, Instant now) {
-        UserEntity created = new UserEntity();
-        created.setId(Ids.newId("usr"));
-        created.setStatus(UserStatus.ACTIVE);
-        created.setRole(UserRole.MEMBER);
-        created.setAuthProvider(AuthProvider.FEISHU);
-        created.setCreatedAt(now);
-        applyFeishuProfileUpdates(created, identity, emailAvailable, now);
-        return created;
     }
 
     private String parseLoginEmailOrDummyVerify(String email, String password) {
@@ -678,30 +529,6 @@ public class AuthService implements Authenticator {
             passwordHasher.verifyPassword(password, passwordHasher.getDummyHash());
             throw new DomainException(HttpStatus.UNAUTHORIZED, "invalid_credentials");
         }
-    }
-
-    private UserEntity upsertFeishuUserAndSession(
-            FeishuUserIdentity identity, String tokenHash, Instant now, Instant expiresAt) {
-        UserEntity existing = findFeishuUserForUpdate(identity.unionId(), identity.openId());
-        if (existing != null) {
-            if (existing.getStatus() != UserStatus.ACTIVE
-                    || existing.getDeletedAt() != null
-                    || existing.getAuthProvider() != AuthProvider.FEISHU) {
-                authSessionMapper.revokeAllByUserId(existing.getId(), now);
-                return null;
-            }
-            applyFeishuProfileUpdates(
-                    existing, identity, email -> !isEmailUsedByOther(email, existing.getId()), now);
-            userMapper.updateById(existing);
-            insertSession(existing.getId(), tokenHash, now, expiresAt);
-            return existing;
-        }
-
-        UserEntity created = buildNewFeishuUser(
-                identity, email -> !isEmailUsedByOther(email, null), now);
-        userMapper.insert(created);
-        insertSession(created.getId(), tokenHash, now, expiresAt);
-        return created;
     }
 
     private BootstrapSuperAdminResult resetExistingSuperAdmin(
@@ -772,35 +599,5 @@ public class AuthService implements Authenticator {
         session.setRevokedAt(null);
         session.setCreatedAt(now);
         authSessionMapper.insert(session);
-    }
-
-    private UserEntity findFeishuUserForUpdate(String unionId, String openId) {
-        UserEntity row = null;
-        if (unionId != null) {
-            row = userMapper.selectOne(
-                    new LambdaQueryWrapper<UserEntity>()
-                            .eq(UserEntity::getExternalUnionId, unionId)
-                            .orderByAsc(UserEntity::getCreatedAt)
-                            .last("LIMIT 1 FOR UPDATE"));
-        }
-        if (row == null && openId != null) {
-            row = userMapper.selectOne(
-                    new LambdaQueryWrapper<UserEntity>()
-                            .eq(UserEntity::getExternalOpenId, openId)
-                            .orderByAsc(UserEntity::getCreatedAt)
-                            .last("LIMIT 1 FOR UPDATE"));
-        }
-        return row;
-    }
-
-    private boolean isEmailUsedByOther(String email, String excludeUserId) {
-        LambdaQueryWrapper<UserEntity> query = new LambdaQueryWrapper<UserEntity>()
-                .eq(UserEntity::getEmail, email)
-                .isNull(UserEntity::getDeletedAt);
-        if (excludeUserId != null) {
-            query.ne(UserEntity::getId, excludeUserId);
-        }
-        Long count = userMapper.selectCount(query);
-        return count != null && count > 0;
     }
 }

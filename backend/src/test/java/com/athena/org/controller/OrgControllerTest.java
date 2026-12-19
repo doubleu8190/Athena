@@ -1,7 +1,6 @@
 package com.athena.org.controller;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -46,9 +45,7 @@ class OrgControllerTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            "E001",
-                            null,
-                            null);
+                            "E001");
                     OrgPostgresTestSupport.seedUserDepartment(ctx, "usr_1", "dept_root", true);
 
                     MockMvc mvc = OrgPostgresTestSupport.buildMockMvc(ctx.orgService());
@@ -76,11 +73,9 @@ class OrgControllerTest {
     }
 
     @Test
-    void updateUserRoleStatusAndSync() throws Exception {
+    void updateUserRoleAndStatus() throws Exception {
         OrgPostgresTestSupport.withIsolatedSchema(
                 "org_ctrl_mut",
-                OrgPostgresTestSupport.DEFAULT_NOW,
-                true,
                 ctx -> {
                     AuthContext actor =
                             OrgPostgresTestSupport.seedActiveSuperAdmin(
@@ -102,9 +97,7 @@ class OrgControllerTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            "E002",
-                            null,
-                            null);
+                            "E002");
 
                     MockMvc mvc = OrgPostgresTestSupport.buildMockMvc(ctx.orgService());
 
@@ -128,30 +121,6 @@ class OrgControllerTest {
                                             .content("{\"status\":\"disabled\"}"))
                             .andExpect(status().isConflict())
                             .andExpect(jsonPath("$.detail").value("last_super_admin_protected"));
-
-                    // 同步飞书通讯录：1 个部门、1 名在职员工
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "[{\"open_department_id\":\"ext_rd\",\"parent_department_id\":\"0\",\"name\":\"研发部\",\"order\":1}]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(),
-                            "ext_rd",
-                            "[{\"union_id\":\"u_fs_1\",\"open_id\":\"o_fs_1\",\"name\":\"飞书员工\",\"enterprise_email\":\"fs1@corp.com\",\"department_ids\":[\"ext_rd\"]}]");
-
-                    mvc.perform(
-                                    post("/api/v1/admin/org/sync")
-                                            .requestAttr(
-                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
-                                                    actor))
-                            .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.departments_upserted").value(1))
-                            .andExpect(jsonPath("$.users_upserted").value(1))
-                            .andExpect(jsonPath("$.sessions_revoked").value(0));
-
-                    ctx.feishuServer().verify();
                 });
     }
 }

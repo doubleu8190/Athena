@@ -1,16 +1,12 @@
 package com.athena.auth;
 
-import com.athena.config.properties.FeishuProperties;
-
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.controller.AuthController;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.AuthService;
 import com.athena.auth.service.LoginRateLimiter;
-import com.athena.auth.service.OAuthStateStore;
 import com.athena.config.AthenaProperties;
-import com.athena.org.client.FeishuClient;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
@@ -89,7 +85,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Auth 模块真实 PostgreSQL + Spring 事务代理 + 可选本地 Feishu JDK HttpServer 集成测试支撑类。
+ * Auth 模块真实 PostgreSQL + Spring 事务代理集成测试支撑类。
  */
 public final class AuthPostgresTestSupport {
 
@@ -143,29 +139,12 @@ public final class AuthPostgresTestSupport {
             AuthService authService,
             AuthController authController,
             AuthPrecheckFilter authPrecheckFilter,
-            OAuthStateStore oauthStateStore,
             LoginRateLimiter rateLimiter,
             StatementCounter statementCounter) {}
 
     @FunctionalInterface
     public interface PgAuthAction {
         void run(PgAuthContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface PgAuthFeishuAction {
-        void run(PgAuthContext ctx, FeishuStubServer feishu) throws Exception;
-    }
-
-    public record FeishuStubServer(
-            HttpServer server,
-            String baseUrl,
-            AtomicReference<String> userInfoJson)
-            implements AutoCloseable {
-        @Override
-        public void close() {
-            server.stop(0);
-        }
     }
 
     @Configuration
@@ -188,14 +167,6 @@ public final class AuthPostgresTestSupport {
         }
 
         @Bean
-        OAuthStateStore oauthStateStore(
-                ObjectProvider<StringRedisTemplate> redisProvider,
-                AthenaProperties properties,
-                Clock clock) {
-            return new OAuthStateStore(redisProvider, properties, clock);
-        }
-
-        @Bean
         LoginRateLimiter loginRateLimiter(
                 ObjectProvider<StringRedisTemplate> redisProvider,
                 AthenaProperties properties,
@@ -215,8 +186,6 @@ public final class AuthPostgresTestSupport {
                 UserDepartmentMapper userDepartmentMapper,
                 DeptAdminScopeMapper deptAdminScopeMapper,
                 AuthSessionPort authSessionPort,
-                FeishuClient feishuClient,
-                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new OrgService(
                     userMapper,
@@ -224,8 +193,6 @@ public final class AuthPostgresTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    feishuClient,
-                    transactionTemplate,
                     clock);
         }
 
@@ -234,23 +201,17 @@ public final class AuthPostgresTestSupport {
                 UserMapper userMapper,
                 AuthSessionMapper authSessionMapper,
                 OrgService orgService,
-                FeishuClient feishuClient,
-                OAuthStateStore oauthStateStore,
                 LoginRateLimiter loginRateLimiter,
                 Argon2PasswordHasher passwordHasher,
                 AthenaProperties properties,
-                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new AuthService(
                     userMapper,
                     authSessionMapper,
                     orgService,
-                    feishuClient,
-                    oauthStateStore,
                     loginRateLimiter,
                     passwordHasher,
                     properties,
-                    transactionTemplate,
                     clock);
         }
 
@@ -268,50 +229,12 @@ public final class AuthPostgresTestSupport {
     }
 
     public static void withIsolatedSchema(String prefix, PgAuthAction action) throws Exception {
-        withIsolatedSchema(prefix, props -> {}, FeishuProperties.defaults(), null, action);
+        withIsolatedSchema(prefix, props -> {}, action);
     }
 
     public static void withIsolatedSchema(
             String prefix,
             Consumer<AthenaProperties> propsCustomizer,
-            String feishuBaseUrl,
-            PgAuthAction action)
-            throws Exception {
-        withIsolatedSchema(prefix, propsCustomizer, FeishuProperties.defaults(), feishuBaseUrl, action);
-    }
-
-    public static void withIsolatedSchemaAndFeishu(
-            String prefix,
-            Consumer<AthenaProperties> propsCustomizer,
-            FeishuProperties feishuProperties,
-            String initialUserInfoJson,
-            PgAuthFeishuAction action)
-            throws Exception {
-        YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
-        yaml.setResources(new ClassPathResource("application.yml"));
-        Properties defaults = Objects.requireNonNull(yaml.getObject());
-        StandardEnvironment env = new StandardEnvironment();
-        String baseUrl = env.resolvePlaceholders(defaults.getProperty("spring.datasource.url"));
-        String user = env.resolvePlaceholders(defaults.getProperty("spring.datasource.username"));
-        String pass = env.resolvePlaceholders(defaults.getProperty("spring.datasource.password"));
-        if (!ensurePostgresReachable(baseUrl, user, pass)) {
-            return;
-        }
-        try (FeishuStubServer feishu = startFeishuOAuthServer(initialUserInfoJson)) {
-            withIsolatedSchema(
-                    prefix,
-                    propsCustomizer,
-                    feishuProperties,
-                    feishu.baseUrl(),
-                    ctx -> action.run(ctx, feishu));
-        }
-    }
-
-    public static void withIsolatedSchema(
-            String prefix,
-            Consumer<AthenaProperties> propsCustomizer,
-            FeishuProperties feishuProperties,
-            String feishuBaseUrl,
             PgAuthAction action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
@@ -377,19 +300,12 @@ public final class AuthPostgresTestSupport {
                 propsCustomizer.accept(properties);
             }
             MutableClock clock = new MutableClock(DEFAULT_NOW);
-            FeishuProperties effectiveFeishu =
-                    feishuProperties != null ? feishuProperties : FeishuProperties.defaults();
-            FeishuClient feishuClient =
-                    feishuBaseUrl != null
-                            ? FeishuClient.forBaseUrl(effectiveFeishu, feishuBaseUrl, clock)
-                            : new FeishuClient(effectiveFeishu, clock);
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(AthenaProperties.class, () -> properties);
                 appCtx.registerBean(Clock.class, () -> clock);
-                appCtx.registerBean(FeishuClient.class, () -> feishuClient);
                 appCtx.registerBean(UserMapper.class, () -> sqlSession.getMapper(UserMapper.class));
                 appCtx.registerBean(
                         AuthSessionMapper.class,
@@ -419,7 +335,6 @@ public final class AuthPostgresTestSupport {
                                 appCtx.getBean(AuthService.class),
                                 appCtx.getBean(AuthController.class),
                                 appCtx.getBean(AuthPrecheckFilter.class),
-                                appCtx.getBean(OAuthStateStore.class),
                                 appCtx.getBean(LoginRateLimiter.class),
                                 statementCounter);
                 action.run(ctx);
@@ -427,51 +342,6 @@ public final class AuthPostgresTestSupport {
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
-    }
-
-    public static FeishuStubServer startFeishuOAuthServer(String initialUserInfoJson)
-            throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        AtomicReference<String> userInfoRef = new AtomicReference<>(initialUserInfoJson);
-
-        server.createContext(
-                "/open-apis/auth/v3/tenant_access_token/internal",
-                exchange -> {
-                    byte[] body =
-                            "{\"code\":0,\"tenant_access_token\":\"t_tok_123\",\"expire\":7200}"
-                                    .getBytes(StandardCharsets.UTF_8);
-                    exchange.getResponseHeaders().add("Content-Type", "application/json");
-                    exchange.sendResponseHeaders(200, body.length);
-                    try (OutputStream out = exchange.getResponseBody()) {
-                        out.write(body);
-                    }
-                });
-        server.createContext(
-                "/open-apis/authen/v1/oidc/access_token",
-                exchange -> {
-                    byte[] body =
-                            "{\"code\":0,\"data\":{\"access_token\":\"u_tok_123\"}}"
-                                    .getBytes(StandardCharsets.UTF_8);
-                    exchange.getResponseHeaders().add("Content-Type", "application/json");
-                    exchange.sendResponseHeaders(200, body.length);
-                    try (OutputStream out = exchange.getResponseBody()) {
-                        out.write(body);
-                    }
-                });
-        server.createContext(
-                "/open-apis/authen/v1/user_info",
-                exchange -> {
-                    byte[] body = userInfoRef.get().getBytes(StandardCharsets.UTF_8);
-                    exchange.getResponseHeaders().add("Content-Type", "application/json");
-                    exchange.sendResponseHeaders(200, body.length);
-                    try (OutputStream out = exchange.getResponseBody()) {
-                        out.write(body);
-                    }
-                });
-
-        server.start();
-        String baseUrl = "http://localhost:" + server.getAddress().getPort();
-        return new FeishuStubServer(server, baseUrl, userInfoRef);
     }
 
     public static MockMvc buildMvc(AuthController controller, AuthPrecheckFilter filter) {

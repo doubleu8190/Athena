@@ -1133,15 +1133,14 @@ public final class ToolIntegrationTestSupport {
         Timestamp ts = Timestamp.from(now);
         jdbc.update(
                 "INSERT INTO departments (id, external_id, parent_id, name, path, sort_order,"
-                        + " status, last_synced_at, created_at, updated_at)"
-                        + " VALUES (?, ?, NULL, ?, ?, 0, ?, ?, ?, ?)"
+                        + " status, created_at, updated_at)"
+                        + " VALUES (?, ?, NULL, ?, ?, 0, ?, ?, ?)"
                         + " ON CONFLICT (id) DO NOTHING",
                 deptId,
                 "ext_" + deptId,
                 name,
                 "/" + deptId + "/",
                 DepartmentStatus.ACTIVE.value(),
-                ts,
                 ts,
                 ts);
     }

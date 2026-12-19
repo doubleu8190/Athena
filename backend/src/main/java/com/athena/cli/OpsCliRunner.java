@@ -4,8 +4,6 @@ import com.athena.auth.service.AuthService;
 import com.athena.auth.service.AuthService.BootstrapSuperAdminResult;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.knowledge.service.KnowledgeReindexService;
-import com.athena.org.model.OrgModels.FeishuSyncResponse;
-import com.athena.org.service.OrgService;
 import com.athena.security.model.AuthUser;
 import com.athena.storage.ObjectStorageService;
 import com.athena.storage.ObjectStorageService.ObjectItem;
@@ -47,7 +45,6 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             .toList();
 
     private final AuthService authService;
-    private final OrgService orgService;
     private final ObjectStorageService objectStorageService;
     private final SessionFileMapper sessionFileMapper;
     private final Clock clock;
@@ -66,13 +63,11 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
     @Autowired
     public OpsCliRunner(
             AuthService authService,
-            OrgService orgService,
             ObjectStorageService objectStorageService,
             SessionFileMapper sessionFileMapper,
             Clock clock) {
         this(
                 authService,
-                orgService,
                 objectStorageService,
                 sessionFileMapper,
                 clock,
@@ -83,7 +78,6 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
 
     OpsCliRunner(
             AuthService authService,
-            OrgService orgService,
             ObjectStorageService objectStorageService,
             SessionFileMapper sessionFileMapper,
             Clock clock,
@@ -91,7 +85,6 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             PrintStream err,
             InputStream stdin) {
         this.authService = authService;
-        this.orgService = orgService;
         this.objectStorageService = objectStorageService;
         this.sessionFileMapper = sessionFileMapper;
         this.clock = clock;
@@ -120,7 +113,6 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             return switch (subcommand.trim()) {
                 case "bootstrap-super-admin" -> runBootstrapSuperAdmin(args);
                 case "promote-admin" -> runPromoteAdmin(args);
-                case "sync-feishu-org" -> runSyncFeishuOrg();
                 case "file-maintenance" -> runFileMaintenance(args);
                 case "knowledge-reindex" -> runKnowledgeReindex(args);
                 default -> {
@@ -187,19 +179,6 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
         }
         AuthUser promoted = authService.promoteAdmin(email, userId);
         out.printf("admin_promoted user_id=%s email=%s%n", promoted.id(), promoted.email());
-        return 0;
-    }
-
-    private int runSyncFeishuOrg() {
-        FeishuSyncResponse summary = orgService.syncFromFeishuSystem();
-        out.printf(
-                "feishu_org_sync_completed departments_upserted=%d departments_archived=%d "
-                        + "users_upserted=%d users_disabled=%d sessions_revoked=%d%n",
-                summary.departmentsUpserted(),
-                summary.departmentsArchived(),
-                summary.usersUpserted(),
-                summary.usersDisabled(),
-                summary.sessionsRevoked());
         return 0;
     }
 

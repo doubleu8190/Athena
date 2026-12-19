@@ -25,7 +25,6 @@ public class DepartmentEntity {
     private String path;
     private Integer sortOrder;
     private DepartmentStatus status;
-    private Instant lastSyncedAt;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -83,14 +82,6 @@ public class DepartmentEntity {
 
     public void setStatus(DepartmentStatus status) {
         this.status = status;
-    }
-
-    public Instant getLastSyncedAt() {
-        return lastSyncedAt;
-    }
-
-    public void setLastSyncedAt(Instant lastSyncedAt) {
-        this.lastSyncedAt = lastSyncedAt;
     }
 
     public Instant getCreatedAt() {

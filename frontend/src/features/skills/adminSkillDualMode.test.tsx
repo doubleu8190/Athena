@@ -48,7 +48,6 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     parent_id: null,
     path: "/dept-fin",
     status: "active",
-    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -60,7 +59,6 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     parent_id: null,
     path: "/dept-ops",
     status: "active",
-    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -72,7 +70,6 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     parent_id: null,
     path: "/dept-archived",
     status: "archived",
-    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
 ];

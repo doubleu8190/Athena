@@ -206,7 +206,6 @@ export async function installAdminFixtures(
 
     if (path === "/api/v1/auth/providers" && method === "GET") {
       return json(route, {
-        feishu_enabled: false,
         local_login_enabled: true,
         mock_enabled: true,
       });
@@ -248,14 +247,13 @@ export async function installAdminFixtures(
         items: [
           {
             created_at: NOW,
-            external_id: "feishu-dept-platform",
+            external_id: "dept-platform",
             id: "dept-platform",
             name: "平台工程部",
             sort_order: 1,
             parent_id: null,
             path: "/dept-platform",
             status: "active",
-            last_synced_at: NOW,
             updated_at: NOW,
           },
         ],

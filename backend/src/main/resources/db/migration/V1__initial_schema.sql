@@ -10,7 +10,6 @@ CREATE TABLE departments (
     path VARCHAR(2048) NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     status VARCHAR(16) NOT NULL DEFAULT 'active',
-    last_synced_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_departments_external_id UNIQUE (external_id),
@@ -98,24 +97,19 @@ CREATE TABLE users (
     status VARCHAR(16) NOT NULL,
     role VARCHAR(16) NOT NULL DEFAULT 'member',
     auth_provider VARCHAR(16) NOT NULL DEFAULT 'local',
-    external_union_id VARCHAR(128),
-    external_open_id VARCHAR(128),
     employee_no VARCHAR(64),
     avatar_url VARCHAR(1024),
     job_title VARCHAR(120),
-    last_synced_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     deleted_at TIMESTAMPTZ,
     CONSTRAINT ck_users_status CHECK (status IN ('active', 'disabled')),
     CONSTRAINT ck_users_role CHECK (role IN ('super_admin', 'dept_admin', 'member')),
     CONSTRAINT ck_users_email_normalized CHECK (email IS NULL OR email = lower(email)),
-    CONSTRAINT ck_users_auth_provider CHECK (auth_provider IN ('local', 'feishu', 'mock')),
+    CONSTRAINT ck_users_auth_provider CHECK (auth_provider IN ('local', 'mock')),
     CONSTRAINT ck_users_local_password CHECK ((auth_provider != 'local') OR (password_hash IS NOT NULL))
 );
 CREATE UNIQUE INDEX uq_users_email_active ON users (email) WHERE email IS NOT NULL AND deleted_at IS NULL;
-CREATE UNIQUE INDEX uq_users_external_union_id ON users (external_union_id) WHERE external_union_id IS NOT NULL AND deleted_at IS NULL;
-CREATE UNIQUE INDEX uq_users_external_open_id ON users (external_open_id) WHERE external_open_id IS NOT NULL AND deleted_at IS NULL;
 
 CREATE TABLE auth_sessions (
     id VARCHAR(64) PRIMARY KEY,

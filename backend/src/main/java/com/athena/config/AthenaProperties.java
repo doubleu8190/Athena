@@ -11,7 +11,6 @@ public class AthenaProperties {
     private String sessionCookieName = "athena_session";
     private long sessionTtlSeconds = 7L * 24L * 60L * 60L;
     private long rememberSessionTtlSeconds = 30L * 24L * 60L * 60L;
-    private long oauthStateTtlSeconds = 300L;
     private String publicOrigin;
     private boolean authMockEnabled = false;
 
@@ -62,14 +61,6 @@ public class AthenaProperties {
     public void setRememberSessionTtlSeconds(long rememberSessionTtlSeconds) {
         this.rememberSessionTtlSeconds = validatePositiveIntSeconds("rememberSessionTtlSeconds",
                 rememberSessionTtlSeconds);
-    }
-
-    public long getOauthStateTtlSeconds() {
-        return oauthStateTtlSeconds;
-    }
-
-    public void setOauthStateTtlSeconds(long oauthStateTtlSeconds) {
-        this.oauthStateTtlSeconds = validatePositiveIntSeconds("oauthStateTtlSeconds", oauthStateTtlSeconds);
     }
 
     private static long validatePositiveIntSeconds(String fieldName, long value) {

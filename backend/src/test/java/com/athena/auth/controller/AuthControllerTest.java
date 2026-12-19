@@ -1,14 +1,11 @@
 package com.athena.auth.controller;
 
-import com.athena.config.TestProperties;
-import com.athena.config.properties.FeishuProperties;
-
 import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
 import static com.athena.auth.AuthPostgresTestSupport.buildMvc;
 import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
 import static com.athena.auth.AuthPostgresTestSupport.seedUser;
 import static com.athena.auth.AuthPostgresTestSupport.seedUserDepartment;
-import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
+import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchema;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
@@ -20,10 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.athena.auth.service.AuthService;
 import com.athena.auth.service.LoginRateLimiter;
-import com.athena.auth.service.OAuthStateStore;
-import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
-import com.athena.org.client.FeishuClient;
 import com.athena.security.crypto.Argon2PasswordHasher;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
@@ -33,9 +27,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import jakarta.servlet.http.Cookie;
-import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -48,16 +40,10 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class AuthControllerTest {
 
     @Test
-    void providersAndFeishuAuthorizeWorkOfflineWithoutDatabase() throws Exception {
+    void providersWorkOfflineWithoutDatabase() throws Exception {
         AthenaProperties props = new AthenaProperties();
         props.setCookieSecure(false);
         props.setAuthMockEnabled(false);
-        FeishuProperties feishuProps = TestProperties.feishu()
-                .enabled(true)
-                .appId("cli_offline")
-                .appSecret("sec_offline")
-                .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
-                .build();
 
         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
         AuthService authService =
@@ -65,12 +51,9 @@ class AuthControllerTest {
                         null,
                         null,
                         null,
-                        new FeishuClient(feishuProps, clock),
-                        new OAuthStateStore(null, false, Duration.ofSeconds(300), clock),
                         new LoginRateLimiter(null, false, clock),
                         new Argon2PasswordHasher(),
                         props,
-                        TestTransactionTemplates.passthrough(),
                         clock);
         AuthController controller = new AuthController(authService, null, props);
 
@@ -87,13 +70,8 @@ class AuthControllerTest {
         mvc.perform(get("/api/v1/auth/providers"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
-                .andExpect(jsonPath("$.feishu_enabled").value(true))
                 .andExpect(jsonPath("$.local_login_enabled").value(true))
                 .andExpect(jsonPath("$.mock_enabled").value(false));
-
-        mvc.perform(get("/api/v1/auth/feishu/authorize").param("return_to", "/chat"))
-                .andExpect(status().isFound())
-                .andExpect(header().string(HttpHeaders.LOCATION, containsString("cli_offline")));
 
         mvc.perform(get("/api/v1/auth/mock/users"))
                 .andExpect(status().isConflict())
@@ -105,24 +83,11 @@ class AuthControllerTest {
     }
 
     @Test
-    void fullAuthHttpLifecycleAgainstRealPostgresAndFeishuHttpServer() throws Exception {
-        String feishuUserJson =
-                "{\"code\":0,\"data\":{\"union_id\":\"on_ctrl\",\"open_id\":\"ou_ctrl\","
-                        + "\"name\":\"Feishu Ctrl\",\"enterprise_email\":\"feishu.ctrl@corp.com\","
-                        + "\"avatar_url\":\"https://avatar.example/ctrl\","
-                        + "\"employee_no\":\"E900\",\"job_title\":\"PM\"}}";
-
-        withIsolatedSchemaAndFeishu(
+    void fullAuthHttpLifecycleAgainstRealPostgres() throws Exception {
+        withIsolatedSchema(
                 "auth_ctrl_http",
                 props -> props.setAuthMockEnabled(true),
-                TestProperties.feishu()
-                        .enabled(true)
-                        .appId("cli_http")
-                        .appSecret("sec_http")
-                        .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
-                        .build(),
-                feishuUserJson,
-                (ctx, feishu) -> {
+                ctx -> {
                         String oldPass = "MyStrongPass123";
                         String hash = ctx.passwordHasher().hashPassword(oldPass);
                         seedUser(
@@ -212,31 +177,7 @@ class AuthControllerTest {
                         mvc.perform(get("/api/v1/auth/me").cookie(new Cookie("athena_session", sessionToken)))
                                 .andExpect(status().isUnauthorized());
 
-                        // 4. 飞书 authorize + callback 端到端跳转并签发 Cookie
-                        MvcResult authzRes =
-                                mvc.perform(get("/api/v1/auth/feishu/authorize").param("return_to", "/chat"))
-                                        .andExpect(status().isFound())
-                                        .andReturn();
-                        String state = extractQueryParam(
-                                authzRes.getResponse().getHeader(HttpHeaders.LOCATION), "state");
-
-                        MvcResult cbRes =
-                                mvc.perform(
-                                                get("/api/v1/auth/feishu/callback")
-                                                        .param("code", "code_ctrl")
-                                                        .param("state", state))
-                                        .andExpect(status().isFound())
-                                        .andExpect(header().string(HttpHeaders.LOCATION, "/chat"))
-                                        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("athena_session=")))
-                                        .andReturn();
-                        String feishuToken = extractCookieValue(
-                                cbRes.getResponse().getHeader(HttpHeaders.SET_COOKIE),
-                                "athena_session");
-                        mvc.perform(get("/api/v1/auth/me").cookie(new Cookie("athena_session", feishuToken)))
-                                .andExpect(status().isOk())
-                                .andExpect(jsonPath("$.email").value("feishu.ctrl@corp.com"));
-
-                        // 5. Mock 用户列表与登录（含 404 错误透传）
+                        // 4. Mock 用户列表与登录（含 404 错误透传）
                         mvc.perform(get("/api/v1/auth/mock/users"))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.items[0].id").value("mock_super_admin"));
@@ -262,7 +203,7 @@ class AuthControllerTest {
 
                         mvc.perform(get("/api/v1/auth/test/accounts"))
                                 .andExpect(status().isOk())
-                                .andExpect(jsonPath("$.items.length()").value(3))
+                                .andExpect(jsonPath("$.items.length()").value(2))
                                 .andExpect(jsonPath("$.items[*].id").value(hasItem("usr_1")))
                                 .andExpect(jsonPath("$.items[*].id").value(hasItem("mock_super_admin")));
 
@@ -290,18 +231,5 @@ class AuthControllerTest {
                 : setCookieHeader.substring(valueStart);
         assertThat(token).isNotBlank();
         return token;
-    }
-
-    private static String extractQueryParam(String url, String key) {
-        assertThat(url).isNotNull();
-        String query = URI.create(url).getRawQuery();
-        assertThat(query).isNotNull();
-        for (String pair : query.split("&")) {
-            int eq = pair.indexOf('=');
-            if (eq > 0 && pair.substring(0, eq).equals(key)) {
-                return pair.substring(eq + 1);
-            }
-        }
-        throw new AssertionError("Missing query param " + key + " in " + url);
     }
 }

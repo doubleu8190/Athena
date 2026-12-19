@@ -3,7 +3,6 @@ package com.athena.auth.mapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
-import java.util.Collection;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -15,34 +14,12 @@ import com.athena.auth.entity.AuthSessionEntity;
 public interface AuthSessionMapper extends BaseMapper<AuthSessionEntity> {
 
     /**
-     * 批量吊销指定用户的全部未撤销会话（用于账号停用、离职同步或应急重置）。
+     * 批量吊销指定用户的全部未撤销会话（用于账号停用或应急重置）。
      */
     @Update(
             "UPDATE auth_sessions SET revoked_at = #{now} "
                     + "WHERE user_id = #{userId} AND revoked_at IS NULL")
     int revokeAllByUserId(@Param("userId") String userId, @Param("now") Instant now);
-
-    /**
-     * 按用户 ID 集合批量吊销全部未撤销会话，返回被吊销的会话总数。
-     */
-    default int revokeAllByUserIds(Collection<String> userIds, Instant now) {
-        if (userIds == null || userIds.isEmpty()) {
-            return 0;
-        }
-        return revokeAllByUserIdsInternal(userIds, now);
-    }
-
-    @Update({
-            "<script>",
-            "UPDATE auth_sessions SET revoked_at = #{now}",
-            "WHERE revoked_at IS NULL AND user_id IN",
-            "<foreach collection='userIds' item='userId' open='(' separator=',' close=')'>",
-            "#{userId}",
-            "</foreach>",
-            "</script>"
-    })
-    int revokeAllByUserIdsInternal(
-            @Param("userIds") Collection<String> userIds, @Param("now") Instant now);
 
     /**
      * 撤销指定用户除当前会话以外的其他全部活跃会话（用于修改密码后踢出其他设备）。

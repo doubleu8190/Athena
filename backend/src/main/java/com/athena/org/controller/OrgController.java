@@ -1,7 +1,6 @@
 package com.athena.org.controller;
 
 import com.athena.org.model.OrgModels.DepartmentListResponse;
-import com.athena.org.model.OrgModels.FeishuSyncResponse;
 import com.athena.org.model.OrgModels.OrgUserListResponse;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.model.OrgModels.UpdateUserRoleRequest;
@@ -19,7 +18,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,7 +27,7 @@ import com.athena.org.model.OrgModels;
 import com.athena.org.service.OrgService;
 
 /**
- * 超级管理员专属组织树、用户角色分权与飞书通讯录同步 HTTP 接口（/api/v1/admin/org）。
+ * 超级管理员专属组织树与用户角色分权 HTTP 接口（/api/v1/admin/org）。
  */
 @RestController
 @RequestMapping("/api/v1/admin/org")
@@ -84,12 +82,6 @@ public class OrgController {
             HttpServletRequest request) {
         AuthContext actor = AuthPrecheckFilter.requireAuth(request);
         return noStoreOk(orgService.updateUserStatus(actor, userId, body.status()));
-    }
-
-    @PostMapping("/sync")
-    public ResponseEntity<FeishuSyncResponse> syncFromFeishu(HttpServletRequest request) {
-        AuthContext actor = AuthPrecheckFilter.requireAuth(request);
-        return noStoreOk(orgService.syncFromFeishu(actor));
     }
 
     private static <T> ResponseEntity<T> noStoreOk(T body) {

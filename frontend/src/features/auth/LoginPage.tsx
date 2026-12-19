@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Lock, Mail, ShieldCheck } from "lucide-react";
+import { Lock, Mail } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Navigate,
@@ -12,18 +12,14 @@ import {
   Brand,
   Button,
   Checkbox,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   EmptyState,
   InlineAlert,
   Input,
   Skeleton,
-  cn,
 } from "../../shared/ui";
-import { buildFeishuAuthorizeUrl, getAuthProviders } from "./api";
+import { getAuthProviders } from "./api";
 import { useAuth } from "./AuthProvider";
-import { authErrorCodeMessage, authErrorMessage } from "./errorMessages";
+import { authErrorMessage } from "./errorMessages";
 import { authKeys } from "./model";
 import { getSafeReturnTo } from "./returnTo";
 import { useLoginMutation } from "./useAuthMutations";
@@ -33,22 +29,7 @@ import {
   type AuthFieldErrors,
 } from "./validation";
 
-/**
- * 浏览器整页外跳代理（默认调用 window.location.assign），
- * 方便单测在不触发 jsdom 导航异常的前提下断言飞书 SSO 授权地址。
- */
-export const authBrowserNavigation = {
-  assign(url: string): void {
-    window.location.assign(url);
-  },
-};
-
-export interface LoginPageProps {
-  /** 可选注入的外部整页跳转函数（优先于 authBrowserNavigation.assign）。 */
-  onNavigateExternal?: (url: string) => void;
-}
-
-export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
+export function LoginPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -59,23 +40,17 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState<AuthFieldErrors>({});
-  const [feishuError, setFeishuError] = useState<string | null>(null);
-  const [feishuRedirecting, setFeishuRedirecting] = useState(false);
-  const [localExpanded, setLocalExpanded] = useState(false);
   const [focusFormErrorTick, setFocusFormErrorTick] = useState(0);
-  const [focusFeishuErrorTick, setFocusFeishuErrorTick] = useState(0);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
-  const feishuErrorRef = useRef<HTMLDivElement>(null);
   // 同步锁防止高频连点在 React 重渲染前触发并发登录。
   const loginActionLockRef = useRef(false);
 
   const returnTo = getSafeReturnTo(location.state, location.search);
   const isExpiredNotice =
     searchParams.get("reason") === "expired" || sessionExpired;
-  const oauthErrorMessage = authErrorCodeMessage(searchParams.get("error"));
 
   const providersQuery = useQuery({
     queryKey: authKeys.providers,
@@ -84,66 +59,21 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
     refetchOnWindowFocus: false,
   });
 
-  const feishuEnabled = providersQuery.data?.feishu_enabled === true;
   const mockEnabled = providersQuery.data?.mock_enabled === true;
   const localLoginEnabled = providersQuery.data?.local_login_enabled === true;
   const forceLocalLogin = searchParams.get("local") === "1";
   const allProvidersDisabled =
     providersQuery.isSuccess &&
-    !feishuEnabled &&
     !localLoginEnabled &&
     !(mockEnabled && !forceLocalLogin);
-  const shouldCollapseLocal = feishuEnabled && !forceLocalLogin;
 
-  const isAnyLoginPending =
-    feishuRedirecting || loginMutation.isPending;
+  const isAnyLoginPending = loginMutation.isPending;
 
   useEffect(() => {
     if (focusFormErrorTick > 0 && errors.form) {
       formErrorRef.current?.focus();
     }
   }, [errors.form, focusFormErrorTick]);
-
-  useEffect(() => {
-    if (focusFeishuErrorTick > 0 && feishuError) {
-      feishuErrorRef.current?.focus();
-    }
-  }, [feishuError, focusFeishuErrorTick]);
-
-  useEffect(() => {
-    // 用户点击飞书授权后通过浏览器后退恢复 bfcache 页面快照时，
-    // 必须释放外跳锁与 loading 状态，防止登录页按钮永久卡死。
-    const handlePageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        loginActionLockRef.current = false;
-        setFeishuRedirecting(false);
-      }
-    };
-    window.addEventListener("pageshow", handlePageShow);
-    return () => {
-      window.removeEventListener("pageshow", handlePageShow);
-    };
-  }, []);
-
-  const handleFeishuLogin = () => {
-    if (loginActionLockRef.current || isAnyLoginPending) {
-      return;
-    }
-    loginActionLockRef.current = true;
-    setFeishuRedirecting(true);
-    setFeishuError(null);
-    const authorizeUrl = buildFeishuAuthorizeUrl(returnTo);
-    const navigateExternal = onNavigateExternal ?? authBrowserNavigation.assign;
-    try {
-      navigateExternal(authorizeUrl);
-    } catch {
-      // 浏览器策略拦截或导航同步抛错时立即释放锁和加载态并提示重试。
-      loginActionLockRef.current = false;
-      setFeishuRedirecting(false);
-      setFeishuError("无法跳转至飞书登录页，请检查浏览器设置后重试。");
-      setFocusFeishuErrorTick((tick) => tick + 1);
-    }
-  };
 
   const handleEmailChange = (nextEmail: string) => {
     setEmail(nextEmail);
@@ -206,7 +136,6 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
 
     loginActionLockRef.current = true;
     setErrors({});
-    setFeishuError(null);
     try {
       await loginMutation.mutateAsync({
         email: normalizedEmail,
@@ -367,17 +296,12 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
           </p>
         </header>
 
-        {isExpiredNotice || oauthErrorMessage ? (
+        {isExpiredNotice ? (
           <div className="mt-5 space-y-2.5">
-            {isExpiredNotice ? (
-              <InlineAlert
-                description="登录状态已过期或账号权限已变更，请重新登录。"
-                variant="warning"
-              />
-            ) : null}
-            {oauthErrorMessage ? (
-              <InlineAlert description={oauthErrorMessage} variant="danger" />
-            ) : null}
+            <InlineAlert
+              description="登录状态已过期或账号权限已变更，请重新登录。"
+              variant="warning"
+            />
           </div>
         ) : null}
 
@@ -420,65 +344,7 @@ export function LoginPage({ onNavigateExternal }: LoginPageProps = {}) {
           </div>
         ) : (
           <div className="mt-6 space-y-5">
-            {feishuEnabled ? (
-              <div className="space-y-2.5">
-                {feishuError ? (
-                  <div
-                    className="outline-hidden"
-                    ref={feishuErrorRef}
-                    tabIndex={-1}
-                  >
-                    <InlineAlert description={feishuError} variant="danger" />
-                  </div>
-                ) : null}
-                <Button
-                  className="h-10 w-full"
-                  disabled={isAnyLoginPending}
-                  loading={feishuRedirecting}
-                  onClick={handleFeishuLogin}
-                  type="button"
-                  variant="primary"
-                >
-                  <ShieldCheck aria-hidden="true" className="h-4 w-4" />
-                  <span>使用飞书账号登录</span>
-                </Button>
-              </div>
-            ) : null}
-
-            {localLoginEnabled ? (
-              shouldCollapseLocal ? (
-                <Collapsible
-                  className="border-t border-border-subtle pt-4"
-                  onOpenChange={setLocalExpanded}
-                  open={localExpanded}
-                >
-                  <CollapsibleTrigger asChild>
-                    <button
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm font-medium text-text-secondary transition-colors",
-                        "hover:bg-subtle hover:text-text-primary",
-                        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
-                      )}
-                      type="button"
-                    >
-                      <span>管理员 / 应急邮箱密码登录</span>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={cn(
-                          "h-4 w-4 shrink-0 text-text-tertiary transition-transform duration-150",
-                          localExpanded && "rotate-180",
-                        )}
-                      />
-                    </button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="pt-4">
-                    {renderLocalLoginForm()}
-                  </CollapsibleContent>
-                </Collapsible>
-              ) : (
-                renderLocalLoginForm()
-              )
-            ) : null}
+            {localLoginEnabled ? renderLocalLoginForm() : null}
           </div>
         )}
 

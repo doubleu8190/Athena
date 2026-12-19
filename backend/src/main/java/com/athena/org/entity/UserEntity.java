@@ -23,12 +23,9 @@ public class UserEntity {
     private UserStatus status;
     private UserRole role;
     private AuthProvider authProvider;
-    private String externalUnionId;
-    private String externalOpenId;
     private String employeeNo;
     private String avatarUrl;
     private String jobTitle;
-    private Instant lastSyncedAt;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant deletedAt;
@@ -89,22 +86,6 @@ public class UserEntity {
         this.authProvider = authProvider;
     }
 
-    public String getExternalUnionId() {
-        return externalUnionId;
-    }
-
-    public void setExternalUnionId(String externalUnionId) {
-        this.externalUnionId = externalUnionId;
-    }
-
-    public String getExternalOpenId() {
-        return externalOpenId;
-    }
-
-    public void setExternalOpenId(String externalOpenId) {
-        this.externalOpenId = externalOpenId;
-    }
-
     public String getEmployeeNo() {
         return employeeNo;
     }
@@ -127,14 +108,6 @@ public class UserEntity {
 
     public void setJobTitle(String jobTitle) {
         this.jobTitle = jobTitle;
-    }
-
-    public Instant getLastSyncedAt() {
-        return lastSyncedAt;
-    }
-
-    public void setLastSyncedAt(Instant lastSyncedAt) {
-        this.lastSyncedAt = lastSyncedAt;
     }
 
     public Instant getCreatedAt() {

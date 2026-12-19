@@ -9,7 +9,6 @@ import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.AthenaProperties;
 import com.athena.config.TestProperties;
 import com.athena.config.properties.EmbeddingProperties;
-import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.RedisStreamConfig.RunStreamPubSubRegistrar;
@@ -32,7 +31,6 @@ import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.memory.client.MemoryQdrantClient;
 import com.athena.memory.service.MemoryIndexService;
 import com.athena.memory.service.MemoryService;
-import com.athena.org.client.FeishuClient;
 import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
 import com.athena.run.mapper.SessionContextEpisodeMapper;
@@ -1109,8 +1107,6 @@ public final class RunIntegrationTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authPort,
-                    new FeishuClient(FeishuProperties.defaults(), clock),
-                    transactionTemplate,
                     clock);
         }
 

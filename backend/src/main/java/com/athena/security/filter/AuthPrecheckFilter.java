@@ -57,8 +57,6 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
             "GET /api/v1/auth/providers",
             "POST /api/v1/auth/login",
             "POST /api/v1/auth/logout",
-            "GET /api/v1/auth/feishu/authorize",
-            "GET /api/v1/auth/feishu/callback",
             "GET /api/v1/auth/mock/users",
             "POST /api/v1/auth/mock/login",
             "GET /api/v1/auth/test/accounts",

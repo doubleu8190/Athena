@@ -1,12 +1,8 @@
 package com.athena.cli;
 
-import com.athena.config.properties.FeishuProperties;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.AthenaProperties;
-import com.athena.org.client.FeishuClient;
-import com.athena.org.service.OrgService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -24,13 +20,12 @@ class OpsCliRunnerTest {
     private record RunnerHarness(
             OpsCliRunner runner, ByteArrayOutputStream stdout, ByteArrayOutputStream stderr) {}
 
-    private static RunnerHarness createHarness(String stdinContent, OrgService orgService) {
+    private static RunnerHarness createHarness(String stdinContent) {
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
         OpsCliRunner runner =
                 new OpsCliRunner(
                         null,
-                        orgService,
                         null,
                         null,
                         Clock.fixed(FIXED_NOW, ZoneOffset.UTC),
@@ -42,7 +37,7 @@ class OpsCliRunnerTest {
 
     @Test
     void run_missingAndUnknownSubcommandReturnExitCode2() {
-        RunnerHarness harness = createHarness("", null);
+        RunnerHarness harness = createHarness("");
         harness.runner().run(new DefaultApplicationArguments());
         assertThat(harness.runner().getExitCode()).isEqualTo(2);
         assertThat(harness.stderr().toString(StandardCharsets.UTF_8))
@@ -57,7 +52,7 @@ class OpsCliRunnerTest {
 
     @Test
     void bootstrapSuperAdmin_validatesEmailAndPasswordStrengthBeforeCallingService() {
-        RunnerHarness missingEmail = createHarness("", null);
+        RunnerHarness missingEmail = createHarness("");
         assertThat(
                         missingEmail
                                 .runner()
@@ -69,7 +64,7 @@ class OpsCliRunnerTest {
         assertThat(missingEmail.stderr().toString(StandardCharsets.UTF_8))
                 .contains("--email is required");
 
-        RunnerHarness weakStdin = createHarness("shortpass\n", null);
+        RunnerHarness weakStdin = createHarness("shortpass\n");
         assertThat(
                         weakStdin
                                 .runner()
@@ -82,7 +77,7 @@ class OpsCliRunnerTest {
         assertThat(weakStdin.stderr().toString(StandardCharsets.UTF_8))
                 .contains("password_invalid");
 
-        RunnerHarness weakFlag = createHarness("", null);
+        RunnerHarness weakFlag = createHarness("");
         assertThat(
                         weakFlag
                                 .runner()
@@ -96,7 +91,7 @@ class OpsCliRunnerTest {
 
     @Test
     void promoteAdmin_requiresEmailOrUserId() {
-        RunnerHarness harness = createHarness("", null);
+        RunnerHarness harness = createHarness("");
         int code = harness.runner().execute(new DefaultApplicationArguments("--athena.cli=promote-admin"));
         assertThat(code).isEqualTo(2);
         assertThat(harness.stderr().toString(StandardCharsets.UTF_8))
@@ -104,20 +99,8 @@ class OpsCliRunnerTest {
     }
 
     @Test
-    void syncFeishuOrg_returnsExitCode1WhenFeishuDisabled() {
-        Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
-        FeishuClient feishuClient = new FeishuClient(FeishuProperties.defaults(), clock);
-        OrgService orgService = new OrgService(null, null, null, null, null, feishuClient, null, clock);
-
-        RunnerHarness harness = createHarness("", orgService);
-        int code = harness.runner().execute(new DefaultApplicationArguments("--athena.cli=sync-feishu-org"));
-        assertThat(code).isEqualTo(1);
-        assertThat(harness.stderr().toString(StandardCharsets.UTF_8)).contains("feishu_not_enabled");
-    }
-
-    @Test
     void fileMaintenanceAndKnowledgeReindex_enforceSafetyFlagsAndOptionBounds() {
-        RunnerHarness harness = createHarness("", null);
+        RunnerHarness harness = createHarness("");
 
         assertThat(
                         harness.runner()

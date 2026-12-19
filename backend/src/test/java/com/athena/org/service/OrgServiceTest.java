@@ -3,22 +3,14 @@ package com.athena.org.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
-import com.athena.config.TestProperties;
 import com.athena.org.OrgPostgresTestSupport;
-import com.athena.org.client.FeishuClient;
-import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.enums.DepartmentStatus;
 import com.athena.org.model.OrgModels.DepartmentListResponse;
-import com.athena.org.model.OrgModels.FeishuSyncResponse;
 import com.athena.org.model.OrgModels.ManagedDepartmentInput;
 import com.athena.org.model.OrgModels.OrgUserListResponse;
 import com.athena.org.model.OrgModels.OrgUserResponse;
-import com.athena.org.model.OrgModels.RemoteDepartment;
-import com.athena.org.model.OrgModels.RemoteEmployee;
 import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
@@ -28,14 +20,8 @@ import com.athena.security.model.AuthUser;
 import com.athena.web.DomainException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 
 class OrgServiceTest {
@@ -92,8 +78,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedActiveSession(ctx, "ses_member", "usr_member");
                     AuthContext memberActor = authContext("usr_member", "ses_member", UserRole.MEMBER);
@@ -137,8 +121,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.DISABLED,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUserDepartment(ctx, "usr_super", "dept_root", true);
                     OrgPostgresTestSupport.seedUserDepartment(
@@ -225,8 +207,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUser(
                             ctx,
@@ -236,8 +216,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUser(
                             ctx,
@@ -247,8 +225,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.DISABLED,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUser(
                             ctx,
@@ -258,8 +234,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUser(
                             ctx,
@@ -269,8 +243,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     ctx.jdbc()
                             .update(
@@ -374,9 +346,7 @@ class OrgServiceTest {
                             UserRole.DEPT_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            "E100",
-                            null,
-                            null);
+                            "E100");
                     OrgPostgresTestSupport.seedUserDepartment(
                             ctx, "usr_lead", "dept_platform", true);
                     OrgPostgresTestSupport.seedDeptAdminScope(ctx, "usr_lead", "dept_rd", true);
@@ -436,9 +406,7 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            "E200",
-                            null,
-                            null);
+                            "E200");
                     OrgPostgresTestSupport.seedUserDepartment(
                             ctx, "usr_sub", "dept_platform", true);
 
@@ -601,8 +569,6 @@ class OrgServiceTest {
                             UserRole.SUPER_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedDepartment(
                             ctx,
@@ -643,8 +609,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedActiveSession(ctx, "ses_m1", "usr_member");
                     OrgPostgresTestSupport.seedActiveSession(ctx, "ses_m2", "usr_member");
@@ -700,9 +664,7 @@ class OrgServiceTest {
                             UserRole.DEPT_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.MOCK,
-                            "MOCK002",
-                            null,
-                            null);
+                            "MOCK002");
                     OrgPostgresTestSupport.seedUserDepartment(
                             ctx, "mock_fin_admin", "dept_fin", true);
                     OrgPostgresTestSupport.seedDeptAdminScope(
@@ -715,9 +677,7 @@ class OrgServiceTest {
                             UserRole.SUPER_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            "LOCAL001",
-                            null,
-                            null);
+                            "LOCAL001");
 
                     UserOrgMembership membership =
                             ctx.orgService().getUserOrgMembership("mock_fin_admin");
@@ -775,8 +735,6 @@ class OrgServiceTest {
                             UserRole.DEPT_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUserDepartment(
                             ctx, "usr_multi", "dept_primary", true);
@@ -808,8 +766,6 @@ class OrgServiceTest {
                             UserRole.MEMBER,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            null,
-                            null,
                             null);
                     OrgPostgresTestSupport.seedUserDepartment(
                             ctx, "usr_archived_only", "dept_archived", true);
@@ -817,592 +773,6 @@ class OrgServiceTest {
                             ctx.orgService().getUserOrgMembership("usr_archived_only");
                     assertThat(archivedOnly.departments()).isEmpty();
                     assertThat(archivedOnly.managedDepartmentIds()).isEmpty();
-                });
-    }
-
-    @Test
-    void validateAndOrderDepartments_ordersParentsBeforeChildrenAndTruncatesLongNames() {
-        String longName = "部".repeat(150);
-        List<RemoteDepartment> input =
-                List.of(
-                        new RemoteDepartment("d_child", "d_root", longName, 1, false),
-                        new RemoteDepartment("d_deleted", "0", "已删", 1, true),
-                        new RemoteDepartment("d_root", "0", "  ", 2, false));
-
-        List<RemoteDepartment> ordered = OrgService.validateAndOrderDepartments(input);
-        assertThat(ordered).extracting(RemoteDepartment::externalId).containsExactly("d_root", "d_child");
-        assertThat(ordered.get(0).parentExternalId()).isNull();
-        assertThat(ordered.get(0).name()).isEqualTo("d_root");
-        assertThat(ordered.get(1).name()).hasSize(120);
-    }
-
-    @Test
-    void validateAndOrderDepartments_rejectsEmptyIdDuplicateCycleAndMaxDepth() {
-        assertThatThrownBy(
-                        () ->
-                                OrgService.validateAndOrderDepartments(
-                                        List.of(new RemoteDepartment(" ", null, "A", 1, false))))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("department_external_id_empty");
-
-        assertThatThrownBy(
-                        () ->
-                                OrgService.validateAndOrderDepartments(
-                                        List.of(
-                                                new RemoteDepartment("d1", null, "A", 1, false),
-                                                new RemoteDepartment("d1", null, "B", 2, false))))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("duplicate_department_external_id");
-
-        assertThatThrownBy(
-                        () ->
-                                OrgService.validateAndOrderDepartments(
-                                        List.of(
-                                                new RemoteDepartment("d1", "d2", "A", 1, false),
-                                                new RemoteDepartment("d2", "d1", "B", 2, false))))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("department_cycle_detected");
-
-        List<RemoteDepartment> deep = new ArrayList<>();
-        for (int i = 0; i <= OrgService.MAX_DEPARTMENT_DEPTH; i++) {
-            deep.add(
-                    new RemoteDepartment(
-                            "d_" + i, i == 0 ? null : "d_" + (i - 1), "D" + i, i, false));
-        }
-        assertThatThrownBy(() -> OrgService.validateAndOrderDepartments(deep))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("department_depth_exceeded");
-    }
-
-    @Test
-    void syncFromFeishu_throwsWhenDisabled() throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_off",
-                NOW,
-                false,
-                ctx -> {
-                    AuthContext actor =
-                            OrgPostgresTestSupport.seedActiveSuperAdmin(
-                                    ctx, "usr_super", "ses_super");
-                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishu(actor))
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("feishu_not_enabled")
-                            .extracting(e -> ((DomainException) e).getStatus())
-                            .isEqualTo(HttpStatus.CONFLICT);
-                });
-    }
-
-    @Test
-    void syncFromFeishuSystem_circuitBreakersForEmptyDepartmentsAndEmptyEmployees()
-            throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_cb1",
-                NOW,
-                true,
-                ctx -> {
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_real",
-                            "ext_real",
-                            null,
-                            "真实部门",
-                            "/dept_real/",
-                            1,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(ctx.feishuServer(), "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-
-                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishuSystem())
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("empty_remote_departments");
-                    ctx.feishuServer().verify();
-                });
-
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_cb2",
-                NOW,
-                true,
-                ctx -> {
-                    OrgPostgresTestSupport.seedUser(
-                            ctx,
-                            "usr_fs",
-                            "fs@corp.com",
-                            "飞书用户",
-                            UserRole.MEMBER,
-                            UserStatus.ACTIVE,
-                            AuthProvider.FEISHU,
-                            null,
-                            "u_fs",
-                            "o_fs");
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "[{\"open_department_id\":\"ext_1\",\"parent_department_id\":\"0\",\"name\":\"研发\",\"order\":1}]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "ext_1", "[]");
-
-                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishuSystem())
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("empty_remote_employees");
-                    ctx.feishuServer().verify();
-                });
-    }
-
-    @Test
-    void syncFromFeishu_upsertsDepartmentsArchivesMissingMergesEmployeesAndDisablesDeparted()
-            throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_full",
-                NOW,
-                true,
-                ctx -> {
-                    AuthContext actor =
-                            OrgPostgresTestSupport.seedActiveSuperAdmin(
-                                    ctx, "usr_super", "ses_super");
-                    // 存量：1 个待归档飞书部门、1 个应保留的 mock 部门、1 名离职飞书员工（含活跃会话）
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_old",
-                            "ext_old",
-                            null,
-                            "旧部门",
-                            "/dept_old/",
-                            1,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_mock_root",
-                            "mock_dept_root",
-                            null,
-                            "Mock总部",
-                            "/dept_mock_root/",
-                            1,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.seedUser(
-                            ctx,
-                            "usr_departed",
-                            "departed@corp.com",
-                            "离职员工",
-                            UserRole.MEMBER,
-                            UserStatus.ACTIVE,
-                            AuthProvider.FEISHU,
-                            "F000",
-                            "u_departed",
-                            "o_departed");
-                    OrgPostgresTestSupport.seedActiveSession(ctx, "ses_dep_1", "usr_departed");
-
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "["
-                                    + "{\"open_department_id\":\"ext_root\",\"parent_department_id\":\"0\",\"name\":\"总部\",\"order\":1},"
-                                    + "{\"open_department_id\":\"ext_rd\",\"parent_department_id\":\"ext_root\",\"name\":\"研发部\",\"order\":2}"
-                                    + "]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    // 同一员工先在总部按 open_id 出现，再在研发部携带 union_id + open_id 出现，验证合并与多部门归属
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(),
-                            "ext_root",
-                            "[{\"open_id\":\"o_alice\",\"name\":\"Alice\",\"enterprise_email\":\"alice@corp.com\",\"department_ids\":[\"ext_root\"]}]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(),
-                            "ext_rd",
-                            "[{\"union_id\":\"u_alice\",\"open_id\":\"o_alice\",\"name\":\"Alice\",\"enterprise_email\":\"alice@corp.com\",\"employee_no\":\"F101\",\"department_ids\":[\"ext_rd\"]}]");
-
-                    FeishuSyncResponse resp = ctx.orgService().syncFromFeishu(actor);
-                    assertThat(resp.departmentsUpserted()).isEqualTo(2);
-                    assertThat(resp.departmentsArchived()).isEqualTo(1);
-                    assertThat(resp.usersUpserted()).isEqualTo(1);
-                    assertThat(resp.usersDisabled()).isEqualTo(1);
-                    assertThat(resp.sessionsRevoked()).isEqualTo(1);
-
-                    DepartmentEntity oldDept = ctx.departmentMapper().selectById("dept_old");
-                    assertThat(oldDept.getStatus()).isEqualTo(DepartmentStatus.ARCHIVED);
-                    DepartmentEntity mockDept = ctx.departmentMapper().selectById("dept_mock_root");
-                    assertThat(mockDept.getStatus()).isEqualTo(DepartmentStatus.ACTIVE);
-
-                    UserEntity departed = ctx.userMapper().selectById("usr_departed");
-                    assertThat(departed.getStatus()).isEqualTo(UserStatus.DISABLED);
-                    assertThat(
-                                    ctx.authSessionPort()
-                                            .isSessionActive("usr_departed", "ses_dep_1", NOW))
-                            .isFalse();
-
-                    ctx.feishuServer().verify();
-                });
-    }
-
-    @Test
-    void syncFromFeishuSystem_rejectsDepartmentPathTooLong() throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_path",
-                NOW,
-                true,
-                ctx -> {
-                    // 构造 60 层深度且每层预置 40 字符长 ID 的存量部门，使路径总长超过 2048 字符上限
-                    StringBuilder deptsJson = new StringBuilder("[");
-                    String prevId = null;
-                    StringBuilder prevPath = new StringBuilder("/");
-                    for (int i = 0; i < 60; i++) {
-                        String id = String.format("dept_%02d_%s", i, "x".repeat(32));
-                        String extId = "ext_" + i;
-                        prevPath.append(id).append("/");
-                        OrgPostgresTestSupport.seedDepartment(
-                                ctx,
-                                id,
-                                extId,
-                                prevId,
-                                "D" + i,
-                                "/init_" + i + "/",
-                                i,
-                                DepartmentStatus.ACTIVE);
-                        if (i > 0) {
-                            deptsJson.append(",");
-                        }
-                        deptsJson
-                                .append("{\"open_department_id\":\"")
-                                .append(extId)
-                                .append("\",\"parent_department_id\":\"")
-                                .append(i == 0 ? "0" : "ext_" + (i - 1))
-                                .append("\",\"name\":\"D")
-                                .append(i)
-                                .append("\",\"order\":")
-                                .append(i)
-                                .append("}");
-                        prevId = id;
-                    }
-                    deptsJson.append("]");
-
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(), deptsJson.toString());
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    for (int i = 0; i < 60; i++) {
-                        OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                                ctx.feishuServer(), "ext_" + i, "[]");
-                    }
-
-                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishuSystem())
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("department_path_too_long");
-                });
-    }
-
-    @Test
-    void syncFromFeishu_promotesChildDepartmentToRootAndClearsParentIdInPostgres()
-            throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_sync_promote",
-                NOW,
-                true,
-                ctx -> {
-                    AuthContext actor =
-                            OrgPostgresTestSupport.seedActiveSuperAdmin(
-                                    ctx, "usr_super", "ses_super");
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_old",
-                            "ext_old",
-                            null,
-                            "旧父部门",
-                            "/dept_old/",
-                            1,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_promoted",
-                            "ext_promoted",
-                            "dept_old",
-                            "升级部门",
-                            "/dept_old/dept_promoted/",
-                            2,
-                            DepartmentStatus.ACTIVE);
-
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "["
-                                    + "{\"open_department_id\":\"ext_old\",\"parent_department_id\":\"0\",\"name\":\"旧父部门\",\"order\":1},"
-                                    + "{\"open_department_id\":\"ext_promoted\",\"parent_department_id\":\"0\",\"name\":\"升级部门\",\"order\":2}"
-                                    + "]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "ext_old", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "ext_promoted", "[]");
-
-                    FeishuSyncResponse resp = ctx.orgService().syncFromFeishu(actor);
-                    assertThat(resp.departmentsUpserted()).isEqualTo(2);
-
-                    DepartmentEntity persisted =
-                            ctx.departmentMapper().selectById("dept_promoted");
-                    assertThat(persisted).isNotNull();
-                    assertThat(persisted.getParentId()).isNull();
-                    assertThat(persisted.getPath()).isEqualTo("/dept_promoted/");
-                    assertThat(persisted.getStatus()).isEqualTo(DepartmentStatus.ACTIVE);
-
-                    DepartmentListResponse listResp =
-                            ctx.orgService().listDepartments(actor, false);
-                    assertThat(listResp.items())
-                            .filteredOn(item -> "dept_promoted".equals(item.id()))
-                            .singleElement()
-                            .satisfies(
-                                    item -> {
-                                        assertThat(item.parentId()).isNull();
-                                        assertThat(item.path()).isEqualTo("/dept_promoted/");
-                                    });
-
-                    ctx.feishuServer().verify();
-                });
-    }
-
-    @Test
-    void syncFromFeishu_deduplicatesMembershipsWhenSplitRecordsMatchSameExistingUser()
-            throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_split_user",
-                NOW,
-                true,
-                ctx -> {
-                    AuthContext actor =
-                            OrgPostgresTestSupport.seedActiveSuperAdmin(
-                                    ctx, "usr_super", "ses_super");
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_a",
-                            "ext_a",
-                            null,
-                            "部门A",
-                            "/dept_a/",
-                            1,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_b",
-                            "ext_b",
-                            null,
-                            "部门B",
-                            "/dept_b/",
-                            2,
-                            DepartmentStatus.ACTIVE);
-                    OrgPostgresTestSupport.seedUser(
-                            ctx,
-                            "usr_existing",
-                            "split@corp.com",
-                            "SplitUser",
-                            UserRole.MEMBER,
-                            UserStatus.ACTIVE,
-                            AuthProvider.FEISHU,
-                            "F200",
-                            "u_same",
-                            "o_same");
-
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "["
-                                    + "{\"open_department_id\":\"ext_a\",\"parent_department_id\":\"0\",\"name\":\"部门A\",\"order\":1},"
-                                    + "{\"open_department_id\":\"ext_b\",\"parent_department_id\":\"0\",\"name\":\"部门B\",\"order\":2}"
-                                    + "]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    // 两条远端记录分别只携带 union_id 与 open_id，mergeRemoteEmployees 不会合并，但在本地匹配到同一既有用户
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(),
-                            "ext_a",
-                            "[{\"union_id\":\"u_same\",\"name\":\"SplitUser\",\"enterprise_email\":\"split@corp.com\",\"department_ids\":[\"ext_a\"]}]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(),
-                            "ext_b",
-                            "[{\"open_id\":\"o_same\",\"name\":\"SplitUser\",\"enterprise_email\":\"split@corp.com\",\"department_ids\":[\"ext_a\",\"ext_b\"]}]");
-
-                    FeishuSyncResponse resp = ctx.orgService().syncFromFeishu(actor);
-                    assertThat(resp.departmentsUpserted()).isEqualTo(2);
-
-                    List<Map<String, Object>> rows =
-                            ctx.jdbc()
-                                    .queryForList(
-                                            "SELECT department_id, primary_department"
-                                                    + " FROM user_departments WHERE user_id = ?"
-                                                    + " ORDER BY primary_department DESC, department_id ASC",
-                                            "usr_existing");
-                    assertThat(rows).hasSize(2);
-                    assertThat(rows.get(0).get("department_id")).isEqualTo("dept_a");
-                    assertThat(rows.get(0).get("primary_department")).isEqualTo(true);
-                    assertThat(rows.get(1).get("department_id")).isEqualTo("dept_b");
-                    assertThat(rows.get(1).get("primary_department")).isEqualTo(false);
-
-                    ctx.feishuServer().verify();
-                });
-    }
-
-    @Test
-    void syncFromFeishuAndDeptAdminScopes_persistAcrossMultipleBatches() throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_batch",
-                NOW,
-                true,
-                ctx -> {
-                    AuthContext actor =
-                            OrgPostgresTestSupport.seedActiveSuperAdmin(
-                                    ctx, "usr_super", "ses_super");
-                    OrgPostgresTestSupport.seedDepartment(
-                            ctx,
-                            "dept_keep",
-                            "ext_keep",
-                            null,
-                            "保留部门",
-                            "/dept_keep/",
-                            0,
-                            DepartmentStatus.ACTIVE);
-
-                    int batchCount = 205;
-                    for (int i = 0; i < batchCount; i++) {
-                        String suffix = String.format("%03d", i);
-                        OrgPostgresTestSupport.seedDepartment(
-                                ctx,
-                                "dept_old_" + suffix,
-                                "ext_old_" + suffix,
-                                null,
-                                "旧部门" + suffix,
-                                "/dept_old_" + suffix + "/",
-                                i + 1,
-                                DepartmentStatus.ACTIVE);
-                        OrgPostgresTestSupport.seedUser(
-                                ctx,
-                                "usr_old_" + suffix,
-                                "old_" + suffix + "@corp.com",
-                                "Old" + suffix,
-                                UserRole.MEMBER,
-                                UserStatus.ACTIVE,
-                                AuthProvider.FEISHU,
-                                "OLD" + suffix,
-                                "u_old_" + suffix,
-                                "o_old_" + suffix);
-                        OrgPostgresTestSupport.seedActiveSession(
-                                ctx, "ses_old_" + suffix, "usr_old_" + suffix);
-                    }
-
-                    StringBuilder activeUsersJson = new StringBuilder("[");
-                    for (int i = 0; i < batchCount; i++) {
-                        if (i > 0) {
-                            activeUsersJson.append(",");
-                        }
-                        String suffix = String.format("%03d", i);
-                        activeUsersJson
-                                .append("{\"union_id\":\"u_new_")
-                                .append(suffix)
-                                .append("\",\"open_id\":\"o_new_")
-                                .append(suffix)
-                                .append("\",\"name\":\"New")
-                                .append(suffix)
-                                .append("\",\"enterprise_email\":\"new_")
-                                .append(suffix)
-                                .append("@corp.com\",\"employee_no\":\"NEW")
-                                .append(suffix)
-                                .append("\",\"department_ids\":[\"ext_keep\"]}");
-                    }
-                    activeUsersJson.append("]");
-
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "[{\"open_department_id\":\"ext_keep\",\"parent_department_id\":\"0\",\"name\":\"保留部门\",\"order\":0}]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "ext_keep", activeUsersJson.toString());
-
-                    FeishuSyncResponse resp = ctx.orgService().syncFromFeishu(actor);
-                    assertThat(resp.departmentsUpserted()).isEqualTo(1);
-                    assertThat(resp.departmentsArchived()).isEqualTo(batchCount);
-                    assertThat(resp.usersUpserted()).isEqualTo(batchCount);
-                    assertThat(resp.usersDisabled()).isEqualTo(batchCount);
-                    assertThat(resp.sessionsRevoked()).isEqualTo(batchCount);
-
-                    Integer archivedCount =
-                            ctx.jdbc()
-                                    .queryForObject(
-                                            "SELECT COUNT(*) FROM departments"
-                                                    + " WHERE id LIKE 'dept_old_%' AND status = 'archived'",
-                                            Integer.class);
-                    assertThat(archivedCount).isEqualTo(batchCount);
-
-                    Integer disabledCount =
-                            ctx.jdbc()
-                                    .queryForObject(
-                                            "SELECT COUNT(*) FROM users"
-                                                    + " WHERE id LIKE 'usr_old_%' AND status = 'disabled'",
-                                            Integer.class);
-                    assertThat(disabledCount).isEqualTo(batchCount);
-
-                    Integer revokedSessionCount =
-                            ctx.jdbc()
-                                    .queryForObject(
-                                            "SELECT COUNT(*) FROM auth_sessions"
-                                                    + " WHERE id LIKE 'ses_old_%' AND revoked_at IS NOT NULL",
-                                            Integer.class);
-                    assertThat(revokedSessionCount).isEqualTo(batchCount);
-
-                    Integer membershipCount =
-                            ctx.jdbc()
-                                    .queryForObject(
-                                            "SELECT COUNT(*) FROM user_departments WHERE department_id = 'dept_keep'",
-                                            Integer.class);
-                    assertThat(membershipCount).isEqualTo(batchCount);
-
-                    // 验证跨批次授予部门管理员范围（> 200 条）
-                    OrgPostgresTestSupport.seedUser(
-                            ctx,
-                            "usr_scope_admin",
-                            "scope_admin@corp.com",
-                            "ScopeAdmin",
-                            UserRole.MEMBER,
-                            UserStatus.ACTIVE,
-                            AuthProvider.LOCAL,
-                            "SA001",
-                            null,
-                            null);
-                    List<ManagedDepartmentInput> scopeInputs = new ArrayList<>(batchCount);
-                    for (int i = 0; i < batchCount; i++) {
-                        String deptId = String.format("dept_scope_%03d", i);
-                        OrgPostgresTestSupport.seedDepartment(
-                                ctx,
-                                deptId,
-                                "ext_scope_" + i,
-                                null,
-                                "授权部门" + i,
-                                "/" + deptId + "/",
-                                i,
-                                DepartmentStatus.ACTIVE);
-                        scopeInputs.add(new ManagedDepartmentInput(deptId, i % 2 == 0));
-                    }
-
-                    OrgUserResponse updated =
-                            ctx.orgService()
-                                    .updateUserRole(
-                                            actor,
-                                            "usr_scope_admin",
-                                            UserRole.DEPT_ADMIN,
-                                            scopeInputs);
-                    assertThat(updated.role()).isEqualTo(UserRole.DEPT_ADMIN);
-                    assertThat(updated.managedDepartmentIds()).hasSize(batchCount);
-
-                    Integer persistedScopes =
-                            ctx.jdbc()
-                                    .queryForObject(
-                                            "SELECT COUNT(*) FROM dept_admin_scopes WHERE user_id = 'usr_scope_admin'",
-                                            Integer.class);
-                    assertThat(persistedScopes).isEqualTo(batchCount);
-
-                    ctx.feishuServer().verify();
                 });
     }
 
@@ -1472,120 +842,4 @@ class OrgServiceTest {
                 });
     }
 
-    @Test
-    void syncFromFeishuSystem_parallelFetchIsBoundedAndPropagatesMdc() throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_parallel_fetch",
-                ctx -> {
-                    int departmentCount = 12;
-                    List<RemoteDepartment> remoteDepartments = new ArrayList<>();
-                    for (int i = 0; i < departmentCount; i++) {
-                        remoteDepartments.add(
-                                new RemoteDepartment("ext_" + i, "0", "部门" + i, i, false));
-                    }
-                    AtomicInteger active = new AtomicInteger();
-                    AtomicInteger maxActive = new AtomicInteger();
-                    Set<String> observedMdc = ConcurrentHashMap.newKeySet();
-                    FeishuClient fakeClient =
-                            new FeishuClient(
-                                    TestProperties.feishu()
-                                            .enabled(true)
-                                            .appId("cli_fake")
-                                            .appSecret("sec_fake")
-                                            .redirectUri("http://localhost:8000/callback")
-                                            .build(),
-                                    ctx.clock()) {
-                                @Override
-                                public boolean isEnabled() {
-                                    return true;
-                                }
-
-                                @Override
-                                public List<RemoteDepartment> listDepartments() {
-                                    return remoteDepartments;
-                                }
-
-                                @Override
-                                public List<RemoteEmployee> listDepartmentUsers(
-                                        String departmentExternalId) {
-                                    int current = active.incrementAndGet();
-                                    maxActive.accumulateAndGet(current, Math::max);
-                                    observedMdc.add(String.valueOf(MDC.get("sync_trace_id")));
-                                    try {
-                                        Thread.sleep(40);
-                                    } catch (InterruptedException e) {
-                                        Thread.currentThread().interrupt();
-                                        throw new DomainException(
-                                                HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
-                                    } finally {
-                                        active.decrementAndGet();
-                                    }
-                                    return List.of();
-                                }
-                            };
-                    OrgService service =
-                            new OrgService(
-                                    ctx.userMapper(),
-                                    ctx.departmentMapper(),
-                                    ctx.userDepartmentMapper(),
-                                    ctx.deptAdminScopeMapper(),
-                                    ctx.authSessionPort(),
-                                    fakeClient,
-                                    ctx.transactionTemplate(),
-                                    ctx.clock());
-                    MDC.put("sync_trace_id", "trace-sync-1");
-                    try {
-                        FeishuSyncResponse response = service.syncFromFeishuSystem();
-                        assertThat(response.departmentsUpserted()).isEqualTo(departmentCount);
-                    } finally {
-                        MDC.remove("sync_trace_id");
-                        service.shutdownFeishuFetchExecutor();
-                    }
-                    assertThat(maxActive.get())
-                            .isBetween(2, OrgService.FEISHU_FETCH_CONCURRENCY);
-                    assertThat(observedMdc)
-                            .isNotEmpty()
-                            .containsOnly("trace-sync-1");
-                    assertThat(ctx.departmentMapper().selectCount(null))
-                            .isEqualTo((long) departmentCount);
-                });
-    }
-
-    @Test
-    void syncFromFeishuSystem_propagatesParallelDepartmentFetchFailureWithoutWrites()
-            throws Exception {
-        OrgPostgresTestSupport.withIsolatedSchema(
-                "org_svc_parallel_fail",
-                NOW,
-                true,
-                ctx -> {
-                    OrgPostgresTestSupport.expectFeishuTenantToken(ctx.feishuServer());
-                    OrgPostgresTestSupport.expectFeishuDepartments(
-                            ctx.feishuServer(),
-                            "["
-                                    + "{\"open_department_id\":\"ext_ok\",\"parent_department_id\":\"0\",\"name\":\"正常部门\",\"order\":1},"
-                                    + "{\"open_department_id\":\"ext_fail\",\"parent_department_id\":\"0\",\"name\":\"故障部门\",\"order\":2}"
-                                    + "]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "0", "[]");
-                    OrgPostgresTestSupport.expectFeishuDepartmentUsers(
-                            ctx.feishuServer(), "ext_ok", "[]");
-                    ctx.feishuServer()
-                            .expect(
-                                    requestTo(
-                                            OrgPostgresTestSupport.FEISHU_TEST_BASE_URL
-                                                    + "/open-apis/contact/v3/users/find_by_department"
-                                                    + "?department_id=ext_fail"
-                                                    + "&department_id_type=open_department_id"
-                                                    + "&user_id_type=open_id&page_size=50"))
-                            .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
-
-                    assertThatThrownBy(() -> ctx.orgService().syncFromFeishuSystem())
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("feishu_upstream_error")
-                            .extracting(e -> ((DomainException) e).getStatus())
-                            .isEqualTo(HttpStatus.BAD_GATEWAY);
-                    assertThat(ctx.departmentMapper().selectCount(null)).isZero();
-                });
-    }
 }

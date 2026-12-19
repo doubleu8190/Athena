@@ -9,7 +9,6 @@ import type {
   MockUsersResponse,
   User,
 } from "./model";
-import { sanitizeReturnTo } from "./returnTo";
 
 export function getAuthProviders(): Promise<AuthProvidersResponse> {
   return apiGet("/api/v1/auth/providers", {
@@ -39,15 +38,6 @@ export function testLogin(userId: string): Promise<User> {
   return apiPost("/api/v1/auth/test/login", {
     body: { user_id: userId },
   });
-}
-
-/**
- * 构造飞书 OAuth 授权入口 URL；return_to 必须经过站内安全路径校验后再编码，
- * 拦截外链、协议相对路径及 /login 跳转死循环。
- */
-export function buildFeishuAuthorizeUrl(returnTo: string): string {
-  const safeReturnTo = sanitizeReturnTo(returnTo);
-  return `/api/v1/auth/feishu/authorize?return_to=${encodeURIComponent(safeReturnTo)}`;
 }
 
 export function getCurrentUser(): Promise<User> {

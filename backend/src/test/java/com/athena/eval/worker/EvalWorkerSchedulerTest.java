@@ -142,8 +142,6 @@ class EvalWorkerSchedulerTest {
                                         orphanRun.setTriggerMessageId("msg_orphan_q");
                                         orphanRun.setModelProfileId(profileId);
                                         orphanRun.setMainPromptVersionId("sysprompt_main_initial");
-                                        orphanRun.setCompressionPromptVersionId(
-                                                "sysprompt_compression_initial");
                                         orphanRun.setOrigin(SessionOrigin.EVAL);
                                         orphanRun.setEvalTrialId("et_terminal");
                                         orphanRun.setDepth(0);
@@ -288,8 +286,6 @@ class EvalWorkerSchedulerTest {
                                         gradeRun.setTriggerMessageId("msg_grade_reply");
                                         gradeRun.setModelProfileId(poolProfileId);
                                         gradeRun.setMainPromptVersionId("sysprompt_main_initial");
-                                        gradeRun.setCompressionPromptVersionId(
-                                                "sysprompt_compression_initial");
                                         gradeRun.setOrigin(SessionOrigin.EVAL);
                                         gradeRun.setEvalTrialId("et_grade_fast");
                                         gradeRun.setDepth(0);
@@ -445,7 +441,6 @@ class EvalWorkerSchedulerTest {
                         orphanRun.setTriggerMessageId("msg_orphan_err");
                         orphanRun.setModelProfileId(profileId);
                         orphanRun.setMainPromptVersionId("sysprompt_main_initial");
-                        orphanRun.setCompressionPromptVersionId("sysprompt_compression_initial");
                         orphanRun.setOrigin(SessionOrigin.EVAL);
                         orphanRun.setEvalTrialId("et_terminal_err");
                         orphanRun.setDepth(0);

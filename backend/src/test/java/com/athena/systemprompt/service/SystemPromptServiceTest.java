@@ -168,10 +168,9 @@ class SystemPromptServiceTest {
                             .isInstanceOf(DomainException.class)
                             .hasMessage("system_prompt_not_found");
                     assertThatThrownBy(
-                                    () -> service.getVersion(
-                                            admin, "main", "sysprompt_compression_initial"))
+                                    () -> service.getCurrent(admin, "compression"))
                             .isInstanceOf(DomainException.class)
-                            .hasMessage("system_prompt_not_found");
+                            .hasMessage("system_prompt_invalid");
                     assertThat(service.getVersion(admin, "main", v2.id()).content())
                             .isEqualTo("Prompt v2");
 

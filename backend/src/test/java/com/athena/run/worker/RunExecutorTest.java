@@ -175,11 +175,10 @@ class RunExecutorTest {
         ctx.jdbc()
                 .update(
                         "UPDATE runs SET model_profile_id = ?, main_prompt_version_id = ?,"
-                                + " compression_prompt_version_id = ?, context_cutoff_sequence = 1"
+                                + " context_cutoff_sequence = 1"
                                 + " WHERE id = ?",
                         modelProfileId,
                         "sysprompt_main_initial",
-                        "sysprompt_compression_initial",
                         runId);
         ctx.jdbc()
                 .update(
@@ -591,13 +590,12 @@ class RunExecutorTest {
                     ctx.jdbc()
                             .update(
                                     "UPDATE runs SET model_profile_id = ?, main_prompt_version_id ="
-                                            + " ?, compression_prompt_version_id = ?,"
+                                            + " ?,"
                                             + " parent_protocol_tool_call_id = 'call_sub_1',"
                                             + " subagent_slug = 'analyst', subagent_name = '分析助手'"
                                             + " WHERE id = 'sub_1'",
                                     profile.id(),
-                                    "sysprompt_main_initial",
-                                    "sysprompt_compression_initial");
+                                    "sysprompt_main_initial");
                     RunEntity subSnap = ctx.runMapper().selectById("sub_1");
                     subSnap.setModelSnapshot(
                             new com.athena.llm.model.LlmModels.ModelSnapshot(

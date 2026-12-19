@@ -194,10 +194,10 @@ public final class MessagePostgresTestSupport {
                 ctx.jdbc().update(
                                 "INSERT INTO runs (id, session_id, owner_id, status, trigger_message_id,"
                                                 + " context_cutoff_sequence, model_profile_id, main_prompt_version_id,"
-                                                + " compression_prompt_version_id, queued_at, created_at, updated_at,"
+                                                + " queued_at, created_at, updated_at,"
                                                 + " response_message_id, depth) "
                                                 + "VALUES (?, ?, ?, ?, ?, 0, ?, 'sysprompt_main_initial',"
-                                                + " 'sysprompt_compression_initial', ?, ?, ?, ?, ?)",
+                                                + " ?, ?, ?, ?, ?)",
                                 runId,
                                 sessionId,
                                 ownerId,

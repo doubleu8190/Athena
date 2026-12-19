@@ -27,7 +27,6 @@ import {
   SystemPromptHistoryPanel,
 } from "./SystemPromptHistoryPanel";
 import {
-  PROMPT_KINDS,
   sourceLabel,
   useAdminSystemPrompts,
 } from "./useAdminSystemPrompts";
@@ -36,8 +35,6 @@ import {
 export function AdminSystemPromptsPage() {
   const {
     actionPending,
-    activeDefinition,
-    activeKind,
     cancelPendingConfirmation,
     confirmDiscard,
     confirmationCopy,
@@ -59,7 +56,6 @@ export function AdminSystemPromptsPage() {
     openReloadConfirmation,
     openRestoreConfirmation,
     pendingConfirmation,
-    requestKindChange,
     routeSaveAttempt,
     saving,
     selectedVersion,
@@ -75,50 +71,10 @@ export function AdminSystemPromptsPage() {
         <div className={PAGE_HEADING_COPY_CLASS}>
           <h1 className={PAGE_TITLE_CLASS}>系统提示词</h1>
           <p className={PAGE_DESC_CLASS}>
-            管理主对话与历史压缩的全局纯文本提示词。保存会创建不可变版本并立即供后续新任务使用，已有任务继续使用创建时固定的版本。
+            管理主对话的全局纯文本系统提示词。保存会创建不可变版本并立即供后续新任务使用，已有任务继续使用创建时固定的版本。
           </p>
         </div>
       </header>
-
-      <div
-        aria-label="系统提示词类别"
-        className="mb-4 grid grid-cols-1 gap-[9px] sm:grid-cols-2"
-        role="tablist"
-      >
-        {PROMPT_KINDS.map((definition) => {
-          const isActive = activeKind === definition.kind;
-          return (
-            <button
-              aria-controls={`system-prompt-panel-${definition.kind}`}
-              aria-selected={isActive}
-              className={cn(
-                "flex min-w-0 flex-col items-start gap-1 rounded-[11px] border px-4 py-3.5 text-left transition-colors disabled:cursor-wait disabled:opacity-70",
-                isActive
-                  ? "border-brand-border bg-brand-subtle text-brand-hover shadow-[inset_3px_0_0_var(--brand-hover)]"
-                  : "border-border-default bg-canvas text-text-secondary hover:enabled:border-brand-border hover:enabled:bg-subtle",
-              )}
-              disabled={actionPending}
-              id={`system-prompt-tab-${definition.kind}`}
-              key={definition.kind}
-              onClick={() => requestKindChange(definition.kind)}
-              role="tab"
-              type="button"
-            >
-              <strong
-                className={cn(
-                  "text-base font-semibold",
-                  isActive ? "text-brand" : "text-text-primary",
-                )}
-              >
-                {definition.label}
-              </strong>
-              <span className="text-xs leading-[1.55]">
-                {definition.description}
-              </span>
-            </button>
-          );
-        })}
-      </div>
 
       {notice ? (
         <div
@@ -170,14 +126,10 @@ export function AdminSystemPromptsPage() {
         </div>
       ) : null}
 
-      <div
-        aria-labelledby={`system-prompt-tab-${activeKind}`}
-        id={`system-prompt-panel-${activeKind}`}
-        role="tabpanel"
-      >
+      <div id="system-prompt-panel-main">
         {current.isPending ? (
           <div className={PAGE_LOADING_CLASS} role="status">
-            正在读取{activeDefinition?.label}系统提示词…
+            正在读取主对话系统提示词…
           </div>
         ) : current.isError && !current.data ? (
           <InlineAlert
@@ -204,7 +156,7 @@ export function AdminSystemPromptsPage() {
               <header className={ADMIN_SECTION_HEADING_CLASS}>
                 <div>
                   <h2 id="system-prompt-editor-title">
-                    {activeDefinition?.label}正文
+                    主对话正文
                   </h2>
                 </div>
                 <Badge className="rounded-full" variant="brand">

@@ -370,7 +370,6 @@ class EvalSessionImportServiceTest {
                             run.setTriggerMessageId(triggerMessageId);
                             run.setModelProfileId(modelProfileId);
                             run.setMainPromptVersionId("sysprompt_main_initial");
-                            run.setCompressionPromptVersionId("sysprompt_compression_initial");
                             run.setOrigin(SessionOrigin.USER);
                             run.setDepth(0);
                             run.setRootRunId(runId);

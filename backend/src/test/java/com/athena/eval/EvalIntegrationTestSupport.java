@@ -1054,7 +1054,6 @@ public final class EvalIntegrationTestSupport {
     public static void ensureSystemPrompts(JdbcTemplate jdbc, Instant now) {
         Timestamp ts = Timestamp.from(now);
         ensurePromptKind(jdbc, "main", "spv_eval_main", "You are Athena.", ts);
-        ensurePromptKind(jdbc, "compression", "spv_eval_comp", "Compress conversation.", ts);
     }
 
     private static void ensurePromptKind(

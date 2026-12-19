@@ -1555,10 +1555,10 @@ public final class RunIntegrationTestSupport {
                             "INSERT INTO runs (id, session_id, owner_id, status, root_run_id,"
                                     + " parent_run_id, depth, trigger_message_id,"
                                     + " context_cutoff_sequence, model_profile_id,"
-                                    + " main_prompt_version_id, compression_prompt_version_id,"
+                                    + " main_prompt_version_id,"
                                     + " worker_id, execution_epoch, lease_expires_at, queued_at,"
                                     + " created_at, updated_at)"
-                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
                                     + " ?)",
                             runId,
                             sessionId,
@@ -1571,7 +1571,6 @@ public final class RunIntegrationTestSupport {
                             nextSeq,
                             modelProfileId,
                             "sysprompt_main_initial",
-                            "sysprompt_compression_initial",
                             workerId,
                             executionEpoch,
                             leaseExpiresAt != null ? Timestamp.from(leaseExpiresAt) : null,

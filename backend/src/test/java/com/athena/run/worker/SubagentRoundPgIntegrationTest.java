@@ -342,10 +342,10 @@ class SubagentRoundPgIntegrationTest {
                     """, secrets.ciphertext(), secrets.nonce(), secrets.keyVersion());
             jdbc.update("""
                     INSERT INTO runs(id,session_id,owner_id,status,trigger_message_id,context_cutoff_sequence,
-                        model_profile_id,main_prompt_version_id,compression_prompt_version_id,
+                        model_profile_id,main_prompt_version_id,
                         queued_at,created_at,updated_at)
                     VALUES('parent','session','owner','queued','trigger',0,'profile',
-                        'sysprompt_main_initial','sysprompt_compression_initial',
+                        'sysprompt_main_initial',
                         TIMESTAMPTZ '2026-12-11 23:59:59Z',now(),now())
                     """);
             jdbc.update("""

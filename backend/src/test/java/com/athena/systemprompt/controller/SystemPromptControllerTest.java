@@ -114,15 +114,22 @@ class SystemPromptControllerTest {
                             .andExpect(jsonPath("$.restored_from_version_id").value(initialId));
 
                     mvc.perform(
-                                    post("/api/v1/admin/system-prompts/compression/versions")
+                                    post("/api/v1/admin/system-prompts/main/versions")
                                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
-                                                    "{\"content\":\"压缩\","
+                                                    "{\"content\":\"新内容\","
                                                             + "\"expected_current_version_id\":\"stale\"}"))
                             .andExpect(status().isConflict())
                             .andExpect(jsonPath("$.detail").value("system_prompt_version_conflict"));
+
+                    mvc.perform(
+                                    get("/api/v1/admin/system-prompts/compression")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
+                            .andExpect(status().isUnprocessableEntity())
+                            .andExpect(jsonPath("$.detail").value("system_prompt_invalid"));
                 });
     }
 }

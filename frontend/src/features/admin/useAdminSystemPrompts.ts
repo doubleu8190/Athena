@@ -20,28 +20,10 @@ import {
 } from "./hooks";
 import {
   validateSystemPromptContent,
-  type SystemPromptKind,
   type SystemPromptVersion,
 } from "./model";
 
 export const HISTORY_PAGE_SIZE = 10;
-
-export const PROMPT_KINDS: Array<{
-  description: string;
-  kind: SystemPromptKind;
-  label: string;
-}> = [
-  {
-    description: "用于用户对话、工具调用后续轮次、澄清与审批恢复。",
-    kind: "main",
-    label: "主对话",
-  },
-  {
-    description: "用于把较早对话压缩为可继续使用的历史摘要。",
-    kind: "compression",
-    label: "历史压缩",
-  },
-];
 
 export interface EditorState {
   baselineContent: string;
@@ -49,14 +31,9 @@ export interface EditorState {
   baselineCreatedBy: string | null;
   baselineId: string;
   draft: string;
-  kind: SystemPromptKind;
 }
 
 export type PendingConfirmation =
-  | {
-      kind: SystemPromptKind;
-      type: "switch-kind";
-    }
   | {
       type: "route";
     }
@@ -101,7 +78,6 @@ function editorFromVersion(version: SystemPromptVersion): EditorState {
     baselineCreatedBy: version.created_by,
     baselineId: version.id,
     draft: version.content,
-    kind: version.kind,
   };
 }
 
@@ -141,13 +117,12 @@ async function copyText(value: string): Promise<void> {
 
 /**
  * 系统提示词管理页核心状态 Hook：
- * - 管理主对话 / 历史压缩两类提示词切换、编辑器 CAS 基线与脏状态追踪；
+ * - 管理主对话系统提示词编辑器 CAS 基线与脏状态追踪；
  * - 承接路由离开拦截（useBlocker + beforeunload）及确认流；
  * - 分别以独立 useSubmitLock 保护保存、恢复、重载与核实请求，防止同 tick 连点且不误锁路由离开弹窗。
  */
 export function useAdminSystemPrompts() {
   const { status, superAdminAccessDenied, user } = useAuth();
-  const [activeKind, setActiveKind] = useState<SystemPromptKind>("main");
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
@@ -170,21 +145,16 @@ export function useAdminSystemPrompts() {
   const reloadLock = useSubmitLock();
   const verifyLock = useSubmitLock();
 
-  const current = useSystemPrompt(activeKind);
-  const history = useSystemPromptVersions(activeKind, {
+  const current = useSystemPrompt("main");
+  const history = useSystemPromptVersions("main", {
     page: historyPage,
     pageSize: HISTORY_PAGE_SIZE,
   });
-  const selectedVersion = useSystemPromptVersion(
-    activeKind,
-    selectedVersionId,
-  );
-  const saveMutation = useSaveSystemPromptMutation(activeKind);
-  const restoreMutation = useRestoreSystemPromptMutation(activeKind);
+  const selectedVersion = useSystemPromptVersion("main", selectedVersionId);
+  const saveMutation = useSaveSystemPromptMutation("main");
+  const restoreMutation = useRestoreSystemPromptMutation("main");
 
-  const isDirty =
-    editor?.kind === activeKind &&
-    editor.draft !== editor.baselineContent;
+  const isDirty = Boolean(editor && editor.draft !== editor.baselineContent);
   const shouldBlockNavigation = useCallback(
     ({
       currentLocation,
@@ -231,9 +201,6 @@ export function useAdminSystemPrompts() {
   const routeHasLaterEdits =
     Boolean(routeSaveAttempt && editor) &&
     editor?.draft !== routeSaveAttempt?.submittedContent;
-  const activeDefinition = PROMPT_KINDS.find(
-    (definition) => definition.kind === activeKind,
-  );
   const lastPage = history.isSuccess
     ? lastPageNumber(history.data.total, history.data.page_size)
     : 1;
@@ -243,7 +210,7 @@ export function useAdminSystemPrompts() {
       return;
     }
     setEditor((previous) => {
-      if (!previous || previous.kind !== activeKind) {
+      if (!previous) {
         return editorFromVersion(current.data);
       }
       if (previous.baselineId === current.data.id) {
@@ -256,7 +223,7 @@ export function useAdminSystemPrompts() {
       // 有本地输入时继续以加载时版本作为 CAS 基线，服务端更新只提示不覆盖。
       return previous;
     });
-  }, [activeKind, current.data]);
+  }, [current.data]);
 
   useEffect(() => {
     if (history.isSuccess && historyPage > lastPage) {
@@ -299,33 +266,6 @@ export function useAdminSystemPrompts() {
       setCopyStatus(null);
     }
   }, [blocker.state, pendingConfirmation?.type]);
-
-  const resetEditorState = () => {
-    setEditor(null);
-    setSelectedVersionId(null);
-    setSaveAttempt(null);
-    setRouteSaveAttemptId(null);
-    setCopyStatus(null);
-    setNotice(null);
-  };
-
-  const switchKind = (kind: SystemPromptKind) => {
-    setActiveKind(kind);
-    setHistoryPage(1);
-    resetEditorState();
-  };
-
-  const requestKindChange = (kind: SystemPromptKind) => {
-    if (kind === activeKind || actionPending) {
-      return;
-    }
-    if (isDirty) {
-      setCopyStatus(null);
-      setPendingConfirmation({ kind, type: "switch-kind" });
-      return;
-    }
-    switchKind(kind);
-  };
 
   const applyCurrentVersion = (
     version: SystemPromptVersion,
@@ -557,12 +497,6 @@ export function useAdminSystemPrompts() {
     if (!pendingConfirmation) {
       return;
     }
-    if (pendingConfirmation.type === "switch-kind") {
-      const kind = pendingConfirmation.kind;
-      setPendingConfirmation(null);
-      switchKind(kind);
-      return;
-    }
     if (pendingConfirmation.type === "route") {
       setPendingConfirmation(null);
       setRouteSaveAttemptId(null);
@@ -579,17 +513,6 @@ export function useAdminSystemPrompts() {
   const confirmationCopy: ConfirmationCopy | null = (() => {
     if (!pendingConfirmation) {
       return null;
-    }
-    if (pendingConfirmation.type === "switch-kind") {
-      const nextKind = PROMPT_KINDS.find(
-        (definition) => definition.kind === pendingConfirmation.kind,
-      );
-      return {
-        confirmLabel: "放弃修改并切换",
-        description:
-          "当前正文有未保存修改。切换后将丢弃这份输入；需要保留时可先复制。",
-        title: `切换到“${nextKind?.label ?? "另一类提示词"}”？`,
-      };
     }
     if (pendingConfirmation.type === "route") {
       if (routeSaveAttempt?.status === "success") {
@@ -663,8 +586,6 @@ export function useAdminSystemPrompts() {
 
   return {
     actionPending,
-    activeDefinition,
-    activeKind,
     cancelPendingConfirmation,
     confirmDiscard,
     confirmationCopy,
@@ -686,7 +607,6 @@ export function useAdminSystemPrompts() {
     openReloadConfirmation,
     openRestoreConfirmation,
     pendingConfirmation,
-    requestKindChange,
     routeSaveAttempt,
     saving,
     selectedVersion,

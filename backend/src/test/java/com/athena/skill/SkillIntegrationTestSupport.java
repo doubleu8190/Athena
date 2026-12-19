@@ -579,11 +579,10 @@ public final class SkillIntegrationTestSupport {
                             "INSERT INTO runs (id, session_id, owner_id, status,"
                                     + " trigger_message_id, context_cutoff_sequence,"
                                     + " model_profile_id, main_prompt_version_id,"
-                                    + " compression_prompt_version_id, queued_at, created_at,"
+                                    + " queued_at, created_at,"
                                     + " updated_at)"
                                     + " VALUES (?, ?, ?, 'running', ?, 1, ?,"
-                                    + " 'sysprompt_main_initial',"
-                                    + " 'sysprompt_compression_initial', ?, ?, ?)"
+                                    + " 'sysprompt_main_initial', ?, ?, ?)"
                                     + " ON CONFLICT (id) DO NOTHING",
                             runId,
                             sessionId,

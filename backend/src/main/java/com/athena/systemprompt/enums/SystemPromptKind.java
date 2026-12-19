@@ -6,11 +6,10 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
- * 系统提示词类型枚举：主对话提示词与上下文压缩提示词。
+ * 系统提示词类型枚举：主对话提示词。
  */
 public enum SystemPromptKind implements CodedEnum {
-    MAIN("main"),
-    COMPRESSION("compression");
+    MAIN("main");
 
     @EnumValue
     private final String value;

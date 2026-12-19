@@ -377,7 +377,6 @@ class RunContextAssemblerTest {
                                             + "\"ledger_patches\":[],"
                                             + "\"evidence_refs\":[\"tool_call_id:tc_pay_99\"]}");
                     run.setCompressionPolicyVersionId("cmp_pol_1");
-                    run.setCompressionPromptVersionId("sysprompt_compression_initial");
 
                     List<ChatMessage> compressed =
                             ctx.contextAssembler()

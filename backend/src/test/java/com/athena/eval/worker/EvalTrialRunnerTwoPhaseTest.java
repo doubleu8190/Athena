@@ -556,7 +556,6 @@ class EvalTrialRunnerTwoPhaseTest {
                             run.setTriggerMessageId(msgId);
                             run.setModelProfileId(judgeConfig.modelProfileId());
                             run.setMainPromptVersionId("sysprompt_main_initial");
-                            run.setCompressionPromptVersionId("sysprompt_compression_initial");
                             run.setOrigin(SessionOrigin.EVAL);
                             run.setEvalTrialId(trial.getId());
                             run.setDepth(0);

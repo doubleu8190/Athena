@@ -66,11 +66,10 @@ class SubagentRunCoordinatorTest {
         ctx.jdbc()
                 .update(
                         "UPDATE runs SET model_profile_id = ?, main_prompt_version_id = ?,"
-                                + " compression_prompt_version_id = ?, context_cutoff_sequence = 1"
+                                + " context_cutoff_sequence = 1"
                                 + " WHERE id = ?",
                         modelProfileId,
                         "sysprompt_main_initial",
-                        "sysprompt_compression_initial",
                         runId);
         RunEntity parent = ctx.runMapper().selectById(runId);
         ctx.snapshotService().hydrate(parent);

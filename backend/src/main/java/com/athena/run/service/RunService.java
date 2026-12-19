@@ -280,7 +280,6 @@ public class RunService {
                 modelSnapshot.id(),
                 modelSnapshot,
                 source.getMainPromptVersionId(),
-                source.getCompressionPromptVersionId(),
                 source.getCompressionPolicyVersionId(),
                 source.getInputFileIds(),
                 source.getKnowledgeBaseIds(),
@@ -558,7 +557,6 @@ public class RunService {
         // 固化脱敏模型快照（绝不含 api_key）
         ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(req.modelProfileId());
         String mainPromptVersionId = resolvePromptVersionId(SystemPromptKind.MAIN);
-        String compressionPromptVersionId = resolvePromptVersionId(SystemPromptKind.COMPRESSION);
         LlmCompressionPolicyVersionEntity compressionPolicy = modelProfileService.getCurrentCompressionPolicyEntity();
 
         Instant now = clock.instant();
@@ -576,7 +574,6 @@ public class RunService {
                 modelSnapshot.id(),
                 modelSnapshot,
                 mainPromptVersionId,
-                compressionPromptVersionId,
                 compressionPolicy != null ? compressionPolicy.getId() : null,
                 req.inputFileIds(),
                 req.knowledgeBaseIds(),

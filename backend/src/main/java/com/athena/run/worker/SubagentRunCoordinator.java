@@ -665,7 +665,6 @@ public class SubagentRunCoordinator {
                 prep.modelSnapshot().id(),
                 prep.modelSnapshot(),
                 parentRun.getMainPromptVersionId(),
-                parentRun.getCompressionPromptVersionId(),
                 parentRun.getCompressionPolicyVersionId(),
                 parentRun.getInputFileIds(),
                 parentRun.getKnowledgeBaseIds(),

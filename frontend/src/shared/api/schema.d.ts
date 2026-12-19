@@ -4475,7 +4475,7 @@ export interface components {
          * @description 管理员可独立维护的两类系统提示词。
          * @enum {string}
          */
-        SystemPromptKind: "main" | "compression";
+        SystemPromptKind: "main";
         /**
          * SystemPromptRestoreRequest
          * @description 以同一 CAS 基线恢复同类别历史正文。

@@ -46,7 +46,6 @@ public class RunEntity {
     private ModelSnapshot modelSnapshot;
 
     private String mainPromptVersionId;
-    private String compressionPromptVersionId;
     private String compressionPolicyVersionId;
 
     @TableField(exist = false)
@@ -190,14 +189,6 @@ public class RunEntity {
 
     public void setMainPromptVersionId(String mainPromptVersionId) {
         this.mainPromptVersionId = mainPromptVersionId;
-    }
-
-    public String getCompressionPromptVersionId() {
-        return compressionPromptVersionId;
-    }
-
-    public void setCompressionPromptVersionId(String compressionPromptVersionId) {
-        this.compressionPromptVersionId = compressionPromptVersionId;
     }
 
     public String getCompressionPolicyVersionId() {
@@ -492,7 +483,6 @@ public class RunEntity {
             String modelProfileId,
             ModelSnapshot modelSnapshot,
             String mainPromptVersionId,
-            String compressionPromptVersionId,
             String compressionPolicyVersionId,
             List<String> inputFileIds,
             List<String> knowledgeBaseIds,
@@ -510,7 +500,6 @@ public class RunEntity {
         run.setModelProfileId(modelProfileId);
         run.setModelSnapshot(modelSnapshot);
         run.setMainPromptVersionId(mainPromptVersionId);
-        run.setCompressionPromptVersionId(compressionPromptVersionId);
         run.setCompressionPolicyVersionId(compressionPolicyVersionId);
         run.setInputFileIds(inputFileIds != null ? inputFileIds : List.of());
         run.setKnowledgeBaseIds(knowledgeBaseIds);

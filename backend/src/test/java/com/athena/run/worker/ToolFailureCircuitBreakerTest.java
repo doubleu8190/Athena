@@ -45,4 +45,16 @@ class ToolFailureCircuitBreakerTest {
         assertEquals(TripReason.TOOL_DISABLED, tripped.get().reason());
         assertEquals(3, tripped.get().consecutiveFailures());
     }
+
+    @Test
+    void disablesToolImmediatelyOnPermissionDenied() {
+        ToolFailureCircuitBreaker breaker = new ToolFailureCircuitBreaker(2, 3);
+
+        breaker.recordPermissionDenied("mcp__rec_get", "{\"application_id\":\"APP-1\"}");
+
+        var tripped = breaker.checkTripped("mcp__rec_get", "{\"application_id\":\"APP-2\"}");
+        assertTrue(tripped.isPresent());
+        assertEquals(TripReason.TOOL_DISABLED, tripped.get().reason());
+        assertEquals(3, tripped.get().consecutiveFailures());
+    }
 }

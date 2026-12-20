@@ -184,6 +184,17 @@ public class RunExecutor {
                 return;
             }
             if (!outcome.completedWithAnswer()) {
+                if (outcome.errorCode() != null) {
+                    log.warn(
+                            "run_failed_without_answer run_id={} code={} used={} max={}",
+                            state.runId,
+                            outcome.errorCode(),
+                            state.usedRounds,
+                            state.maxRounds);
+                    flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+                    markFailed(run, outcome.errorCode());
+                    return;
+                }
                 log.warn(
                         "run_max_llm_requests_exceeded run_id={} used={} max={}",
                         state.runId,
@@ -319,7 +330,17 @@ public class RunExecutor {
                 return LoopOutcome.abortedOutcome();
             }
             if (result.toolCalls() == null || result.toolCalls().isEmpty()) {
-                return LoopOutcome.answered(result.content() != null ? result.content() : "");
+                String content = result.content() != null ? result.content() : "";
+                if (!content.isBlank()) {
+                    return LoopOutcome.answered(content);
+                }
+                if (!state.emptyResponseRetried && state.usedRounds < state.maxRounds) {
+                    state.emptyResponseRetried = true;
+                    log.warn("run_empty_response_retry run_id={} round={}", state.runId, round + 1);
+                    ctx.messages.add(ChatMessage.ofText("user", "上一轮未返回有效文本或工具调用。请根据已有上下文直接给出明确回复，或调用所需工具完成任务。"));
+                    continue;
+                }
+                return LoopOutcome.failed("llm_empty_response");
             }
 
             if (!handleToolCallsAfterLlmRound(ctx, state, round, result)) {
@@ -901,6 +922,7 @@ public class RunExecutor {
         boolean llmCallInFlight;
         long deltaSequence;
         boolean streamOpen;
+        boolean emptyResponseRetried;
 
         private ExecutionState(
                 RunEntity run, long usedRounds, int maxRounds, boolean streamAllowed) {
@@ -937,17 +959,21 @@ public class RunExecutor {
             RunExecutionOptions options) {
     }
 
-    private record LoopOutcome(boolean aborted, boolean completedWithAnswer, String finalAnswerText) {
+    private record LoopOutcome(boolean aborted, boolean completedWithAnswer, String finalAnswerText, String errorCode) {
         static LoopOutcome abortedOutcome() {
-            return new LoopOutcome(true, false, "");
+            return new LoopOutcome(true, false, "", null);
         }
 
         static LoopOutcome answered(String text) {
-            return new LoopOutcome(false, true, text);
+            return new LoopOutcome(false, true, text, null);
         }
 
         static LoopOutcome exhausted() {
-            return new LoopOutcome(false, false, "");
+            return new LoopOutcome(false, false, "", null);
+        }
+
+        static LoopOutcome failed(String errorCode) {
+            return new LoopOutcome(false, false, "", errorCode);
         }
     }
 }

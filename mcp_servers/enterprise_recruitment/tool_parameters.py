@@ -478,39 +478,47 @@ TOOL_PARAMETERS: dict[str, dict[str, dict[str, Any]]] = {
         "limit": _text('每页返回条数，默认 50'),
         "offset": _text('分页偏移量，默认 0'),
     },
-    "sim_get_clock": {},
+    "sim_get_clock": {
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
+    },
     "sim_advance_time": {
         "delta_hours": {"type": "number", "description": '相对当前虚拟时钟推进的小时数，可为小数；与 delta_days 叠加，总时长不得为负'},
         "delta_days": {"type": "number", "description": '相对当前虚拟时钟推进的天数，可为小数；与 delta_hours 叠加，总时长不得为负'},
         "target_iso": _datetime('绝对目标虚拟时间；提供时忽略 delta_hours 与 delta_days，且不得早于当前虚拟时钟'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
     "sim_candidate_interview_reply": {
         "interview_id": _text("面试 ID"),
         "reply": _enum("候选人回复", CANDIDATE_INTERVIEW_REPLIES),
         "note": _text('备注，写入返回结果与审计明细'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
     "sim_assessment_callback": {
         "assessment_id": _text("测评记录 ID"),
         "score": {"type": "number", "description": "测评得分"},
         "cheating_flagged": {"type": "boolean", "description": '是否标记作弊（默认 false）'},
         "report_summary": _text('测评报告摘要（默认空字符串）'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
     "sim_bgc_callback": {
         "bgc_id": _text("背景调查记录 ID"),
         "result": _enum("背调结论", BGC_RESULT_STATUSES),
         "items_json": _text('背调分项结果对象或 JSON 字符串，原样写入 items_json'),
         "risk_summary": _text('风险摘要（默认空字符串）'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
     "sim_candidate_offer_reply": {
         "offer_id": _text("Offer ID"),
         "reply": _enum("候选人回复", CANDIDATE_OFFER_REPLIES),
         "counter_salary_cny": {"type": "number", "description": "候选人期望月薪（元），仅 COUNTER_OFFER 时使用"},
         "note": _text('备注；COUNTER_OFFER 时作为谈薪说明，其他回复写入审计明细'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
     "sim_onboarding_and_state_control": {
         "action": _enum("操作类型", ONBOARDING_CONTROL_ACTIONS),
         "handoff_id": _text("待入职交接单 ID，除 RESET_BASELINE/DUMP_SNAPSHOT 外必填"),
         "medical_passed": {"type": "boolean", "description": "体检是否通过（默认 true）"},
         "exit_date": _date('试用期离职日期；PROBATION_EXIT 时省略取当前虚拟日期'),
+        "operator_id": _text("当前操作员工号（由平台自动绑定，用于 RBAC 权限校验）"),
     },
 }

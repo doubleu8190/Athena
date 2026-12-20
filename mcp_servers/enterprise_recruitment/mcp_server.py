@@ -1303,12 +1303,12 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         parameters=TOOL_PARAMETERS["sim_get_clock"],
         output_schema=TOOL_OUTPUT_SCHEMAS["sim_get_clock"],
     )
-    def sim_get_clock() -> dict[str, Any]:
+    def sim_get_clock(operator_id: str | None = None) -> dict[str, Any]:
         """获取当前仿真虚拟时钟时间与上次批处理运行时间。
 
         使用场景：sim_admin 在 E2E 测试与推进虚拟时间前后核对当前时钟和上次到期作业运行时间。
         禁止使用场景：仅用于测试仿真，不能用于生产业务的时间判断，也不能替代 sim_advance_time 推进时钟。"""
-        return call_store(sim_svc.sim_get_clock)
+        return call_store(lambda: sim_svc.sim_get_clock(operator_id=operator_id))
 
     @server.tool(
         parameters=TOOL_PARAMETERS["sim_advance_time"],
@@ -1318,6 +1318,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         delta_hours: float | None = None,
         delta_days: float | None = None,
         target_iso: str | None = None,
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """推进虚拟时钟并自动触发定时事件（Offer 过期释放 HC、笔试超时、保证期/试用期达标）。
 
@@ -1328,6 +1329,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 delta_hours=delta_hours,
                 delta_days=delta_days,
                 target_iso=target_iso,
+                operator_id=operator_id,
             )
         )
 
@@ -1339,6 +1341,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         interview_id: str,
         reply: str,
         note: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """模拟候选人对面试邀请的回复（CONFIRM / REQUEST_RESCHEDULE / WITHDRAW）。
 
@@ -1349,6 +1352,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 interview_id=interview_id,
                 reply=reply,
                 note=note,
+                operator_id=operator_id,
             )
         )
 
@@ -1361,6 +1365,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         score: float,
         cheating_flagged: bool = False,
         report_summary: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """模拟第三方笔试平台成绩回调（自动判定通过/失败/作弊并推进投递状态）。
 
@@ -1372,6 +1377,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 score=score,
                 cheating_flagged=cheating_flagged,
                 report_summary=report_summary,
+                operator_id=operator_id,
             )
         )
 
@@ -1384,6 +1390,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         result: str,
         items_json: dict | str,
         risk_summary: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """模拟第三方背调机构报告回传（GREEN / YELLOW / RED / APPEAL_CLEARED）。
 
@@ -1395,6 +1402,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 result=result,
                 items_json=items_json,
                 risk_summary=risk_summary,
+                operator_id=operator_id,
             )
         )
 
@@ -1407,6 +1415,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         reply: str,
         counter_salary_cny: float | None = None,
         note: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """模拟候选人对 Offer 的回复（ACCEPT / COUNTER_OFFER / DECLINE）。
 
@@ -1418,6 +1427,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 reply=reply,
                 counter_salary_cny=counter_salary_cny,
                 note=note,
+                operator_id=operator_id,
             )
         )
 
@@ -1430,6 +1440,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
         handoff_id: str | None = None,
         medical_passed: bool = True,
         exit_date: str | None = None,
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         """模拟体检回调、入职报到、入职爽约、试用期离职与基准重置/快照导出。
 
@@ -1441,6 +1452,7 @@ def _register_sim_admin_tools(server: MCPServer, sim_svc: SimulationService) -> 
                 handoff_id=handoff_id,
                 medical_passed=medical_passed,
                 exit_date=exit_date,
+                operator_id=operator_id,
             )
         )
 

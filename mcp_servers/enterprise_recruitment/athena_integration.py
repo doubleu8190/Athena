@@ -138,6 +138,7 @@ def _server_payload(
         operator_id = _operator_for_profile(spec.profile)
         if operator_id:
             args.extend(["--bound-operator", operator_id])
+    is_sim_admin = spec.profile == "sim_admin"
     return {
         "name": f"{SERVER_PREFIX}{spec.profile}",
         "transport": "stdio",
@@ -145,8 +146,8 @@ def _server_payload(
         "args": args,
         "cwd": "/app",
         "secrets": {},
-        "visibility_scope": "company",
-        "owner_department_id": None,
+        "visibility_scope": "department" if is_sim_admin else "company",
+        "owner_department_id": "dept_mock_hr" if is_sim_admin else None,
         "visibility_grants": None,
     }
 

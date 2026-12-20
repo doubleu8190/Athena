@@ -87,6 +87,15 @@ final class ToolFailureCircuitBreaker {
         consecutiveFailuresByToolAndArgs.merge(buildArgsKey(safeName, argumentsJson), 1, Integer::sum);
     }
 
+    /**
+     * 不可重试的权限拒绝直接触发工具级熔断，阻止模型以不同参数重复试探消耗推理轮次。
+     */
+    void recordPermissionDenied(String toolName, String argumentsJson) {
+        String safeName = toolName != null ? toolName : "";
+        consecutiveFailuresByTool.merge(safeName, sameToolLimit, Math::max);
+        consecutiveFailuresByToolAndArgs.merge(buildArgsKey(safeName, argumentsJson), sameArgsLimit, Math::max);
+    }
+
     private static String buildArgsKey(String toolName, String argumentsJson) {
         return toolName + "::" + canonicalizeArgs(argumentsJson);
     }

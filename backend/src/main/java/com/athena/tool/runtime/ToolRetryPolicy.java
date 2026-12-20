@@ -32,6 +32,7 @@ public record ToolRetryPolicy(
     private static final Set<String> TRANSIENT_ERROR_CODES = Set.of(
             "mcp_tool_timeout",
             "mcp_tool_transient_failed",
+            "mcp_tool_protocol_failed",
             "knowledge_search_unavailable",
             "memory_service_unavailable",
             "tool_transient_error");

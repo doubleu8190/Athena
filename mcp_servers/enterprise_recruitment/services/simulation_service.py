@@ -6,6 +6,7 @@ import json
 from datetime import date, timedelta
 from typing import Any
 
+from mcp_servers.enterprise_recruitment.auth import authenticate_operator
 from mcp_servers.enterprise_recruitment.clock import (
     advance_virtual_clock,
     get_clock_date,
@@ -22,14 +23,30 @@ from mcp_servers.enterprise_recruitment.vocab import (
 )
 
 
+SIM_ADMIN_ALLOWED_ROLES = frozenset(
+    {"HR_RECRUITER", "HR_LEAD", "HRD", "VENDOR_OPS", "CAMPUS_OPS"}
+)
+
+
 class SimulationService:
     """仅供测试脚手架与 sim_admin Profile 调用的仿真事件驱动服务。"""
 
     def __init__(self, db: RecruitmentDB) -> None:
         self._db = db
 
-    def sim_get_clock(self) -> dict[str, Any]:
+    def _authorize(self, conn: Any, operator_id: str | None) -> str:
+        if operator_id is None:
+            return "SIM_ADMIN"
+        ctx = authenticate_operator(
+            conn,
+            operator_id=operator_id,
+            allowed_roles=SIM_ADMIN_ALLOWED_ROLES,
+        )
+        return ctx.employee_id
+
+    def sim_get_clock(self, *, operator_id: str | None = None) -> dict[str, Any]:
         with self._db.read_connection() as conn:
+            self._authorize(conn, operator_id)
             clock_iso = get_clock_iso(conn)
             last_job_row = conn.execute(
                 "SELECT value FROM system_meta WHERE key = 'last_job_run_iso'"
@@ -46,8 +63,10 @@ class SimulationService:
         delta_hours: float | None = None,
         delta_days: float | None = None,
         target_iso: str | None = None,
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         with self._db.write_transaction() as conn:
+            actor_id = self._authorize(conn, operator_id)
             res = advance_virtual_clock(
                 conn,
                 delta_hours=delta_hours,
@@ -57,7 +76,7 @@ class SimulationService:
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
-                operator_id="SIM_ADMIN",
+                operator_id=actor_id,
                 tool_name="sim_advance_time",
                 entity_type="virtual_clock",
                 entity_id="CLOCK",
@@ -74,9 +93,11 @@ class SimulationService:
         interview_id: str,
         reply: str,
         note: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         rep = require_enum(reply, CANDIDATE_INTERVIEW_REPLIES, "reply")
         with self._db.write_transaction() as conn:
+            actor_id = self._authorize(conn, operator_id)
             clock = get_clock_iso(conn)
             iv = conn.execute(
                 "SELECT * FROM interviews WHERE interview_id = ?", (interview_id,)
@@ -115,7 +136,7 @@ class SimulationService:
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
-                operator_id="SIM_ADMIN",
+                operator_id=actor_id,
                 tool_name="sim_candidate_interview_reply",
                 entity_type="interview",
                 entity_id=interview_id,
@@ -139,8 +160,10 @@ class SimulationService:
         score: float,
         cheating_flagged: bool = False,
         report_summary: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         with self._db.write_transaction() as conn:
+            actor_id = self._authorize(conn, operator_id)
             clock = get_clock_iso(conn)
             asm = conn.execute(
                 "SELECT * FROM assessments WHERE assessment_id = ?", (assessment_id,)
@@ -176,7 +199,7 @@ class SimulationService:
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
-                operator_id="SIM_ADMIN",
+                operator_id=actor_id,
                 tool_name="sim_assessment_callback",
                 entity_type="assessment",
                 entity_id=assessment_id,
@@ -200,6 +223,7 @@ class SimulationService:
         result: str,
         items_json: dict[str, Any] | str,
         risk_summary: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         res_u = require_enum(result, BGC_RESULT_STATUSES, "result")
         items_str = (
@@ -208,6 +232,7 @@ class SimulationService:
             else json.dumps(items_json, ensure_ascii=False)
         )
         with self._db.write_transaction() as conn:
+            actor_id = self._authorize(conn, operator_id)
             clock = get_clock_iso(conn)
             bgc = conn.execute(
                 "SELECT * FROM background_checks WHERE bgc_id = ?", (bgc_id,)
@@ -225,7 +250,7 @@ class SimulationService:
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
-                operator_id="SIM_ADMIN",
+                operator_id=actor_id,
                 tool_name="sim_bgc_callback",
                 entity_type="background_check",
                 entity_id=bgc_id,
@@ -249,9 +274,11 @@ class SimulationService:
         reply: str,
         counter_salary_cny: float | None = None,
         note: str = "",
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         rep = require_enum(reply, CANDIDATE_OFFER_REPLIES, "reply")
         with self._db.write_transaction() as conn:
+            actor_id = self._authorize(conn, operator_id)
             clock = get_clock_iso(conn)
             ofr = conn.execute(
                 "SELECT * FROM offers WHERE offer_id = ?", (offer_id,)
@@ -308,7 +335,7 @@ class SimulationService:
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
-                operator_id="SIM_ADMIN",
+                operator_id=actor_id,
                 tool_name="sim_candidate_offer_reply",
                 entity_type="offer",
                 entity_id=offer_id,
@@ -331,8 +358,14 @@ class SimulationService:
         handoff_id: str | None = None,
         medical_passed: bool = True,
         exit_date: str | None = None,
+        operator_id: str | None = None,
     ) -> dict[str, Any]:
         act = require_enum(action, ONBOARDING_CONTROL_ACTIONS, "action")
+        if operator_id is not None:
+            with self._db.read_connection() as conn:
+                actor_id = self._authorize(conn, operator_id)
+        else:
+            actor_id = "SIM_ADMIN"
         if act == "RESET_BASELINE":
             return self._db.reset_to_baseline()
         if act == "DUMP_SNAPSHOT":
@@ -472,7 +505,7 @@ class SimulationService:
                 self._db.append_audit_log(
                     conn,
                     profile="sim_admin",
-                    operator_id="SIM_ADMIN",
+                    operator_id=actor_id,
                     tool_name="sim_onboarding_and_state_control",
                     entity_type="onboarding_handoff",
                     entity_id=handoff_id,
@@ -522,7 +555,7 @@ class SimulationService:
                 self._db.append_audit_log(
                     conn,
                     profile="sim_admin",
-                    operator_id="SIM_ADMIN",
+                    operator_id=actor_id,
                     tool_name="sim_onboarding_and_state_control",
                     entity_type="onboarding_handoff",
                     entity_id=handoff_id,
@@ -570,7 +603,7 @@ class SimulationService:
                 self._db.append_audit_log(
                     conn,
                     profile="sim_admin",
-                    operator_id="SIM_ADMIN",
+                    operator_id=actor_id,
                     tool_name="sim_onboarding_and_state_control",
                     entity_type="onboarding_handoff",
                     entity_id=handoff_id,

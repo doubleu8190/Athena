@@ -113,24 +113,32 @@ function boundRunEvents(events: RunEvent[]): RunEvent[] {
 function eventStatus(type: string): RunStatus | null {
   switch (type) {
     case "queued":
+    case "run_queued":
     case "approval_resumed":
     case "resumed":
       return "queued";
     case "started":
+    case "run_started":
       return "running";
     case "waiting_for_input":
+    case "run_waiting_for_input":
       return "waiting_for_input";
     case "waiting_for_approval":
+    case "run_waiting_for_approval":
       return "waiting_for_approval";
     case "waiting_for_subagents":
       return "waiting_for_subagents";
     case "cancel_requested":
+    case "run_cancelling":
       return "cancelling";
     case "completed":
+    case "run_completed":
       return "completed";
     case "failed":
+    case "run_failed":
       return "failed";
     case "cancelled":
+    case "run_cancelled":
       return "cancelled";
     default:
       return null;

@@ -234,6 +234,28 @@ class PermissionsAndSodTest(unittest.TestCase):
         self.assertGreaterEqual(len(logs["items"]), 1)
         self.assertEqual(logs["items"][0]["error_code"], ErrorCode.DEPARTMENT_SCOPE_DENIED)
 
+    def test_sim_admin_rbac_enforcement(self) -> None:
+        from mcp_servers.enterprise_recruitment.accounts import provision_role_accounts
+        from mcp_servers.enterprise_recruitment.services.simulation_service import SimulationService
+
+        provision_role_accounts(self.db)
+        sim = SimulationService(self.db)
+        self._assert_error(
+            ErrorCode.PERMISSION_DENIED,
+            sim.sim_get_clock,
+            operator_id="U9014",
+        )
+        self._assert_error(
+            ErrorCode.PERMISSION_DENIED,
+            sim.sim_advance_time,
+            delta_days=1.0,
+            operator_id="U9014",
+        )
+        res = sim.sim_get_clock(operator_id="U9010")
+        self.assertTrue(res["ok"])
+        adv = sim.sim_advance_time(delta_hours=1.0, operator_id="U9010")
+        self.assertTrue(adv["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

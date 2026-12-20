@@ -272,6 +272,23 @@ describe("Run 状态投影", () => {
     expect(eventState.reportMessageId).toBe("msg-report-event");
   });
 
+  it("兼容后端 run_* 前缀生命周期事件并实时更新状态", () => {
+    const waitingState = runStreamReducer(
+      { ...INITIAL_RUN_STREAM_STATE, runId: "run-1", status: "running" },
+      {
+        event: event("run_waiting_for_approval", 2),
+        type: "run_event",
+      },
+    );
+    expect(waitingState.status).toBe("waiting_for_approval");
+
+    const completedState = runStreamReducer(waitingState, {
+      event: event("run_completed", 3),
+      type: "run_event",
+    });
+    expect(completedState.status).toBe("completed");
+  });
+
   it("查询终态先关闭连接并保留草稿，持久消息对账后才清除 transient", () => {
     const streaming = reduce([
       { runId: "run-1", status: "running", type: "start" },

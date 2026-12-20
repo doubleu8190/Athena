@@ -468,6 +468,8 @@ public class ToolRoundCoordinator {
             }
             if (toolRes.success()) {
                 circuitBreaker.recordSuccess(task.functionName(), task.argumentsJson());
+            } else if (isPermissionDeniedFailure(toolRes)) {
+                circuitBreaker.recordPermissionDenied(task.functionName(), task.argumentsJson());
             } else {
                 circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
             }
@@ -479,6 +481,18 @@ public class ToolRoundCoordinator {
                     callId,
                     formatToolResultForContext(run, task.entity(), toolRes.outputText(), hasRecallTool));
         }
+    }
+
+    private static boolean isPermissionDeniedFailure(ToolExecutionResult toolRes) {
+        String code = toolRes.errorCode();
+        if ("tool_permission_denied".equals(code)
+                || "mcp_access_denied".equals(code)
+                || "subagent_tool_forbidden".equals(code)
+                || "PERMISSION_DENIED".equals(code)) {
+            return true;
+        }
+        String text = toolRes.outputText();
+        return text != null && text.contains("\"PERMISSION_DENIED\"");
     }
 
     private BatchExecutionResult executeToolBatch(

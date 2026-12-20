@@ -577,17 +577,13 @@ export interface ToolMetadataFormValues {
   display_name: string;
   approval_summary_template: string;
   result_summary_template: string;
-  parameter_labels: ToolParameterLabelRow[];
-  result_labels: ToolParameterLabelRow[];
 }
 
 export type ToolMetadataField =
   | "side_effect_level"
   | "display_name"
   | "approval_summary_template"
-  | "result_summary_template"
-  | "parameter_labels"
-  | "result_labels";
+  | "result_summary_template";
 
 function hasDisallowedTemplateControlCharacter(value: string): boolean {
   for (const ch of value) {
@@ -642,69 +638,6 @@ function summaryRootExpression(rootVar: string, fieldName: string): string {
   return `[(${"$"}{fmt(${rootVar}["${literal}"])})]`;
 }
 
-function mapToolLabelRows(
-  labels: Record<string, string> | null | undefined,
-  prefix: string,
-): ToolParameterLabelRow[] {
-  return Object.entries(labels ?? {}).map(([key, label], index) => ({
-    id: `${prefix}-${index}-${key}`,
-    key,
-    label,
-  }));
-}
-
-function validateToolLabelMap(
-  rows: ToolParameterLabelRow[],
-  subject: string,
-): { error?: string; labels: Record<string, string> } {
-  const labels: Record<string, string> = {};
-  const nonEmptyRows = rows.filter(
-    (row) => row.key.trim() || row.label.trim(),
-  );
-  if (nonEmptyRows.length > TOOL_PARAMETER_LABELS_MAX_COUNT) {
-    return {
-      error: `${subject}最多配置 ${TOOL_PARAMETER_LABELS_MAX_COUNT} 项。`,
-      labels,
-    };
-  }
-  for (const row of nonEmptyRows) {
-    if (
-      CONTROL_CHARACTER_PATTERN.test(row.key) ||
-      CONTROL_CHARACTER_PATTERN.test(row.label)
-    ) {
-      return {
-        error: `${subject}键名和中文标签不能包含控制字符。`,
-        labels,
-      };
-    }
-    const key = row.key.trim();
-    const label = row.label.trim();
-    if (!key || !label) {
-      return {
-        error: `${subject}键名与中文标签均不能为空。`,
-        labels,
-      };
-    }
-    if (
-      unicodeLength(key) > TOOL_PARAMETER_LABEL_KEY_MAX_LENGTH ||
-      unicodeLength(label) > TOOL_PARAMETER_LABEL_VALUE_MAX_LENGTH
-    ) {
-      return {
-        error: `${subject}键名不超过 ${TOOL_PARAMETER_LABEL_KEY_MAX_LENGTH} 字符，中文标签不超过 ${TOOL_PARAMETER_LABEL_VALUE_MAX_LENGTH} 字符。`,
-        labels,
-      };
-    }
-    if (key in labels) {
-      return {
-        error: `${subject}键名「${key}」重复，请去重后再保存。`,
-        labels,
-      };
-    }
-    labels[key] = label;
-  }
-  return { labels };
-}
-
 /** 构造工具业务展示表单初始值。 */
 export function toolMetadataForm(tool: AdminTool): ToolMetadataFormValues {
   const level = tool.side_effect_level;
@@ -717,12 +650,10 @@ export function toolMetadataForm(tool: AdminTool): ToolMetadataFormValues {
     display_name: tool.display_name ?? "",
     approval_summary_template: tool.approval_summary_template ?? "",
     result_summary_template: tool.result_summary_template ?? "",
-    parameter_labels: mapToolLabelRows(tool.parameter_labels, "param"),
-    result_labels: mapToolLabelRows(tool.result_labels, "result"),
   };
 }
 
-/** 校验工具业务展示元信息表单，留空字段规范化为 null 或 {}。 */
+/** 校验工具业务展示元信息表单，参数摘要模板与结果摘要模板为必填项。 */
 export function validateToolMetadataForm(values: ToolMetadataFormValues): {
   errors: FieldErrors<ToolMetadataField>;
   input: AdminToolUpdateInput | null;
@@ -737,41 +668,30 @@ export function validateToolMetadataForm(values: ToolMetadataFormValues): {
     errors.display_name = `中文展示名不能超过 ${TOOL_DISPLAY_NAME_MAX_LENGTH} 个字符。`;
   }
 
-  if (hasDisallowedTemplateControlCharacter(values.approval_summary_template)) {
+  const trimmedApprovalTemplate = values.approval_summary_template.trim();
+  if (!trimmedApprovalTemplate) {
+    errors.approval_summary_template = "参数摘要模板为必填项。";
+  } else if (hasDisallowedTemplateControlCharacter(values.approval_summary_template)) {
     errors.approval_summary_template =
-      "审批摘要模板仅允许换行、回车与制表符，不能包含其他控制字符。";
+      "参数摘要模板仅允许换行、回车与制表符，不能包含其他控制字符。";
   } else if (
-    unicodeLength(values.approval_summary_template.trim()) >
+    unicodeLength(trimmedApprovalTemplate) >
     APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH
   ) {
-    errors.approval_summary_template = `审批摘要模板不能超过 ${APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH} 个字符。`;
+    errors.approval_summary_template = `参数摘要模板不能超过 ${APPROVAL_SUMMARY_TEMPLATE_MAX_LENGTH} 个字符。`;
   }
 
-  if (hasDisallowedTemplateControlCharacter(values.result_summary_template)) {
+  const trimmedResultTemplate = values.result_summary_template.trim();
+  if (!trimmedResultTemplate) {
+    errors.result_summary_template = "结果摘要模板为必填项。";
+  } else if (hasDisallowedTemplateControlCharacter(values.result_summary_template)) {
     errors.result_summary_template =
       "结果摘要模板仅允许换行、回车与制表符，不能包含其他控制字符。";
   } else if (
-    unicodeLength(values.result_summary_template.trim()) >
+    unicodeLength(trimmedResultTemplate) >
     RESULT_SUMMARY_TEMPLATE_MAX_LENGTH
   ) {
     errors.result_summary_template = `结果摘要模板不能超过 ${RESULT_SUMMARY_TEMPLATE_MAX_LENGTH} 个字符。`;
-  }
-
-  // 入参白名单与出参白名单共用对称键名/标签校验规则（最多 50 项，键名 ≤ 128，标签 ≤ 120，禁控制字符与重复键）。
-  const paramValidation = validateToolLabelMap(
-    values.parameter_labels,
-    "参数中文标签",
-  );
-  if (paramValidation.error) {
-    errors.parameter_labels = paramValidation.error;
-  }
-
-  const resultValidation = validateToolLabelMap(
-    values.result_labels,
-    "可展示结果字段",
-  );
-  if (resultValidation.error) {
-    errors.result_labels = resultValidation.error;
   }
 
   if (Object.keys(errors).length > 0) {
@@ -783,12 +703,8 @@ export function validateToolMetadataForm(values: ToolMetadataFormValues): {
     input: {
       side_effect_level: values.side_effect_level ?? "UNKNOWN",
       display_name: values.display_name.trim() || null,
-      approval_summary_template:
-        values.approval_summary_template.trim() || null,
-      result_summary_template:
-        values.result_summary_template.trim() || null,
-      parameter_labels: paramValidation.labels,
-      result_labels: resultValidation.labels,
+      approval_summary_template: trimmedApprovalTemplate,
+      result_summary_template: trimmedResultTemplate,
     },
   };
 }

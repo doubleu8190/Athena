@@ -137,7 +137,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "id, server_id, remote_name, function_name, description, ",
                         "input_schema, output_schema, requires_approval, ",
                         "side_effect_level, display_name, approval_summary_template, result_summary_template, ",
-                        "parameter_labels, result_labels, created_at",
+                        "created_at",
                         ") VALUES ",
                         "<foreach collection='rows' item='row' separator=','>",
                         "(#{row.id}, #{row.serverId}, #{row.remoteName}, #{row.functionName}, #{row.description}, ",
@@ -145,8 +145,6 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                         "#{row.outputSchema, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, ",
                         "#{row.requiresApproval}, #{row.sideEffectLevel}, ",
                         "#{row.displayName}, #{row.approvalSummaryTemplate}, #{row.resultSummaryTemplate}, ",
-                        "#{row.parameterLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",
-                        "#{row.resultLabels, typeHandler=com.athena.config.typehandler.JsonbStringMapTypeHandler}, ",
                         "#{row.createdAt})",
                         "</foreach>",
                         "</script>"

@@ -1,7 +1,6 @@
 package com.athena.mcp.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
-import com.athena.config.typehandler.JsonbStringMapTypeHandler;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -41,12 +40,6 @@ public class McpToolEntity {
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String resultSummaryTemplate;
-
-    @TableField(typeHandler = JsonbStringMapTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
-    private Map<String, String> parameterLabels;
-
-    @TableField(typeHandler = JsonbStringMapTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
-    private Map<String, String> resultLabels;
 
     private Instant createdAt;
 
@@ -146,20 +139,11 @@ public class McpToolEntity {
         this.resultSummaryTemplate = resultSummaryTemplate;
     }
 
-    public Map<String, String> getParameterLabels() {
-        return parameterLabels;
-    }
-
-    public void setParameterLabels(Map<String, String> parameterLabels) {
-        this.parameterLabels = parameterLabels;
-    }
-
-    public Map<String, String> getResultLabels() {
-        return resultLabels;
-    }
-
-    public void setResultLabels(Map<String, String> resultLabels) {
-        this.resultLabels = resultLabels;
+    public boolean hasCompleteSummaryTemplates() {
+        return approvalSummaryTemplate != null
+                && !approvalSummaryTemplate.isBlank()
+                && resultSummaryTemplate != null
+                && !resultSummaryTemplate.isBlank();
     }
 
     public Instant getCreatedAt() {

@@ -161,6 +161,11 @@ public class ToolGovernanceService {
                         throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
                     }
                     applyMetadataPatch(locked, patch, normalized);
+                    if (!locked.hasCompleteSummaryTemplates()) {
+                        throw new DomainException(
+                                HttpStatus.UNPROCESSABLE_ENTITY,
+                                "mcp_tool_summary_template_required");
+                    }
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);
                 });
@@ -226,9 +231,7 @@ public class ToolGovernanceService {
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
-            String resultSummaryTemplate,
-            Map<String, String> parameterLabels,
-            Map<String, String> resultLabels) {
+            String resultSummaryTemplate) {
     }
 
     private static void validateMetadataUpdateRequest(String toolId, ToolMetadataPatch patch) {
@@ -265,14 +268,8 @@ public class ToolGovernanceService {
         if (resultTemplate != null) {
             validateResultTemplateSyntax(resultTemplate);
         }
-        Map<String, String> paramLabels = patch.parameterLabelsSet()
-                ? ToolModels.validateLabelsMapping(patch.parameterLabels())
-                : null;
-        Map<String, String> resultLabels = patch.resultLabelsSet()
-                ? ToolModels.validateLabelsMapping(patch.resultLabels())
-                : null;
         return new NormalizedMetadataPatch(
-                sideEffectLevel, displayName, template, resultTemplate, paramLabels, resultLabels);
+                sideEffectLevel, displayName, template, resultTemplate);
     }
 
     private static void validateApprovalTemplateSyntax(String template) {
@@ -311,12 +308,6 @@ public class ToolGovernanceService {
         }
         if (patch.resultSummaryTemplateSet()) {
             locked.setResultSummaryTemplate(normalized.resultSummaryTemplate());
-        }
-        if (patch.parameterLabelsSet()) {
-            locked.setParameterLabels(normalized.parameterLabels());
-        }
-        if (patch.resultLabelsSet()) {
-            locked.setResultLabels(normalized.resultLabels());
         }
     }
 

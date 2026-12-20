@@ -39,6 +39,8 @@ public interface SubagentMapper extends BaseMapper<SubagentEntity> {
             "<foreach collection='serverIds' item='serverId' open='(' separator=',' close=')'>",
             "#{serverId}",
             "</foreach>",
+            " AND approval_summary_template IS NOT NULL AND btrim(approval_summary_template) &lt;&gt; ''",
+            " AND result_summary_template IS NOT NULL AND btrim(result_summary_template) &lt;&gt; ''",
             " ORDER BY function_name ASC",
             "</script>"
     })
@@ -56,6 +58,21 @@ public interface SubagentMapper extends BaseMapper<SubagentEntity> {
             "</script>"
     })
     List<String> selectExistingMcpToolIds(@Param("toolIds") List<String> toolIds);
+
+    /**
+     * 只读核验指定 MCP 工具 ID 中已同时配置参数摘要模板与结果摘要模板的集合。
+     */
+    @Select({
+            "<script>",
+            "SELECT id FROM mcp_tools WHERE id IN ",
+            "<foreach collection='toolIds' item='toolId' open='(' separator=',' close=')'>",
+            "#{toolId}",
+            "</foreach>",
+            " AND approval_summary_template IS NOT NULL AND btrim(approval_summary_template) &lt;&gt; ''",
+            " AND result_summary_template IS NOT NULL AND btrim(result_summary_template) &lt;&gt; ''",
+            "</script>"
+    })
+    List<String> selectTemplatedMcpToolIds(@Param("toolIds") List<String> toolIds);
 
     record EnabledMcpServerRow(
             String id,

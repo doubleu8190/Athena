@@ -185,8 +185,6 @@ class ApprovalSummaryTemplateGenerationTest {
         tool.setOutputSchema(Map.of("type", "object"));
         tool.setRequiresApproval(false);
         tool.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
-        tool.setParameterLabels(Map.of());
-        tool.setResultLabels(Map.of());
         tool.setCreatedAt(ctx.clock().instant());
         ctx.mcpToolMapper().insert(tool);
         return tool;
@@ -338,7 +336,6 @@ class ApprovalSummaryTemplateGenerationTest {
                                         "向供应商付款并记录付款用途",
                                         paymentSchema());
                         seeded.setDisplayName("报销付款助手");
-                        seeded.setParameterLabels(Map.of("payee", "收款方"));
                         seeded.setApprovalSummaryTemplate("旧模板");
                         ctx.mcpToolMapper().updateById(seeded);
                         seedDefaultModel(ctx, admin, llm.baseUrl(), 30);
@@ -370,7 +367,6 @@ class ApprovalSummaryTemplateGenerationTest {
                         McpToolEntity after = ctx.mcpToolMapper().selectById("tool_gen");
                         assertThat(after.getApprovalSummaryTemplate()).isEqualTo("旧模板");
                         assertThat(after.getDisplayName()).isEqualTo("报销付款助手");
-                        assertThat(after.getParameterLabels()).isEqualTo(Map.of("payee", "收款方"));
                         assertThat(after.getDescription())
                                 .isEqualTo("向供应商付款并记录付款用途");
                         assertThat(after.getInputSchema()).isEqualTo(paymentSchema());

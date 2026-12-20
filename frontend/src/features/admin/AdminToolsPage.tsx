@@ -353,12 +353,6 @@ export function AdminToolsPage() {
             <ul className={ADMIN_CARD_LIST_CLASS}>
             {tools.data.items.map((tool) => {
               const selected = visibleSelectedIds.includes(tool.tool_id);
-              const paramLabelEntries = Object.entries(
-                tool.parameter_labels ?? {},
-              );
-              const resultLabelEntries = Object.entries(
-                tool.result_labels ?? {},
-              );
 
               return (
                 <li
@@ -438,22 +432,17 @@ export function AdminToolsPage() {
                         </div>
                         {tool.approval_summary_template?.trim() ? (
                           <div className={ADMIN_DETAIL_WIDE_CLASS}>
-                            <dt>审批摘要模板</dt>
+                            <dt>参数摘要模板</dt>
                             <dd className="[overflow-wrap:anywhere]">
                               {tool.approval_summary_template.trim()}
                             </dd>
                           </div>
-                        ) : null}
-                        {paramLabelEntries.length > 0 ? (
+                        ) : (
                           <div className={ADMIN_DETAIL_WIDE_CLASS}>
-                            <dt>参数中文标签</dt>
-                            <dd className="[overflow-wrap:anywhere]">
-                              {paramLabelEntries
-                                .map(([key, label]) => `${key}: ${label}`)
-                                .join("、")}
-                            </dd>
+                            <dt>参数摘要模板</dt>
+                            <dd className="text-danger">未配置（需补齐后方可调用）</dd>
                           </div>
-                        ) : null}
+                        )}
                         {tool.result_summary_template?.trim() ? (
                           <div className={ADMIN_DETAIL_WIDE_CLASS}>
                             <dt>结果摘要模板</dt>
@@ -461,17 +450,12 @@ export function AdminToolsPage() {
                               {tool.result_summary_template.trim()}
                             </dd>
                           </div>
-                        ) : null}
-                        {resultLabelEntries.length > 0 ? (
+                        ) : (
                           <div className={ADMIN_DETAIL_WIDE_CLASS}>
-                            <dt>可展示结果字段</dt>
-                            <dd className="[overflow-wrap:anywhere]">
-                              {resultLabelEntries
-                                .map(([key, label]) => `${key}: ${label}`)
-                                .join("、")}
-                            </dd>
+                            <dt>结果摘要模板</dt>
+                            <dd className="text-danger">未配置（需补齐后方可调用）</dd>
                           </div>
-                        ) : null}
+                        )}
                       </dl>
                     </div>
                   </div>

@@ -66,8 +66,8 @@ class ToolApprovalFormatterTest {
         assertThat(formatter.formatArgumentValue("x".repeat(600))).hasSize(ToolApprovalFormatter.MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
         assertThat(formatter.formatArgumentValue(List.of())).isEqualTo("无");
         assertThat(formatter.formatArgumentValue(List.of("A", "B", 3))).isEqualTo("A、B、3");
-        assertThat(formatter.formatArgumentValue(List.of(Map.of("k", "v")))).contains("\"k\":\"v\"");
+        assertThat(formatter.formatArgumentValue(List.of(Map.of("k", "v")))).isEqualTo("共 1 项");
         assertThat(formatter.formatArgumentValue(Map.of())).isEqualTo("无");
-        assertThat(formatter.formatArgumentValue(Map.of("a", 1))).contains("\"a\":1");
+        assertThat(formatter.formatArgumentValue(Map.of("a", 1))).isEqualTo("a: 1");
     }
 }

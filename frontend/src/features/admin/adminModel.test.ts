@@ -590,74 +590,30 @@ describe("管理表单纯校验", () => {
       display_name: "  ",
       approval_summary_template:
         "向 [(${fmt(args['payee'])})] 付款 [(${fmt(args['amount'])})]",
-      result_summary_template: "  ",
-      parameter_labels: [
-        { id: "1", key: "payee", label: "收款人" },
-        { id: "2", key: "", label: "" },
-      ],
-      result_labels: [
-        { id: "r1", key: " order_no ", label: " 审批单号 " },
-        { id: "r2", key: "", label: "" },
-      ],
+      result_summary_template: "审批单号：[(${fmt(result['order_no'])})]",
     });
     expect(validated.input).toEqual({
       side_effect_level: "UNKNOWN",
       display_name: null,
       approval_summary_template:
         "向 [(${fmt(args['payee'])})] 付款 [(${fmt(args['amount'])})]",
-      result_summary_template: null,
-      parameter_labels: { payee: "收款人" },
-      result_labels: { order_no: "审批单号" },
+      result_summary_template: "审批单号：[(${fmt(result['order_no'])})]",
     });
 
+    const missingErrors = validateToolMetadataForm({
+      display_name: "",
+      approval_summary_template: "  ",
+      result_summary_template: "",
+    }).errors;
+    expect(missingErrors.approval_summary_template).toContain("必填");
+    expect(missingErrors.result_summary_template).toContain("必填");
+
     expect(
       validateToolMetadataForm({
         display_name: "",
-        approval_summary_template: "",
+        approval_summary_template: "执行参数",
         result_summary_template: "a".repeat(501),
-        parameter_labels: [],
-        result_labels: [],
       }).errors.result_summary_template,
     ).toContain("500");
-
-    // 出参白名单校验：重复键、控制字符、超限均拦截
-    expect(
-      validateToolMetadataForm({
-        display_name: "",
-        approval_summary_template: "",
-        result_summary_template: "",
-        parameter_labels: [],
-        result_labels: [
-          { id: "r1", key: "order_no", label: "单号" },
-          { id: "r2", key: " order_no ", label: "重复单号" },
-        ],
-      }).errors.result_labels,
-    ).toContain("重复");
-
-    expect(
-      validateToolMetadataForm({
-        display_name: "",
-        approval_summary_template: "",
-        result_summary_template: "",
-        parameter_labels: [],
-        result_labels: [
-          { id: "r1", key: "order_no\u0007", label: "单号" },
-        ],
-      }).errors.result_labels,
-    ).toContain("控制字符");
-
-    expect(
-      validateToolMetadataForm({
-        display_name: "",
-        approval_summary_template: "",
-        result_summary_template: "",
-        parameter_labels: [],
-        result_labels: Array.from({ length: 51 }, (_, index) => ({
-          id: `r-${index}`,
-          key: `field_${index}`,
-          label: `字段${index}`,
-        })),
-      }).errors.result_labels,
-    ).toContain("最多配置 50 项");
   });
 });

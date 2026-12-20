@@ -1495,13 +1495,9 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     expect(within(stepList).getByText("关键参数")).toBeInTheDocument();
     expect(within(stepList).getByText("出差城市")).toBeInTheDocument();
     expect(within(stepList).getByText("杭州")).toBeInTheDocument();
-    expect(
-      within(stepList).getByText("另有 2 个内部参数未向普通用户展示。"),
-    ).toBeInTheDocument();
     expect(within(stepList).getByText("执行成功")).toBeInTheDocument();
     expect(within(stepList).getByText("部分结果已省略展示")).toBeInTheDocument();
     const resultSummary = within(stepList).getByText(/申请单已成功创建并进入审批流程。/);
-    expect(resultSummary).toHaveClass("whitespace-pre-line");
     expect(resultSummary).toHaveTextContent("预计审批耗时 1 个工作日。");
     expect(within(stepList).getByText("申请单号")).toBeInTheDocument();
     expect(within(stepList).getByText("TR-2026-088")).toBeInTheDocument();

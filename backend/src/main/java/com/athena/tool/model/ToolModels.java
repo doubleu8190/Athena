@@ -42,9 +42,7 @@ public final class ToolModels {
             ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
-            String resultSummaryTemplate,
-            Map<String, String> parameterLabels,
-            Map<String, String> resultLabels) {
+            String resultSummaryTemplate) {
     }
 
     public record AdminToolListResponse(
@@ -93,20 +91,14 @@ public final class ToolModels {
             boolean approvalSummaryTemplateSet,
             String approvalSummaryTemplate,
             boolean resultSummaryTemplateSet,
-            String resultSummaryTemplate,
-            boolean parameterLabelsSet,
-            Map<String, String> parameterLabels,
-            boolean resultLabelsSet,
-            Map<String, String> resultLabels) {
+            String resultSummaryTemplate) {
 
         private static final Set<String> ALLOWED_FIELDS = Set.of(
                 "requires_approval",
                 "side_effect_level",
                 "display_name",
                 "approval_summary_template",
-                "result_summary_template",
-                "parameter_labels",
-                "result_labels");
+                "result_summary_template");
 
         public static ToolMetadataPatch fromJsonNode(JsonNode body) {
             StrictJsonNodes.validateAllowedFields(body, ALLOWED_FIELDS, "mcp_request_invalid");
@@ -139,16 +131,6 @@ public final class ToolModels {
                     ? StrictJsonNodes.optionalText(body.get("result_summary_template"), "mcp_request_invalid")
                     : null;
 
-            boolean paramLabelsSet = body.has("parameter_labels");
-            Map<String, String> paramLabels = paramLabelsSet
-                    ? StrictJsonNodes.optionalStringMap(body.get("parameter_labels"), "mcp_request_invalid")
-                    : null;
-
-            boolean resultLabelsSet = body.has("result_labels");
-            Map<String, String> resultLabels = resultLabelsSet
-                    ? StrictJsonNodes.optionalStringMap(body.get("result_labels"), "mcp_request_invalid")
-                    : null;
-
             return new ToolMetadataPatch(
                     requiresApprovalSet,
                     requiresApproval,
@@ -159,11 +141,7 @@ public final class ToolModels {
                     templateSet,
                     template,
                     resultTemplateSet,
-                    resultTemplate,
-                    paramLabelsSet,
-                    paramLabels,
-                    resultLabelsSet,
-                    resultLabels);
+                    resultTemplate);
         }
 
         private static ToolSideEffectLevel parseSideEffectLevel(JsonNode node) {
@@ -184,9 +162,7 @@ public final class ToolModels {
                     || sideEffectLevelSet
                     || displayNameSet
                     || approvalSummaryTemplateSet
-                    || resultSummaryTemplateSet
-                    || parameterLabelsSet
-                    || resultLabelsSet;
+                    || resultSummaryTemplateSet;
         }
     }
 
@@ -203,9 +179,7 @@ public final class ToolModels {
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
-                row.getResultSummaryTemplate(),
-                safeStringMap(row.getParameterLabels()),
-                safeStringMap(row.getResultLabels()));
+                row.getResultSummaryTemplate());
     }
 
     public static ToolSideEffectLevel normalizeSideEffectLevel(ToolSideEffectLevel level) {

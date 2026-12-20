@@ -315,7 +315,6 @@ class RunServiceTest {
                     McpToolEntity toolRow = ctx.mcpToolMapper().selectById("mcptool_1");
                     toolRow.setResultSummaryTemplate(
                             "服务重启[(${fmt(result['restarted'])})]，耗时 [(${fmt(result['duration_s'])})] 秒");
-                    toolRow.setResultLabels(Map.of("restarted", "重启结果"));
                     ctx.mcpToolMapper().updateById(toolRow);
 
                     RunToolCallDetailResponse withTemplate =

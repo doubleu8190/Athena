@@ -679,8 +679,6 @@ public class McpService {
                 entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
                 entity.setDisplayName(null);
                 entity.setApprovalSummaryTemplate(null);
-                entity.setParameterLabels(Map.of());
-                entity.setResultLabels(Map.of());
                 entity.setCreatedAt(createdAt);
                 return entity;
         }

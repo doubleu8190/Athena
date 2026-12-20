@@ -62,8 +62,7 @@ class ToolControllerTest {
                     tool.setRequiresApproval(false);
                     tool.setDisplayName("查询客户信息");
                     tool.setApprovalSummaryTemplate("查询客户 {customer_id}");
-                    tool.setParameterLabels(Map.of("customer_id", "客户编号"));
-                    tool.setResultLabels(Map.of("name", "客户名称"));
+                    tool.setResultSummaryTemplate("客户名称：[(${fmt(result['name'])})]");
                     tool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
                     tool.setCreatedAt(now);
                     ctx.mcpToolMapper().insert(tool);
@@ -102,9 +101,8 @@ class ToolControllerTest {
                             .andExpect(status().isOk())
                             .andExpect(header().string("Cache-Control", "no-store"))
                             .andExpect(jsonPath("$.bound_to_main_agent").doesNotExist())
-                            .andExpect(
-                                    jsonPath("$.parameter_labels.customer_id").value("客户编号"))
-                            .andExpect(jsonPath("$.result_labels.name").value("客户名称"));
+                            .andExpect(jsonPath("$.parameter_labels").doesNotExist())
+                            .andExpect(jsonPath("$.result_labels").doesNotExist());
 
                     // 4. PATCH /api/v1/admin/tools/batch-approval
                     mvc.perform(

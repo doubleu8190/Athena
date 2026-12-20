@@ -13,7 +13,6 @@ import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.service.McpService;
 import com.athena.tool.model.ToolModels;
-import com.athena.tool.model.ToolModels.FormattedToolArgument;
 import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
@@ -93,7 +92,8 @@ public class McpToolProvider implements ToolProvider {
         List<McpToolEntity> mcpTools = listReadableEnabledMcpTools(run.ownerId());
         List<ToolDescriptor> descriptors = new ArrayList<>();
         for (McpToolEntity mcpTool : mcpTools) {
-            if (!options.allowsMcpServer(mcpTool.getServerId())) {
+            if (!options.allowsMcpServer(mcpTool.getServerId())
+                    || !mcpTool.hasCompleteSummaryTemplates()) {
                 continue;
             }
             Map<String, Object> rawSchema = mcpTool.getInputSchema() != null
@@ -141,6 +141,13 @@ public class McpToolProvider implements ToolProvider {
                     "builtin",
                     false,
                     ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。"));
+        }
+        if (!mcpTool.hasCompleteSummaryTemplates()) {
+            return PreparedToolCall.failed(
+                    mcpToolId,
+                    "mcp",
+                    mcpApproval,
+                    ToolExecutionResult.error("tool_unavailable", "MCP 工具未配置参数摘要模板或结果摘要模板，无法调用。"));
         }
         return prepareAuthorizedMcpCall(context, name, mcpTool, mcpToolId, mcpApproval);
     }
@@ -257,7 +264,7 @@ public class McpToolProvider implements ToolProvider {
     private ToolExecutionResult buildMcpExecutionResult(McpToolEntity tool, JsonNode resultNode) {
         String textOutput = extractMcpTextOutput(resultNode);
         if (resultNode != null && resultNode.path("isError").asBoolean(false)) {
-            String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
+            String errMsg = extractReadableErrorMessage(textOutput);
             return ToolExecutionResult.error("mcp_tool_error", errMsg);
         }
         if (resultNode == null
@@ -284,17 +291,35 @@ public class McpToolProvider implements ToolProvider {
         outcomeData.put("status", "ok");
         outcomeData.put("text", textOutput);
         outcomeData.put("structured", structuredMap);
-        Map<String, String> resultLabels = tool.getResultLabels() != null
-                ? tool.getResultLabels()
-                : Map.of();
-        List<FormattedToolArgument> formattedResults = approvalFormatter
-                .projectWhitelistedResults(outcomeData, resultLabels);
-        outcomeData.put("formatted_results", formattedResults);
+        outcomeData.put("formatted_results", List.of());
         outcomeData.put(
                 "summary",
                 textOutput.length() > 300 ? textOutput.substring(0, 300) : textOutput);
         outcomeData.put("truncated", false);
         return ToolExecutionResult.ok(textOutput, outcomeData);
+    }
+
+    static String extractReadableErrorMessage(String rawText) {
+        if (rawText == null || rawText.isBlank()) {
+            return "MCP 工具返回业务错误。";
+        }
+        String trimmed = rawText.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                JsonNode node = JSON_MAPPER.readTree(trimmed);
+                if (node != null && node.isObject()) {
+                    for (String field : List.of("message", "error", "detail")) {
+                        JsonNode candidate = node.get(field);
+                        if (candidate != null && candidate.isTextual() && !candidate.asText().isBlank()) {
+                            return candidate.asText().trim();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 非合法 JSON 时保留原始文本
+            }
+        }
+        return trimmed;
     }
 
     static String appendOutputSchemaHint(String baseDescription, Map<String, Object> outputSchema) {

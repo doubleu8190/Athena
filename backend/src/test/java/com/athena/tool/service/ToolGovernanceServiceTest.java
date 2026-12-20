@@ -217,20 +217,21 @@ class ToolGovernanceServiceTest {
                                             {
                                               "requires_approval": true,
                                               "display_name": null,
-                                              "parameter_labels": {"q": "关键词"}
+                                              "approval_summary_template": "关键词：[(${fmt(args['q'])})]",
+                                              "result_summary_template": "结果已返回"
                                             }
                                             """));
                     AdminToolResponse resp =
                             ctx.toolGovernanceService().updateToolMetadata(admin, "tool_1", patch);
                     assertTrue(resp.requiresApproval());
                     assertNull(resp.displayName());
-                    assertEquals(Map.of("q", "关键词"), resp.parameterLabels());
+                    assertEquals("关键词：[(${fmt(args['q'])})]", resp.approvalSummaryTemplate());
                     assertEquals(Map.of("type", "object"), resp.outputSchema());
 
                     McpToolEntity persisted = ctx.mcpToolMapper().selectById("tool_1");
                     assertTrue(persisted.getRequiresApproval());
                     assertNull(persisted.getDisplayName());
-                    assertEquals(Map.of("q", "关键词"), persisted.getParameterLabels());
+                    assertEquals("关键词：[(${fmt(args['q'])})]", persisted.getApprovalSummaryTemplate());
 
                     // 验证 result_summary_template 保存、清空与语法校验
                     String validResultTpl = "单号：[(${fmt(result['order_no'])})]";
@@ -364,8 +365,6 @@ class ToolGovernanceServiceTest {
                                     true);
                     seeded.setApprovalSummaryTemplate("旧模板 {employee}");
                     seeded.setDisplayName("保留名称");
-                    seeded.setParameterLabels(Map.of("employee", "员工"));
-                    seeded.setResultLabels(Map.of());
                     ctx.mcpToolMapper().updateById(seeded);
 
                     String migration;
@@ -382,7 +381,6 @@ class ToolGovernanceServiceTest {
                     assertNull(migrated.getApprovalSummaryTemplate());
                     assertEquals("保留名称", migrated.getDisplayName());
                     assertEquals("保留描述", migrated.getDescription());
-                    assertEquals(Map.of("employee", "员工"), migrated.getParameterLabels());
                     assertTrue(migrated.getRequiresApproval());
                 });
     }
@@ -462,8 +460,8 @@ class ToolGovernanceServiceTest {
 
                     McpToolEntity entity =
                             seedTool(ctx, "tool_jsonb", "mcp_1", "r1", "mcp__j1", "标签测试", "d", false);
-                    entity.setParameterLabels(paramLabels);
-                    entity.setResultLabels(resultLabels);
+                    entity.setApprovalSummaryTemplate("测试参数");
+                    entity.setResultSummaryTemplate("测试结果");
                     ctx.mcpToolMapper().updateById(entity);
 
                     ctx.transactionTemplate()
@@ -472,8 +470,8 @@ class ToolGovernanceServiceTest {
                                         McpToolEntity locked =
                                                 ctx.mcpToolMapper()
                                                         .selectActiveByIdForUpdate("tool_jsonb");
-                                        assertEquals(paramLabels, locked.getParameterLabels());
-                                        assertEquals(resultLabels, locked.getResultLabels());
+                                        assertEquals("测试参数", locked.getApprovalSummaryTemplate());
+                                        assertEquals("测试结果", locked.getResultSummaryTemplate());
 
                                         List<McpToolEntity> lockedList =
                                                 ctx.mcpToolMapper()
@@ -481,9 +479,9 @@ class ToolGovernanceServiceTest {
                                                                 List.of("tool_jsonb"));
                                         assertEquals(1, lockedList.size());
                                         assertEquals(
-                                                paramLabels, lockedList.get(0).getParameterLabels());
+                                                "测试参数", lockedList.get(0).getApprovalSummaryTemplate());
                                         assertEquals(
-                                                resultLabels, lockedList.get(0).getResultLabels());
+                                                "测试结果", lockedList.get(0).getResultSummaryTemplate());
                                     });
                 });
 

@@ -393,31 +393,30 @@ export function ToolStepRow({
             </>
           ) : details.data ? (
             <>
-              {businessSummary ? (
-                <p className="leading-relaxed text-text-primary">
-                  {businessSummary}
-                </p>
-              ) : null}
-
               <div className="space-y-1.5">
                 <div className="text-[11px] font-semibold text-text-secondary">
                   关键参数
                 </div>
-                {formattedArguments.length === 0 &&
+                {businessSummary ? (
+                  <div className="rounded-lg border border-border-subtle bg-canvas px-2.5 py-2 text-xs leading-relaxed text-text-primary [&_table]:text-xs [&_pre]:text-[11px] overflow-x-auto">
+                    <MarkdownContent text={businessSummary} />
+                  </div>
+                ) : null}
+                {formattedArguments.length > 0 ? (
+                  <FormattedKeyValueGrid items={formattedArguments} />
+                ) : null}
+                {!businessSummary &&
+                formattedArguments.length === 0 &&
+                hiddenArgumentCount > 0 ? (
+                  <p className="text-[11px] text-text-tertiary">
+                    另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
+                  </p>
+                ) : null}
+                {!businessSummary &&
+                formattedArguments.length === 0 &&
                 hiddenArgumentCount === 0 ? (
                   <p className="text-text-tertiary">无额外可展示参数。</p>
-                ) : (
-                  <>
-                    {formattedArguments.length > 0 ? (
-                      <FormattedKeyValueGrid items={formattedArguments} />
-                    ) : null}
-                    {hiddenArgumentCount > 0 ? (
-                      <p className="text-[11px] text-text-tertiary">
-                        另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
-                      </p>
-                    ) : null}
-                  </>
-                )}
+                ) : null}
               </div>
 
               {details.data.safe_sandbox_projection ? (
@@ -442,9 +441,9 @@ export function ToolStepRow({
                     ) : null}
                   </div>
                   {outcomeSummary ? (
-                    <p className="whitespace-pre-line leading-relaxed text-text-primary">
-                      {outcomeSummary}
-                    </p>
+                    <div className="rounded-lg border border-border-subtle bg-canvas px-2.5 py-2 text-xs leading-relaxed text-text-primary [&_table]:text-xs [&_pre]:text-[11px] overflow-x-auto">
+                      <MarkdownContent text={outcomeSummary} />
+                    </div>
                   ) : null}
                   {formattedResults.length > 0 ? (
                     <FormattedKeyValueGrid items={formattedResults} />

@@ -165,6 +165,58 @@ def _operator_for_profile(profile: str) -> str | None:
     }[profile]
 
 
+def _short_desc(description: str, fallback: str) -> str:
+    first_line = (description or "").strip().splitlines()[0].strip() if description else ""
+    if not first_line:
+        return fallback
+    for sep in ("。", "；"):
+        if sep in first_line:
+            first_line = first_line.split(sep, 1)[0].strip()
+    return first_line[:60] if first_line else fallback
+
+
+def _build_default_templates(tool: dict[str, Any]) -> tuple[str, str]:
+    remote_name = tool.get("remote_name") or tool.get("function_name") or "tool"
+    summary_head = _short_desc(tool.get("description") or "", f"执行 {remote_name}")
+    input_props = (tool.get("input_schema") or {}).get("properties") or {}
+    arg_keys = [k for k in input_props.keys() if k != "operator_id"][:4]
+    if arg_keys:
+        arg_parts = [f"{k}=[(${{fmt(args['{k}'])}})]" for k in arg_keys]
+        approval_tpl = f"{summary_head}（" + "，".join(arg_parts) + "）"
+    else:
+        approval_tpl = summary_head
+
+    output_props = (tool.get("output_schema") or {}).get("properties") or {}
+    res_keys = [k for k in output_props.keys() if k != "ok"][:4]
+    if res_keys:
+        res_parts = [f"{k}：[(${{fmt(result['{k}'])}})]" for k in res_keys]
+        result_tpl = "执行结果：" + "；".join(res_parts)
+    else:
+        result_tpl = f"{summary_head}完成"
+    return approval_tpl[:480], result_tpl[:480]
+
+
+def ensure_tool_templates(client: AthenaClient, tools: list[dict[str, Any]]) -> int:
+    updated = 0
+    for tool in tools:
+        app_tpl = (tool.get("approval_summary_template") or "").strip()
+        res_tpl = (tool.get("result_summary_template") or "").strip()
+        if app_tpl and res_tpl:
+            continue
+        default_app, default_res = _build_default_templates(tool)
+        payload = {
+            "approval_summary_template": app_tpl or default_app,
+            "result_summary_template": res_tpl or default_res,
+        }
+        client.request(
+            "PATCH",
+            f"/api/v1/admin/tools/{urllib.parse.quote(tool['tool_id'])}",
+            payload,
+        )
+        updated += 1
+    return updated
+
+
 def register_profiles(
     client: AthenaClient,
     *,
@@ -175,6 +227,7 @@ def register_profiles(
     created: list[str] = []
     skipped: list[str] = []
     profiles: list[dict[str, Any]] = []
+    templates_updated = 0
     for spec in PROFILE_SPECS:
         name = f"{SERVER_PREFIX}{spec.profile}"
         server = existing.get(name)
@@ -192,6 +245,7 @@ def register_profiles(
         else:
             skipped.append(name)
         tools = client.list_tools(server["id"])
+        templates_updated += ensure_tool_templates(client, tools)
         tool_names = sorted(
             tool["remote_name"] or tool["function_name"] for tool in tools
         )
@@ -211,6 +265,7 @@ def register_profiles(
         "created": created,
         "existing": skipped,
         "profiles": profiles,
+        "templates_updated": templates_updated,
         "total_tools": sum(item["tool_count"] for item in profiles),
         "expected_tools": sum(spec.tool_count for spec in PROFILE_SPECS),
     }

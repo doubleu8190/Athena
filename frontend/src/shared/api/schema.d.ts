@@ -2059,18 +2059,10 @@ export interface components {
             };
             /** Model Name */
             function_name: string;
-            /** Parameter Labels */
-            parameter_labels: {
-                [key: string]: string;
-            };
             /** Remote Name */
             remote_name: string;
             /** Requires Approval */
             requires_approval: boolean;
-            /** Result Labels */
-            result_labels: {
-                [key: string]: string;
-            };
             /** Result Summary Template */
             result_summary_template?: string | null;
             /** Server Id */
@@ -4538,16 +4530,8 @@ export interface components {
             approval_summary_template?: string | null;
             /** Display Name */
             display_name?: string | null;
-            /** Parameter Labels */
-            parameter_labels?: {
-                [key: string]: string;
-            } | null;
             /** Requires Approval */
             requires_approval?: boolean | null;
-            /** Result Labels */
-            result_labels?: {
-                [key: string]: string;
-            } | null;
             /** Result Summary Template */
             result_summary_template?: string | null;
             /** Side Effect Level */

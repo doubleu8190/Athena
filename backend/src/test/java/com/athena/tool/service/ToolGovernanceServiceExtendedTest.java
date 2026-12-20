@@ -123,13 +123,9 @@ class ToolGovernanceServiceExtendedTest {
                                     true,
                                     "查询员工信息",
                                     true,
-                                    "查询 {employee_no}",
-                                    false,
-                                    null,
+                                    "查询 [(${fmt(args['employee_no'])})]",
                                     true,
-                                    Map.of("employee_no", "工号"),
-                                    true,
-                                    Map.of("name", "姓名"));
+                                    "姓名：[(${fmt(result['name'])})]");
                     AdminToolResponse updated =
                             ctx.toolGovernanceService().updateToolMetadata(adminActor, "tool_1", patch);
                     assertThat(updated.requiresApproval()).isTrue();

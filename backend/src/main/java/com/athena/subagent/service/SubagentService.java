@@ -556,6 +556,11 @@ public class SubagentService {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "subagent_allowed_tools_invalid");
             }
+            List<String> templatedIds = subagentMapper.selectTemplatedMcpToolIds(nonBuiltin);
+            if (templatedIds.size() != nonBuiltin.size()) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "subagent_mcp_tool_templates_required");
+            }
         }
         return normalized;
     }

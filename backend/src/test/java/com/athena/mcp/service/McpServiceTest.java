@@ -373,8 +373,6 @@ class McpServiceTest {
                         surviving.setRequiresApproval(true);
                         surviving.setDisplayName("审批请假");
                         surviving.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
-                        surviving.setParameterLabels(Map.of("employee", "员工"));
-                        surviving.setResultLabels(Map.of("ticket_id", "工单号"));
                         ctx.toolMapper().updateById(surviving);
 
                         Files.writeString(
@@ -406,8 +404,6 @@ class McpServiceTest {
                         assertTrue(updated.getRequiresApproval());
                         assertEquals("审批请假", updated.getDisplayName());
                         assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", updated.getApprovalSummaryTemplate());
-                        assertEquals(Map.of("employee", "员工"), updated.getParameterLabels());
-                        assertEquals(Map.of("ticket_id", "工单号"), updated.getResultLabels());
                         assertEquals("新描述：审批员工请假", updated.getDescription());
 
                         McpToolEntity added =
@@ -468,8 +464,6 @@ class McpServiceTest {
                     adminEdit.setRequiresApproval(true);
                     adminEdit.setDisplayName("审批请假");
                     adminEdit.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
-                    adminEdit.setParameterLabels(Map.of("employee", "员工"));
-                    adminEdit.setResultLabels(Map.of("ticket_id", "工单号"));
                     ctx.toolMapper().updateById(adminEdit);
 
                     // 3. 重新发现仅更新发现字段（description、input_schema 与 output_schema），不得将旧 NULL 写回
@@ -490,8 +484,6 @@ class McpServiceTest {
                     assertTrue(after.getRequiresApproval());
                     assertEquals("审批请假", after.getDisplayName());
                     assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", after.getApprovalSummaryTemplate());
-                    assertEquals(Map.of("employee", "员工"), after.getParameterLabels());
-                    assertEquals(Map.of("ticket_id", "工单号"), after.getResultLabels());
                 });
     }
 
@@ -800,8 +792,6 @@ class McpServiceTest {
                             entity.setOutputSchema(Map.of("type", "object"));
                             entity.setRequiresApproval(i % 2 == 0);
                             entity.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
-                            entity.setParameterLabels(Map.of("q", "查询词"));
-                            entity.setResultLabels(Map.of("ok", "结果"));
                             entity.setCreatedAt(ctx.clock().instant());
                             batchEntities.add(entity);
                         }
@@ -823,9 +813,6 @@ class McpServiceTest {
                         assertEquals(
                                 "批量工具 0",
                                 storedByRemote.get("batch_remote_000").getDescription());
-                        assertEquals(
-                                "查询词",
-                                storedByRemote.get("batch_remote_000").getParameterLabels().get("q"));
                         assertEquals(
                                 "批量工具 219",
                                 storedByRemote.get("batch_remote_219").getDescription());

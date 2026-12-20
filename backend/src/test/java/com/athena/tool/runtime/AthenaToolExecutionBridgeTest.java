@@ -96,7 +96,6 @@ class AthenaToolExecutionBridgeTest {
         tool.setSideEffectLevel(sideEffectLevel);
         tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
         tool.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
-        tool.setResultLabels(resultLabels);
         tool.setCreatedAt(now);
         env.mcpToolMapper().insert(tool);
         return tool;

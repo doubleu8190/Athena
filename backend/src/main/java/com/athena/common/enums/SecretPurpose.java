@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 public enum SecretPurpose implements CodedEnum {
     HTTP_HEADERS("http_headers"),
     STDIO_ENVIRONMENT("stdio_environment"),
-    LLM_API_KEY("llm_api_key");
+    LLM_PROVIDER_API_KEY("llm_provider_api_key");
 
     @EnumValue
     private final String value;

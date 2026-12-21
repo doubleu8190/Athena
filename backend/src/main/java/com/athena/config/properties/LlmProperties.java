@@ -1,6 +1,8 @@
 package com.athena.config.properties;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -24,7 +26,9 @@ public record LlmProperties(
         @DefaultValue("0") int maxRpmPerModel,
         @DefaultValue("30000") long rateLimitLeaseMillis,
         @DefaultValue("10000") long rateLimitRenewIntervalMillis,
-        @DefaultValue("false") boolean promptCacheKeyEnabled) {
+        @DefaultValue("false") boolean promptCacheKeyEnabled,
+        @DefaultValue("false") boolean allowPrivateEndpoints,
+        List<String> allowedPrivateHosts) {
 
     public static final long MIN_RATE_LIMIT_LEASE_MILLIS = 300L;
 
@@ -47,6 +51,18 @@ public record LlmProperties(
         rateLimitLeaseMillis = normalizeRateLimitLeaseMillis(rateLimitLeaseMillis);
         rateLimitRenewIntervalMillis =
                 normalizeRateLimitRenewIntervalMillis(rateLimitRenewIntervalMillis, rateLimitLeaseMillis);
+        allowedPrivateHosts = normalizeHosts(allowedPrivateHosts);
+    }
+
+    private static List<String> normalizeHosts(List<String> rawHosts) {
+        if (rawHosts == null || rawHosts.isEmpty()) {
+            return List.of();
+        }
+        return rawHosts.stream()
+                .filter(host -> host != null && !host.isBlank())
+                .map(host -> host.trim().toLowerCase(Locale.ROOT))
+                .distinct()
+                .toList();
     }
 
     private static long positiveOrDefault(long value, long fallback) {
@@ -88,6 +104,6 @@ public record LlmProperties(
     public static LlmProperties defaults() {
         return new LlmProperties(
                 48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true,
-                16, 4, 15_000L, 0, 30_000L, 10_000L, false);
+                16, 4, 15_000L, 0, 30_000L, 10_000L, false, false, List.of());
     }
 }

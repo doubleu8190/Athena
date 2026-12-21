@@ -667,3 +667,258 @@ def seed_baseline(conn: sqlite3.Connection) -> None:
         """,
         audit_logs,
     )
+    seed_comp_analytics_extension(conn)
+
+
+def seed_comp_analytics_extension(conn: sqlite3.Connection) -> None:
+    """增量写入场景 3 所需的薪档带宽、历史周期算薪、部门预算与特批台账。"""
+    bands = [
+        ("BAND-RD-P5-T1", "RD", "P5", "T1", 1_000_000, 1_300_000, 1_600_000, "2026-01-01", None),
+        ("BAND-RD-P6-T1", "RD", "P6", "T1", 1_500_000, 1_900_000, 2_300_000, "2026-01-01", None),
+        ("BAND-RD-P7-T1", "RD", "P7", "T1", 2_000_000, 2_350_000, 2_700_000, "2026-01-01", None),
+        ("BAND-RD-P8-T1", "RD", "P8", "T1", 2_500_000, 2_850_000, 3_200_000, "2026-01-01", None),
+        ("BAND-AI-P8-T1", "AI", "P8", "T1", 3_000_000, 3_800_000, 4_500_000, "2026-01-01", None),
+        ("BAND-SALES-P6-T1", "SALES", "P6", "T1", 1_400_000, 1_800_000, 2_200_000, "2026-01-01", None),
+        ("BAND-SALES-P7-T1", "SALES", "P7", "T1", 1_900_000, 2_300_000, 2_700_000, "2026-01-01", None),
+        ("BAND-FIN-P7-T1", "FIN", "P7", "T1", 1_800_000, 2_200_000, 2_600_000, "2026-01-01", None),
+        ("BAND-FIN-P8-T1", "FIN", "P8", "T1", 2_400_000, 2_900_000, 3_400_000, "2026-01-01", None),
+        ("BAND-HR-P6-T1", "HR", "P6", "T1", 1_300_000, 1_650_000, 2_000_000, "2026-01-01", None),
+        ("BAND-HR-P7-T1", "HR", "P7", "T1", 1_700_000, 2_100_000, 2_500_000, "2026-01-01", None),
+        ("BAND-HR-P8-T1", "HR", "P8", "T1", 2_200_000, 2_700_000, 3_200_000, "2026-01-01", None),
+        ("BAND-EXEC-M4-T1", "EXEC", "M4", "T1", 5_500_000, 6_500_000, 7_500_000, "2026-01-01", None),
+        ("BAND-EXEC-M5-T1", "EXEC", "M5", "T1", 6_500_000, 7_800_000, 9_000_000, "2026-01-01", None),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO compensation_bands (
+            band_id, job_family, level, city_tier,
+            min_monthly_base_cents, mid_monthly_base_cents, max_monthly_base_cents,
+            effective_from, effective_to
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        bands,
+    )
+
+    extra_operators = [
+        ("P9008", "顾远", "DEPT_FIN", "PG_HQ_REG", "首席财务官(分析)", "M4", "ACTIVE", "2020-02-01", None, "北京", ["CFO"], [], ["DEPT_ROOT"], "1008", _bank_hash("CARD-P9008"), "FIN", "T1", "BAND-FIN-P8-T1"),
+        ("P9009", "周岚", "DEPT_HR", "PG_HQ_REG", "人力资源总监", "M4", "ACTIVE", "2020-03-01", None, "北京", ["HRD"], [], ["DEPT_ROOT"], "1009", _bank_hash("CARD-P9009"), "HR", "T1", "BAND-HR-P8-T1"),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO employees (
+            employee_id, name, department_id, pay_group_id, job_title, level,
+            employment_status, hire_date, termination_date, social_security_city,
+            roles_json, managed_pay_group_ids_json, managed_department_ids_json,
+            bank_account_last4, bank_account_hash, job_family, city_tier, band_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9],
+                json.dumps(e[10], ensure_ascii=False),
+                json.dumps(e[11], ensure_ascii=False),
+                json.dumps(e[12], ensure_ascii=False),
+                e[13], e[14], e[15], e[16], e[17],
+            )
+            for e in extra_operators
+        ],
+    )
+
+    emp_band_updates = [
+        ("RD", "T1", "BAND-RD-P8-T1", "E1028"),
+        ("RD", "T1", "BAND-RD-P7-T1", "E1031"),
+        ("RD", "T1", "BAND-RD-P7-T1", "E1032"),
+        ("RD", "T1", "BAND-RD-P6-T1", "E1033"),
+        ("RD", "T1", "BAND-RD-P6-T1", "E1034"),
+        ("RD", "T1", "BAND-RD-P6-T1", "E1035"),
+        ("RD", "T1", "BAND-RD-P5-T1", "E1036"),
+        ("AI", "T1", "BAND-AI-P8-T1", "E1040"),
+        ("SALES", "T1", "BAND-SALES-P7-T1", "E2001"),
+        ("SALES", "T1", "BAND-SALES-P6-T1", "E2002"),
+        ("EXEC", "T1", "BAND-EXEC-M5-T1", "E9001"),
+        ("EXEC", "T1", "BAND-EXEC-M4-T1", "E9002"),
+        ("HR", "T1", "BAND-HR-P8-T1", "P9001"),
+        ("HR", "T1", "BAND-HR-P6-T1", "P9002"),
+        ("FIN", "T1", "BAND-FIN-P7-T1", "P9003"),
+        ("FIN", "T1", "BAND-FIN-P8-T1", "P9004"),
+        ("HR", "T1", "BAND-HR-P7-T1", "P9005"),
+        ("RD", "T1", "BAND-RD-P6-T1", "P9006"),
+        ("HR", "T1", "BAND-HR-P6-T1", "P9007"),
+    ]
+    conn.executemany(
+        "UPDATE employees SET job_family = ?, city_tier = ?, band_id = ? WHERE employee_id = ?",
+        emp_band_updates,
+    )
+
+    # 补充 2026-07 ~ 2026-10 历史已发薪批次，支撑 Q3/下半年趋势与超预算归因
+    hist_runs = [
+        ("RUN-2026-07-HQ", "PG_HQ_REG", "2026-07", "REGULAR", "PAID", None, 0, 0, 0, 0, 0, "P9007", "2026-07-05T10:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-08-HQ", "PG_HQ_REG", "2026-08", "REGULAR", "PAID", "RUN-2026-07-HQ", 0, 0, 0, 0, 0, "P9007", "2026-08-05T10:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-09-HQ", "PG_HQ_REG", "2026-09", "REGULAR", "PAID", "RUN-2026-08-HQ", 0, 0, 0, 0, 0, "P9007", "2026-09-05T10:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-10-HQ", "PG_HQ_REG", "2026-10", "REGULAR", "PAID", "RUN-2026-09-HQ", 0, 0, 0, 0, 0, "P9007", "2026-10-05T10:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-07-EC", "PG_EC_REG", "2026-07", "REGULAR", "PAID", None, 0, 0, 0, 0, 0, "P9002", "2026-07-05T11:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-08-EC", "PG_EC_REG", "2026-08", "REGULAR", "PAID", "RUN-2026-07-EC", 0, 0, 0, 0, 0, "P9002", "2026-08-05T11:00:00+08:00", "P9001", "P9003"),
+        ("RUN-2026-09-EC", "PG_EC_REG", "2026-09", "REGULAR", "PAID", "RUN-2026-08-EC", 0, 0, 0, 0, 0, "P9002", "2026-09-05T11:00:00+08:00", "P9001", "P9003"),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO payroll_runs (
+            run_id, pay_group_id, period, run_type, status, prev_run_id,
+            headcount, total_gross_cents, total_net_cents, total_tax_cents,
+            total_employer_cost_cents, calculated_by, calculated_at,
+            reviewed_by, approved_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        hist_runs,
+    )
+
+    rd_profiles = [
+        ("E1028", "DEPT_RD_1", 3_500_000, 850_000, 420_000),
+        ("E1031", "DEPT_RD_1", 2_800_000, 700_000, 260_000),
+        ("E1032", "DEPT_RD_2", 2_600_000, 680_000, 240_000),
+        ("E1033", "DEPT_RD_2", 1_900_000, 500_000, 110_000),
+        ("E1034", "DEPT_RD_2", 1_850_000, 480_000, 100_000),
+        ("E1035", "DEPT_RD_1", 2_000_000, 510_000, 120_000),
+        ("E1036", "DEPT_RD_1", 1_400_000, 380_000, 60_000),
+    ]
+    for period, r_id in (
+        ("2026-07", "RUN-2026-07-HQ"),
+        ("2026-08", "RUN-2026-08-HQ"),
+        ("2026-09", "RUN-2026-09-HQ"),
+        ("2026-10", "RUN-2026-10-HQ"),
+    ):
+        existing_cnt = conn.execute(
+            "SELECT COUNT(*) FROM payroll_employee_results WHERE run_id = ?", (r_id,)
+        ).fetchone()[0]
+        if existing_cnt > 0:
+            continue
+        for eid, dept_id, base_c, er_c, tax_c in rd_profiles:
+            items = [
+                _item("ITEM_BASE", "基本工资", "EARNING", base_c, "BASE_CONTRACT", f"CTR-{eid}"),
+                _item("ITEM_SS_EMP", "个人社保", "BENEFIT", int(base_c * 0.1), "STATUTORY_ENGINE", None),
+                _item("ITEM_HF_EMP", "个人公积金", "BENEFIT", int(base_c * 0.08), "STATUTORY_ENGINE", None),
+                _item("ITEM_IIT", "个人所得税", "TAX", tax_c, "STATUTORY_ENGINE", None),
+            ]
+            if period == "2026-07" and eid == "E1031":
+                items.append(_item("ITEM_OT_WEEKEND", "周末加班费", "EARNING", 300_000, "ATTENDANCE", f"ATT-{period}-{eid}"))
+            if period == "2026-08" and eid == "E1031":
+                items.append(_item("ITEM_OT_WEEKEND", "周末加班费", "EARNING", 450_000, "ATTENDANCE", f"ATT-{period}-{eid}"))
+            if period == "2026-08" and eid == "E1032":
+                items.append(_item("ITEM_OT_WEEKEND", "周末加班费", "EARNING", 350_000, "ATTENDANCE", f"ATT-{period}-{eid}"))
+            if period == "2026-09" and eid == "E1035":
+                items.append(_item("ITEM_SEVERANCE", "离职补偿金", "EARNING", 4_500_000, "MANUAL_ADJUSTMENT", "EXC-2026-09-001"))
+            if period == "2026-09" and eid == "E1031":
+                items.append(_item("ITEM_OT_WEEKEND", "周末加班费", "EARNING", 400_000, "ATTENDANCE", f"ATT-{period}-{eid}"))
+            _insert_result_with_items(
+                conn,
+                run_id=r_id,
+                employee_id=eid,
+                department_id=dept_id,
+                pay_group_id="PG_HQ_REG",
+                is_confidential=0,
+                taxable_income_cents=max(base_c - 400_000, 0),
+                employer_contrib_cents=er_c,
+                items=items,
+            )
+        _recompute_run_totals(conn, r_id)
+
+    for period, r_id in (
+        ("2026-07", "RUN-2026-07-EC"),
+        ("2026-08", "RUN-2026-08-EC"),
+        ("2026-09", "RUN-2026-09-EC"),
+    ):
+        existing_cnt = conn.execute(
+            "SELECT COUNT(*) FROM payroll_employee_results WHERE run_id = ?", (r_id,)
+        ).fetchone()[0]
+        if existing_cnt > 0:
+            continue
+        for eid, base_c, er_c, tax_c in (
+            ("E2001", 2_200_000, 550_000, 180_000),
+            ("E2002", 1_800_000, 460_000, 130_000),
+        ):
+            items = [
+                _item("ITEM_BASE", "基本工资", "EARNING", base_c, "BASE_CONTRACT", f"CTR-{eid}"),
+                _item("ITEM_SS_EMP", "个人社保", "BENEFIT", 200_000, "STATUTORY_ENGINE", None),
+                _item("ITEM_HF_EMP", "个人公积金", "BENEFIT", 150_000, "STATUTORY_ENGINE", None),
+                _item("ITEM_IIT", "个人所得税", "TAX", tax_c, "STATUTORY_ENGINE", None),
+            ]
+            _insert_result_with_items(
+                conn,
+                run_id=r_id,
+                employee_id=eid,
+                department_id="DEPT_EC_SALES",
+                pay_group_id="PG_EC_REG",
+                is_confidential=0,
+                taxable_income_cents=base_c - 350_000,
+                employer_contrib_cents=er_c,
+                items=items,
+            )
+        _recompute_run_totals(conn, r_id)
+
+    # 部门月度人力成本预算（刻意不给 DEPT_AI_LAB 配置预算，覆盖 COMP-07）
+    budgets: list[tuple[Any, ...]] = []
+    for p in ("2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"):
+        budgets.extend(
+            [
+                (f"BUD-{p}-RD1", "DEPT_RD_1", 2026, p, 4, 9_700_000, 12_140_000, 200_000, 0, 0, "ACTIVE"),
+                (f"BUD-{p}-RD2", "DEPT_RD_2", 2026, p, 3, 6_350_000, 8_010_000, 150_000, 0, 0, "ACTIVE"),
+                (f"BUD-{p}-EC", "DEPT_EC_SALES", 2026, p, 2, 4_000_000, 5_010_000, 0, 0, 0, "ACTIVE"),
+                (f"BUD-{p}-EXEC", "DEPT_EXEC", 2026, p, 2, 14_500_000, 16_800_000, 0, 0, 0, "ACTIVE"),
+            ]
+        )
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO department_labor_budgets (
+            budget_id, department_id, fiscal_year, period,
+            budget_headcount, budget_gross_cents, budget_employer_cost_cents,
+            budget_overtime_cents, budget_bonus_cents, budget_severance_cents, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        budgets,
+    )
+
+    # 薪酬特批与越级调整台账（覆盖 COMP-02 与 COMP-03）
+    exceptions = [
+        # 合法二级审批 BAND_OVERRIDE（对应 E1028，2026-12 基本工资 35000 > 上限 32000）
+        ("EXC-2026-12-001", "E1028", "DEPT_RD_1", "2026-12", "BAND_OVERRIDE", 300_000, "核心架构师留任特批突破 P8 上限", "P9005", "P9009", "P9008", 2, "APPROVED", "2026-12-02T10:00:00+08:00", "RUN-2026-12-HQ", "DOC-EXC-202612-01"),
+        # 合规违规 1：MISSING_L2_APPROVAL（金额 >= 10000 元，要求二级审批但缺失 level2_approver）
+        ("EXC-2026-09-001", "E1035", "DEPT_RD_1", "2026-09", "SEVERANCE_PACKAGE", 4_500_000, "协商解除劳动合同补偿", "P9005", "P9009", None, 2, "APPROVED", "2026-09-03T14:30:00+08:00", "RUN-2026-09-HQ", "DOC-SEV-202609-01"),
+        # 合规违规 2：SOD_VIOLATION + MISSING_SUPPORTING_DOC（申请人 == 一级审批人，无凭证）
+        ("EXC-2026-12-002", "E1032", "DEPT_RD_2", "2026-12", "LARGE_MANUAL_ADJ", 1_500_000, "平台迁移专项奖励特批", "P9007", "P9007", "P9008", 2, "APPROVED", "2026-12-04T09:20:00+08:00", "RUN-2026-12-HQ", None),
+        # 合规违规 3：UNAPPROVED_IN_PAYROLL（PENDING 状态已关联算薪批次）
+        ("EXC-2026-11-001", "E1031", "DEPT_RD_1", "2026-11", "RETENTION_BONUS", 1_200_000, "年度关键人才保留奖金待批", "P9005", None, None, 2, "PENDING", None, "RUN-2026-11-HQ", "DOC-RET-202611-01"),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO comp_exception_approvals (
+            exception_id, employee_id, department_id, period, exception_type,
+            amount_cents, justification, requested_by, level1_approver,
+            level2_approver, required_approval_level, approval_status,
+            approved_at, related_run_id, supporting_doc_ref
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        exceptions,
+    )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO payroll_audit_logs (
+            log_id, occurred_at, operator_id, profile, tool_name, action,
+            entity_type, entity_id, outcome, error_code, detail_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "AUD-SEED-005",
+            "2026-12-06T10:15:00+08:00",
+            "P9005",
+            "comp_analytics",
+            "comp_get_labor_cost_vs_budget",
+            "QUERY",
+            "department",
+            "DEPT_EC_SALES",
+            "DENIED",
+            "DEPARTMENT_SCOPE_DENIED",
+            json.dumps({"department_id": "DEPT_EC_SALES", "reason": "HRBP 越权查询非管辖部门"}, ensure_ascii=False),
+        ),
+    )
+

@@ -15,13 +15,16 @@ if str(_REPO_ROOT) not in sys.path:
 
 from mcp_servers.common import MCPServer, call_store, configure_stderr_logging
 from mcp_servers.enterprise_payroll.db import PayrollDB, resolve_db_path
+from mcp_servers.enterprise_payroll.services.comp_analytics_service import (
+    CompAnalyticsService,
+)
 from mcp_servers.enterprise_payroll.services.payroll_audit_service import (
     PayrollAuditService,
 )
 from mcp_servers.enterprise_payroll.tool_outputs import TOOL_OUTPUT_SCHEMAS
 from mcp_servers.enterprise_payroll.tool_parameters import TOOL_PARAMETERS
 
-VALID_PROFILES = ("payroll_audit",)
+VALID_PROFILES = ("payroll_audit", "comp_analytics")
 
 
 def _register_payroll_audit_tools(server: MCPServer, svc: PayrollAuditService) -> None:
@@ -226,6 +229,174 @@ def _register_payroll_audit_tools(server: MCPServer, svc: PayrollAuditService) -
         )
 
 
+def _register_comp_analytics_tools(server: MCPServer, svc: CompAnalyticsService) -> None:
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_list_org_and_periods"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_list_org_and_periods"],
+    )
+    def comp_list_org_and_periods(
+        operator_id: str,
+        department_keyword: str | None = None,
+        pay_group_keyword: str | None = None,
+        fiscal_year: int | None = None,
+    ) -> dict[str, Any]:
+        """消歧部门树、成本中心、岗位族、薪资组及可用计薪周期（只读）。"""
+        return call_store(
+            lambda: svc.comp_list_org_and_periods(
+                operator_id=operator_id,
+                department_keyword=department_keyword,
+                pay_group_keyword=pay_group_keyword,
+                fiscal_year=fiscal_year,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_get_labor_cost_vs_budget"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_get_labor_cost_vs_budget"],
+    )
+    def comp_get_labor_cost_vs_budget(
+        operator_id: str,
+        start_period: str,
+        end_period: str,
+        department_id: str | None = None,
+        group_by: str = "NONE",
+    ) -> dict[str, Any]:
+        """多周期实际人力成本与预算对比及驱动项拆解（只读）。"""
+        return call_store(
+            lambda: svc.comp_get_labor_cost_vs_budget(
+                operator_id=operator_id,
+                start_period=start_period,
+                end_period=end_period,
+                department_id=department_id,
+                group_by=group_by,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_get_cost_trend_and_drivers"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_get_cost_trend_and_drivers"],
+    )
+    def comp_get_cost_trend_and_drivers(
+        operator_id: str,
+        start_period: str,
+        end_period: str,
+        department_id: str | None = None,
+        top_n_drivers: int = 5,
+    ) -> dict[str, Any]:
+        """按月度序列分析人力成本趋势与增量贡献项（只读）。"""
+        return call_store(
+            lambda: svc.comp_get_cost_trend_and_drivers(
+                operator_id=operator_id,
+                start_period=start_period,
+                end_period=end_period,
+                department_id=department_id,
+                top_n_drivers=top_n_drivers,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_get_pay_band_compliance"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_get_pay_band_compliance"],
+    )
+    def comp_get_pay_band_compliance(
+        operator_id: str,
+        period: str,
+        department_id: str | None = None,
+        job_family: str | None = None,
+        level: str | None = None,
+        only_outliers: bool = False,
+    ) -> dict[str, Any]:
+        """核查各部门/职级/岗位族薪档带宽合规情况与特批状态（只读）。"""
+        return call_store(
+            lambda: svc.comp_get_pay_band_compliance(
+                operator_id=operator_id,
+                period=period,
+                department_id=department_id,
+                job_family=job_family,
+                level=level,
+                only_outliers=only_outliers,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_get_exception_and_manual_adj_audit"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_get_exception_and_manual_adj_audit"],
+    )
+    def comp_get_exception_and_manual_adj_audit(
+        operator_id: str,
+        start_period: str,
+        end_period: str,
+        department_id: str | None = None,
+        exception_type: str | None = None,
+        min_abs_amount_yuan: float | None = None,
+        only_compliance_issues: bool = False,
+    ) -> dict[str, Any]:
+        """跨周期核查大额手工补扣款与薪酬特批二级审批/SoD 合规性（只读，拒绝 HRBP）。"""
+        return call_store(
+            lambda: svc.comp_get_exception_and_manual_adj_audit(
+                operator_id=operator_id,
+                start_period=start_period,
+                end_period=end_period,
+                department_id=department_id,
+                exception_type=exception_type,
+                min_abs_amount_yuan=min_abs_amount_yuan,
+                only_compliance_issues=only_compliance_issues,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_get_overtime_and_severance_analysis"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_get_overtime_and_severance_analysis"],
+    )
+    def comp_get_overtime_and_severance_analysis(
+        operator_id: str,
+        start_period: str,
+        end_period: str,
+        department_id: str | None = None,
+        group_by: str = "DEPARTMENT",
+    ) -> dict[str, Any]:
+        """专项拆解加班费占比与离职补偿成本（只读，人数 <3 隐藏人均补偿额）。"""
+        return call_store(
+            lambda: svc.comp_get_overtime_and_severance_analysis(
+                operator_id=operator_id,
+                start_period=start_period,
+                end_period=end_period,
+                department_id=department_id,
+                group_by=group_by,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["comp_query_compliance_audit_logs"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["comp_query_compliance_audit_logs"],
+    )
+    def comp_query_compliance_audit_logs(
+        operator_id: str,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        outcome: str | None = None,
+        error_code: str | None = None,
+        profile: str | None = None,
+        entity_type: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """跨周期追溯脱敏后的系统操作与鉴权审计日志（只读，拒绝 HRBP）。"""
+        return call_store(
+            lambda: svc.comp_query_compliance_audit_logs(
+                operator_id=operator_id,
+                start_at=start_at,
+                end_at=end_at,
+                outcome=outcome,
+                error_code=error_code,
+                profile=profile,
+                entity_type=entity_type,
+                limit=limit,
+                offset=offset,
+            )
+        )
+
+
 def build_server(
     profile: str,
     db: PayrollDB,
@@ -235,8 +406,10 @@ def build_server(
     if profile not in VALID_PROFILES:
         raise ValueError(f"不支持的 profile：{profile}，可选值：{VALID_PROFILES}")
     server = MCPServer(f"enterprise-payroll-{profile}")
-    svc = PayrollAuditService(db, bound_operator=bound_operator)
-    _register_payroll_audit_tools(server, svc)
+    if profile == "payroll_audit":
+        _register_payroll_audit_tools(server, PayrollAuditService(db, bound_operator=bound_operator))
+    else:
+        _register_comp_analytics_tools(server, CompAnalyticsService(db, bound_operator=bound_operator))
     return server
 
 

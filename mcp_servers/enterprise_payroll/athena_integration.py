@@ -22,6 +22,10 @@ class ProfileSpec:
 
 
 PROFILE_SPEC = ProfileSpec("payroll_audit", "薪酬异常核查", 8)
+PROFILE_SPECS: tuple[ProfileSpec, ...] = (
+    PROFILE_SPEC,
+    ProfileSpec("comp_analytics", "人力成本与合规分析", 7),
+)
 SERVER_PREFIX = "薪酬系统-"
 DEFAULT_ATHENA_URL = "http://127.0.0.1:8000"
 DEFAULT_CONTAINER_STATE_FILE = "/app/var/payroll-state/payroll.db"
@@ -31,6 +35,25 @@ PAYROLL_SUBAGENT_NAME = "算薪前异常核查与差异归因助手"
 PAYROLL_SUBAGENT_DESCRIPTION = (
     "基于薪酬系统只读核查与审计工具，执行算薪前异常预警扫描、月度差异归因、手工调整合规及审计日志问答。"
 )
+COMP_SUBAGENT_SLUG = "comp-analytics-auditor"
+COMP_SUBAGENT_NAME = "人力成本分析与薪酬合规审计助手"
+COMP_SUBAGENT_DESCRIPTION = (
+    "基于薪酬系统只读分析工具，执行多周期人力成本与预算对比、薪档合规核查、特批与手工调整审计及合规日志追溯。"
+)
+COMP_SUBAGENT_SYSTEM_PROMPT = """你是企业人力成本即席分析与薪酬合规审计助手，仅使用已挂载的只读分析与合规审计工具回答问题。
+
+工作流程：
+1. 若用户提到部门名称、季度或年份，先调用组织与周期目录工具解析精确的 department_id 与 YYYY-MM 周期区间；若存在模糊匹配，先列出候选项或清晰区分口径。
+2. 先查询跨周期预算对比、趋势或合规汇总，定位超支部门、异常驱动项或违规记录后再并行下钻（成本构成、加班费/离职补偿、薪档合规、特批审计或脱敏审计日志）。
+3. 严格依据工具返回的真实数值作答，禁止自行加总估算或编造百分比；若 has_budget 为 false 或相关指标为 null，直接声明当前暂无预算或样本。
+4. 遇到权限拒绝错误（跨部门、无审计权限或非授权角色）时，明确说明无权限范围，不推测受限数据。
+5. 面向业务人员使用自然语言输出，禁止披露内部工具名、数据库表名、真实员工姓名或任何个人敏感信息。
+
+输出结构：
+1. 统计口径：说明组织范围、计薪周期与预算对比基线。
+2. 核心指标：使用 Markdown 表格呈现关键数值，保持两位小数精度。
+3. 异常与归因：按“现象、证据数据、关联驱动/违规标记”逐项列出。
+4. 治理建议：给出面向对应角色的明确待办事项。"""
 PAYROLL_SUBAGENT_SYSTEM_PROMPT = """你是企业薪酬算薪前异常核查与月度差异归因助手，仅使用已挂载的只读核查与审计工具回答问题。
 
 工作流程：
@@ -149,19 +172,20 @@ def _server_payload(
     *,
     state_file: str,
     bound_operator: str | None = None,
+    spec: ProfileSpec = PROFILE_SPEC,
 ) -> dict[str, Any]:
     args = [
         "-m",
         "mcp_servers.enterprise_payroll.mcp_server",
         "--profile",
-        PROFILE_SPEC.profile,
+        spec.profile,
         "--state-file",
         state_file,
     ]
     if bound_operator:
         args.extend(["--bound-operator", bound_operator])
     return {
-        "name": f"{SERVER_PREFIX}{PROFILE_SPEC.profile}",
+        "name": f"{SERVER_PREFIX}{spec.profile}",
         "transport": "stdio",
         "command": "/usr/bin/python3",
         "args": args,
@@ -233,37 +257,79 @@ def register_profiles(
     state_file: str,
     bound_operator: str | None = None,
     rediscover: bool = False,
+    specs: tuple[ProfileSpec, ...] | None = None,
 ) -> list[dict[str, Any]]:
+    target_specs = specs if specs is not None else (PROFILE_SPEC,)
     existing_by_name = {srv["name"]: srv for srv in client.list_servers()}
-    target_name = f"{SERVER_PREFIX}{PROFILE_SPEC.profile}"
-    server = existing_by_name.get(target_name)
-    created = False
-    if server is None:
-        server = client.create_server(
-            _server_payload(state_file=state_file, bound_operator=bound_operator)
-        )
-        created = True
-    server_id = server["id"]
-    tools = client.list_tools(server_id)
-    rediscovered = False
-    if rediscover or len(tools) != PROFILE_SPEC.tool_count:
-        client.rediscover_server(server_id)
+    results: list[dict[str, Any]] = []
+    for spec in target_specs:
+        target_name = f"{SERVER_PREFIX}{spec.profile}"
+        server = existing_by_name.get(target_name)
+        created = False
+        if server is None:
+            server = client.create_server(
+                _server_payload(
+                    state_file=state_file,
+                    bound_operator=bound_operator,
+                    spec=spec,
+                )
+            )
+            created = True
+        server_id = server["id"]
         tools = client.list_tools(server_id)
-        rediscovered = True
-    templates_updated = ensure_tool_templates(client, tools)
-    return [
-        {
-            "profile": PROFILE_SPEC.profile,
-            "server_id": server_id,
-            "name": target_name,
-            "created": created,
-            "rediscovered": rediscovered,
-            "templates_updated": templates_updated,
-            "tool_count": len(tools),
-            "expected_tool_count": PROFILE_SPEC.tool_count,
-            "tool_ids": [t.get("tool_id") or t["id"] for t in tools],
-        }
-    ]
+        rediscovered = False
+        if rediscover or len(tools) != spec.tool_count:
+            client.rediscover_server(server_id)
+            tools = client.list_tools(server_id)
+            rediscovered = True
+        templates_updated = ensure_tool_templates(client, tools)
+        results.append(
+            {
+                "profile": spec.profile,
+                "server_id": server_id,
+                "name": target_name,
+                "created": created,
+                "rediscovered": rediscovered,
+                "templates_updated": templates_updated,
+                "tool_count": len(tools),
+                "expected_tool_count": spec.tool_count,
+                "tool_ids": [t.get("tool_id") or t["id"] for t in tools],
+            }
+        )
+    return results
+
+
+def ensure_comp_analytics_subagent(
+    client: AthenaClient,
+    *,
+    tool_ids: list[str],
+    model_profile_id: str | None = None,
+) -> dict[str, Any]:
+    existing = next(
+        (s for s in client.list_subagents() if s.get("slug") == COMP_SUBAGENT_SLUG),
+        None,
+    )
+    payload: dict[str, Any] = {
+        "slug": COMP_SUBAGENT_SLUG,
+        "name": COMP_SUBAGENT_NAME,
+        "description": COMP_SUBAGENT_DESCRIPTION,
+        "system_prompt": COMP_SUBAGENT_SYSTEM_PROMPT,
+        "allowed_tool_ids": tool_ids,
+        "max_llm_requests": 8,
+        "timeout_seconds": 120,
+        "visibility_scope": "company",
+        "enabled": True,
+    }
+    if model_profile_id:
+        payload["model_profile_id"] = model_profile_id
+    if existing is None:
+        return {"action": "created", "subagent": client.create_subagent(payload)}
+    patch = {**payload, "version": existing["version"]}
+    patch.pop("slug", None)
+    return {
+        "action": "updated",
+        "subagent": client.update_subagent(existing["id"], patch),
+    }
 
 
 def ensure_payroll_audit_subagent(
@@ -308,10 +374,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-file", default=DEFAULT_CONTAINER_STATE_FILE)
     parser.add_argument("--bind-operator", default="P9001")
     parser.add_argument("--rediscover", action="store_true")
+    parser.add_argument(
+        "--profile",
+        choices=("all", "payroll_audit", "comp_analytics"),
+        default="all",
+    )
     parser.add_argument("--skip-subagent", action="store_true")
     parser.add_argument("--model-profile-id", default=None)
     args = parser.parse_args(argv)
 
+    specs = (
+        PROFILE_SPECS
+        if args.profile == "all"
+        else tuple(s for s in PROFILE_SPECS if s.profile == args.profile)
+    )
     client = AthenaClient(args.athena_url)
     client.login_test_super_admin()
     servers = register_profiles(
@@ -319,14 +395,25 @@ def main(argv: list[str] | None = None) -> int:
         state_file=args.state_file,
         bound_operator=args.bind_operator,
         rediscover=args.rediscover,
+        specs=specs,
     )
     result: dict[str, Any] = {"servers": servers}
     if not args.skip_subagent:
-        result["subagent"] = ensure_payroll_audit_subagent(
-            client,
-            tool_ids=servers[0]["tool_ids"],
-            model_profile_id=args.model_profile_id,
-        )
+        subagents: dict[str, Any] = {}
+        for srv in servers:
+            if srv["profile"] == "payroll_audit":
+                subagents["payroll_audit"] = ensure_payroll_audit_subagent(
+                    client,
+                    tool_ids=srv["tool_ids"],
+                    model_profile_id=args.model_profile_id,
+                )
+            elif srv["profile"] == "comp_analytics":
+                subagents["comp_analytics"] = ensure_comp_analytics_subagent(
+                    client,
+                    tool_ids=srv["tool_ids"],
+                    model_profile_id=args.model_profile_id,
+                )
+        result["subagents"] = subagents
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

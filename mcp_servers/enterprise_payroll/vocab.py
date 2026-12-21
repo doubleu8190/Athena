@@ -7,6 +7,8 @@ ROLES: tuple[str, ...] = (
     "PAYROLL_AUDITOR",
     "FINANCE_REVIEWER",
     "INTERNAL_AUDITOR",
+    "CFO",
+    "HRD",
     "HRBP",
     "DEPT_MANAGER",
     "EMPLOYEE",
@@ -26,6 +28,25 @@ DETAIL_ALLOWED_ROLES: frozenset[str] = frozenset(
         "PAYROLL_SPECIALIST",
         "PAYROLL_AUDITOR",
         "INTERNAL_AUDITOR",
+    }
+)
+
+COMP_ANALYTICS_ALLOWED_ROLES: frozenset[str] = frozenset(
+    {
+        "CFO",
+        "HRD",
+        "HRBP",
+        "INTERNAL_AUDITOR",
+        "PAYROLL_AUDITOR",
+    }
+)
+
+COMP_AUDIT_SENSITIVE_ROLES: frozenset[str] = frozenset(
+    {
+        "CFO",
+        "HRD",
+        "INTERNAL_AUDITOR",
+        "PAYROLL_AUDITOR",
     }
 )
 
@@ -117,3 +138,39 @@ TOOL_NAMES: tuple[str, ...] = (
 MANUAL_ADJ_DOC_THRESHOLD_CENTS = 1_000_000
 CONFIDENTIAL_SMALL_SAMPLE_THRESHOLD = 3
 CONFIDENTIAL_POOL_CODE = "CONFIDENTIAL_POOL"
+SMALL_SAMPLE_MASKED_CODE = "SMALL_SAMPLE_MASKED"
+
+COMP_COST_GROUP_BY: tuple[str, ...] = (
+    "NONE",
+    "DEPARTMENT",
+    "PERIOD",
+    "COST_COMPONENT",
+)
+
+COMP_OT_SEV_GROUP_BY: tuple[str, ...] = ("DEPARTMENT", "PERIOD")
+
+EXCEPTION_TYPES: tuple[str, ...] = (
+    "BAND_OVERRIDE",
+    "OFF_CYCLE_RAISE",
+    "SEVERANCE_PACKAGE",
+    "LARGE_MANUAL_ADJ",
+    "RETENTION_BONUS",
+)
+
+COST_COMPONENTS: tuple[str, ...] = (
+    "BASE",
+    "OVERTIME",
+    "BONUS",
+    "SEVERANCE",
+    "EMPLOYER_CONTRIBUTION",
+)
+
+COMP_TOOL_NAMES: tuple[str, ...] = (
+    "comp_list_org_and_periods",
+    "comp_get_labor_cost_vs_budget",
+    "comp_get_cost_trend_and_drivers",
+    "comp_get_pay_band_compliance",
+    "comp_get_exception_and_manual_adj_audit",
+    "comp_get_overtime_and_severance_analysis",
+    "comp_query_compliance_audit_logs",
+)

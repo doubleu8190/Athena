@@ -10,7 +10,10 @@ from urllib.parse import parse_qs, urlparse
 
 from mcp_servers.enterprise_payroll.athena_integration import (
     AthenaClient,
+    COMP_SUBAGENT_SLUG,
     PAYROLL_SUBAGENT_SLUG,
+    PROFILE_SPECS,
+    ensure_comp_analytics_subagent,
     ensure_payroll_audit_subagent,
     register_profiles,
 )
@@ -74,8 +77,10 @@ def _make_handler(state: _FakeAthenaState):
             if parsed.path.startswith("/api/v1/admin/mcp/servers/") and parsed.path.endswith("/rediscover"):
                 sid = parsed.path.split("/")[-2]
                 state.rediscover_count += 1
+                srv_name = state.servers[sid]["name"]
+                count = 7 if srv_name.endswith("comp_analytics") else 8
                 state.tools_by_server[sid] = [
-                    {"id": f"tool_{i}", "name": f"pay_tool_{i}"} for i in range(1, 9)
+                    {"id": f"{sid}_tool_{i}", "name": f"pay_tool_{i}"} for i in range(1, count + 1)
                 ]
                 self._send_json(200, {"ok": True})
                 return
@@ -134,7 +139,22 @@ class AthenaIntegrationTest(unittest.TestCase):
             )
             self.assertEqual(updated["action"], "updated")
             self.assertEqual(updated["subagent"]["version"], 2)
-            self.assertEqual(state.rediscover_count, 1)
+
+            both = register_profiles(
+                client,
+                state_file="/tmp/payroll.db",
+                bound_operator="P9008",
+                specs=PROFILE_SPECS,
+            )
+            self.assertEqual(len(both), 2)
+            self.assertEqual(both[0]["tool_count"], 8)
+            self.assertEqual(both[1]["tool_count"], 7)
+
+            comp_sub = ensure_comp_analytics_subagent(client, tool_ids=both[1]["tool_ids"])
+            self.assertEqual(comp_sub["action"], "created")
+            self.assertEqual(comp_sub["subagent"]["slug"], COMP_SUBAGENT_SLUG)
+            self.assertEqual(len(comp_sub["subagent"]["allowed_tool_ids"]), 7)
+            self.assertEqual(state.rediscover_count, 2)
         finally:
             httpd.shutdown()
             httpd.server_close()

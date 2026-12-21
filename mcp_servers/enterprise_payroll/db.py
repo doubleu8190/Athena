@@ -31,6 +31,9 @@ ALL_TABLES: tuple[str, ...] = (
     "tax_social_ledgers",
     "payroll_variance_alerts",
     "payroll_audit_logs",
+    "department_labor_budgets",
+    "compensation_bands",
+    "comp_exception_approvals",
 )
 
 TABLE_DDL = """
@@ -68,6 +71,9 @@ CREATE TABLE IF NOT EXISTS employees (
     managed_department_ids_json TEXT NOT NULL,
     bank_account_last4 TEXT NOT NULL,
     bank_account_hash TEXT NOT NULL,
+    job_family TEXT NOT NULL DEFAULT 'GENERAL',
+    city_tier TEXT NOT NULL DEFAULT 'T1',
+    band_id TEXT,
     FOREIGN KEY (department_id) REFERENCES departments(department_id),
     FOREIGN KEY (pay_group_id) REFERENCES pay_groups(pay_group_id)
 );
@@ -223,6 +229,54 @@ CREATE TABLE IF NOT EXISTS payroll_audit_logs (
     detail_json TEXT
 );
 
+CREATE TABLE IF NOT EXISTS department_labor_budgets (
+    budget_id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL,
+    fiscal_year INTEGER NOT NULL,
+    period TEXT NOT NULL,
+    budget_headcount INTEGER NOT NULL,
+    budget_gross_cents INTEGER NOT NULL,
+    budget_employer_cost_cents INTEGER NOT NULL,
+    budget_overtime_cents INTEGER NOT NULL,
+    budget_bonus_cents INTEGER NOT NULL,
+    budget_severance_cents INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    UNIQUE(department_id, period),
+    FOREIGN KEY (department_id) REFERENCES departments(department_id)
+);
+
+CREATE TABLE IF NOT EXISTS compensation_bands (
+    band_id TEXT PRIMARY KEY,
+    job_family TEXT NOT NULL,
+    level TEXT NOT NULL,
+    city_tier TEXT NOT NULL,
+    min_monthly_base_cents INTEGER NOT NULL,
+    mid_monthly_base_cents INTEGER NOT NULL,
+    max_monthly_base_cents INTEGER NOT NULL,
+    effective_from TEXT NOT NULL,
+    effective_to TEXT
+);
+
+CREATE TABLE IF NOT EXISTS comp_exception_approvals (
+    exception_id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    department_id TEXT NOT NULL,
+    period TEXT NOT NULL,
+    exception_type TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    justification TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    level1_approver TEXT,
+    level2_approver TEXT,
+    required_approval_level INTEGER NOT NULL DEFAULT 1,
+    approval_status TEXT NOT NULL,
+    approved_at TEXT,
+    related_run_id TEXT,
+    supporting_doc_ref TEXT,
+    FOREIGN KEY (employee_id) REFERENCES employees(employee_id),
+    FOREIGN KEY (department_id) REFERENCES departments(department_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_pay_runs_period ON payroll_runs(period, pay_group_id);
 CREATE INDEX IF NOT EXISTS idx_pay_results_run_dept ON payroll_employee_results(run_id, department_id);
 CREATE INDEX IF NOT EXISTS idx_pay_items_run_emp ON payroll_line_items(run_id, employee_id);
@@ -231,6 +285,8 @@ CREATE INDEX IF NOT EXISTS idx_alerts_run_sev ON payroll_variance_alerts(run_id,
 CREATE INDEX IF NOT EXISTS idx_manual_adj_run ON manual_adjustments(run_id, approval_status);
 CREATE INDEX IF NOT EXISTS idx_hr_events_emp ON hr_personnel_events(employee_id, effective_date);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_time ON payroll_audit_logs(occurred_at, outcome);
+CREATE INDEX IF NOT EXISTS idx_dept_budgets_period ON department_labor_budgets(department_id, period);
+CREATE INDEX IF NOT EXISTS idx_comp_exc_period ON comp_exception_approvals(period, exception_type, approval_status);
 """
 
 
@@ -314,11 +370,35 @@ class PayrollDB:
         with self._init_lock:
             with self.connect() as conn:
                 conn.executescript(TABLE_DDL)
+                self._migrate_employee_columns(conn)
                 count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
                 if count == 0:
                     from mcp_servers.enterprise_payroll.seed_data import seed_baseline
 
                     seed_baseline(conn)
+                    return
+                band_count = conn.execute("SELECT COUNT(*) FROM compensation_bands").fetchone()[0]
+                if band_count == 0:
+                    from mcp_servers.enterprise_payroll.seed_data import (
+                        seed_comp_analytics_extension,
+                    )
+
+                    seed_comp_analytics_extension(conn)
+
+    @staticmethod
+    def _migrate_employee_columns(conn: sqlite3.Connection) -> None:
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(employees)").fetchall()
+        }
+        additions = (
+            ("job_family", "TEXT NOT NULL DEFAULT 'GENERAL'"),
+            ("city_tier", "TEXT NOT NULL DEFAULT 'T1'"),
+            ("band_id", "TEXT"),
+        )
+        for col_name, col_def in additions:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE employees ADD COLUMN {col_name} {col_def}")
 
     def reset_to_baseline(self) -> dict[str, Any]:
         from mcp_servers.enterprise_payroll.seed_data import seed_baseline

@@ -229,6 +229,53 @@ def assert_run_access(
     return True
 
 
+def is_hrbp_only(ctx: OperatorContext) -> bool:
+    return "HRBP" in ctx.roles and ctx.roles.isdisjoint(
+        {"CFO", "HRD", "INTERNAL_AUDITOR", "PAYROLL_AUDITOR"}
+    )
+
+
+def should_pseudonymize_in_comp_analytics(ctx: OperatorContext) -> bool:
+    return bool(ctx.roles & {"CFO", "HRD", "INTERNAL_AUDITOR", "HRBP"})
+
+
+def resolve_allowed_department_ids(
+    conn: sqlite3.Connection,
+    ctx: OperatorContext,
+    requested_department_id: str | None = None,
+) -> frozenset[str] | None:
+    """解析操作人在分析工具中可访问的部门集合；None 表示全公司。"""
+    req_dept = requested_department_id.strip() if requested_department_id and requested_department_id.strip() else None
+    if not is_hrbp_only(ctx):
+        if req_dept is None:
+            return None
+        return get_subtree_department_ids(conn, req_dept)
+
+    allowed: set[str] = set()
+    for managed_id in ctx.managed_department_ids:
+        allowed.update(get_subtree_department_ids(conn, managed_id))
+    if not allowed:
+        raise PayrollError(
+            ErrorCode.DEPARTMENT_SCOPE_DENIED,
+            f"HRBP {ctx.employee_id} 未分配管辖部门。",
+            {"operator_id": ctx.employee_id},
+        )
+    if req_dept is None:
+        return frozenset(allowed)
+    requested_subtree = get_subtree_department_ids(conn, req_dept)
+    if not requested_subtree.issubset(allowed):
+        raise PayrollError(
+            ErrorCode.DEPARTMENT_SCOPE_DENIED,
+            f"操作人 {ctx.employee_id} 无权访问部门 {req_dept} 的人力成本数据。",
+            {
+                "operator_id": ctx.employee_id,
+                "requested_department_id": req_dept,
+                "allowed_root_departments": sorted(ctx.managed_department_ids),
+            },
+        )
+    return requested_subtree
+
+
 def get_subtree_department_ids(
     conn: sqlite3.Connection, root_dept_id: str
 ) -> frozenset[str]:

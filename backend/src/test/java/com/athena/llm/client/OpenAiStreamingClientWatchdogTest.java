@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 
 class OpenAiStreamingClientWatchdogTest {
 
+    private final LlmStreamWatchdog watchdog = new LlmStreamWatchdog();
+
     @Test
     void blockingCancellationChecksDoNotStarveWatchdogTimersOrOverlapPerStream() throws Exception {
         CountDownLatch blockGate = new CountDownLatch(1);
@@ -26,7 +28,7 @@ class OpenAiStreamingClientWatchdogTest {
         AtomicBoolean cancelled2 = new AtomicBoolean(false);
         AtomicBoolean timedOut = new AtomicBoolean(false);
 
-        ScheduledFuture<?> watch1 = OpenAiStreamingClient.scheduleCancellationWatch(
+        ScheduledFuture<?> watch1 = watchdog.scheduleCancellationWatch(
                 () -> {
                     stream1Checks.incrementAndGet();
                     entered1.countDown();
@@ -43,7 +45,7 @@ class OpenAiStreamingClientWatchdogTest {
                 new AtomicReference<>(),
                 new AtomicReference<>());
 
-        ScheduledFuture<?> watch2 = OpenAiStreamingClient.scheduleCancellationWatch(
+        ScheduledFuture<?> watch2 = watchdog.scheduleCancellationWatch(
                 () -> {
                     stream2Checks.incrementAndGet();
                     entered2.countDown();
@@ -67,7 +69,7 @@ class OpenAiStreamingClientWatchdogTest {
 
             // 即使两个阻塞取消检查同时挂起，第三个流的总超时定时器仍能准时触发
             long startMs = System.currentTimeMillis();
-            timeoutFuture = OpenAiStreamingClient.scheduleTotalTimeoutMillis(
+            timeoutFuture = watchdog.scheduleTotalTimeoutMillis(
                     60,
                     timedOut,
                     new AtomicReference<>(),
@@ -99,7 +101,7 @@ class OpenAiStreamingClientWatchdogTest {
         AtomicInteger checks = new AtomicInteger(0);
         AtomicBoolean cancelled = new AtomicBoolean(false);
         ScheduledFuture<?> watch =
-                OpenAiStreamingClient.scheduleCancellationWatch(
+                watchdog.scheduleCancellationWatch(
                         () -> {
                             if (checks.incrementAndGet() == 1) {
                                 throw new IllegalStateException("transient status query failure");

@@ -3,7 +3,10 @@ package com.athena.run.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.JacksonConfig;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmContentPart;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolCall;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
@@ -67,37 +70,19 @@ class RunContextSnapshotStoreTest {
                             new RunContextSnapshotStore(
                                     ctx.redis(), clock, true, Duration.ofHours(12), 1024 * 1024);
 
-                    List<ChatMessage> messages =
+                    List<LlmMessage> messages =
                             List.of(
-                                    ChatMessage.ofText("system", "sys"),
-                                    ChatMessage.ofParts(
-                                            "user",
+                                    LlmMessage.ofText(LlmRole.SYSTEM, "sys"),
+                                    LlmMessage.ofParts(
+                                            LlmRole.USER,
                                             List.of(
-                                                    Map.of("type", "text", "text", "hello"),
-                                                    Map.of(
-                                                            "type",
-                                                            "image_url",
-                                                            "image_url",
-                                                            Map.of(
-                                                                    "url",
-                                                                    "https://example.com/a.png")))),
-                                    new ChatMessage(
-                                            "assistant",
+                                                    new LlmContentPart.TextPart("hello"),
+                                                    new LlmContentPart.ImageDataPart(
+                                                            "image/png", "AQID"))),
+                                    LlmMessage.ofAssistantToolCalls(
                                             "",
-                                            null,
-                                            List.of(
-                                                    Map.of(
-                                                            "id",
-                                                            "call_1",
-                                                            "type",
-                                                            "function",
-                                                            "function",
-                                                            Map.of(
-                                                                    "name",
-                                                                    "ping",
-                                                                    "arguments",
-                                                                    "{}")))),
-                                    ChatMessage.ofToolResult("call_1", "pong"));
+                                            List.of(new LlmToolCall("call_1", "ping", "{}"))),
+                                    LlmMessage.ofToolResult("call_1", "pong"));
                     RunContextSnapshot snapshot =
                             new RunContextSnapshot(
                                     RunContextSnapshotStore.SCHEMA_VERSION,
@@ -120,10 +105,10 @@ class RunContextSnapshotStoreTest {
                     assertThat(restored.lastExecutionSequence()).isEqualTo(12L);
                     assertThat(restored.executionPrefixEndIndex()).isEqualTo(2);
                     assertThat(restored.messages()).hasSize(4);
-                    assertThat(restored.messages().get(1).content()).isInstanceOf(List.class);
+                    assertThat(restored.messages().get(1).parts()).hasSize(2);
                     assertThat(restored.messages().get(2).toolCalls()).hasSize(1);
                     assertThat(restored.messages().get(3).toolCallId()).isEqualTo("call_1");
-                    assertThat(restored.messages().get(3).content()).isEqualTo("pong");
+                    assertThat(restored.messages().get(3).plainText()).isEqualTo("pong");
                 });
     }
 
@@ -156,8 +141,13 @@ class RunContextSnapshotStoreTest {
                                                             Map.of(
                                                                     "role",
                                                                     "user",
-                                                                    "content",
-                                                                    "hi"))));
+                                                                    "parts",
+                                                                    List.of(
+                                                                            Map.of(
+                                                                                    "type",
+                                                                                    "text",
+                                                                                    "text",
+                                                                                    "hi"))))));
                     ctx.redis()
                             .opsForHash()
                             .put(key, RunContextSnapshotStore.FIELD_PAYLOAD, json);
@@ -169,7 +159,7 @@ class RunContextSnapshotStoreTest {
                     Optional<RunContextSnapshot> loaded = store.load(runId);
                     assertThat(loaded).isPresent();
                     assertThat(loaded.get().messages()).hasSize(1);
-                    assertThat(loaded.get().messages().get(0).content()).isEqualTo("hi");
+                    assertThat(loaded.get().messages().get(0).plainText()).isEqualTo("hi");
                 });
     }
 
@@ -239,7 +229,7 @@ class RunContextSnapshotStoreTest {
                     RunContextSnapshot snap = new RunContextSnapshot(
                             RunContextSnapshotStore.SCHEMA_VERSION,
                             runId, 2L, 10L, 15L, 2,
-                            List.of(ChatMessage.ofText("system", "sys")),
+                            List.of(LlmMessage.ofText(LlmRole.SYSTEM, "sys")),
                             clock.instant(),
                             midState);
                     store.save(snap);
@@ -279,7 +269,7 @@ class RunContextSnapshotStoreTest {
                 1L,
                 50L,
                 1,
-                List.of(ChatMessage.ofText("user", "长".repeat(500))),
+                List.of(LlmMessage.ofText(LlmRole.USER, "长".repeat(500))),
                 clock.instant());
     }
 
@@ -291,7 +281,7 @@ class RunContextSnapshotStoreTest {
                 1L,
                 lastExecSeq,
                 1,
-                List.of(ChatMessage.ofText("user", "hello")),
+                List.of(LlmMessage.ofText(LlmRole.USER, "hello")),
                 clock.instant());
     }
 }

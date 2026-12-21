@@ -94,10 +94,10 @@ final class AnthropicMessageNormalizer {
         }
         for (Turn turn : turns) {
             List<ContentBlockParam> params = toNonEmptyBlockParams(turn.blocks);
-            builder.addMessage(MessageParam.builder()
-                    .role(turn.isUser ? MessageParam.Role.USER : MessageParam.Role.ASSISTANT)
-                    .contentOfBlockParams(params)
-                    .build());
+            MessageParam messageParam = turn.isUser
+                    ? MessageParam.ofUserOfContentBlockParams(params)
+                    : MessageParam.ofAssistantOfContentBlockParams(params);
+            builder.addMessage(messageParam);
         }
     }
 

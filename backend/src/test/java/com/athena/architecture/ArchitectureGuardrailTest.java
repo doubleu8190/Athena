@@ -57,6 +57,39 @@ class ArchitectureGuardrailTest {
                                 + String.join("\n", newCycleEdges));
     }
 
+    @Test
+    void business_packages_must_not_depend_on_llm_provider_or_sdks() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            String pkg = origin.getPackageName();
+            if ("com.athena.llm".equals(pkg) || pkg.startsWith("com.athena.llm.")) {
+                continue;
+            }
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetPkg = dep.getTargetClass().getPackageName();
+                if ("com.athena.llm.provider".equals(targetPkg)
+                        || targetPkg.startsWith("com.athena.llm.provider.")
+                        || "com.openai".equals(targetPkg)
+                        || targetPkg.startsWith("com.openai.")
+                        || "com.anthropic".equals(targetPkg)
+                        || targetPkg.startsWith("com.anthropic.")) {
+                    violations.add(origin.getName() + " -> " + dep.getTargetClass().getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () ->
+                        "com.athena.llm 之外的业务包禁止直接依赖 provider 实现或 OpenAI/Anthropic SDK：\n"
+                                + String.join("\n", violations));
+    }
+
     private static Map<String, Set<String>> buildTopLevelPackageGraph(JavaClasses classes) {
         Map<String, Set<String>> graph = new HashMap<>();
         for (JavaClass origin : classes) {

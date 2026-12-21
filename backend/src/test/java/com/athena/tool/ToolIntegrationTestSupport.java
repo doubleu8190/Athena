@@ -22,11 +22,14 @@ import com.athena.config.properties.ToolProperties;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.service.SessionFileService;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.client.LlmClient;
 import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
-import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
+import com.athena.llm.provider.LlmProviderDriverRegistry;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.mapper.McpServerMapper;
@@ -405,8 +408,16 @@ public final class ToolIntegrationTestSupport {
         }
 
         @Bean
+        LlmProviderDriverRegistry llmProviderDriverRegistry(OkHttpClient okHttpClient) {
+            return LlmGatewayTestFactory.createDriverRegistry(
+                    okHttpClient, JacksonConfig.sharedJsonMapper());
+        }
+
+        @Bean
         ModelProfileService modelProfileService(
                 LlmModelProfileVersionMapper profileMapper,
+                LlmProviderMapper providerMapper,
+                LlmProviderDriverRegistry driverRegistry,
                 LlmDefaultModelProfileMapper defaultMapper,
                 LlmCompressionPolicyVersionMapper policyVersionMapper,
                 LlmCurrentCompressionPolicyMapper currentPolicyMapper,
@@ -417,6 +428,8 @@ public final class ToolIntegrationTestSupport {
                 Clock clock) {
             return new ModelProfileService(
                     profileMapper,
+                    providerMapper,
+                    driverRegistry,
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
@@ -427,14 +440,13 @@ public final class ToolIntegrationTestSupport {
         }
 
         @Bean
-        OpenAiStreamingClient openAiStreamingClient(
-                OkHttpClient okHttpClient, LlmProperties llmProperties) {
-            return new OpenAiStreamingClient(okHttpClient, llmProperties);
+        LlmClient llmClient(OkHttpClient okHttpClient, LlmProperties llmProperties) {
+            return LlmGatewayTestFactory.createGateway(okHttpClient, llmProperties);
         }
 
         @Bean
         ApprovalSummaryTemplateGenerator approvalSummaryTemplateGenerator(
-                ModelProfileService modelProfileService, OpenAiStreamingClient llmClient) {
+                ModelProfileService modelProfileService, LlmClient llmClient) {
             return new ApprovalSummaryTemplateGenerator(modelProfileService, llmClient);
         }
     }
@@ -776,6 +788,7 @@ public final class ToolIntegrationTestSupport {
                                     ResourceVisibilityGrantMapper.class,
                                     AuthSessionMapper.class,
                                     LlmModelProfileVersionMapper.class,
+                                    LlmProviderMapper.class,
                                     LlmDefaultModelProfileMapper.class,
                                     LlmCompressionPolicyVersionMapper.class,
                                     LlmCurrentCompressionPolicyMapper.class));
@@ -819,6 +832,9 @@ public final class ToolIntegrationTestSupport {
                 appCtx.registerBean(
                         LlmModelProfileVersionMapper.class,
                         () -> sqlSession.getMapper(LlmModelProfileVersionMapper.class));
+                appCtx.registerBean(
+                        LlmProviderMapper.class,
+                        () -> sqlSession.getMapper(LlmProviderMapper.class));
                 appCtx.registerBean(
                         LlmDefaultModelProfileMapper.class,
                         () -> sqlSession.getMapper(LlmDefaultModelProfileMapper.class));
@@ -1228,19 +1244,28 @@ public final class ToolIntegrationTestSupport {
                             ts,
                             ts);
                     jdbc.update(
-                            "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url,"
-                                    + " model, api_key_ciphertext, api_key_nonce,"
-                                    + " api_key_encryption_key_version, context_window_tokens,"
+                            "INSERT INTO llm_providers (id, name, driver_key, base_url,"
+                                    + " api_key_ciphertext, api_key_nonce,"
+                                    + " api_key_encryption_key_version, enabled, created_at,"
+                                    + " updated_at)"
+                                    + " VALUES ('llmprov_tool_it', 'Tool IT Provider', 'openai',"
+                                    + " 'http://localhost', ?::bytea, ?::bytea, 1, true, ?, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
+                            new byte[] {1},
+                            new byte[] {1},
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "INSERT INTO llm_model_profile_versions (id, provider_id, name,"
+                                    + " protocol, base_url, model, context_window_tokens,"
                                     + " tokenizer_encoding, max_output_tokens,"
                                     + " request_timeout_seconds, execution_timeout_seconds,"
                                     + " max_concurrency, created_at, updated_at)"
-                                    + " VALUES (?, 'Tool IT Model', 'chat_completions',"
-                                    + " 'http://localhost', 'test-model', ?::bytea, ?::bytea, 1,"
+                                    + " VALUES (?, 'llmprov_tool_it', 'Tool IT Model',"
+                                    + " 'chat_completions', 'http://localhost', 'test-model',"
                                     + " 8192, 'cl100k_base', 2048, 30, 60, 4, ?, ?)"
                                     + " ON CONFLICT (id) DO NOTHING",
                             modelProfileId,
-                            new byte[] {1},
-                            new byte[] {1},
                             ts,
                             ts);
                     jdbc.update(

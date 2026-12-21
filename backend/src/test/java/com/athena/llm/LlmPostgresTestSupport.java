@@ -1,12 +1,11 @@
 package com.athena.llm;
 
-
-import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.JacksonConfig;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.llm.controller.LlmController;
@@ -14,6 +13,12 @@ import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
+import com.athena.llm.model.LlmModels.LlmProviderCreateRequest;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
+import com.athena.llm.provider.LlmProviderDriverRegistry;
+import com.athena.llm.provider.StandardOpenAiDriver;
+import com.athena.llm.service.LlmProviderService;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.enums.AuthProvider;
@@ -47,6 +52,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
+import okhttp3.OkHttpClient;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
@@ -88,12 +94,14 @@ public final class LlmPostgresTestSupport {
             McpProperties mcpProperties,
             LlmProperties llmProperties,
             LlmModelProfileVersionMapper profileMapper,
+            LlmProviderMapper providerMapper,
             LlmDefaultModelProfileMapper defaultMapper,
             LlmCompressionPolicyVersionMapper policyVersionMapper,
             LlmCurrentCompressionPolicyMapper currentPolicyMapper,
             AuthSessionMapper authSessionMapper,
             UserMapper userMapper,
             ModelProfileService modelProfileService,
+            LlmProviderService providerService,
             MockMvc mockMvc) {}
 
     @FunctionalInterface
@@ -111,8 +119,36 @@ public final class LlmPostgresTestSupport {
         }
 
         @Bean
+        LlmProviderDriverRegistry driverRegistry() {
+            return LlmGatewayTestFactory.createDriverRegistry(
+                    new OkHttpClient(), JacksonConfig.sharedJsonMapper());
+        }
+
+        @Bean
+        LlmProviderService llmProviderService(
+                LlmProviderMapper providerMapper,
+                LlmModelProfileVersionMapper profileMapper,
+                LlmProviderDriverRegistry driverRegistry,
+                AuthSessionMapper authSessionMapper,
+                UserMapper userMapper,
+                McpProperties mcpProperties,
+                PlatformTransactionManager transactionManager,
+                Clock clock) {
+            return new LlmProviderService(
+                    providerMapper,
+                    profileMapper,
+                    driverRegistry,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    mcpProperties,
+                    transactionManager,
+                    clock);
+        }
+
+        @Bean
         ModelProfileService modelProfileService(
                 LlmModelProfileVersionMapper profileMapper,
+                LlmProviderMapper providerMapper,
+                LlmProviderDriverRegistry driverRegistry,
                 LlmDefaultModelProfileMapper defaultMapper,
                 LlmCompressionPolicyVersionMapper policyVersionMapper,
                 LlmCurrentCompressionPolicyMapper currentPolicyMapper,
@@ -123,6 +159,8 @@ public final class LlmPostgresTestSupport {
                 Clock clock) {
             return new ModelProfileService(
                     profileMapper,
+                    providerMapper,
+                    driverRegistry,
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
@@ -177,6 +215,7 @@ public final class LlmPostgresTestSupport {
             configuration.setMapUnderscoreToCamelCase(true);
             configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);
             configuration.addMapper(LlmModelProfileVersionMapper.class);
+            configuration.addMapper(LlmProviderMapper.class);
             configuration.addMapper(LlmDefaultModelProfileMapper.class);
             configuration.addMapper(LlmCompressionPolicyVersionMapper.class);
             configuration.addMapper(LlmCurrentCompressionPolicyMapper.class);
@@ -225,6 +264,9 @@ public final class LlmPostgresTestSupport {
                         LlmModelProfileVersionMapper.class,
                         () -> sqlSession.getMapper(LlmModelProfileVersionMapper.class));
                 appCtx.registerBean(
+                        LlmProviderMapper.class,
+                        () -> sqlSession.getMapper(LlmProviderMapper.class));
+                appCtx.registerBean(
                         LlmDefaultModelProfileMapper.class,
                         () -> sqlSession.getMapper(LlmDefaultModelProfileMapper.class));
                 appCtx.registerBean(
@@ -241,7 +283,8 @@ public final class LlmPostgresTestSupport {
                 appCtx.refresh();
 
                 ModelProfileService service = appCtx.getBean(ModelProfileService.class);
-                MockMvc mockMvc = standaloneMockMvc(service);
+                LlmProviderService providerService = appCtx.getBean(LlmProviderService.class);
+                MockMvc mockMvc = standaloneMockMvc(service, providerService);
                 LlmTestContext ctx =
                         new LlmTestContext(
                                 jdbc,
@@ -249,12 +292,14 @@ public final class LlmPostgresTestSupport {
                                 mcpProps,
                                 llmProps,
                                 appCtx.getBean(LlmModelProfileVersionMapper.class),
+                                appCtx.getBean(LlmProviderMapper.class),
                                 appCtx.getBean(LlmDefaultModelProfileMapper.class),
                                 appCtx.getBean(LlmCompressionPolicyVersionMapper.class),
                                 appCtx.getBean(LlmCurrentCompressionPolicyMapper.class),
                                 appCtx.getBean(AuthSessionMapper.class),
                                 appCtx.getBean(UserMapper.class),
                                 service,
+                                providerService,
                                 mockMvc);
                 action.run(ctx);
             }
@@ -263,13 +308,29 @@ public final class LlmPostgresTestSupport {
         }
     }
 
-    public static MockMvc standaloneMockMvc(ModelProfileService service) {
+    public static LlmProviderResponse createOpenAiProvider(
+            LlmTestContext ctx, AuthContext admin, String name, String baseUrl, String apiKey) {
+        return ctx.providerService()
+                .createProvider(
+                        admin,
+                        new LlmProviderCreateRequest(
+                                name,
+                                StandardOpenAiDriver.DRIVER_KEY,
+                                apiKey,
+                                baseUrl,
+                                null,
+                                false))
+                .provider();
+    }
+
+    public static MockMvc standaloneMockMvc(
+            ModelProfileService service, LlmProviderService providerService) {
         ObjectMapper webMapper =
                 JacksonConfig.sharedJsonMapper()
                         .copy()
                         .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
                         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        return MockMvcBuilders.standaloneSetup(new LlmController(service))
+        return MockMvcBuilders.standaloneSetup(new LlmController(service, providerService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(webMapper))
                 .build();

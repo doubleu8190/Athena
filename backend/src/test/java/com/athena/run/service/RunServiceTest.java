@@ -405,6 +405,9 @@ class RunServiceTest {
                     com.athena.llm.model.LlmModels.ModelSnapshot ms =
                             new com.athena.llm.model.LlmModels.ModelSnapshot(
                                     prof.id(),
+                                    "llmprov_seed",
+                                    "openai_compatible",
+                                    com.athena.llm.enums.LlmProtocol.CHAT_COMPLETIONS,
                                     "GPT-4o",
                                     "gpt-4o-mini",
                                     "General",
@@ -609,6 +612,9 @@ class RunServiceTest {
                     sbxRun.setModelSnapshot(
                             new com.athena.llm.model.LlmModels.ModelSnapshot(
                                     prof.id(),
+                                    "llmprov_seed",
+                                    "openai_compatible",
+                                    com.athena.llm.enums.LlmProtocol.CHAT_COMPLETIONS,
                                     "GPT-4o",
                                     "gpt-4o-mini",
                                     "General",

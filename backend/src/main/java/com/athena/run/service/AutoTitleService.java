@@ -2,10 +2,11 @@ package com.athena.run.service;
 
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmCompleteResult;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmRole;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import java.util.List;
@@ -42,14 +43,14 @@ public class AutoTitleService {
 
     private final SessionMapper sessionMapper;
     private final ModelProfileService modelProfileService;
-    private final OpenAiStreamingClient llmClient;
+    private final LlmClient llmClient;
     private final Semaphore generationSlots = new Semaphore(MAX_CONCURRENT_GENERATIONS);
     private final Set<String> inFlightSessions = ConcurrentHashMap.newKeySet();
 
     public AutoTitleService(
             SessionMapper sessionMapper,
             ModelProfileService modelProfileService,
-            OpenAiStreamingClient llmClient) {
+            LlmClient llmClient) {
         this.sessionMapper = sessionMapper;
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
@@ -119,18 +120,16 @@ public class AutoTitleService {
                     userText.length() > AUTO_TITLE_PROMPT_INPUT_MAX_CHARS
                             ? userText.substring(0, AUTO_TITLE_PROMPT_INPUT_MAX_CHARS)
                             : userText;
-            ChatCompletionRequest req =
-                    new ChatCompletionRequest(
-                            List.of(
-                                    ChatMessage.ofText("system", AUTO_TITLE_SYSTEM_PROMPT),
-                                    ChatMessage.ofText("user", buildAutoTitleUserPrompt(excerpt))),
-                            null,
-                            null,
-                            AUTO_TITLE_MAX_OUTPUT_TOKENS,
-                            0.2,
-                            AUTO_TITLE_TIMEOUT_SECONDS,
-                            null);
-            CompleteResult result = llmClient.complete(runtime, req);
+            LlmRequest req = LlmRequest.builder()
+                    .messages(List.of(
+                            LlmMessage.ofText(LlmRole.SYSTEM, AUTO_TITLE_SYSTEM_PROMPT),
+                            LlmMessage.ofText(LlmRole.USER, buildAutoTitleUserPrompt(excerpt))))
+                    .maxTokens(AUTO_TITLE_MAX_OUTPUT_TOKENS)
+                    .temperature(0.2)
+                    .timeoutSeconds(AUTO_TITLE_TIMEOUT_SECONDS)
+                    .sessionId(sessionId)
+                    .build();
+            LlmCompleteResult result = llmClient.complete(runtime, req);
             title = sanitizeGeneratedTitle(result.content());
         } catch (Exception e) {
             log.warn("auto_title_llm_failed session_id={} err={}", sessionId, e.getMessage());

@@ -4,23 +4,26 @@ import com.athena.common.Ids;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
-import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
-import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
-import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmClientException;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmStreamListener;
+import com.athena.llm.client.LlmStreamResult;
+import com.athena.llm.client.LlmToolChoice;
+import com.athena.llm.client.LlmToolDefinition;
+import com.athena.llm.client.LlmUsage;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.enums.ConversationMessageStatus;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessagePart;
-import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
@@ -59,7 +62,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Run 单次异步执行引擎：组装系统提示词、上下文预算检查与压缩、OpenAI 流式推流、工具桥接及结果落库。
+ * Run 单次异步执行引擎：组装系统提示词、上下文预算检查与压缩、统一 LLM 流式推流、工具桥接及结果落库。
  */
 @Component
 public class RunExecutor {
@@ -72,7 +75,7 @@ public class RunExecutor {
     private final ConversationMessageMapper conversationMessageMapper;
     private final ExecutionMessageWriter executionMessageWriter;
     private final ModelProfileService modelProfileService;
-    private final OpenAiStreamingClient llmClient;
+    private final LlmClient llmClient;
     private final ToolExecutionBridge toolBridge;
     private final ToolRoundCoordinator toolRoundCoordinator;
     private final RunEventPublisher eventPublisher;
@@ -94,7 +97,7 @@ public class RunExecutor {
             ConversationMessageMapper conversationMessageMapper,
             ExecutionMessageWriter executionMessageWriter,
             ModelProfileService modelProfileService,
-            OpenAiStreamingClient llmClient,
+            LlmClient llmClient,
             ToolExecutionBridge toolBridge,
             ToolRoundCoordinator toolRoundCoordinator,
             RunEventPublisher eventPublisher,
@@ -156,8 +159,8 @@ public class RunExecutor {
                 return;
             }
 
-            List<Map<String, Object>> tools = toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run),
-                    options.tools());
+            List<LlmToolDefinition> tools = RunContextAssembler.toToolDefinitions(
+                    toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run), options.tools()));
             CompressionEventListener compressionListener = buildCompressionEventListener(run, state.subagentRun);
             boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
 
@@ -311,7 +314,7 @@ public class RunExecutor {
             state.usedRounds++;
             ctx.run.setLlmRequestCount(state.usedRounds);
 
-            StreamResult result = streamLlmRound(ctx, state, round);
+            LlmStreamResult result = streamLlmRound(ctx, state, round);
             state.usage.record(result.usage());
             if (result.usage() != null && result.usage().cachedInputTokens() != null) {
                 log.info(
@@ -337,7 +340,9 @@ public class RunExecutor {
                 if (!state.emptyResponseRetried && state.usedRounds < state.maxRounds) {
                     state.emptyResponseRetried = true;
                     log.warn("run_empty_response_retry run_id={} round={}", state.runId, round + 1);
-                    ctx.messages.add(ChatMessage.ofText("user", "上一轮未返回有效文本或工具调用。请根据已有上下文直接给出明确回复，或调用所需工具完成任务。"));
+                    ctx.messages.add(LlmMessage.ofText(
+                            LlmRole.USER,
+                            "上一轮未返回有效文本或工具调用。请根据已有上下文直接给出明确回复，或调用所需工具完成任务。"));
                     continue;
                 }
                 return LoopOutcome.failed("llm_empty_response");
@@ -350,7 +355,7 @@ public class RunExecutor {
         return LoopOutcome.exhausted();
     }
 
-    private StreamResult streamLlmRound(LoopContext ctx, ExecutionState state, int round) {
+    private LlmStreamResult streamLlmRound(LoopContext ctx, ExecutionState state, int round) {
         var modelOptions = ctx.options.model();
         int readTimeoutSec = Math.max(1, ctx.modelProfile.requestTimeoutSeconds());
         int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(ctx.run, ctx.modelProfile);
@@ -358,27 +363,31 @@ public class RunExecutor {
         Boolean parallelToolCalls = hasTools && ctx.modelProfile.supportsParallelToolCalls()
                 ? Boolean.TRUE
                 : null;
-        ChatCompletionRequest req = new ChatCompletionRequest(
-                ctx.messages,
-                ctx.tools,
-                hasTools ? "auto" : null,
-                modelOptions.maxTokens() != null
+        String sessionId = ctx.run.getSessionId() != null && !ctx.run.getSessionId().isBlank()
+                ? ctx.run.getSessionId()
+                : ctx.run.getId();
+        LlmRequest req = LlmRequest.builder()
+                .messages(ctx.messages)
+                .tools(ctx.tools)
+                .toolChoice(hasTools ? LlmToolChoice.AUTO : null)
+                .maxTokens(modelOptions.maxTokens() != null
                         ? modelOptions.maxTokens()
-                        : ctx.modelProfile.maxOutputTokens(),
-                modelOptions.temperature() != null
+                        : ctx.modelProfile.maxOutputTokens())
+                .temperature(modelOptions.temperature() != null
                         ? modelOptions.temperature()
-                        : ctx.modelProfile.temperature(),
-                readTimeoutSec,
-                totalTimeoutSec,
-                modelOptions.topP(),
-                modelOptions.reasoningEffort(),
-                parallelToolCalls,
-                null,
-                resolveEffectivePromptCacheKey(ctx.run, llmProperties));
+                        : ctx.modelProfile.temperature())
+                .topP(modelOptions.topP())
+                .reasoningEffort(modelOptions.reasoningEffort())
+                .parallelToolCalls(parallelToolCalls)
+                .timeoutSeconds(readTimeoutSec)
+                .totalTimeoutSeconds(totalTimeoutSec)
+                .promptCacheKey(resolveEffectivePromptCacheKey(ctx.run, llmProperties))
+                .sessionId(sessionId)
+                .build();
 
-        StreamListener listener = buildStreamListener(state, round);
+        LlmStreamListener listener = buildStreamListener(state, round);
         state.llmCallInFlight = true;
-        StreamResult result = llmClient.stream(
+        LlmStreamResult result = llmClient.stream(
                 ctx.modelProfile,
                 req,
                 listener,
@@ -388,12 +397,12 @@ public class RunExecutor {
         return result;
     }
 
-    private StreamListener buildStreamListener(ExecutionState state, int round) {
+    private LlmStreamListener buildStreamListener(ExecutionState state, int round) {
         if (state.subagentRun || !state.streamAllowed) {
-            return new StreamListener() {
+            return new LlmStreamListener() {
             };
         }
-        return new StreamListener() {
+        return new LlmStreamListener() {
             @Override
             public void onContentDelta(String delta) {
                 if (!state.streamOpen || delta == null || delta.isEmpty()) {
@@ -436,7 +445,7 @@ public class RunExecutor {
     }
 
     private boolean handleToolCallsAfterLlmRound(
-            LoopContext ctx, ExecutionState state, int round, StreamResult result) {
+            LoopContext ctx, ExecutionState state, int round, LlmStreamResult result) {
         // 非终态轮次（工具调用/挂起/触及上限）立即持久化累计用量，避免挂起或异常后丢失前段消耗
         if (!persistUsageCheckpoint(ctx.run, state.workerId, state.epoch, state.usage)) {
             return false;
@@ -867,7 +876,7 @@ public class RunExecutor {
             return new UsageAccumulator(input, output, cached, hasCached, complete, true);
         }
 
-        void record(UsageInfo usage) {
+        void record(LlmUsage usage) {
             if (usage != null && usage.isComplete()) {
                 inputTokens += Math.max(0L, usage.inputTokens());
                 outputTokens += Math.max(0L, usage.outputTokens());
@@ -948,9 +957,9 @@ public class RunExecutor {
             RunEntity run,
             RuntimeModelProfile modelProfile,
             LlmCompressionPolicyVersionEntity compressionPolicy,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int executionPrefixEndIndex,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             int toolsTokens,
             boolean hasRecallTool,
             CompressionEventListener compressionListener,

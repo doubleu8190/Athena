@@ -4,11 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.athena.llm.provider.StandardOpenAiDriver;
+import com.athena.llm.provider.protocol.OpenAiChatCompletionsAdapter;
 import com.openai.core.JsonValue;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.completions.CompletionUsage;
@@ -22,6 +22,9 @@ class OpenAiStreamingClientCachingTest {
     void buildParamsPassesPromptCacheKeyOnlyWhenPresent() {
         RuntimeModelProfile profile = new RuntimeModelProfile(
                 "mp_test",
+                "prov_test",
+                StandardOpenAiDriver.DRIVER_KEY,
+                LlmProtocol.CHAT_COMPLETIONS,
                 "TestModel",
                 "https://api.example.com/v1",
                 "gpt-4o",
@@ -35,37 +38,32 @@ class OpenAiStreamingClientCachingTest {
                 30,
                 120,
                 4,
+                null,
                 0.2,
                 false,
                 1);
 
-        ChatCompletionRequest withKey = new ChatCompletionRequest(
-                List.of(ChatMessage.ofText("user", "hello")),
-                null,
-                null,
-                256,
-                null,
-                30,
-                60,
-                null,
-                null,
-                null,
-                null,
-                "  athena-main-v1  ");
-        ChatCompletionCreateParams paramsWithKey = OpenAiStreamingClient.buildParams(profile, withKey, false);
+        LlmRequest withKey = LlmRequest.builder()
+                .messages(List.of(LlmMessage.ofText(LlmRole.USER, "hello")))
+                .maxTokens(256)
+                .timeoutSeconds(30)
+                .totalTimeoutSeconds(60)
+                .promptCacheKey("  athena-main-v1  ")
+                .build();
+        ChatCompletionCreateParams paramsWithKey =
+                OpenAiChatCompletionsAdapter.buildParams(profile, withKey, false);
         assertEquals(
                 JsonValue.from("athena-main-v1"),
                 paramsWithKey._additionalBodyProperties().get("prompt_cache_key"));
 
-        ChatCompletionRequest withoutKey = new ChatCompletionRequest(
-                List.of(ChatMessage.ofText("user", "hello")),
-                null,
-                null,
-                256,
-                null,
-                30,
-                60);
-        ChatCompletionCreateParams paramsWithoutKey = OpenAiStreamingClient.buildParams(profile, withoutKey, false);
+        LlmRequest withoutKey = LlmRequest.builder()
+                .messages(List.of(LlmMessage.ofText(LlmRole.USER, "hello")))
+                .maxTokens(256)
+                .timeoutSeconds(30)
+                .totalTimeoutSeconds(60)
+                .build();
+        ChatCompletionCreateParams paramsWithoutKey =
+                OpenAiChatCompletionsAdapter.buildParams(profile, withoutKey, false);
         assertFalse(paramsWithoutKey._additionalBodyProperties().containsKey("prompt_cache_key"));
     }
 
@@ -77,7 +75,7 @@ class OpenAiStreamingClientCachingTest {
                 .totalTokens(150)
                 .putAdditionalProperty("prompt_tokens_details", JsonValue.from(Map.of("cached_tokens", 96)))
                 .build();
-        UsageInfo parsed = OpenAiStreamingClient.parseUsage(withCached);
+        LlmUsage parsed = OpenAiChatCompletionsAdapter.parseUsage(withCached);
         assertEquals(120, parsed.inputTokens());
         assertEquals(30, parsed.outputTokens());
         assertEquals(150, parsed.totalTokens());
@@ -88,7 +86,7 @@ class OpenAiStreamingClientCachingTest {
                 .completionTokens(20)
                 .totalTokens(100)
                 .build();
-        UsageInfo parsedNoCache = OpenAiStreamingClient.parseUsage(withoutCached);
+        LlmUsage parsedNoCache = OpenAiChatCompletionsAdapter.parseUsage(withoutCached);
         assertNull(parsedNoCache.cachedInputTokens());
     }
 }

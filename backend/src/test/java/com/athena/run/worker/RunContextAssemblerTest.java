@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.JacksonConfig;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolCall;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.message.model.MessagePart;
@@ -179,22 +181,22 @@ class RunContextAssemblerTest {
                     run.setContextCutoffSequence(100L);
 
                     String systemPrompt = ctx.contextAssembler().buildSystemPrompt(run, session);
-                    List<ChatMessage> messages =
+                    List<LlmMessage> messages =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, session, systemPrompt);
 
-                    assertEquals(1, messages.stream().filter(m -> "system".equals(m.role())).count());
+                    assertEquals(1, messages.stream().filter(m -> m.role() == LlmRole.SYSTEM).count());
                     assertEquals(4, messages.size());
-                    assertEquals("system", messages.get(0).role());
-                    assertEquals("user", messages.get(1).role());
-                    assertEquals("assistant", messages.get(2).role());
+                    assertEquals(LlmRole.SYSTEM, messages.get(0).role());
+                    assertEquals(LlmRole.USER, messages.get(1).role());
+                    assertEquals(LlmRole.ASSISTANT, messages.get(2).role());
                     assertEquals(
-                            RunContextAssembler.REFERENCE_CONTEXT_ACK, messages.get(2).content());
-                    assertEquals("user", messages.get(3).role());
-                    assertEquals("请帮我查一下", messages.get(3).content());
+                            RunContextAssembler.REFERENCE_CONTEXT_ACK, messages.get(2).plainText());
+                    assertEquals(LlmRole.USER, messages.get(3).role());
+                    assertEquals("请帮我查一下", messages.get(3).plainText());
 
-                    String refText = String.valueOf(messages.get(1).content());
+                    String refText = messages.get(1).plainText();
                     assertTrue(refText.contains("<reference_context>"));
                     assertTrue(refText.contains("<project_instructions>"));
                     assertTrue(refText.contains("&lt;/project_instructions&gt;"));
@@ -333,7 +335,7 @@ class RunContextAssemblerTest {
                     run.setContextCutoffSequence(100L);
 
                     // 1. 未压缩时 assistant 消息仅保留原始文本，不再附带 <tool_call_index>
-                    List<ChatMessage> uncompressed =
+                    List<LlmMessage> uncompressed =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, null, "system prompt");
@@ -341,8 +343,8 @@ class RunContextAssemblerTest {
                             uncompressed.stream()
                                     .anyMatch(
                                             m ->
-                                                    "assistant".equals(m.role())
-                                                            && String.valueOf(m.content())
+                                                    m.role() == LlmRole.ASSISTANT
+                                                            && m.plainText()
                                                                     .contains(
                                                                             "<tool_call_index>")));
 
@@ -365,7 +367,7 @@ class RunContextAssemblerTest {
                                             + "\"evidence_refs\":[\"tool_call_id:tc_pay_99\"]}");
                     run.setCompressionPolicyVersionId("cmp_pol_1");
 
-                    List<ChatMessage> compressed =
+                    List<LlmMessage> compressed =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, null, "system prompt");
@@ -378,7 +380,7 @@ class RunContextAssemblerTest {
                     assertTrue(lastReq.contains(PromptBoundarySanitizer.TRANSCRIPT_TO_SUMMARIZE_TAG));
                     assertTrue(lastReq.contains("&lt;/transcript_to_summarize&gt;"));
                     assertTrue(lastReq.contains("tc_pay_99"));
-                    String refContent = String.valueOf(compressed.get(1).content());
+                    String refContent = compressed.get(1).plainText();
                     assertTrue(refContent.contains("PAY-202612"));
                     assertTrue(refContent.contains("<context_episodes>"));
                     assertTrue(refContent.contains("协议工具调用索引"));
@@ -417,33 +419,15 @@ class RunContextAssemblerTest {
                             now.plusSeconds(60),
                             now);
 
-                    List<ChatMessage> cachedMessages =
+                    List<LlmMessage> cachedMessages =
                             List.of(
-                                    ChatMessage.ofText("system", "cached system"),
-                                    ChatMessage.ofText("user", "question"),
-                                    new ChatMessage(
-                                            "assistant",
+                                    LlmMessage.ofText(LlmRole.SYSTEM, "cached system"),
+                                    LlmMessage.ofText(LlmRole.USER, "question"),
+                                    LlmMessage.ofAssistantToolCalls(
                                             "",
-                                            null,
                                             List.of(
-                                                    Map.of(
-                                                            "id",
-                                                            "call_ok",
-                                                            "type",
-                                                            "function",
-                                                            "function",
-                                                            Map.of("name", "t1", "arguments", "{}")),
-                                                    Map.of(
-                                                            "id",
-                                                            "call_rej",
-                                                            "type",
-                                                            "function",
-                                                            "function",
-                                                            Map.of(
-                                                                    "name",
-                                                                    "t2",
-                                                                    "arguments",
-                                                                    "{}")))));
+                                                    new LlmToolCall("call_ok", "t1", "{}"),
+                                                    new LlmToolCall("call_rej", "t2", "{}"))));
                     ctx.contextSnapshotStore()
                             .save(
                                     new RunContextSnapshot(
@@ -503,9 +487,9 @@ class RunContextAssemblerTest {
                                             true);
                     assertEquals(2, hit.executionPrefixEndIndex());
                     assertEquals(5, hit.messages().size());
-                    assertEquals("approved result", hit.messages().get(3).content());
+                    assertEquals("approved result", hit.messages().get(3).plainText());
                     assertEquals("call_ok", hit.messages().get(3).toolCallId());
-                    assertEquals("用户已拒绝执行该工具。", hit.messages().get(4).content());
+                    assertEquals("用户已拒绝执行该工具。", hit.messages().get(4).plainText());
                     assertEquals("call_rej", hit.messages().get(4).toolCallId());
 
                     // cutoff 变更时回退全量构建
@@ -520,7 +504,7 @@ class RunContextAssemblerTest {
                                             List.of(),
                                             CompressionEventListener.NOOP,
                                             true);
-                    assertFalse("cached system".equals(miss.messages().get(0).content()));
+                    assertFalse("cached system".equals(miss.messages().get(0).plainText()));
 
                     // 验证 v2 快照恢复 midRunState 与 v1 旧快照自动 miss 回退全量构建
                     WorkingStateLedger midLedger = new WorkingStateLedger(
@@ -559,7 +543,7 @@ class RunContextAssemblerTest {
                             v1Json);
                     AssembledContext v1Miss = ctx.contextAssembler().assembleInitialContext(
                             run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP, true);
-                    assertFalse("legacy v1 system".equals(v1Miss.messages().get(0).content()));
+                    assertFalse("legacy v1 system".equals(v1Miss.messages().get(0).plainText()));
                     assertEquals(0, v1Miss.midRunState().compactedThroughRound());
                 });
     }
@@ -604,7 +588,7 @@ class RunContextAssemblerTest {
                     RunEntity run = ctx.runMapper().selectById("run_h1");
                     run.setCompressionPolicyVersionId("cmp_hyst");
                     run.setContextCutoffSequence(3L);
-                    List<ChatMessage> pass1 = ctx.contextAssembler().buildContextMessagesWithCompression(
+                    List<LlmMessage> pass1 = ctx.contextAssembler().buildContextMessagesWithCompression(
                             run, runtime, null, "stable-system");
                     assertEquals(0, ctx.openAiServer().requestCount());
 
@@ -622,13 +606,13 @@ class RunContextAssemblerTest {
                                     + " 'turn_h5', '[{\"type\":\"text\",\"text\":\"第三轮短追问\"}]'::jsonb, ?, '{}'::jsonb)",
                             Timestamp.from(now));
                     run.setContextCutoffSequence(5L);
-                    List<ChatMessage> pass2 = ctx.contextAssembler().buildContextMessagesWithCompression(
+                    List<LlmMessage> pass2 = ctx.contextAssembler().buildContextMessagesWithCompression(
                             run, runtime, null, "stable-system");
                     assertEquals(0, ctx.openAiServer().requestCount());
                     assertTrue(pass2.size() > pass1.size());
                     for (int i = 0; i < pass1.size(); i++) {
                         assertEquals(pass1.get(i).role(), pass2.get(i).role());
-                        assertEquals(pass1.get(i).content(), pass2.get(i).content());
+                        assertEquals(pass1.get(i).plainText(), pass2.get(i).plainText());
                     }
 
                     // 插入大消息跨过 trigger_tokens=200，触发 1 次压缩压回 target_tokens 以下
@@ -726,10 +710,10 @@ class RunContextAssemblerTest {
                     RunEntity subRun = ctx.runMapper().selectById("run_child");
                     subRun.setSubagentSystemPrompt("你是受限子智能体");
 
-                    List<ChatMessage> subMessages = ctx.contextAssembler().buildInitialMessages(
+                    List<LlmMessage> subMessages = ctx.contextAssembler().buildInitialMessages(
                             subRun, runtime, ctx.sessionMapper().selectById("ses_iso"));
                     String joined = subMessages.stream()
-                            .map(m -> String.valueOf(m.content()))
+                            .map(LlmMessage::plainText)
                             .reduce("", (a, b) -> a + "\n" + b);
                     assertTrue(joined.contains("你是受限子智能体"));
                     assertTrue(joined.contains("子任务输入"));
@@ -801,10 +785,10 @@ class RunContextAssemblerTest {
                     run.setContextCutoffSequence(5L);
                     run.setEvalTrialId("eval_asm");
                     ctx.resetQueryCounts();
-                    List<ChatMessage> messages = ctx.contextAssembler().buildInitialMessages(
+                    List<LlmMessage> messages = ctx.contextAssembler().buildInitialMessages(
                             run, runtime, ctx.sessionMapper().selectById("ses_asm"));
                     String joined = messages.stream()
-                            .map(m -> String.valueOf(m.content()))
+                            .map(LlmMessage::plainText)
                             .reduce("", (a, b) -> a + "\n" + b);
                     assertTrue(joined.contains("组装入口加载项目规则"));
                     assertTrue(joined.contains("组装入口加载用户偏好"));

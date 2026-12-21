@@ -9,14 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.config.JacksonConfig;
 import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
-import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
-import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.athena.llm.provider.StandardOpenAiDriver;
+import com.athena.llm.provider.protocol.OpenAiChatCompletionsAdapter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -58,7 +56,7 @@ class OpenAiStreamingClientTest {
     private BlockingQueue<CapturedRequest> capturedRequests;
     private AtomicInteger requestCount;
     private OkHttpClient okHttpClient;
-    private OpenAiStreamingClient client;
+    private LlmClient client;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -97,7 +95,7 @@ class OpenAiStreamingClientTest {
                 });
         server.start();
         okHttpClient = new OkHttpClient.Builder().build();
-        client = new OpenAiStreamingClient(okHttpClient, LlmProperties.defaults());
+        client = LlmGatewayTestFactory.createGateway(okHttpClient, LlmProperties.defaults());
     }
 
     @AfterEach
@@ -135,9 +133,23 @@ class OpenAiStreamingClientTest {
 
     private RuntimeModelProfile runtimeProfile(
             int requestTimeoutSeconds, int executionTimeoutSeconds) {
+        return runtimeProfile(
+                "llmprof_1", "TestModel", requestTimeoutSeconds, executionTimeoutSeconds, 4, null);
+    }
+
+    private RuntimeModelProfile runtimeProfile(
+            String id,
+            String name,
+            int requestTimeoutSeconds,
+            int executionTimeoutSeconds,
+            int maxConcurrency,
+            Integer maxRpm) {
         return new RuntimeModelProfile(
-                "llmprof_1",
-                "TestModel",
+                id,
+                "llmprov_1",
+                StandardOpenAiDriver.DRIVER_KEY,
+                LlmProtocol.CHAT_COMPLETIONS,
+                name,
                 baseUrl(),
                 "gpt-4o",
                 "sk-test-secret",
@@ -149,10 +161,20 @@ class OpenAiStreamingClientTest {
                 4096,
                 requestTimeoutSeconds,
                 executionTimeoutSeconds,
-                4,
+                maxConcurrency,
+                maxRpm,
                 0.2,
                 false,
                 1);
+    }
+
+    private static LlmRequest simpleRequest(String text, int maxTokens, int timeoutSec, Integer totalTimeoutSec) {
+        return LlmRequest.builder()
+                .messages(List.of(LlmMessage.ofText(LlmRole.USER, text)))
+                .maxTokens(maxTokens)
+                .timeoutSeconds(timeoutSec)
+                .totalTimeoutSeconds(totalTimeoutSec)
+                .build();
     }
 
     @Test
@@ -177,18 +199,12 @@ class OpenAiStreamingClientTest {
 
         StringBuilder streamedText = new StringBuilder();
         StringBuilder streamedReasoning = new StringBuilder();
-        AtomicReference<StreamResult> completedRef = new AtomicReference<>();
-        StreamResult result =
+        AtomicReference<LlmStreamResult> completedRef = new AtomicReference<>();
+        LlmStreamResult result =
                 client.stream(
                         runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "hi")),
-                                null,
-                                null,
-                                512,
-                                null,
-                                10, null),
-                        new StreamListener() {
+                        simpleRequest("hi", 512, 10, null),
+                        new LlmStreamListener() {
                             @Override
                             public void onContentDelta(String delta) {
                                 streamedText.append(delta);
@@ -200,7 +216,7 @@ class OpenAiStreamingClientTest {
                             }
 
                             @Override
-                            public void onCompleted(StreamResult r) {
+                            public void onCompleted(LlmStreamResult r) {
                                 completedRef.set(r);
                             }
                         });
@@ -213,11 +229,11 @@ class OpenAiStreamingClientTest {
         assertEquals("你好，Athena！", streamedText.toString());
         assertEquals("思考中...", streamedReasoning.toString());
         assertEquals("你好，Athena！", result.content());
-        assertEquals("tool_calls", result.finishReason());
+        assertEquals(LlmFinishReason.TOOL_CALLS, result.finishReason());
         assertEquals(1, result.toolCalls().size());
         assertEquals("call_1", result.toolCalls().get(0).id());
         assertEquals("search_docs", result.toolCalls().get(0).name());
-        assertEquals("{\"q\":\"Java\"}", result.toolCalls().get(0).arguments());
+        assertEquals("{\"q\":\"Java\"}", result.toolCalls().get(0).argumentsJson());
         assertNotNull(result.usage());
         assertTrue(result.usage().isComplete());
         assertEquals(12, result.usage().inputTokens());
@@ -242,19 +258,18 @@ class OpenAiStreamingClientTest {
                 """;
         enqueueText(200, "application/json", jsonBody);
 
-        CompleteResult res =
+        LlmCompleteResult res =
                 client.complete(
                         runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "总结")),
-                                null,
-                                null,
-                                128,
-                                0.0,
-                                10, null));
+                        LlmRequest.builder()
+                                .messages(List.of(LlmMessage.ofText(LlmRole.USER, "总结")))
+                                .maxTokens(128)
+                                .temperature(0.0)
+                                .timeoutSeconds(10)
+                                .build());
 
         assertEquals("精简标题", res.content());
-        assertEquals("stop", res.finishReason());
+        assertEquals(LlmFinishReason.STOP, res.finishReason());
         assertEquals(14, res.usage().totalTokens());
         assertEquals(Duration.ofSeconds(1), client.getCancelPollInterval());
     }
@@ -270,17 +285,8 @@ class OpenAiStreamingClientTest {
                 """;
         enqueueText(200, "text/event-stream", sseBody);
 
-        StreamResult result =
-                client.stream(
-                        runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "hi")),
-                                null,
-                                null,
-                                512,
-                                null,
-                                10, null),
-                        null);
+        LlmStreamResult result =
+                client.stream(runtimeProfile(), simpleRequest("hi", 512, 10, null), null);
 
         assertEquals("多行分片", result.content());
     }
@@ -310,18 +316,8 @@ class OpenAiStreamingClientTest {
                     }
                 });
 
-        StreamResult result =
-                client.stream(
-                        runtimeProfile(1, 10),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "slow")),
-                                null,
-                                null,
-                                512,
-                                null,
-                                1,
-                                10),
-                        null);
+        LlmStreamResult result =
+                client.stream(runtimeProfile(1, 10), simpleRequest("slow", 512, 1, 10), null);
 
         assertEquals("ABCDE", result.content());
     }
@@ -351,14 +347,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(1, 10),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "hang")),
-                                                null,
-                                                null,
-                                                512,
-                                                null,
-                                                1,
-                                                10),
+                                        simpleRequest("hang", 512, 1, 10),
                                         null));
 
         assertEquals("llm_timeout", ex.getErrorCode());
@@ -393,15 +382,8 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(10, 30),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "cancel")),
-                                                null,
-                                                null,
-                                                512,
-                                                null,
-                                                10,
-                                                30),
-                                        new StreamListener() {
+                                        simpleRequest("cancel", 512, 10, 30),
+                                        new LlmStreamListener() {
                                             @Override
                                             public void onContentDelta(String delta) {
                                                 receivedDeltas.add(delta);
@@ -409,7 +391,7 @@ class OpenAiStreamingClientTest {
                                             }
 
                                             @Override
-                                            public void onCompleted(StreamResult result) {
+                                            public void onCompleted(LlmStreamResult result) {
                                                 completedCalled.set(true);
                                             }
                                         },
@@ -443,27 +425,10 @@ class OpenAiStreamingClientTest {
                         .rateLimitAcquireTimeoutMillis(5_000L)
                         .build();
         LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
-        OpenAiStreamingClient limitedClient =
-                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+        LlmClient limitedClient =
+                LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
         RuntimeModelProfile profile =
-                new RuntimeModelProfile(
-                        "llmprof_cancel_wait",
-                        "CancelWaitModel",
-                        baseUrl(),
-                        "gpt-4o",
-                        "sk-test-secret",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        false,
-                        4096,
-                        30,
-                        120,
-                        1,
-                        0.2,
-                        false,
-                        1);
+                runtimeProfile("llmprof_cancel_wait", "CancelWaitModel", 30, 120, 1, null);
         AtomicBoolean cancelled = new AtomicBoolean(false);
 
         try (LlmRateLimiter.Permit ignored =
@@ -483,14 +448,7 @@ class OpenAiStreamingClientTest {
                             () ->
                                     limitedClient.stream(
                                             profile,
-                                            new ChatCompletionRequest(
-                                                    List.of(ChatMessage.ofText("user", "wait")),
-                                                    null,
-                                                    null,
-                                                    512,
-                                                    null,
-                                                    10,
-                                                    30),
+                                            simpleRequest("wait", 512, 10, 30),
                                             null,
                                             cancelled::get,
                                             Duration.ofMillis(25)));
@@ -512,17 +470,10 @@ class OpenAiStreamingClientTest {
         }
         sseBody.append("data: [DONE]\n\n");
         enqueueText(200, "text/event-stream", sseBody.toString());
-        StreamResult result =
+        LlmStreamResult result =
                 client.stream(
                         runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "chunk-loop")),
-                                null,
-                                null,
-                                512,
-                                null,
-                                10,
-                                null),
+                        simpleRequest("chunk-loop", 512, 10, null),
                         null,
                         () -> {
                             cancellationChecks.incrementAndGet();
@@ -548,13 +499,7 @@ class OpenAiStreamingClientTest {
                             () ->
                                     client.stream(
                                             runtimeProfile(),
-                                            new ChatCompletionRequest(
-                                                    List.of(ChatMessage.ofText("user", "hi")),
-                                                    null,
-                                                    null,
-                                                    128,
-                                                    null,
-                                                    10, null),
+                                            simpleRequest("hi", 128, 10, null),
                                             null));
             assertEquals(expectedCode, streamEx.getErrorCode());
             assertEquals(status, streamEx.getStatusCode());
@@ -566,13 +511,7 @@ class OpenAiStreamingClientTest {
                             () ->
                                     client.complete(
                                             runtimeProfile(),
-                                            new ChatCompletionRequest(
-                                                    List.of(ChatMessage.ofText("user", "hi")),
-                                                    null,
-                                                    null,
-                                                    128,
-                                                    null,
-                                                    10, null)));
+                                            simpleRequest("hi", 128, 10, null)));
             assertEquals(expectedCode, completeEx.getErrorCode());
             assertEquals(status, completeEx.getStatusCode());
         }
@@ -591,13 +530,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "err")),
-                                                null,
-                                                null,
-                                                128,
-                                                null,
-                                                10, null),
+                                        simpleRequest("err", 128, 10, null),
                                         null));
         assertEquals("llm_provider_error", errEx.getErrorCode());
 
@@ -607,28 +540,22 @@ class OpenAiStreamingClientTest {
                 "text/event-stream",
                 "data: {\"choices\":[{\"delta\":{\"content\":\"无DONE结束\"},\"finish_reason\":\"stop\"}]}\n\n");
         AtomicBoolean completedWithoutDone = new AtomicBoolean(false);
-        StreamResult noDoneResult =
+        LlmStreamResult noDoneResult =
                 client.stream(
                         runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "nodone")),
-                                null,
-                                null,
-                                128,
-                                null,
-                                10, null),
-                        new StreamListener() {
+                        simpleRequest("nodone", 128, 10, null),
+                        new LlmStreamListener() {
                             @Override
-                            public void onCompleted(StreamResult result) {
+                            public void onCompleted(LlmStreamResult result) {
                                 completedWithoutDone.set(true);
                             }
                         });
         assertEquals("无DONE结束", noDoneResult.content());
-        assertEquals("stop", noDoneResult.finishReason());
+        assertEquals(LlmFinishReason.STOP, noDoneResult.finishReason());
         assertTrue(completedWithoutDone.get());
 
         // 3. Tool arguments 超出 64KB 上限
-        String oversizedArgs = "a".repeat(OpenAiStreamingClient.MAX_TOOL_ARGUMENT_BYTES + 1);
+        String oversizedArgs = "a".repeat(OpenAiChatCompletionsAdapter.MAX_TOOL_ARGUMENT_BYTES + 1);
         String toolLimitSse =
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_big\",\"function\":{\"name\":\"big_tool\",\"arguments\":\""
                         + oversizedArgs
@@ -640,13 +567,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "big")),
-                                                null,
-                                                null,
-                                                128,
-                                                null,
-                                                10, null),
+                                        simpleRequest("big", 128, 10, null),
                                         null));
         assertEquals("llm_protocol_error", limitEx.getErrorCode());
     }
@@ -669,18 +590,8 @@ class OpenAiStreamingClientTest {
                 });
 
         long startNanos = System.nanoTime();
-        StreamResult result =
-                client.stream(
-                        runtimeProfile(10, 20),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "done")),
-                                null,
-                                null,
-                                128,
-                                null,
-                                10,
-                                20),
-                        null);
+        LlmStreamResult result =
+                client.stream(runtimeProfile(10, 20), simpleRequest("done", 128, 10, 20), null);
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         assertEquals("done-fast", result.content());
@@ -712,13 +623,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "redir")),
-                                                null,
-                                                null,
-                                                128,
-                                                null,
-                                                10, null),
+                                        simpleRequest("redir", 128, 10, null),
                                         null));
         assertEquals("llm_provider_error", streamEx.getErrorCode());
         assertEquals(302, streamEx.getStatusCode());
@@ -742,13 +647,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.complete(
                                         runtimeProfile(),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "redir")),
-                                                null,
-                                                null,
-                                                128,
-                                                null,
-                                                10, null)));
+                                        simpleRequest("redir", 128, 10, null)));
         assertEquals("llm_provider_error", completeEx.getErrorCode());
         assertEquals(302, completeEx.getStatusCode());
         assertEquals(1, requestCount.get());
@@ -780,14 +679,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(5, 1),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "slow-total")),
-                                                null,
-                                                null,
-                                                512,
-                                                null,
-                                                5,
-                                                1),
+                                        simpleRequest("slow-total", 512, 5, 1),
                                         null));
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
@@ -828,14 +720,7 @@ class OpenAiStreamingClientTest {
                         () ->
                                 client.stream(
                                         runtimeProfile(10, 10),
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "slow-header")),
-                                                null,
-                                                null,
-                                                512,
-                                                null,
-                                                10,
-                                                10),
+                                        simpleRequest("slow-header", 512, 10, 10),
                                         null,
                                         cancelled::get,
                                         Duration.ofMillis(25)));
@@ -860,17 +745,11 @@ class OpenAiStreamingClientTest {
         enqueueText(200, "text/event-stream", sseBody);
 
         List<String> reasoningDeltas = new CopyOnWriteArrayList<>();
-        StreamResult result =
+        LlmStreamResult result =
                 client.stream(
                         runtimeProfile(),
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "hi")),
-                                null,
-                                null,
-                                512,
-                                null,
-                                10, null),
-                        new StreamListener() {
+                        simpleRequest("hi", 512, 10, null),
+                        new LlmStreamListener() {
                             @Override
                             public void onReasoningDelta(String delta) {
                                 reasoningDeltas.add(delta);
@@ -890,29 +769,23 @@ class OpenAiStreamingClientTest {
 
                 data: [DONE]
                 """;
-        List<Map<String, Object>> tools =
-                List.of(
-                        Map.of(
-                                "type",
-                                "function",
-                                "function",
-                                Map.of("name", "ping", "parameters", Map.of("type", "object"))));
+        List<LlmToolDefinition> tools =
+                List.of(new LlmToolDefinition("ping", "", Map.of("type", "object")));
 
         // 1. parallelToolCalls=true 且存在 tools 时下发 parallel_tool_calls: true
         enqueueText(200, "text/event-stream", sseBody);
         client.stream(
                 runtimeProfile(),
-                new ChatCompletionRequest(
-                        List.of(ChatMessage.ofText("user", "hi")),
-                        tools,
-                        "auto",
-                        128,
-                        0.0,
-                        10,
-                        30,
-                        null,
-                        null,
-                        Boolean.TRUE, null),
+                LlmRequest.builder()
+                        .messages(List.of(LlmMessage.ofText(LlmRole.USER, "hi")))
+                        .tools(tools)
+                        .toolChoice(LlmToolChoice.AUTO)
+                        .maxTokens(128)
+                        .temperature(0.0)
+                        .timeoutSeconds(10)
+                        .totalTimeoutSeconds(30)
+                        .parallelToolCalls(Boolean.TRUE)
+                        .build(),
                 null);
         CapturedRequest enabledReq = capturedRequests.poll(2, TimeUnit.SECONDS);
         assertNotNull(enabledReq);
@@ -923,17 +796,16 @@ class OpenAiStreamingClientTest {
         enqueueText(200, "text/event-stream", sseBody);
         client.stream(
                 runtimeProfile(),
-                new ChatCompletionRequest(
-                        List.of(ChatMessage.ofText("user", "hi")),
-                        tools,
-                        "auto",
-                        128,
-                        0.0,
-                        10,
-                        30,
-                        null,
-                        null,
-                        Boolean.FALSE, null),
+                LlmRequest.builder()
+                        .messages(List.of(LlmMessage.ofText(LlmRole.USER, "hi")))
+                        .tools(tools)
+                        .toolChoice(LlmToolChoice.AUTO)
+                        .maxTokens(128)
+                        .temperature(0.0)
+                        .timeoutSeconds(10)
+                        .totalTimeoutSeconds(30)
+                        .parallelToolCalls(Boolean.FALSE)
+                        .build(),
                 null);
         CapturedRequest disabledReq = capturedRequests.poll(2, TimeUnit.SECONDS);
         assertNotNull(disabledReq);
@@ -953,49 +825,13 @@ class OpenAiStreamingClientTest {
                         .rateLimitRenewIntervalMillis(10_000L)
                         .build();
         LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
-        OpenAiStreamingClient limitedClient =
-                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+        LlmClient limitedClient =
+                LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
 
         RuntimeModelProfile strictProfile =
-                new RuntimeModelProfile(
-                        "llmprof_strict_rpm",
-                        "StrictRpmModel",
-                        baseUrl(),
-                        "gpt-4o",
-                        "sk-test-secret",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        false,
-                        4096,
-                        30,
-                        120,
-                        2,
-                        1,
-                        0.2,
-                        false,
-                        1);
+                runtimeProfile("llmprof_strict_rpm", "StrictRpmModel", 30, 120, 2, 1);
         RuntimeModelProfile separateProfile =
-                new RuntimeModelProfile(
-                        "llmprof_separate_rpm",
-                        "SeparateRpmModel",
-                        baseUrl(),
-                        "gpt-4o",
-                        "sk-test-secret",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        false,
-                        4096,
-                        30,
-                        120,
-                        2,
-                        null,
-                        0.2,
-                        false,
-                        1);
+                runtimeProfile("llmprof_separate_rpm", "SeparateRpmModel", 30, 120, 2, null);
 
         String jsonBody =
                 """
@@ -1005,17 +841,8 @@ class OpenAiStreamingClientTest {
         enqueueText(200, "application/json", jsonBody);
 
         // strictProfile 首次调用成功（消耗其 1 RPM）
-        CompleteResult r1 =
-                limitedClient.complete(
-                        strictProfile,
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "hi")),
-                                null,
-                                null,
-                                64,
-                                0.0,
-                                10,
-                                null));
+        LlmCompleteResult r1 =
+                limitedClient.complete(strictProfile, simpleRequest("hi", 64, 10, null));
         assertEquals("ok", r1.content());
 
         // strictProfile 第二次立即触发 429 llm_rate_limited（按 profile.maxRpm=1 生效）
@@ -1024,30 +851,13 @@ class OpenAiStreamingClientTest {
                         LlmClientException.class,
                         () ->
                                 limitedClient.complete(
-                                        strictProfile,
-                                        new ChatCompletionRequest(
-                                                List.of(ChatMessage.ofText("user", "hi2")),
-                                                null,
-                                                null,
-                                                64,
-                                                0.0,
-                                                10,
-                                                null)));
+                                        strictProfile, simpleRequest("hi2", 64, 10, null)));
         assertEquals("llm_rate_limited", limited.getErrorCode());
         assertEquals(429, limited.getStatusCode());
 
         // 同 baseUrl + model 但不同 profileId 的模型桶相互隔离，且 maxRpm=null 回退全局默认(0=不限)
-        CompleteResult r2 =
-                limitedClient.complete(
-                        separateProfile,
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "hi3")),
-                                null,
-                                null,
-                                64,
-                                0.0,
-                                10,
-                                null));
+        LlmCompleteResult r2 =
+                limitedClient.complete(separateProfile, simpleRequest("hi3", 64, 10, null));
         assertEquals("ok", r2.content());
     }
 
@@ -1063,49 +873,13 @@ class OpenAiStreamingClientTest {
                         .rateLimitRenewIntervalMillis(10_000L)
                         .build();
         LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
-        OpenAiStreamingClient limitedClient =
-                new OpenAiStreamingClient(okHttpClient, props, sharedLimiter);
+        LlmClient limitedClient =
+                LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
 
         RuntimeModelProfile profileA =
-                new RuntimeModelProfile(
-                        "llmprof_stream_a",
-                        "StreamProfileA",
-                        baseUrl(),
-                        "gpt-4o",
-                        "sk-test-secret",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        false,
-                        4096,
-                        30,
-                        120,
-                        1,
-                        2,
-                        0.2,
-                        false,
-                        1);
+                runtimeProfile("llmprof_stream_a", "StreamProfileA", 30, 120, 1, 2);
         RuntimeModelProfile profileB =
-                new RuntimeModelProfile(
-                        "llmprof_stream_b",
-                        "StreamProfileB",
-                        baseUrl(),
-                        "gpt-4o",
-                        "sk-test-secret",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        false,
-                        4096,
-                        30,
-                        120,
-                        1,
-                        1,
-                        0.2,
-                        false,
-                        1);
+                runtimeProfile("llmprof_stream_b", "StreamProfileB", 30, 120, 1, 1);
 
         String fastSse =
                 "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n"
@@ -1136,22 +910,13 @@ class OpenAiStreamingClientTest {
         // profileB 并发流式请求响应
         enqueueText(200, "text/event-stream", fastSse);
 
-        AtomicReference<StreamResult> firstStreamResult = new AtomicReference<>();
+        AtomicReference<LlmStreamResult> firstStreamResult = new AtomicReference<>();
         AtomicReference<Throwable> firstStreamError = new AtomicReference<>();
         Thread streamAThread = new Thread(() -> {
             try {
                 firstStreamResult.set(
                         limitedClient.stream(
-                                profileA,
-                                new ChatCompletionRequest(
-                                        List.of(ChatMessage.ofText("user", "a1")),
-                                        null,
-                                        null,
-                                        64,
-                                        0.0,
-                                        10,
-                                        30),
-                                null));
+                                profileA, simpleRequest("a1", 64, 10, 30), null));
             } catch (Throwable t) {
                 firstStreamError.set(t);
             }
@@ -1164,31 +929,13 @@ class OpenAiStreamingClientTest {
             LlmClientException concLimited = assertThrows(
                     LlmClientException.class,
                     () -> limitedClient.stream(
-                            profileA,
-                            new ChatCompletionRequest(
-                                    List.of(ChatMessage.ofText("user", "a2-concurrent")),
-                                    null,
-                                    null,
-                                    64,
-                                    0.0,
-                                    10,
-                                    30),
-                            null));
+                            profileA, simpleRequest("a2-concurrent", 64, 10, 30), null));
             assertEquals("llm_rate_limited", concLimited.getErrorCode());
             assertEquals(429, concLimited.getStatusCode());
 
             // 同 baseUrl + model 但不同 profileId 的 profileB 不受 profileA 并发上限影响，可并发完成
-            StreamResult bResult = limitedClient.stream(
-                    profileB,
-                    new ChatCompletionRequest(
-                            List.of(ChatMessage.ofText("user", "b1")),
-                            null,
-                            null,
-                            64,
-                            0.0,
-                            10,
-                            30),
-                    null);
+            LlmStreamResult bResult = limitedClient.stream(
+                    profileB, simpleRequest("b1", 64, 10, 30), null);
             assertEquals("ok", bResult.content());
         } finally {
             releaseStreamA.countDown();
@@ -1203,47 +950,20 @@ class OpenAiStreamingClientTest {
         LlmClientException bRpmLimited = assertThrows(
                 LlmClientException.class,
                 () -> limitedClient.stream(
-                        profileB,
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "b2")),
-                                null,
-                                null,
-                                64,
-                                0.0,
-                                10,
-                                30),
-                        null));
+                        profileB, simpleRequest("b2", 64, 10, 30), null));
         assertEquals("llm_rate_limited", bRpmLimited.getErrorCode());
         assertEquals(429, bRpmLimited.getStatusCode());
 
         // profileA (maxRpm=2) 释放并发后可完成第 2 次 stream，第 3 次被 429 拒绝
         enqueueText(200, "text/event-stream", fastSse);
-        StreamResult a2Result = limitedClient.stream(
-                profileA,
-                new ChatCompletionRequest(
-                        List.of(ChatMessage.ofText("user", "a2")),
-                        null,
-                        null,
-                        64,
-                        0.0,
-                        10,
-                        30),
-                null);
+        LlmStreamResult a2Result = limitedClient.stream(
+                profileA, simpleRequest("a2", 64, 10, 30), null);
         assertEquals("ok", a2Result.content());
 
         LlmClientException aRpmLimited = assertThrows(
                 LlmClientException.class,
                 () -> limitedClient.stream(
-                        profileA,
-                        new ChatCompletionRequest(
-                                List.of(ChatMessage.ofText("user", "a3")),
-                                null,
-                                null,
-                                64,
-                                0.0,
-                                10,
-                                30),
-                        null));
+                        profileA, simpleRequest("a3", 64, 10, 30), null));
         assertEquals("llm_rate_limited", aRpmLimited.getErrorCode());
         assertEquals(429, aRpmLimited.getStatusCode());
     }

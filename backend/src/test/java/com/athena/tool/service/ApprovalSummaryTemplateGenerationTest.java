@@ -18,6 +18,8 @@ import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
+import com.athena.common.enums.SecretPurpose;
+import com.athena.security.crypto.SecretCipher;
 import com.athena.security.enums.UserRole;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
@@ -226,12 +228,34 @@ class ApprovalSummaryTemplateGenerationTest {
             AuthContext admin,
             String baseUrl,
             int requestTimeoutSeconds) {
+        SecretCipher.SealedSecrets sealed =
+                ToolIntegrationTestSupport.testSecretCipher()
+                        .seal(
+                                "llmprov_gen",
+                                SecretPurpose.LLM_PROVIDER_API_KEY,
+                                Map.of("api_key", "sk-test-secret-key"));
+        java.sql.Timestamp ts = java.sql.Timestamp.from(ctx.clock().instant());
+        ctx.jdbc()
+                .update(
+                        "INSERT INTO llm_providers (id, name, driver_key, base_url,"
+                                + " api_key_ciphertext, api_key_nonce,"
+                                + " api_key_encryption_key_version, enabled, created_at,"
+                                + " updated_at)"
+                                + " VALUES ('llmprov_gen', '审批摘要生成供应商', 'openai', ?, ?, ?, ?,"
+                                + " true, ?, ?) ON CONFLICT (id) DO UPDATE SET base_url ="
+                                + " EXCLUDED.base_url",
+                        baseUrl,
+                        sealed.ciphertext(),
+                        sealed.nonce(),
+                        sealed.keyVersion(),
+                        ts,
+                        ts);
         ModelProfileCreateRequest request =
                 new ModelProfileCreateRequest(
+                        "llmprov_gen",
                         "审批摘要生成模型",
-                        "https://llm.example.test/v1",
+                        "chat_completions",
                         "gpt-4o-mini",
-                        "sk-test-secret-key",
                         128_000,
                         TokenizerEncoding.O200K_BASE,
                         true,
@@ -241,6 +265,7 @@ class ApprovalSummaryTemplateGenerationTest {
                         requestTimeoutSeconds,
                         requestTimeoutSeconds,
                         4,
+                        null,
                         0.2,
                         true,
                         "测试",

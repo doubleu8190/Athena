@@ -88,7 +88,7 @@ public class LlmGatewayService implements LlmClient {
             LlmStreamListener listener,
             BooleanSupplier cancellationCheck,
             Duration requestedCancelPollInterval) {
-        validateStreamPreconditions(runtime, cancellationCheck);
+        validateStreamPreconditions(runtime);
         LlmProtocol protocol = resolveProtocol(runtime);
         LlmProviderDriver driver = resolveDriver(runtime);
         LlmProtocolAdapter adapter = resolveAdapter(protocol);
@@ -102,9 +102,6 @@ public class LlmGatewayService implements LlmClient {
 
         try (LlmRateLimiter.Permit ignored =
                 rateLimiter.acquire(buildAcquireRequest(runtime, false, cancellationCheck))) {
-            if (cancellationCheck != null && cancellationCheck.getAsBoolean()) {
-                throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
-            }
             return adapter.stream(
                     runtime,
                     request,
@@ -157,14 +154,10 @@ public class LlmGatewayService implements LlmClient {
         return runtime.protocol();
     }
 
-    private static void validateStreamPreconditions(
-            RuntimeModelProfile runtime, BooleanSupplier cancellationCheck) {
+    private static void validateStreamPreconditions(RuntimeModelProfile runtime) {
         if (runtime == null || !runtime.supportsStream()) {
             throw new LlmClientException(
                     "llm_capability_error", "Model profile does not support streaming");
-        }
-        if (cancellationCheck != null && cancellationCheck.getAsBoolean()) {
-            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
         }
     }
 

@@ -3,8 +3,11 @@ package com.athena.run.worker;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -121,14 +124,14 @@ public class RunContextAssembler {
     }
 
     public record AssembledContext(
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int executionPrefixEndIndex,
             MidRunCompressionState midRunState,
             int toolsTokens,
             LlmCompressionPolicyVersionEntity compressionPolicy) {
 
         public AssembledContext(
-                List<ChatMessage> messages,
+                List<LlmMessage> messages,
                 int executionPrefixEndIndex,
                 MidRunCompressionState midRunState) {
             this(messages, executionPrefixEndIndex, midRunState, 0, null);
@@ -145,7 +148,7 @@ public class RunContextAssembler {
     private final PreferenceService preferenceService;
     private final ModelProfileService modelProfileService;
     private final TokenCounter tokenCounter;
-    private final OpenAiStreamingClient llmClient;
+    private final LlmClient llmClient;
     private final Clock clock;
     private final UserMapper userMapper;
     private final OrgService orgService;
@@ -165,7 +168,7 @@ public class RunContextAssembler {
             PreferenceService preferenceService,
             ModelProfileService modelProfileService,
             TokenCounter tokenCounter,
-            OpenAiStreamingClient llmClient,
+            LlmClient llmClient,
             Clock clock,
             UserMapper userMapper,
             OrgService orgService,
@@ -201,12 +204,38 @@ public class RunContextAssembler {
         return modelProfileService;
     }
 
-    OpenAiStreamingClient getLlmClient() {
+    LlmClient getLlmClient() {
         return llmClient;
     }
 
     RunContextSnapshotStore getSnapshotStore() {
         return snapshotStore;
+    }
+
+    /** 将 ToolExecutionBridge 返回的 OpenAI 格式工具声明列表转换为协议无关的 LlmToolDefinition 列表。 */
+    @SuppressWarnings("unchecked")
+    public static List<LlmToolDefinition> toToolDefinitions(List<Map<String, Object>> rawTools) {
+        if (rawTools == null || rawTools.isEmpty()) {
+            return List.of();
+        }
+        List<LlmToolDefinition> defs = new ArrayList<>(rawTools.size());
+        for (Map<String, Object> tool : rawTools) {
+            if (tool == null) {
+                continue;
+            }
+            Object fnObj = tool.get("function");
+            Map<String, Object> fn = fnObj instanceof Map<?, ?> map ? (Map<String, Object>) map : tool;
+            String name = fn.get("name") instanceof String s ? s : "";
+            if (name.isBlank()) {
+                continue;
+            }
+            String description = fn.get("description") instanceof String d ? d : "";
+            Map<String, Object> params = fn.get("parameters") instanceof Map<?, ?> p
+                    ? (Map<String, Object>) p
+                    : Map.of("type", "object");
+            defs.add(new LlmToolDefinition(name, description, params));
+        }
+        return defs;
     }
 
     /**
@@ -239,7 +268,7 @@ public class RunContextAssembler {
             RuntimeModelProfile runtime,
             SessionEntity session,
             PromptOptions options,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             CompressionEventListener eventListener,
             boolean hasRecallTool) {
         boolean subagentRun = run.isSubagent();
@@ -256,7 +285,7 @@ public class RunContextAssembler {
                     toolsTokens,
                     compressionPolicy);
         }
-        List<ChatMessage> messages = buildInitialMessages(
+        List<LlmMessage> messages = buildInitialMessages(
                 run, runtime, session, options, tools, eventListener, toolsTokens, compressionPolicy);
         return new AssembledContext(
                 messages,
@@ -283,7 +312,7 @@ public class RunContextAssembler {
             log.info("run_context_snapshot_miss run_id={} reason={}", runId, missReason);
             return null;
         }
-        List<ChatMessage> messages = new ArrayList<>(snapshot.messages());
+        List<LlmMessage> messages = new ArrayList<>(snapshot.messages());
         Set<String> existingToolResultIds = collectExistingToolResultIds(messages);
         appendPersistedExecutionMessagesAfter(
                 runId, messages, subagentRun, snapshot.lastExecutionSequence(), existingToolResultIds, hasRecallTool);
@@ -324,49 +353,47 @@ public class RunContextAssembler {
         return null;
     }
 
-    private static Set<String> collectExistingToolResultIds(List<ChatMessage> messages) {
+    private static Set<String> collectExistingToolResultIds(List<LlmMessage> messages) {
         Set<String> ids = new HashSet<>();
-        for (ChatMessage msg : messages) {
-            if (msg != null && "tool".equals(msg.role()) && msg.toolCallId() != null) {
+        for (LlmMessage msg : messages) {
+            if (msg != null && msg.role() == LlmRole.TOOL && msg.toolCallId() != null) {
                 ids.add(msg.toolCallId());
             }
         }
         return ids;
     }
 
-    static int resolveExecutionPrefixEndIndex(List<ChatMessage> messages) {
+    static int resolveExecutionPrefixEndIndex(List<LlmMessage> messages) {
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
         for (int i = 0; i < messages.size(); i++) {
-            ChatMessage msg = messages.get(i);
+            LlmMessage msg = messages.get(i);
             if (msg == null) {
                 continue;
             }
-            if ("assistant".equals(msg.role()) && msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
+            if (msg.role() == LlmRole.ASSISTANT && !msg.toolCalls().isEmpty()) {
                 return i;
             }
-            if ("user".equals(msg.role())
-                    && msg.content() instanceof String text
-                    && text.contains("<run_execution_summary>")) {
+            if (msg.role() == LlmRole.USER && msg.plainText().contains("<run_execution_summary>")) {
                 return i;
             }
         }
         return messages.size();
     }
 
-    public List<ChatMessage> buildInitialMessages(
+    public List<LlmMessage> buildInitialMessages(
             RunEntity run, RuntimeModelProfile runtime, SessionEntity session) {
         return buildInitialMessages(
                 run, runtime, session, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP);
     }
 
-    public List<ChatMessage> buildInitialMessages(
+    public List<LlmMessage> buildInitialMessages(
             RunEntity run,
             RuntimeModelProfile runtime,
             SessionEntity session,
             PromptOptions options,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             CompressionEventListener eventListener) {
         if (run.isSubagent()) {
             return buildInitialMessages(
@@ -379,12 +406,12 @@ public class RunContextAssembler {
                 run, runtime, session, options, tools, eventListener, toolsTokens, compressionPolicy);
     }
 
-    private List<ChatMessage> buildInitialMessages(
+    private List<LlmMessage> buildInitialMessages(
             RunEntity run,
             RuntimeModelProfile runtime,
             SessionEntity session,
             PromptOptions options,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             CompressionEventListener eventListener,
             int toolsTokens,
             LlmCompressionPolicyVersionEntity compressionPolicy) {
@@ -397,7 +424,7 @@ public class RunContextAssembler {
         }
         PromptSources sources = loadPromptSources(run, session);
         String systemPrompt = buildSystemPrompt(run, options);
-        List<ChatMessage> messages = buildContextMessagesWithCompression(
+        List<LlmMessage> messages = buildContextMessagesWithCompression(
                 run, runtime, session, systemPrompt, options, tools, eventListener,
                 sources, toolsTokens, compressionPolicy);
         appendPersistedExecutionMessagesAfter(runId, messages, false, 0L, Set.of(), true);
@@ -427,7 +454,7 @@ public class RunContextAssembler {
                 ledger, activeEpisodes, null, PromptOptions.DEFAULT, null, loadPromptSources(run, session));
     }
 
-    public List<ChatMessage> buildContextMessagesWithCompression(
+    public List<LlmMessage> buildContextMessagesWithCompression(
             RunEntity run, RuntimeModelProfile runtime, SessionEntity session, String systemPrompt) {
         return buildContextMessagesWithCompression(
                 run, runtime, session, systemPrompt, PromptOptions.DEFAULT, List.of(),
@@ -441,13 +468,13 @@ public class RunContextAssembler {
                 : null;
     }
 
-    private List<ChatMessage> buildContextMessagesWithCompression(
+    private List<LlmMessage> buildContextMessagesWithCompression(
             RunEntity run,
             RuntimeModelProfile runtime,
             SessionEntity session,
             String systemPrompt,
             PromptOptions options,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             CompressionEventListener eventListener,
             PromptSources sources,
             int toolsTokens,
@@ -545,10 +572,10 @@ public class RunContextAssembler {
         listener.onCompressionCompleted(scope, tier, tokensBefore, tokensAfter, durationMs, fallbackUsed);
     }
 
-    private List<ChatMessage> buildSubagentMessages(String runId, String systemPrompt) {
-        List<ChatMessage> result = new ArrayList<>();
+    private List<LlmMessage> buildSubagentMessages(String runId, String systemPrompt) {
+        List<LlmMessage> result = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
-            result.add(ChatMessage.ofText("system", systemPrompt));
+            result.add(LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt));
         }
         appendPersistedExecutionMessagesAfter(runId, result, true, 0L, Set.of(), true);
         return result;
@@ -557,7 +584,7 @@ public class RunContextAssembler {
     @SuppressWarnings("null")
     void appendPersistedExecutionMessagesAfter(
             String runId,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             boolean includeUserMessages,
             long afterSequence,
             Set<String> existingToolResultIds,
@@ -591,19 +618,21 @@ public class RunContextAssembler {
 
     private static void appendExecutionRow(
             ExecutionMessageEntity row,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             boolean hasRecallTool,
             int maxToolChars,
             Set<String> seenToolResultIds) {
         if (row.getRole() == ExecutionMessageRole.USER) {
-            messages.add(ChatMessage.ofText("user", MessageModels.extractText(row.getParts())));
+            messages.add(LlmMessage.ofText(LlmRole.USER, MessageModels.extractText(row.getParts())));
             return;
         }
         if (row.getRole() == ExecutionMessageRole.ASSISTANT) {
-            List<Map<String, Object>> toolCalls = MessageModels.extractToolCalls(row.getParts());
+            List<LlmToolCall> toolCalls = toLlmToolCalls(MessageModels.extractToolCalls(row.getParts()));
             String text = MessageModels.extractText(row.getParts());
-            if (!toolCalls.isEmpty() || !text.isEmpty()) {
-                messages.add(new ChatMessage("assistant", text, null, toolCalls.isEmpty() ? null : toolCalls));
+            if (!toolCalls.isEmpty()) {
+                messages.add(LlmMessage.ofAssistantToolCalls(text, toolCalls));
+            } else if (!text.isEmpty()) {
+                messages.add(LlmMessage.ofText(LlmRole.ASSISTANT, text));
             }
             return;
         }
@@ -612,12 +641,33 @@ public class RunContextAssembler {
             String rawText = MessageModels.extractText(row.getParts());
             String content = ToolOutputIngressSupport.truncateForContext(
                     row.getProtocolToolCallId(), rawText, maxToolChars, hasRecallTool);
-            messages.add(ChatMessage.ofToolResult(row.getProtocolToolCallId(), content));
+            messages.add(LlmMessage.ofToolResult(row.getProtocolToolCallId(), content));
         }
     }
 
+    private static List<LlmToolCall> toLlmToolCalls(List<Map<String, Object>> rawCalls) {
+        if (rawCalls == null || rawCalls.isEmpty()) {
+            return List.of();
+        }
+        List<LlmToolCall> calls = new ArrayList<>(rawCalls.size());
+        for (Map<String, Object> raw : rawCalls) {
+            if (raw == null) {
+                continue;
+            }
+            String id = raw.get("id") instanceof String s ? s : "";
+            String name = "";
+            String arguments = "";
+            if (raw.get("function") instanceof Map<?, ?> fn) {
+                name = fn.get("name") instanceof String n ? n : "";
+                arguments = fn.get("arguments") instanceof String a ? a : "";
+            }
+            calls.add(new LlmToolCall(id, name, arguments));
+        }
+        return calls;
+    }
+
     private void appendRejectedToolPlaceholders(
-            String runId, List<ChatMessage> messages, long afterSequence, Set<String> seenToolResultIds) {
+            String runId, List<LlmMessage> messages, long afterSequence, Set<String> seenToolResultIds) {
         Set<String> visibleToolCallIds = afterSequence > 0L ? collectVisibleToolCallIds(messages) : Set.of();
         List<RunToolCallEntity> rejectedWithoutResult = runToolCallMapper.selectCancelledCallsWithoutResult(runId);
         if (rejectedWithoutResult == null) {
@@ -628,20 +678,20 @@ public class RunContextAssembler {
             if (tcId != null
                     && (afterSequence <= 0L || visibleToolCallIds.contains(tcId))
                     && seenToolResultIds.add(tcId)) {
-                messages.add(ChatMessage.ofToolResult(tcId, "用户已拒绝执行该工具。"));
+                messages.add(LlmMessage.ofToolResult(tcId, "用户已拒绝执行该工具。"));
             }
         }
     }
 
-    private static Set<String> collectVisibleToolCallIds(List<ChatMessage> messages) {
+    private static Set<String> collectVisibleToolCallIds(List<LlmMessage> messages) {
         Set<String> ids = new HashSet<>();
-        for (ChatMessage message : messages) {
-            if (!"assistant".equals(message.role()) || message.toolCalls() == null) {
+        for (LlmMessage message : messages) {
+            if (message.role() != LlmRole.ASSISTANT || message.toolCalls().isEmpty()) {
                 continue;
             }
-            for (Map<String, Object> call : message.toolCalls()) {
-                if (call.get("id") instanceof String id) {
-                    ids.add(id);
+            for (LlmToolCall call : message.toolCalls()) {
+                if (call.id() != null && !call.id().isBlank()) {
+                    ids.add(call.id());
                 }
             }
         }
@@ -970,22 +1020,23 @@ public class RunContextAssembler {
      * 按严格 4 段 Append-Only 顺序组装主对话消息：system -> 静态参考上下文 + ACK -> 近期完整轮次 -> 最新 user
      * 提问。
      */
-    private List<ChatMessage> assembleAppendOnlyMessages(String systemPrompt, WorkingState working) {
-        List<ChatMessage> result = new ArrayList<>();
+    private List<LlmMessage> assembleAppendOnlyMessages(String systemPrompt, WorkingState working) {
+        List<LlmMessage> result = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
-            result.add(ChatMessage.ofText("system", systemPrompt));
+            result.add(LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt));
         }
         List<ConversationMessageEntity> flat = flattenTurns(working.turns);
         if (working.referenceText != null && !working.referenceText.isBlank()) {
-            result.add(ChatMessage.ofText("user", working.referenceText));
+            result.add(LlmMessage.ofText(LlmRole.USER, working.referenceText));
             if (needsReferenceContextAck(flat)) {
-                result.add(ChatMessage.ofText("assistant", REFERENCE_CONTEXT_ACK));
+                result.add(LlmMessage.ofText(LlmRole.ASSISTANT, REFERENCE_CONTEXT_ACK));
             }
         }
         for (ConversationMessageEntity m : flat) {
             String text = working.truncatedOverrides.getOrDefault(
                     m.getId(), MessageModels.extractText(m.getParts()));
-            result.add(ChatMessage.ofText(m.getRole() != null ? m.getRole().value() : null, text));
+            LlmRole role = m.getRole() != null ? LlmRole.fromValue(m.getRole().value()) : LlmRole.USER;
+            result.add(LlmMessage.ofText(role, text));
         }
         return result;
     }
@@ -993,7 +1044,8 @@ public class RunContextAssembler {
     private final class ContextTokenCounter {
 
         private final String encoding;
-        private final IdentityHashMap<ConversationMessageEntity, CachedMessageTokens> messageCache = new IdentityHashMap<>();
+        private final IdentityHashMap<ConversationMessageEntity, CachedMessageTokens> messageCache =
+                new IdentityHashMap<>();
         private String cachedSystemPrompt;
         private int cachedSystemPromptTokens;
         private String cachedReferenceText;

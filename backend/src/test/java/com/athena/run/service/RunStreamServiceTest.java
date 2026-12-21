@@ -121,7 +121,26 @@ class RunStreamServiceTest {
                                             + " subagent_name = '调研助手' WHERE id = 'sub_1'");
                     RunEntity subEntity = ctx.runMapper().selectById("sub_1");
                     subEntity.setModelSnapshot(
-                            new com.athena.llm.model.LlmModels.ModelSnapshot("llmprof_seed", "Seed Model", "gpt-4o-mini", "General", true, 1, 128000, com.athena.llm.enums.TokenizerEncoding.O200K_BASE, true, true, false, 4096, 120, 300, 4, null));
+                            new com.athena.llm.model.LlmModels.ModelSnapshot(
+                                    "llmprof_seed",
+                                    "llmprov_seed",
+                                    "openai_compatible",
+                                    com.athena.llm.enums.LlmProtocol.CHAT_COMPLETIONS,
+                                    "Seed Model",
+                                    "gpt-4o-mini",
+                                    "General",
+                                    true,
+                                    1,
+                                    128000,
+                                    com.athena.llm.enums.TokenizerEncoding.O200K_BASE,
+                                    true,
+                                    true,
+                                    false,
+                                    4096,
+                                    120,
+                                    300,
+                                    4,
+                                    null));
                     subEntity.setToolSnapshot(new RunToolSnapshot(null, 1, "查询行业数据"));
                     ctx.snapshotService().saveSnapshot(subEntity);
 

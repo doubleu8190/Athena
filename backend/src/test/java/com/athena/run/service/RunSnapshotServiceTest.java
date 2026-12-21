@@ -2,6 +2,7 @@ package com.athena.run.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.RunIntegrationTestSupport;
@@ -36,6 +37,9 @@ class RunSnapshotServiceTest {
                     ModelSnapshot modelSnapshot =
                             new ModelSnapshot(
                                     "prof_1",
+                                    "prov_1",
+                                    "openai_compatible",
+                                    LlmProtocol.CHAT_COMPLETIONS,
                                     "GPT-4o",
                                     "gpt-4o",
                                     null,

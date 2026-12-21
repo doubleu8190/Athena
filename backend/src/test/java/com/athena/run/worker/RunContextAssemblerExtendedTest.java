@@ -2,8 +2,7 @@ package com.athena.run.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.config.JacksonConfig;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.message.model.MessagePart;
@@ -118,7 +117,7 @@ class RunContextAssemblerExtendedTest {
                             .enqueueEpisodeJson(
                                     "{\"summary\":\"完成第一轮问答\",\"facts\":[{\"fact\":\"已完成第一轮助手回答\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\"seq:2\",\"verbatim_spans\":[\"第一轮助手回答\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"seq:2\"]}");
                     run.setCompressionPolicyVersionId("cmpol_1");
-                    List<ChatMessage> msgs =
+                    List<LlmMessage> msgs =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, session, prompt);

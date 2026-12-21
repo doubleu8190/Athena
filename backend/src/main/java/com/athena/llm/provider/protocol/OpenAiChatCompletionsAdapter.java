@@ -273,7 +273,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
         return rb.build();
     }
 
-    static ChatCompletionCreateParams buildParams(
+    public static ChatCompletionCreateParams buildParams(
             RuntimeModelProfile runtime, LlmRequest req, boolean stream) {
         ChatCompletionCreateParams.Builder b =
                 ChatCompletionCreateParams.builder().model(runtime.model());
@@ -433,7 +433,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
                         .build());
     }
 
-    static LlmUsage parseUsage(CompletionUsage usage) {
+    public static LlmUsage parseUsage(CompletionUsage usage) {
         if (usage == null) {
             return null;
         }

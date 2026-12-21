@@ -13,6 +13,7 @@ import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.StdioConfig;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.entity.RunEntity;
@@ -1094,6 +1095,9 @@ class AthenaToolExecutionBridgeTest {
                     subRun.setModelSnapshot(
                             new ModelSnapshot(
                                     "mp_tool_it",
+                                    "prov_tool_it",
+                                    "openai_compatible",
+                                    LlmProtocol.CHAT_COMPLETIONS,
                                     "Tool IT Model",
                                     "test-model",
                                     null,

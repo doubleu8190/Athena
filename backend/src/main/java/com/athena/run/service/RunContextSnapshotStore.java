@@ -2,7 +2,7 @@ package com.athena.run.service;
 
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
 import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -95,7 +95,7 @@ public class RunContextSnapshotStore {
             Long contextCutoffSequence,
             long lastExecutionSequence,
             int executionPrefixEndIndex,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             Instant createdAt,
             MidRunCompressionState midRunState) {
 
@@ -106,7 +106,7 @@ public class RunContextSnapshotStore {
                 Long contextCutoffSequence,
                 long lastExecutionSequence,
                 int executionPrefixEndIndex,
-                List<ChatMessage> messages,
+                List<LlmMessage> messages,
                 Instant createdAt) {
             this(
                     schemaVersion, runId, executionEpoch, contextCutoffSequence,

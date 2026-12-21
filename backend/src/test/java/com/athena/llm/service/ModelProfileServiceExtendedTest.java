@@ -9,6 +9,8 @@ import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.CompressionPolicyResponse;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
+import com.athena.llm.model.LlmModels.LlmProviderUpdatePatch;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
 import com.athena.llm.model.LlmModels.ModelProfileListResponse;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
@@ -45,14 +47,29 @@ class ModelProfileServiceExtendedTest {
                             .isInstanceOf(DomainException.class)
                             .hasMessage("llm_model_profile_forbidden");
 
+                    LlmProviderResponse prov1 =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "OpenAI Provider",
+                                    "https://api.openai.com/v1",
+                                    "sk-secret-123");
+                    LlmProviderResponse prov2 =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "Alt Provider",
+                                    "https://api.example.com/v1",
+                                    "sk-initial-key");
+
                     ModelProfileResponse p1 =
                             service.create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            prov1.id(),
                                             "GPT-4o",
-                                            "https://api.openai.com/v1",
+                                            "chat_completions",
                                             "gpt-4o",
-                                            "sk-secret-123",
                                             128_000,
                                             TokenizerEncoding.O200K_BASE,
                                             true,
@@ -62,6 +79,7 @@ class ModelProfileServiceExtendedTest {
                                             60,
                                             300,
                                             4,
+                                            null,
                                             0.7,
                                             true,
                                             "General",
@@ -71,10 +89,10 @@ class ModelProfileServiceExtendedTest {
                             service.create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            prov2.id(),
                                             "Claude",
-                                            "https://api.example.com/v1",
+                                            "chat_completions",
                                             "claude-3",
-                                            "sk-initial-key",
                                             200_000,
                                             TokenizerEncoding.CL100K_BASE,
                                             true,
@@ -84,6 +102,7 @@ class ModelProfileServiceExtendedTest {
                                             60,
                                             300,
                                             4,
+                                            null,
                                             0.5,
                                             true,
                                             "Coding",
@@ -161,6 +180,13 @@ class ModelProfileServiceExtendedTest {
                             .isInstanceOf(DomainException.class)
                             .hasMessage("model_profile_version_conflict");
 
+                    ctx.providerService()
+                            .updateProvider(
+                                    admin,
+                                    prov2.id(),
+                                    LlmProviderUpdatePatch.fromJsonNode(
+                                            mapper.valueToTree(
+                                                    Map.of("api_key", "sk-rotated-key"))));
                     ModelProfileUpdatePatch okPatch =
                             ModelProfileUpdatePatch.fromJsonNode(
                                     mapper.valueToTree(
@@ -168,9 +194,7 @@ class ModelProfileServiceExtendedTest {
                                                     "expected_version",
                                                     3,
                                                     "name",
-                                                    "Claude Updated",
-                                                    "api_key",
-                                                    "sk-rotated-key")));
+                                                    "Claude Updated")));
                     ModelProfileResponse updated = service.update(admin, p2.id(), okPatch);
                     assertThat(updated.name()).isEqualTo("Claude Updated");
                     assertThat(updated.version()).isEqualTo(4);

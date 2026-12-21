@@ -600,6 +600,9 @@ class RunExecutorTest {
                     subSnap.setModelSnapshot(
                             new com.athena.llm.model.LlmModels.ModelSnapshot(
                                     profile.id(),
+                                    "llmprov_seed",
+                                    "openai_compatible",
+                                    com.athena.llm.enums.LlmProtocol.CHAT_COMPLETIONS,
                                     "M1",
                                     "gpt-4o-mini",
                                     "General",

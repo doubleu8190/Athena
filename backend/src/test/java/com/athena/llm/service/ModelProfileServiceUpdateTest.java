@@ -1,27 +1,35 @@
 package com.athena.llm.service;
 
-import com.athena.auth.service.SuperAdminSessionVerifier;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.auth.service.SuperAdminSessionVerifier;
+import com.athena.config.JacksonConfig;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
-import com.athena.config.JacksonConfig;
+import com.athena.llm.LlmGatewayTestFactory;
 import com.athena.llm.LlmPostgresTestSupport;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.entity.LlmProviderEntity;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
+import com.athena.llm.model.LlmModels.LlmProviderCreateRequest;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
+import com.athena.llm.model.LlmModels.LlmProviderUpdatePatch;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
+import com.athena.llm.provider.LlmProviderDriverRegistry;
+import com.athena.llm.provider.StandardOpenAiDriver;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 class ModelProfileServiceUpdateTest {
 
@@ -42,9 +50,38 @@ class ModelProfileServiceUpdateTest {
                                     ctx.jdbc(), "usr_1", "as_1", UserRole.SUPER_ADMIN, now);
 
                     // 校验空密钥配置构造器与自定义 LlmProperties 注入
+                    LlmProviderDriverRegistry registry =
+                            LlmGatewayTestFactory.createDriverRegistry(
+                                    new OkHttpClient(), JacksonConfig.sharedJsonMapper());
+                    LlmProviderService unconfiguredProviderService =
+                            new LlmProviderService(
+                                    ctx.providerMapper(),
+                                    ctx.profileMapper(),
+                                    registry,
+                                    new SuperAdminSessionVerifier(
+                                            ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
+                                    McpProperties.defaults(),
+                                    new DataSourceTransactionManager(ctx.jdbc().getDataSource()),
+                                    ctx.clock());
+                    assertThatThrownBy(
+                                    () ->
+                                            unconfiguredProviderService.createProvider(
+                                                    admin,
+                                                    new LlmProviderCreateRequest(
+                                                            "NoKey",
+                                                            StandardOpenAiDriver.DRIVER_KEY,
+                                                            "sk-123",
+                                                            "https://api.openai.com/v1",
+                                                            null,
+                                                            false)))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("llm_secret_key_missing");
+
                     ModelProfileService unconfigured =
                             new ModelProfileService(
                                     ctx.profileMapper(),
+                                    ctx.providerMapper(),
+                                    registry,
                                     ctx.defaultMapper(),
                                     ctx.policyVersionMapper(),
                                     ctx.currentPolicyMapper(),
@@ -54,41 +91,24 @@ class ModelProfileServiceUpdateTest {
                                     LlmProperties.defaults(),
                                     ctx.clock());
                     assertThat(unconfigured.getLlmProperties()).isNotNull();
-                    assertThatThrownBy(
-                                    () ->
-                                            unconfigured.create(
-                                                    admin,
-                                                    new ModelProfileCreateRequest(
-                                                            "NoKey",
-                                                            "https://api.openai.com/v1",
-                                                            "gpt-4o",
-                                                            "sk-123",
-                                                            128_000,
-                                                            TokenizerEncoding.O200K_BASE,
-                                                            true,
-                                                            true,
-                                                            false,
-                                                            4096,
-                                                            60,
-                                                            300,
-                                                            4,
-                                                            0.7,
-                                                            true,
-                                                            null,
-                                                            null,
-                                                            false)))
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("llm_secret_key_missing");
+
+                    LlmProviderResponse provider =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "OpenAI Main",
+                                    "https://api.openai.com/v1",
+                                    "sk-initial-key");
 
                     ModelProfileService service = ctx.modelProfileService();
                     ModelProfileResponse p1 =
                             service.create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            provider.id(),
                                             "GPT-4o",
-                                            "https://api.openai.com/v1",
+                                            "chat_completions",
                                             "gpt-4o",
-                                            "sk-initial-key",
                                             128_000,
                                             TokenizerEncoding.O200K_BASE,
                                             true,
@@ -98,6 +118,7 @@ class ModelProfileServiceUpdateTest {
                                             60,
                                             300,
                                             4,
+                                            null,
                                             0.7,
                                             true,
                                             "Report",
@@ -107,10 +128,10 @@ class ModelProfileServiceUpdateTest {
                             service.create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            provider.id(),
                                             "Backup",
-                                            "https://api.openai.com/v1",
+                                            "chat_completions",
                                             "gpt-4o-mini",
-                                            "sk-backup-key",
                                             64_000,
                                             TokenizerEncoding.O200K_BASE,
                                             true,
@@ -120,6 +141,7 @@ class ModelProfileServiceUpdateTest {
                                             60,
                                             300,
                                             4,
+                                            null,
                                             0.3,
                                             true,
                                             null,
@@ -156,18 +178,26 @@ class ModelProfileServiceUpdateTest {
                             .isInstanceOf(DomainException.class)
                             .hasMessage("model_profile_in_use_by_compression_policy");
 
-                    // 解除引用后成功更新并轮换 API Key
+                    // 解除引用后成功更新并轮换供应商 API Key
                     service.setCompressionPolicy(
                             admin,
                             new CompressionPolicyRequest(
                                     p2.id(), 48_000L, 0.25, 20_000L, 0.08, 4_000L));
+                    ctx.providerService()
+                            .updateProvider(
+                                    admin,
+                                    provider.id(),
+                                    LlmProviderUpdatePatch.fromJsonNode(
+                                            JacksonConfig.sharedJsonMapper()
+                                                    .valueToTree(
+                                                            Map.of(
+                                                                    "api_key",
+                                                                    "sk-new-secret-key-123456"))));
                     ModelProfileUpdatePatch fullPatch =
                             patchOf(
                                     Map.of(
                                             "name",
                                             "GPT-4o Updated",
-                                            "api_key",
-                                            "sk-new-secret-key-123456",
                                             "supports_vision",
                                             true,
                                             "expected_version",
@@ -177,8 +207,8 @@ class ModelProfileServiceUpdateTest {
                     assertThat(updated.version()).isEqualTo(2);
                     assertThat(updated.supportsVision()).isTrue();
 
-                    LlmModelProfileVersionEntity saved = ctx.profileMapper().selectById(p1.id());
-                    assertThat(saved.getApiKeyCiphertext()).isNotNull();
+                    LlmProviderEntity savedProvider = ctx.providerMapper().selectById(provider.id());
+                    assertThat(savedProvider.getApiKeyCiphertext()).isNotNull();
                     assertThat(service.resolveRuntimeCredentials(p1.id()).apiKey())
                             .isEqualTo("sk-new-secret-key-123456");
 
@@ -229,10 +259,10 @@ class ModelProfileServiceUpdateTest {
                             service.create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            provider.id(),
                                             "GPT-4o-RPM",
-                                            "https://api.openai.com/v1",
-                                            "gpt-4o",
-                                            "sk-rpm-key",
+                                            "chat_completions",
+                                            "gpt-4o-rpm",
                                             128_000,
                                             TokenizerEncoding.O200K_BASE,
                                             true,

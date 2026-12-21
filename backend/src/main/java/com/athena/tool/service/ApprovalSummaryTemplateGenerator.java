@@ -1,10 +1,11 @@
 package com.athena.tool.service;
 
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmClientException;
+import com.athena.llm.client.LlmCompleteResult;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmRole;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.tool.model.ToolModels;
@@ -97,10 +98,10 @@ public class ApprovalSummaryTemplateGenerator {
             """;
 
     private final ModelProfileService modelProfileService;
-    private final OpenAiStreamingClient llmClient;
+    private final LlmClient llmClient;
 
     public ApprovalSummaryTemplateGenerator(
-            ModelProfileService modelProfileService, OpenAiStreamingClient llmClient) {
+            ModelProfileService modelProfileService, LlmClient llmClient) {
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
     }
@@ -177,16 +178,16 @@ public class ApprovalSummaryTemplateGenerator {
 
     private String generateWithRetry(
             String toolId, String systemPrompt, String userPrompt, String rootVariable) {
-        List<ChatMessage> messages = List.of(
-                ChatMessage.ofText("system", systemPrompt),
-                ChatMessage.ofText("user", userPrompt));
+        List<LlmMessage> messages = List.of(
+                LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt),
+                LlmMessage.ofText(LlmRole.USER, userPrompt));
         GenerationAttempt first = completeAndValidate(messages, rootVariable);
         if (first.error() == null) {
             return first.template();
         }
-        List<ChatMessage> retryMessages = new ArrayList<>(messages);
-        retryMessages.add(ChatMessage.ofText("assistant", first.raw()));
-        retryMessages.add(ChatMessage.ofText("user", correctionPrompt(first.error())));
+        List<LlmMessage> retryMessages = new ArrayList<>(messages);
+        retryMessages.add(LlmMessage.ofText(LlmRole.ASSISTANT, first.raw()));
+        retryMessages.add(LlmMessage.ofText(LlmRole.USER, correctionPrompt(first.error())));
         GenerationAttempt second = completeAndValidate(retryMessages, rootVariable);
         if (second.error() == null) {
             return second.template();
@@ -200,17 +201,16 @@ public class ApprovalSummaryTemplateGenerator {
         throw generationFailed();
     }
 
-    private GenerationAttempt completeAndValidate(List<ChatMessage> messages, String rootVariable) {
+    private GenerationAttempt completeAndValidate(List<LlmMessage> messages, String rootVariable) {
         RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(null);
-        ChatCompletionRequest request = new ChatCompletionRequest(
-                messages,
-                null,
-                null,
-                MAX_OUTPUT_TOKENS,
-                LLM_TEMPERATURE,
-                LLM_TIMEOUT_SECONDS,
-                LLM_TIMEOUT_SECONDS);
-        CompleteResult result = llmClient.complete(runtime, request);
+        LlmRequest request = LlmRequest.builder()
+                .messages(messages)
+                .maxTokens(MAX_OUTPUT_TOKENS)
+                .temperature(LLM_TEMPERATURE)
+                .timeoutSeconds(LLM_TIMEOUT_SECONDS)
+                .totalTimeoutSeconds(LLM_TIMEOUT_SECONDS)
+                .build();
+        LlmCompleteResult result = llmClient.complete(runtime, request);
         String raw = result.content() == null ? "" : result.content();
         SanitizedTemplate sanitized = sanitizeTemplate(raw);
         if (sanitized.error() != null) {

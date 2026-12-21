@@ -5,6 +5,7 @@ import com.athena.llm.entity.LlmProviderEntity;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.model.LlmModels.RemoteModelCatalogItem;
 import com.athena.llm.model.LlmModels.RemoteModelCatalogResponse;
+import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

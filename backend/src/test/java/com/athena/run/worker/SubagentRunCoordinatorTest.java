@@ -8,7 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.RunWorkerProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.enums.ExecutionMessageRole;
@@ -619,7 +620,7 @@ class SubagentRunCoordinatorTest {
                                             1L,
                                             1L,
                                             0,
-                                            List.of(new ChatMessage("system", "sys", null, null)),
+                                            List.of(LlmMessage.ofText(LlmRole.SYSTEM, "sys")),
                                             NOW));
                     assertTrue(ctx.contextSnapshotStore().load("sub_app").isPresent());
 

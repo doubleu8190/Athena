@@ -3,11 +3,12 @@ package com.athena.run.worker.compression;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
-import com.athena.llm.client.OpenAiStreamingClient.ResponseFormatJsonSchema;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmCompleteResult;
+import com.athena.llm.client.LlmJsonSchemaFormat;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.entity.SessionContextEpisodeEntity;
@@ -127,7 +128,7 @@ public final class ContextEpisodeEngine {
     public static CompressionBatchResult compressCrossTurn(
             String sessionId, String ownerId, String runId, WorkingStateLedger currentLedger,
             List<TurnSlice> turnsToCompress, RuntimeModelProfile compProfile, LlmProperties props,
-            TokenCounter tokenCounter, OpenAiStreamingClient llmClient, Instant now) {
+            TokenCounter tokenCounter, LlmClient llmClient, Instant now) {
         if (turnsToCompress == null || turnsToCompress.isEmpty()) {
             return new CompressionBatchResult(
                     currentLedger != null ? currentLedger : WorkingStateLedger.empty(),
@@ -135,7 +136,7 @@ public final class ContextEpisodeEngine {
         }
         String encoding = ContextBudgetCalculator.resolveEncoding(compProfile);
         TurnSlicesCompressionResult compressed = compressTurnSlices(
-                currentLedger, turnsToCompress, compProfile, props, llmClient);
+                currentLedger, turnsToCompress, compProfile, props, llmClient, sessionId);
         List<SessionContextEpisodeEntity> created = compressed.outcomes().stream()
                 .map(o -> buildEpisodeEntity(
                         sessionId, ownerId, runId, 0, o.startSeq, o.endSeq,
@@ -147,7 +148,13 @@ public final class ContextEpisodeEngine {
     /** Run 内单批轨迹分块压缩（复用统一脱敏、Strict json_schema、核验、重试与抽取回退管道）。 */
     public static MidRunChunkResult compressMidRunChunk(
             int startRound, int endRound, WorkingStateLedger currentLedger, List<TurnSlice> slices,
-            RuntimeModelProfile compProfile, LlmProperties props, OpenAiStreamingClient llmClient) {
+            RuntimeModelProfile compProfile, LlmProperties props, LlmClient llmClient) {
+        return compressMidRunChunk(startRound, endRound, currentLedger, slices, compProfile, props, llmClient, null);
+    }
+
+    public static MidRunChunkResult compressMidRunChunk(
+            int startRound, int endRound, WorkingStateLedger currentLedger, List<TurnSlice> slices,
+            RuntimeModelProfile compProfile, LlmProperties props, LlmClient llmClient, String sessionId) {
         WorkingStateLedger base = currentLedger != null ? currentLedger : WorkingStateLedger.empty();
         if (slices == null || slices.isEmpty()) {
             EpisodePayload emptyPayload = new EpisodePayload("", List.of(), List.of(), List.of());
@@ -155,7 +162,8 @@ public final class ContextEpisodeEngine {
                     0, startRound, endRound, emptyPayload, VerificationStatus.VERIFIED.dbValue());
             return new MidRunChunkResult(emptyEpisode, base, CompressionStats.empty());
         }
-        TurnSlicesCompressionResult compressed = compressTurnSlices(base, slices, compProfile, props, llmClient);
+        TurnSlicesCompressionResult compressed =
+                compressTurnSlices(base, slices, compProfile, props, llmClient, sessionId);
         WorkingStateLedger ledger = CompressionModels.applyPatches(
                 compressed.ledger(), Math.max(compressed.ledger().coveredThroughSequence(), endRound),
                 List.of(), List.of());
@@ -172,7 +180,7 @@ public final class ContextEpisodeEngine {
                         "[L0 | round:" + o.startSeq + ".." + o.endSeq + "]",
                         o.payload))
                 .toList();
-        FoldCoreResult merged = foldChildPayloads(childInputs, compProfile, llmClient);
+        FoldCoreResult merged = foldChildPayloads(childInputs, compProfile, llmClient, sessionId);
         totalStats = totalStats.merge(merged.stats());
         MidRunEpisode episode = new MidRunEpisode(
                 0, startRound, endRound, merged.payload(), merged.status().dbValue());
@@ -181,7 +189,7 @@ public final class ContextEpisodeEngine {
 
     private static TurnSlicesCompressionResult compressTurnSlices(
             WorkingStateLedger currentLedger, List<TurnSlice> slices,
-            RuntimeModelProfile compProfile, LlmProperties props, OpenAiStreamingClient llmClient) {
+            RuntimeModelProfile compProfile, LlmProperties props, LlmClient llmClient, String sessionId) {
         int chunkMaxTokens = computeChunkMaxInputTokens(compProfile, props);
         boolean maskPii = props == null || props.piiMaskingEnabled();
         List<List<TurnSlice>> chunks = groupTurnsIntoChunks(slices, chunkMaxTokens);
@@ -190,7 +198,7 @@ public final class ContextEpisodeEngine {
         CompressionStats totalStats = CompressionStats.empty();
         for (List<TurnSlice> chunk : chunks) {
             ChunkOutcome outcome = compressSingleL0Chunk(
-                    chunk, ledger, compProfile, chunkMaxTokens, maskPii, llmClient);
+                    chunk, ledger, compProfile, chunkMaxTokens, maskPii, llmClient, sessionId);
             ledger = CompressionModels.applyPatches(
                     ledger, Math.max(ledger.coveredThroughSequence(), outcome.endSeq),
                     outcome.acceptedPatches, outcome.sideEffects);
@@ -204,7 +212,7 @@ public final class ContextEpisodeEngine {
     public static Optional<FoldOutcome> foldOldestEpisodesIfNeeded(
             String sessionId, String ownerId, String runId, List<SessionContextEpisodeEntity> activeEpisodes,
             int summaryBudgetTokens, boolean force, RuntimeModelProfile compProfile, LlmProperties props,
-            TokenCounter tokenCounter, OpenAiStreamingClient llmClient, Instant now) {
+            TokenCounter tokenCounter, LlmClient llmClient, Instant now) {
         if (activeEpisodes == null || activeEpisodes.isEmpty()) {
             return Optional.empty();
         }
@@ -227,7 +235,13 @@ public final class ContextEpisodeEngine {
     /** 若内存态活跃分块中存在 >=2 个 L0 分块，则将最早一批原地折叠替换为 1 个 L1 阶段分块。 */
     public static Optional<MidRunFoldOutcome> foldMidRunEpisodesIfPossible(
             List<MidRunEpisode> mutableEpisodes, LlmProperties props,
-            RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient) {
+            RuntimeModelProfile compProfile, LlmClient llmClient) {
+        return foldMidRunEpisodesIfPossible(mutableEpisodes, props, compProfile, llmClient, null);
+    }
+
+    public static Optional<MidRunFoldOutcome> foldMidRunEpisodesIfPossible(
+            List<MidRunEpisode> mutableEpisodes, LlmProperties props,
+            RuntimeModelProfile compProfile, LlmClient llmClient, String sessionId) {
         if (mutableEpisodes == null || compProfile == null) {
             return Optional.empty();
         }
@@ -237,7 +251,7 @@ public final class ContextEpisodeEngine {
             return Optional.empty();
         }
         List<MidRunEpisode> batch = targetIndices.stream().map(mutableEpisodes::get).toList();
-        MidRunFoldOutcome foldRes = foldMidRunEpisodes(batch, compProfile, llmClient);
+        MidRunFoldOutcome foldRes = foldMidRunEpisodes(batch, compProfile, llmClient, sessionId);
         for (int i = targetIndices.size() - 1; i >= 0; i--) {
             mutableEpisodes.remove((int) targetIndices.get(i));
         }
@@ -263,7 +277,12 @@ public final class ContextEpisodeEngine {
 
     /** 将 Run 内最早相邻的多个 L0 MidRunEpisode 折叠为 1 个 L1 阶段分块（用于 Run 内硬上限守卫 Level 1）。 */
     public static MidRunFoldOutcome foldMidRunEpisodes(
-            List<MidRunEpisode> batch, RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient) {
+            List<MidRunEpisode> batch, RuntimeModelProfile compProfile, LlmClient llmClient) {
+        return foldMidRunEpisodes(batch, compProfile, llmClient, null);
+    }
+
+    public static MidRunFoldOutcome foldMidRunEpisodes(
+            List<MidRunEpisode> batch, RuntimeModelProfile compProfile, LlmClient llmClient, String sessionId) {
         int startRound = batch.get(0).startRound();
         int endRound = batch.get(batch.size() - 1).endRound();
         List<FoldChildInput> inputs = batch.stream()
@@ -272,7 +291,7 @@ public final class ContextEpisodeEngine {
                         "[L0 | round:" + c.startRound() + ".." + c.endRound() + "]",
                         c.payload()))
                 .toList();
-        FoldCoreResult res = foldChildPayloads(inputs, compProfile, llmClient);
+        FoldCoreResult res = foldChildPayloads(inputs, compProfile, llmClient, sessionId);
         MidRunEpisode l1 = new MidRunEpisode(1, startRound, endRound, res.payload(), res.status().dbValue());
         return new MidRunFoldOutcome(l1, batch.size(), res.stats());
     }
@@ -333,7 +352,7 @@ public final class ContextEpisodeEngine {
 
     private static ChunkOutcome compressSingleL0Chunk(
             List<TurnSlice> chunk, WorkingStateLedger currentLedger, RuntimeModelProfile compProfile,
-            int chunkMaxTokens, boolean maskPii, OpenAiStreamingClient llmClient) {
+            int chunkMaxTokens, boolean maskPii, LlmClient llmClient, String sessionId) {
         long startSeq = chunk.get(0).startSeq();
         long endSeq = chunk.get(chunk.size() - 1).endSeq();
         PreparedChunk prepared = prepareL0Chunk(chunk, chunkMaxTokens, maskPii);
@@ -343,7 +362,7 @@ public final class ContextEpisodeEngine {
 
         String userPrompt = buildL0UserPrompt(currentLedger, prepared.transcript);
         LlmVerificationOutcome llmOutcome = invokeVerifyWithRetry(
-                compProfile, llmClient, L0_SYSTEM_PROMPT, userPrompt, verInput);
+                compProfile, llmClient, L0_SYSTEM_PROMPT, userPrompt, verInput, sessionId);
 
         if (llmOutcome.response != null) {
             EpisodeResponse resp = llmOutcome.response;
@@ -368,7 +387,7 @@ public final class ContextEpisodeEngine {
 
     private static FoldOutcome foldBatchToL1(
             String sessionId, String ownerId, String runId, List<SessionContextEpisodeEntity> batch,
-            RuntimeModelProfile compProfile, TokenCounter tokenCounter, OpenAiStreamingClient llmClient, Instant now) {
+            RuntimeModelProfile compProfile, TokenCounter tokenCounter, LlmClient llmClient, Instant now) {
         long startSeq = batch.get(0).getStartSeq();
         long endSeq = batch.get(batch.size() - 1).getEndSeq();
         List<String> childIds = batch.stream().map(SessionContextEpisodeEntity::getId).toList();
@@ -378,7 +397,7 @@ public final class ContextEpisodeEngine {
                         "[L0 | id=" + c.getId() + " | seq:" + c.getStartSeq() + ".." + c.getEndSeq() + "]",
                         CompressionModels.fromEpisodePayloadJson(c.getPayloadJson())))
                 .toList();
-        FoldCoreResult res = foldChildPayloads(inputs, compProfile, llmClient);
+        FoldCoreResult res = foldChildPayloads(inputs, compProfile, llmClient, sessionId);
         SessionContextEpisodeEntity l1 = buildEpisodeEntity(
                 sessionId, ownerId, runId, 1, startSeq, endSeq, childIds,
                 res.payload(), res.status(), tokenCounter, ContextBudgetCalculator.resolveEncoding(compProfile), now);
@@ -386,7 +405,7 @@ public final class ContextEpisodeEngine {
     }
 
     private static FoldCoreResult foldChildPayloads(
-            List<FoldChildInput> children, RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient) {
+            List<FoldChildInput> children, RuntimeModelProfile compProfile, LlmClient llmClient, String sessionId) {
         Set<String> allowedRefs = new LinkedHashSet<>();
         Set<String> childSpans = new LinkedHashSet<>();
         Map<String, ProtocolToolRecord> mergedTools = new LinkedHashMap<>();
@@ -413,7 +432,7 @@ public final class ContextEpisodeEngine {
         String userPrompt = PromptBoundarySanitizer.wrapTag(
                 PromptBoundarySanitizer.TRANSCRIPT_TO_SUMMARIZE_TAG, transcript.toString());
         LlmVerificationOutcome llmOutcome = invokeVerifyWithRetry(
-                compProfile, llmClient, L1_SYSTEM_PROMPT, userPrompt, verInput);
+                compProfile, llmClient, L1_SYSTEM_PROMPT, userPrompt, verInput, sessionId);
 
         List<ProtocolToolRecord> toolList = new ArrayList<>(mergedTools.values());
         EpisodePayload payload;
@@ -475,12 +494,12 @@ public final class ContextEpisodeEngine {
     }
 
     private static LlmVerificationOutcome invokeVerifyWithRetry(
-            RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient,
-            String systemPrompt, String userPrompt, VerificationInput verInput) {
+            RuntimeModelProfile compProfile, LlmClient llmClient,
+            String systemPrompt, String userPrompt, VerificationInput verInput, String sessionId) {
         if (llmClient == null || compProfile == null) {
             return new LlmVerificationOutcome(null, VerificationStatus.FALLBACK_EXTRACTIVE, 0, 0, 0, 0);
         }
-        ModelCallResult firstCall = callCompressionModel(compProfile, llmClient, systemPrompt, userPrompt);
+        ModelCallResult firstCall = callCompressionModel(compProfile, llmClient, systemPrompt, userPrompt, sessionId);
         if (firstCall.response() == null) {
             return new LlmVerificationOutcome(
                     null, VerificationStatus.FALLBACK_EXTRACTIVE, 1, 0,
@@ -495,7 +514,7 @@ public final class ContextEpisodeEngine {
         // 最多 1 次定向纠正重试
         String retryPrompt = userPrompt + "\n\n【核验失败定向纠正】以下引文或引用未通过逐字与结构边界核验，请仅基于真实原文重新输出合规 JSON：\n- "
                 + String.join("\n- ", firstVer.mismatchedSpans());
-        ModelCallResult secondCall = callCompressionModel(compProfile, llmClient, systemPrompt, retryPrompt);
+        ModelCallResult secondCall = callCompressionModel(compProfile, llmClient, systemPrompt, retryPrompt, sessionId);
         int totalPrompt = firstCall.promptTokens() + secondCall.promptTokens();
         int totalComp = firstCall.completionTokens() + secondCall.completionTokens();
         if (secondCall.response() == null) {
@@ -513,18 +532,28 @@ public final class ContextEpisodeEngine {
     }
 
     private static ModelCallResult callCompressionModel(
-            RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient, String systemPrompt, String userPrompt) {
+            RuntimeModelProfile compProfile,
+            LlmClient llmClient,
+            String systemPrompt,
+            String userPrompt,
+            String sessionId) {
         try {
-            List<ChatMessage> msgs = List.of(
-                    ChatMessage.ofText("system", systemPrompt),
-                    ChatMessage.ofText("user", userPrompt));
+            List<LlmMessage> msgs = List.of(
+                    LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt),
+                    LlmMessage.ofText(LlmRole.USER, userPrompt));
             int timeoutSec = Math.max(5, compProfile.requestTimeoutSeconds());
-            ResponseFormatJsonSchema rf = new ResponseFormatJsonSchema(
+            LlmJsonSchemaFormat rf = new LlmJsonSchemaFormat(
                     CompressionModels.EPISODE_V2_SCHEMA_NAME, CompressionModels.EPISODE_V2_SCHEMA_MAP, true);
-            ChatCompletionRequest req = new ChatCompletionRequest(
-                    msgs, null, null, compProfile.maxOutputTokens(), 0.0,
-                    timeoutSec, timeoutSec, null, null, null, rf);
-            CompleteResult result = llmClient.complete(compProfile, req);
+            LlmRequest req = LlmRequest.builder()
+                    .messages(msgs)
+                    .maxTokens(compProfile.maxOutputTokens())
+                    .temperature(0.0)
+                    .timeoutSeconds(timeoutSec)
+                    .totalTimeoutSeconds(timeoutSec)
+                    .responseFormat(rf)
+                    .sessionId(sessionId)
+                    .build();
+            LlmCompleteResult result = llmClient.complete(compProfile, req);
             if (result == null) {
                 return new ModelCallResult(null, 0, 0);
             }

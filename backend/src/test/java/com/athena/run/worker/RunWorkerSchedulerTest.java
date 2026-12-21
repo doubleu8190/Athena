@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.RunIntegrationTestSupport.RunContext;
 import com.athena.run.entity.RunEntity;
@@ -406,7 +407,7 @@ class RunWorkerSchedulerTest {
                                             1L,
                                             1L,
                                             0,
-                                            List.of(new ChatMessage("system", "s", null, null)),
+                                            List.of(LlmMessage.ofText(LlmRole.SYSTEM, "s")),
                                             past));
                     ctx.contextSnapshotStore()
                             .save(
@@ -417,7 +418,7 @@ class RunWorkerSchedulerTest {
                                             1L,
                                             1L,
                                             0,
-                                            List.of(new ChatMessage("system", "s", null, null)),
+                                            List.of(LlmMessage.ofText(LlmRole.SYSTEM, "s")),
                                             past));
 
                     RunWorkerScheduler scheduler =

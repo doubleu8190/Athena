@@ -1,10 +1,19 @@
 package com.athena.llm.provider.protocol;
 
 import com.anthropic.client.AnthropicClient;
-import com.anthropic.client.okhttp.AnthropicOkHttpClient;
+import com.anthropic.client.AnthropicClientImpl;
+import com.anthropic.core.ClientOptions;
 import com.anthropic.core.JsonObject;
 import com.anthropic.core.JsonString;
+import com.anthropic.core.JsonValue;
+import com.anthropic.core.RequestOptions;
+import com.anthropic.core.http.Headers;
+import com.anthropic.core.http.HttpClient;
+import com.anthropic.core.http.HttpRequest;
+import com.anthropic.core.http.HttpRequestBody;
+import com.anthropic.core.http.HttpResponse;
 import com.anthropic.core.http.StreamResponse;
+import com.anthropic.errors.AnthropicIoException;
 import com.anthropic.errors.AnthropicServiceException;
 import com.anthropic.models.messages.ContentBlock;
 import com.anthropic.models.messages.Message;
@@ -37,7 +46,12 @@ import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.provider.ProviderAuthScheme;
 import com.athena.llm.provider.SafePublicDns;
+import com.athena.llm.provider.StandardAnthropicDriver;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -47,13 +61,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import okhttp3.Call;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.springframework.stereotype.Component;
 
 /**
@@ -238,12 +257,14 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                             chain.request(), authScheme, apiKey, extraHeaders);
                     return chain.proceed(rewritten);
                 });
-        return AnthropicOkHttpClient.builder()
-                .okHttpClient(clientBuilder.build())
+        ClientOptions options = ClientOptions.builder()
+                .httpClient(new OkHttpAnthropicHttpClient(clientBuilder.build()))
                 .baseUrl(baseUrl)
-                .apiKey(apiKey)
+                .putHeader("x-api-key", apiKey)
+                .putHeader("anthropic-version", StandardAnthropicDriver.ANTHROPIC_VERSION)
                 .maxRetries(0)
                 .build();
+        return new AnthropicClientImpl(options);
     }
 
     static Request rewriteAuthAndHeaders(
@@ -270,7 +291,8 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                 }
                 if ("authorization".equalsIgnoreCase(k)
                         || "x-api-key".equalsIgnoreCase(k)
-                        || "content-type".equalsIgnoreCase(k)) {
+                        || "content-type".equalsIgnoreCase(k)
+                        || "anthropic-version".equalsIgnoreCase(k)) {
                     continue;
                 }
                 rb.header(k.strip(), v.strip());
@@ -307,9 +329,9 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         Double effectiveTemp = req.temperature() != null ? req.temperature() : runtime.temperature();
         if (effectiveTemp != null) {
             double clamped = Math.max(0.0, Math.min(1.0, effectiveTemp));
-            b.temperature(clamped);
+            b.putAdditionalBodyProperty("temperature", JsonValue.from(clamped));
         } else if (req.topP() != null) {
-            b.topP(req.topP());
+            b.putAdditionalBodyProperty("top_p", JsonValue.from(req.topP()));
         }
     }
 
@@ -614,6 +636,102 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         ToolCallAccumulator(String id, String name) {
             this.id = id != null ? id : "";
             this.name = name != null ? name : "";
+        }
+    }
+
+    private static final class OkHttpAnthropicHttpClient implements HttpClient {
+
+        private final OkHttpClient okHttpClient;
+
+        OkHttpAnthropicHttpClient(OkHttpClient okHttpClient) {
+            this.okHttpClient = okHttpClient;
+        }
+
+        @Override
+        public HttpResponse execute(HttpRequest request, RequestOptions requestOptions) {
+            try {
+                Request okReq = toOkHttpRequest(request);
+                Response okRes = okHttpClient.newCall(okReq).execute();
+                return toSdkResponse(okRes);
+            } catch (IOException e) {
+                throw new AnthropicIoException("Anthropic HTTP request failed", e);
+            }
+        }
+
+        @Override
+        public CompletableFuture<HttpResponse> executeAsync(
+                HttpRequest request, RequestOptions requestOptions) {
+            return CompletableFuture.supplyAsync(() -> execute(request, requestOptions));
+        }
+
+        @Override
+        public void close() {
+            // 共享 Spring OkHttpClient 连接池，不在此处关闭全局池
+        }
+
+        private static Request toOkHttpRequest(HttpRequest request) throws IOException {
+            Request.Builder rb = new Request.Builder().url(request.url());
+            Headers headers = request.headers();
+            if (headers != null) {
+                for (String name : headers.names()) {
+                    for (String value : headers.values(name)) {
+                        rb.addHeader(name, value);
+                    }
+                }
+            }
+            String method = request.method().name();
+            RequestBody body = toOkHttpBody(request.body().orElse(null), method);
+            rb.method(method, body);
+            return rb.build();
+        }
+
+        private static RequestBody toOkHttpBody(HttpRequestBody sdkBody, String method)
+                throws IOException {
+            if (sdkBody == null) {
+                if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
+                    return RequestBody.create(new byte[0], null);
+                }
+                return null;
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            sdkBody.writeTo(baos);
+            String ct = sdkBody.contentType();
+            MediaType mediaType = ct != null && !ct.isBlank() ? MediaType.parse(ct) : null;
+            return RequestBody.create(baos.toByteArray(), mediaType);
+        }
+
+        private static HttpResponse toSdkResponse(Response okRes) {
+            Headers.Builder hb = Headers.builder();
+            for (String name : okRes.headers().names()) {
+                hb.put(name, okRes.headers().values(name));
+            }
+            Headers sdkHeaders = hb.build();
+            int code = okRes.code();
+            ResponseBody resBody = okRes.body();
+            InputStream stream = resBody != null
+                    ? resBody.byteStream()
+                    : new ByteArrayInputStream(new byte[0]);
+            return new HttpResponse() {
+                @Override
+                public int statusCode() {
+                    return code;
+                }
+
+                @Override
+                public Headers headers() {
+                    return sdkHeaders;
+                }
+
+                @Override
+                public InputStream body() {
+                    return stream;
+                }
+
+                @Override
+                public void close() {
+                    okRes.close();
+                }
+            };
         }
     }
 }

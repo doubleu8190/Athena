@@ -2,7 +2,12 @@ package com.athena.run.worker;
 
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmContentPart;
+import com.athena.llm.client.LlmContentPart.ImageDataPart;
+import com.athena.llm.client.LlmContentPart.TextPart;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.enums.TokenizerEncoding;
@@ -10,13 +15,13 @@ import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 上下文窗口与压缩预算计算器：结合模型输入窗口、全局策略上限与比例，以及工具 Schema 开销计算精确预算。
  */
 public final class ContextBudgetCalculator {
 
+    public static final int IMAGE_TOKEN_ESTIMATE = 1_000;
     private static final double HARD_INPUT_LIMIT_RATIO = 0.95;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
@@ -41,9 +46,6 @@ public final class ContextBudgetCalculator {
                 : TokenizerEncoding.O200K_BASE.value();
     }
 
-    /**
-     * 计算当前模型的可用输入窗口。
-     */
     public static int computeUsableInputWindow(RuntimeModelProfile runtime) {
         if (runtime == null) {
             return 1;
@@ -52,9 +54,6 @@ public final class ContextBudgetCalculator {
                 runtime.contextWindowTokens(), runtime.maxOutputTokens());
     }
 
-    /**
-     * 根据总上下文窗口与最大输出上限计算可用输入窗口，并对异常配置做半窗封顶保护。
-     */
     public static int computeUsableInputWindow(int contextWindowTokens, int maxOutputTokens) {
         int safeWindow = Math.max(1, contextWindowTokens);
         int safeOutput = Math.max(0, maxOutputTokens);
@@ -62,9 +61,6 @@ public final class ContextBudgetCalculator {
         return Math.max(1, safeWindow - reservedOutput);
     }
 
-    /**
-     * 计算有效触发阈值、目标回落水位、硬上限与近期原文/摘要预算。
-     */
     public static BudgetSpec computeBudget(
             RuntimeModelProfile runtime, LlmCompressionPolicyVersionEntity policy) {
         return computeBudget(runtime, policy, LlmProperties.defaults());
@@ -144,7 +140,7 @@ public final class ContextBudgetCalculator {
      * 计算本次请求挂载的工具 Schema 序列占用的 Token 数。
      */
     public static int countToolsTokens(
-            List<Map<String, Object>> tools, TokenCounter tokenCounter, String encoding) {
+            List<LlmToolDefinition> tools, TokenCounter tokenCounter, String encoding) {
         if (tools == null || tools.isEmpty() || tokenCounter == null) {
             return 0;
         }
@@ -152,29 +148,75 @@ public final class ContextBudgetCalculator {
     }
 
     /**
-     * 安全提取 ChatMessage.content() 的文本表示（兼容纯文本与多模态 parts 列表）。
+     * 提取 LlmMessage 的纯文本内容（忽略 ImageDataPart 的 Base64 数据）。
      */
-    public static String extractContentText(Object content) {
-        if (content == null) {
+    public static String extractContentText(LlmMessage message) {
+        if (message == null) {
             return "";
         }
-        return content instanceof String s ? s : toJsonString(content);
+        return message.plainText();
     }
 
     /**
-     * 计算单条 ChatMessage 的 Token 数（含角色、文本内容及 assistant tool_calls JSON 序列化开销）。
+     * 计算单条 LlmMessage 的 Token 数：TextPart 按 BPE 计数、ImageDataPart 按固定图像估算值计数，
+     * 并叠加 assistant toolCalls 开销。
      */
-    public static int countChatMessageTokens(
-            ChatMessage message, TokenCounter tokenCounter, String encoding) {
+    public static int countMessageTokens(
+            LlmMessage message, TokenCounter tokenCounter, String encoding) {
         if (message == null || tokenCounter == null) {
             return 0;
         }
-        String contentText = extractContentText(message.content());
-        int tokens = tokenCounter.countMessageTokens(message.role(), contentText, encoding);
+        StringBuilder textBuilder = new StringBuilder();
+        int imageCount = 0;
+        for (LlmContentPart part : message.parts()) {
+            if (part instanceof TextPart textPart) {
+                if (textPart.text() != null && !textPart.text().isEmpty()) {
+                    if (!textBuilder.isEmpty()) {
+                        textBuilder.append('\n');
+                    }
+                    textBuilder.append(textPart.text());
+                }
+            } else if (part instanceof ImageDataPart) {
+                imageCount++;
+            }
+        }
+        String roleValue = message.role() != null ? message.role().value() : "user";
+        int tokens = tokenCounter.countMessageTokens(roleValue, textBuilder.toString(), encoding);
+        tokens += imageCount * IMAGE_TOKEN_ESTIMATE;
         if (message.toolCalls() != null && !message.toolCalls().isEmpty()) {
-            tokens += tokenCounter.countTokens(toJsonString(message.toolCalls()), encoding);
+            tokens += countToolCallsTokens(message.toolCalls(), tokenCounter, encoding);
         }
         return tokens;
+    }
+
+    /**
+     * 计算完整 LlmMessage 列表的总 Token 数。
+     */
+    public static int countMessagesTokens(
+            List<LlmMessage> messages, TokenCounter tokenCounter, String encoding) {
+        if (messages == null || messages.isEmpty() || tokenCounter == null) {
+            return 0;
+        }
+        int total = 0;
+        for (LlmMessage msg : messages) {
+            total += countMessageTokens(msg, tokenCounter, encoding);
+        }
+        return total;
+    }
+
+    private static int countToolCallsTokens(
+            List<LlmToolCall> toolCalls, TokenCounter tokenCounter, String encoding) {
+        int total = 0;
+        for (LlmToolCall call : toolCalls) {
+            if (call == null) {
+                continue;
+            }
+            String serialized = (call.id() != null ? call.id() : "")
+                    + " " + (call.name() != null ? call.name() : "")
+                    + " " + (call.argumentsJson() != null ? call.argumentsJson() : "");
+            total += tokenCounter.countTokens(serialized, encoding);
+        }
+        return total;
     }
 
     private static String toJsonString(Object value) {
@@ -183,20 +225,5 @@ public final class ContextBudgetCalculator {
         } catch (JsonProcessingException e) {
             return String.valueOf(value);
         }
-    }
-
-    /**
-     * 计算完整 ChatMessage 列表的总 Token 数。
-     */
-    public static int countChatMessagesTokens(
-            List<ChatMessage> messages, TokenCounter tokenCounter, String encoding) {
-        if (messages == null || messages.isEmpty() || tokenCounter == null) {
-            return 0;
-        }
-        int total = 0;
-        for (ChatMessage msg : messages) {
-            total += countChatMessageTokens(msg, tokenCounter, encoding);
-        }
-        return total;
     }
 }

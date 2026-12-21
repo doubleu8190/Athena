@@ -3,7 +3,6 @@ package com.athena.llm.client;
 import com.athena.llm.client.LlmRateLimiter.AcquireRequest;
 import com.athena.llm.client.LlmRateLimiter.Permit;
 import com.athena.llm.client.LlmRateLimiter.RejectReason;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;

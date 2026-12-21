@@ -28,13 +28,33 @@ PROFILE_SPECS: tuple[ProfileSpec, ...] = (
     ProfileSpec("approver", "审批人", 6),
     ProfileSpec("vendor_ops", "供应商运营", 8),
     ProfileSpec("campus_ops", "校招运营", 6),
-    ProfileSpec("analytics", "招聘数据分析", 5),
+    ProfileSpec("analytics", "招聘数据分析", 7),
     ProfileSpec("sim_admin", "仿真控制", 7),
 )
 
 SERVER_PREFIX = "招聘系统-"
 DEFAULT_ATHENA_URL = "http://127.0.0.1:8000"
 DEFAULT_CONTAINER_STATE_FILE = "/app/recruitment-state/role_accounts.db"
+
+ANALYTICS_SUBAGENT_SLUG = "recruitment-analytics-auditor"
+ANALYTICS_SUBAGENT_NAME = "招聘效能与合规审计助手"
+ANALYTICS_SUBAGENT_DESCRIPTION = (
+    "基于招聘系统只读分析与审计工具，执行招聘漏斗、HC/TTF、渠道 ROI、面试官 SLA、流失归因及合规审计问答。"
+)
+ANALYTICS_SUBAGENT_SYSTEM_PROMPT = """你是企业招聘效能诊断与合规审计助手，仅使用已挂载的只读分析与审计工具回答问题。
+
+工作流程：
+1. 若用户提到部门名称、团队名称或岗位名称，先调用组织与需求目录工具解析精确的 department_id / req_id；若存在多个匹配或无匹配，直接列出候选项请用户确认。
+2. 先查询宏观概览（HC/TTF 或漏斗），发现异常点后再并行下钻（漏斗分组、阶段停留时长与流失原因、渠道 ROI、面试官 SLA 或审计日志）。
+3. 严格依据工具返回的真实数值作答，禁止估算、补全或改写未返回的指标；若 avg_time_to_fill_days 为 null 或分母为 0，直接声明当前口径下暂无对应样本。
+4. 遇到权限拒绝错误时，明确说明无权限范围，不推测受限数据。
+5. 面向业务人员使用自然语言输出，禁止披露内部工具名、数据库表名或原始报错堆栈。
+
+输出结构：
+1. 统计口径：说明部门/岗位范围、时间窗口与基线日期。
+2. 核心指标：使用 Markdown 表格呈现关键数据，保持与返回值一致的精度。
+3. 异常与归因：按“现象、证据数据、关联根因”列出发现。
+4. 后续建议：给出面向对应角色的明确动作项。"""
 
 
 class AthenaClient:
@@ -118,6 +138,40 @@ class AthenaClient:
             "/tools?page=1&page_size=100",
         )
         return result["items"]
+
+    def rediscover_server(self, server_id: str) -> dict[str, Any]:
+        return self.request(
+            "POST",
+            f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server_id)}/rediscover",
+            {},
+        )
+
+    def list_subagents(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        offset = 0
+        limit = 100
+        while True:
+            result = self.request(
+                "GET",
+                f"/api/v1/admin/subagents?offset={offset}&limit={limit}",
+            )
+            page_items = result.get("items") or []
+            items.extend(page_items)
+            offset += len(page_items)
+            if not page_items or offset >= int(result.get("total", len(items))):
+                return items
+
+    def create_subagent(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.request("POST", "/api/v1/admin/subagents", payload)
+
+    def update_subagent(
+        self, subagent_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self.request(
+            "PATCH",
+            f"/api/v1/admin/subagents/{urllib.parse.quote(subagent_id)}",
+            payload,
+        )
 
 
 def _server_payload(
@@ -222,10 +276,12 @@ def register_profiles(
     *,
     state_file: str,
     bind_operator: bool,
+    rediscover: bool = False,
 ) -> dict[str, Any]:
     existing = {item["name"]: item for item in client.list_servers()}
     created: list[str] = []
     skipped: list[str] = []
+    rediscovered: list[str] = []
     profiles: list[dict[str, Any]] = []
     templates_updated = 0
     for spec in PROFILE_SPECS:
@@ -242,13 +298,19 @@ def register_profiles(
                 ),
             )
             created.append(name)
+            tools = client.list_tools(server["id"])
         else:
             skipped.append(name)
-        tools = client.list_tools(server["id"])
+            tools = client.list_tools(server["id"])
+            if rediscover or len(tools) != spec.tool_count:
+                client.rediscover_server(server["id"])
+                rediscovered.append(name)
+                tools = client.list_tools(server["id"])
         templates_updated += ensure_tool_templates(client, tools)
         tool_names = sorted(
             tool["remote_name"] or tool["function_name"] for tool in tools
         )
+        tool_ids = sorted(tool["tool_id"] for tool in tools)
         profiles.append(
             {
                 "profile": spec.profile,
@@ -258,16 +320,65 @@ def register_profiles(
                 "tool_count": len(tools),
                 "expected_tool_count": spec.tool_count,
                 "tools": tool_names,
+                "tool_ids": tool_ids,
             }
         )
     return {
         "ok": True,
         "created": created,
         "existing": skipped,
+        "rediscovered": rediscovered,
         "profiles": profiles,
         "templates_updated": templates_updated,
         "total_tools": sum(item["tool_count"] for item in profiles),
         "expected_tools": sum(spec.tool_count for spec in PROFILE_SPECS),
+    }
+
+
+def ensure_analytics_subagent(
+    client: AthenaClient,
+    analytics_tool_ids: list[str],
+    *,
+    model_profile_id: str | None = None,
+    max_llm_requests: int = 8,
+    timeout_seconds: int = 120,
+) -> dict[str, Any]:
+    tool_ids = sorted(set(analytics_tool_ids))
+    payload: dict[str, Any] = {
+        "slug": ANALYTICS_SUBAGENT_SLUG,
+        "name": ANALYTICS_SUBAGENT_NAME,
+        "description": ANALYTICS_SUBAGENT_DESCRIPTION,
+        "system_prompt": ANALYTICS_SUBAGENT_SYSTEM_PROMPT,
+        "allowed_tool_ids": tool_ids,
+        "max_llm_requests": max_llm_requests,
+        "timeout_seconds": timeout_seconds,
+        "visibility_scope": "company",
+    }
+    if model_profile_id:
+        payload["model_profile_id"] = model_profile_id
+
+    existing = next(
+        (
+            item
+            for item in client.list_subagents()
+            if item.get("slug") == ANALYTICS_SUBAGENT_SLUG
+        ),
+        None,
+    )
+    if existing is None:
+        payload["enabled"] = True
+        saved = client.create_subagent(payload)
+        action = "created"
+    else:
+        patch_payload = {**payload, "version": int(existing["version"])}
+        saved = client.update_subagent(existing["id"], patch_payload)
+        action = "updated"
+    return {
+        "action": action,
+        "id": saved["id"],
+        "slug": saved["slug"],
+        "version": int(saved["version"]),
+        "allowed_tool_count": len(tool_ids),
     }
 
 
@@ -288,6 +399,21 @@ def main() -> int:
         help="将每个业务 Profile 绑定到预设角色账号；默认由调用方传入 operator_id",
     )
     parser.add_argument(
+        "--rediscover",
+        action="store_true",
+        help="强制对所有已存在的招聘 MCP Server 触发增量重发现",
+    )
+    parser.add_argument(
+        "--skip-subagent",
+        action="store_true",
+        help="跳过场景 4 只读分析 Subagent（recruitment-analytics-auditor）的自动创建/更新",
+    )
+    parser.add_argument(
+        "--model-profile-id",
+        default=None,
+        help="可选：为场景 4 只读分析 Subagent 指定模型配置 ID",
+    )
+    parser.add_argument(
         "--skip-verify",
         action="store_true",
         help="跳过与预期工具数量的核对",
@@ -301,7 +427,20 @@ def main() -> int:
             client,
             state_file=args.state_file,
             bind_operator=args.bind_operator,
+            rediscover=args.rediscover,
         )
+        if not args.skip_subagent:
+            analytics_profile = next(
+                (item for item in summary["profiles"] if item["profile"] == "analytics"),
+                None,
+            )
+            if analytics_profile is None:
+                raise RuntimeError("未找到 analytics Profile，无法注册场景 4 只读 Subagent。")
+            summary["analytics_subagent"] = ensure_analytics_subagent(
+                client,
+                analytics_profile["tool_ids"],
+                model_profile_id=args.model_profile_id,
+            )
     finally:
         client.request("POST", "/api/v1/auth/logout")
 

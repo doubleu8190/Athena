@@ -88,7 +88,7 @@ class ToolParameterSchemaTest(unittest.TestCase):
                                 descriptions,
                                 f"{tool['name']}.{name} 的枚举值 {value!r} 未写入参数描述",
                             )
-            self.assertEqual(total_tools, 53)
+            self.assertEqual(total_tools, 55)
             self.assertGreater(enum_count, 200)
 
     def test_representative_nested_enum_schemas(self) -> None:

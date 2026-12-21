@@ -77,6 +77,8 @@ EXPECTED_TOOLS_BY_PROFILE = {
         "cmp_convert_waitlist",
     ),
     "analytics": (
+        "ana_list_org_and_requisitions",
+        "ana_get_bottleneck_and_loss_reasons",
         "ana_get_hiring_funnel",
         "ana_get_hc_and_ttf_metrics",
         "ana_get_channel_roi_report",
@@ -1236,6 +1238,14 @@ class RoleAccountBusinessFunctionTest(unittest.TestCase):
             self.assertEqual(batch["issued_count"], 4)
             self.assertEqual(batch["requisition_hc"]["hc_reserved"], 4)
 
+            org_catalog = analyst.call(
+                "ana_list_org_and_requisitions", keyword="研发"
+            )
+            self.assertEqual(org_catalog["departments"][0]["department_id"], "DEPT_RD")
+            bottleneck = analyst.call(
+                "ana_get_bottleneck_and_loss_reasons", req_id="REQ-2026-001"
+            )
+            self.assertEqual(bottleneck["offer_loss_summary"]["total_offers"], 3)
             funnel = analyst.call(
                 "ana_get_hiring_funnel", req_id="REQ-2026-001", recruitment_type="SOCIAL"
             )
@@ -1336,8 +1346,8 @@ class RoleAccountBusinessFunctionTest(unittest.TestCase):
                 names = client.list_tools()
                 self.assertEqual(set(names), set(expected_names), profile)
                 discovered.update(names)
-        self.assertEqual(len(discovered), 53)
-        self.assertEqual(len(coverage), 53)
+        self.assertEqual(len(discovered), 55)
+        self.assertEqual(len(coverage), 55)
         self.assertLessEqual(discovered, coverage)
 
 

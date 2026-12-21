@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from mcp_servers.enterprise_recruitment.auth import OperatorContext, authenticate_operator
-from mcp_servers.enterprise_recruitment.clock import get_clock_iso
+from mcp_servers.enterprise_recruitment.clock import format_iso, get_clock_iso, parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, compute_request_hash
 from mcp_servers.enterprise_recruitment.errors import DENIED_ERROR_CODES, ErrorCode, RecruitmentError
 
@@ -64,6 +64,25 @@ def optional_fiscal_quarter(value: str | None) -> str | None:
             f"参数 fiscal_quarter 取值无效（{value!r}），格式应为 YYYY-Qn（例如 2026-Q4）。",
         )
     return normalized
+
+
+def optional_iso_range(
+    start_at: str | None,
+    end_at: str | None,
+) -> tuple[str | None, str | None]:
+    """解析并规范化可选起止 ISO-8601 时间窗口，拒绝 start_at > end_at。"""
+    start_dt = parse_iso_datetime(start_at, "start_at") if start_at and start_at.strip() else None
+    end_dt = parse_iso_datetime(end_at, "end_at") if end_at and end_at.strip() else None
+    if start_dt is not None and end_dt is not None and start_dt > end_dt:
+        raise RecruitmentError(
+            ErrorCode.INVALID_PARAMETER,
+            f"时间范围无效：start_at（{format_iso(start_dt)}）晚于 end_at（{format_iso(end_dt)}）。",
+            {"start_at": format_iso(start_dt), "end_at": format_iso(end_dt)},
+        )
+    return (
+        format_iso(start_dt) if start_dt is not None else None,
+        format_iso(end_dt) if end_dt is not None else None,
+    )
 
 
 def resolve_city_tier(city: str) -> str:

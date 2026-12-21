@@ -1,6 +1,6 @@
 """中型企业完整招聘系统模拟 MCP Server（多 Profile 独立进程入口）。
 
-支持 8 个独立职责 Profile（共 53 个工具），共享同一份 SQLite WAL 数据库，
+支持 8 个独立职责 Profile（共 55 个工具），共享同一份 SQLite WAL 数据库，
 所有诊断日志严格输出至 stderr，stdout 专供 JSON-RPC 2.0 协议流使用。
 
 用法示例：
@@ -1182,7 +1182,63 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
 
 
 def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> None:
-    """注册 analytics Profile 的 5 个工具。"""
+    """注册 analytics Profile 的 7 个工具。"""
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_list_org_and_requisitions"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_list_org_and_requisitions"],
+    )
+    def ana_list_org_and_requisitions(
+        operator_id: str,
+        department_id: str | None = None,
+        status: str | None = None,
+        recruitment_type: str | None = None,
+        keyword: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """查询组织部门树与招聘需求摘要目录，支持关键词消歧与分页。
+
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 在做招聘效能分析前，按部门名称、岗位名称、状态或招聘类型定位精确的 department_id 与 req_id。
+        禁止使用场景：非上述角色不得调用；本工具只读，不能用于创建、修改或关闭招聘需求，也不返回候选人个人隐私信息。"""
+        return call_store(
+            lambda: ana_svc.ana_list_org_and_requisitions(
+                operator_id=operator_id,
+                department_id=department_id,
+                status=status,
+                recruitment_type=recruitment_type,
+                keyword=keyword,
+                limit=limit,
+                offset=offset,
+            )
+        )
+
+    @server.tool(
+        parameters=TOOL_PARAMETERS["ana_get_bottleneck_and_loss_reasons"],
+        output_schema=TOOL_OUTPUT_SCHEMAS["ana_get_bottleneck_and_loss_reasons"],
+    )
+    def ana_get_bottleneck_and_loss_reasons(
+        operator_id: str,
+        department_id: str | None = None,
+        req_id: str | None = None,
+        recruitment_type: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+    ) -> dict[str, Any]:
+        """统计各阶段停留时长、淘汰原因分布、Offer 拒签/过期/超带宽汇总与背调风险分布。
+
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 在漏斗发现流失或停滞后，按部门、岗位、招聘类型或投递时间窗下钻定位瓶颈阶段与流失主因。
+        禁止使用场景：非上述角色不得调用；本工具只读，不能修改投递或审批状态，也不返回候选人姓名、联系方式或个人薪资明细。"""
+        return call_store(
+            lambda: ana_svc.ana_get_bottleneck_and_loss_reasons(
+                operator_id=operator_id,
+                department_id=department_id,
+                req_id=req_id,
+                recruitment_type=recruitment_type,
+                start_at=start_at,
+                end_at=end_at,
+            )
+        )
 
     @server.tool(
         parameters=TOOL_PARAMETERS["ana_get_hiring_funnel"],
@@ -1193,10 +1249,13 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
         department_id: str | None = None,
         req_id: str | None = None,
         recruitment_type: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        group_by: str | None = None,
     ) -> dict[str, Any]:
-        """统计招聘全漏斗各阶段人数与转化率。
+        """统计招聘全漏斗各阶段人数与转化率，支持时间窗与分组下钻。
 
-        使用场景：ANALYST / HR_LEAD / HRD / CFO 查看整体或按 department_id、req_id、recruitment_type 过滤后的阶段人数与面试、Offer、入职转化率。
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 查看整体或按 department_id、req_id、recruitment_type、时间窗过滤后的阶段人数与面试、Offer、入职转化率，并可按 DEPARTMENT 或 REQUISITION 分组对比。
         禁止使用场景：非上述角色不得调用；本工具只读，不能用于修改投递阶段；不返回候选人级隐私明细。"""
         return call_store(
             lambda: ana_svc.ana_get_hiring_funnel(
@@ -1204,6 +1263,9 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
                 department_id=department_id,
                 req_id=req_id,
                 recruitment_type=recruitment_type,
+                start_at=start_at,
+                end_at=end_at,
+                group_by=group_by,
             )
         )
 
@@ -1215,16 +1277,22 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
         operator_id: str,
         department_id: str | None = None,
         fiscal_quarter: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        group_by: str | None = None,
     ) -> dict[str, Any]:
-        """统计编制达成率（HC Fill Rate）与平均招聘周期（TTF）。
+        """统计编制达成率（HC Fill Rate）与平均招聘周期（TTF），支持时间窗与部门分组。
 
-        使用场景：ANALYST / HR_LEAD / HRD / CFO 按 department_id 查看需求数、HC 汇总、HC 达成率、平均招聘周期、超期未闭环需求与部门预算；fiscal_quarter 仅用于筛选 department_budgets。
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 按 department_id、需求开启时间窗查看需求数、HC 汇总、HC 达成率、平均招聘周期、超期未闭环需求与部门预算，并可按 DEPARTMENT 分组对比；fiscal_quarter 仅用于筛选 department_budgets。
         禁止使用场景：非上述角色不得调用；本工具只读，不能调整预算或岗位状态；fiscal_quarter 必须符合 YYYY-Qn 格式。"""
         return call_store(
             lambda: ana_svc.ana_get_hc_and_ttf_metrics(
                 operator_id=operator_id,
                 department_id=department_id,
                 fiscal_quarter=fiscal_quarter,
+                start_at=start_at,
+                end_at=end_at,
+                group_by=group_by,
             )
         )
 
@@ -1235,15 +1303,21 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
     def ana_get_channel_roi_report(
         operator_id: str,
         department_id: str | None = None,
+        req_id: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
     ) -> dict[str, Any]:
         """统计各招聘渠道投递量、录用量、转化率、总费用与单人获客成本（CPH）。
 
-        使用场景：ANALYST / HR_LEAD / HRD / CFO 查看整体或指定 department_id 的渠道效果，用于渠道预算与招聘策略分析。
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 查看整体、指定 department_id、req_id 或时间窗内的渠道效果，用于渠道预算与招聘策略分析。
         禁止使用场景：非上述角色不得调用；本工具只读，不能逐条修改渠道来源或成本；统计结果不含单候选人明细。"""
         return call_store(
             lambda: ana_svc.ana_get_channel_roi_report(
                 operator_id=operator_id,
                 department_id=department_id,
+                req_id=req_id,
+                start_at=start_at,
+                end_at=end_at,
             )
         )
 
@@ -1254,15 +1328,21 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
     def ana_get_interviewer_sla_report(
         operator_id: str,
         department_id: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        only_overdue: bool = False,
     ) -> dict[str, Any]:
         """统计面试官面评提交及时率、超期率与平均提交时长（SLA 报表）。
 
-        使用场景：ANALYST / HR_LEAD / HRD / CFO 按部门查看面试官的面试负荷、SLA 达成率、超时清单与评分分布。
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 按部门与面试时间窗查看面试官的面试负荷、SLA 达成率、超时清单与评分分布，可设 only_overdue 仅看超时面试官。
         禁止使用场景：非上述角色不得调用；本工具只读，不能修改面评或 SLA 标记；报告不暴露单个候选人的敏感隐私。"""
         return call_store(
             lambda: ana_svc.ana_get_interviewer_sla_report(
                 operator_id=operator_id,
                 department_id=department_id,
+                start_at=start_at,
+                end_at=end_at,
+                only_overdue=only_overdue,
             )
         )
 
@@ -1276,13 +1356,18 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
         target_operator_id: str | None = None,
         result_status: str | None = None,
         tool_name: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        error_code: str | None = None,
+        profile: str | None = None,
+        action: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """查询不可变操作审计日志，支持按实体、操作人、结果状态与工具名过滤。
+        """查询不可变操作审计日志，支持按实体、操作人、状态、工具名、时间窗、错误码、Profile 与动作过滤。
 
-        使用场景：ANALYST / HR_LEAD / HRD / CFO 按 entity_id、target_operator_id、result_status（SUCCESS / DENIED / ERROR）、tool_name 查询审计记录，用于合规追溯与越权排查。
-        禁止使用场景：非上述角色不得调用；本工具只读，不能修改或删除审计记录；结果含敏感操作详情，不得用于非审计目的传播；tool_name 仅接受已注册的招聘工具名。"""
+        使用场景：ANALYST / HR_LEAD / HRD / CFO 追溯操作记录、排查越权拒绝与职责分离拦截；返回的 detail 已由服务端自动脱敏。
+        禁止使用场景：非上述角色不得调用；本工具只读，不能修改或删除审计记录；结果不得用于非审计目的传播；tool_name 仅接受已注册的招聘工具名。"""
         return call_store(
             lambda: ana_svc.ana_query_audit_logs(
                 operator_id=operator_id,
@@ -1290,6 +1375,11 @@ def _register_analytics_tools(server: MCPServer, ana_svc: AnalyticsService) -> N
                 target_operator_id=target_operator_id,
                 result_status=result_status,
                 tool_name=tool_name,
+                start_at=start_at,
+                end_at=end_at,
+                error_code=error_code,
+                profile=profile,
+                action=action,
                 limit=limit,
                 offset=offset,
             )

@@ -1,6 +1,6 @@
 # 中型企业完整招聘系统模拟 MCP Server (`enterprise_recruitment`)
 
-基于“Athena”真实组织架构与全链路招聘流程构建的纯 Python 标准库（零第三方依赖）Mock stdio MCP Server。采用 **SQLite WAL 共享持久化** 与 **8 个独立职责 Profile（共 53 个工具）** 拆分架构，完整模拟从 HC 预算审批、多渠道寻访、笔试、盲评面试、薪资带宽分级审批、背调例外、猎头结算/内推奖金、校园招聘到入职交接与数据分析的企业级闭环。
+基于“Athena”真实组织架构与全链路招聘流程构建的纯 Python 标准库（零第三方依赖）Mock stdio MCP Server。采用 **SQLite WAL 共享持久化** 与 **8 个独立职责 Profile（共 55 个工具）** 拆分架构，完整模拟从 HC 预算审批、多渠道寻访、笔试、盲评面试、薪资带宽分级审批、背调例外、猎头结算/内推奖金、校园招聘到入职交接与数据分析的企业级闭环。
 
 ## 目录结构
 
@@ -14,7 +14,7 @@ mcp_servers/enterprise_recruitment/
 ├── errors.py                     # 标准化业务错误码与结构化异常
 ├── seed_data.py                  # Athena 基线快照（24 部门、42 员工、14 需求、54 候选人等）
 ├── vocab.py                      # 工具参数枚举定义（Schema 与业务校验共用）
-├── tool_parameters.py            # 53 个工具的参数描述与 enum Schema 覆盖
+├── tool_parameters.py            # 55 个工具的参数描述与 enum Schema 覆盖
 ├── services/                     # 7 个领域服务
 │   ├── requisition_service.py
 │   ├── candidate_service.py
@@ -30,7 +30,7 @@ mcp_servers/enterprise_recruitment/
     └── test_role_accounts_and_business_functions.py
 ```
 
-## 8 个 Profile 与工具数量（合计 53）
+## 8 个 Profile 与工具数量（合计 55）
 
 | Profile | 适用角色 | 工具数 |
 |---|---|---:|
@@ -40,7 +40,7 @@ mcp_servers/enterprise_recruitment/
 | `approver` | 部门 VP / 薪酬负责人 / HRD / CFO | 6 |
 | `vendor_ops` | 笔试 / 背调 / 猎头 / 内推运营 | 8 |
 | `campus_ops` | 校园招聘专员 | 6 |
-| `analytics` | 招聘效能分析与合规审计 | 5 |
+| `analytics` | 招聘效能分析与合规审计 | 7 |
 | `sim_admin` | 虚拟时钟、外部回调与状态重置（测试/仿真专用） | 7 |
 
 ## 角色测试账号

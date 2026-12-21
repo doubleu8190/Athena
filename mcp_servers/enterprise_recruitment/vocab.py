@@ -163,6 +163,10 @@ EVALUATION_RESULTS = ("PASS", "WAITLIST", "FAIL")
 
 AUDIT_RESULT_STATUSES = ("SUCCESS", "DENIED", "ERROR")
 
+ANALYTICS_FUNNEL_GROUP_BY = ("NONE", "DEPARTMENT", "REQUISITION")
+
+ANALYTICS_HC_GROUP_BY = ("NONE", "DEPARTMENT")
+
 CANDIDATE_INTERVIEW_REPLIES = ("CONFIRM", "REQUEST_RESCHEDULE", "WITHDRAW")
 
 CANDIDATE_OFFER_REPLIES = ("ACCEPT", "COUNTER_OFFER", "DECLINE")
@@ -250,6 +254,8 @@ TOOL_NAMES = (
     "ana_get_channel_roi_report",
     "ana_get_interviewer_sla_report",
     "ana_query_audit_logs",
+    "ana_list_org_and_requisitions",
+    "ana_get_bottleneck_and_loss_reasons",
     "sim_get_clock",
     "sim_advance_time",
     "sim_candidate_interview_reply",

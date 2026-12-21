@@ -23,7 +23,7 @@ EXPECTED_PROFILE_COUNTS = {
     "approver": 6,
     "vendor_ops": 8,
     "campus_ops": 6,
-    "analytics": 5,
+    "analytics": 7,
     "sim_admin": 7,
 }
 
@@ -137,7 +137,7 @@ class StdioProtocolAndCliTest(unittest.TestCase):
             # 验证日志确实输出到了 stderr
             self.assertIn("starting_stdio_server", stderr)
 
-        self.assertEqual(len(all_tool_names), 53)
+        self.assertEqual(len(all_tool_names), 55)
         self.assertEqual(set(TOOL_OUTPUT_SCHEMAS.keys()), set(TOOL_NAMES))
 
     def test_cross_process_wal_shared_state_and_bound_operator(self) -> None:

@@ -1,4 +1,4 @@
-"""53 个招聘 MCP 工具的输出 Schema（MCP outputSchema，type=object）。"""
+"""55 个招聘 MCP 工具的输出 Schema（MCP outputSchema，type=object）。"""
 
 from __future__ import annotations
 
@@ -415,22 +415,43 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         extra_required=["req_id", "converted", "count"],
     ),
-    # ---------------- analytics (5) ----------------
+    # ---------------- analytics (7) ----------------
+    "ana_list_org_and_requisitions": _obj(
+        {
+            "departments": _prop_arr("匹配的部门树列表"),
+            "requisitions": _prop_arr("匹配的招聘需求摘要列表"),
+            "total_requisitions": _prop_int("匹配的需求总数"),
+            "limit": _prop_int("分页大小"),
+            "offset": _prop_int("分页偏移量"),
+        },
+        extra_required=["departments", "requisitions", "total_requisitions", "limit", "offset"],
+    ),
+    "ana_get_bottleneck_and_loss_reasons": _obj(
+        {
+            "stage_dwell_days": _prop_obj("各阶段投递数量与平均停留天数"),
+            "rejection_reasons": _prop_arr("淘汰原因分布列表"),
+            "offer_loss_summary": _prop_obj("Offer 拒签、过期与超带宽统计"),
+            "bgc_risk_summary": _prop_obj("背调各状态数量统计"),
+        },
+        extra_required=["stage_dwell_days", "rejection_reasons", "offer_loss_summary", "bgc_risk_summary"],
+    ),
     "ana_get_hiring_funnel": _obj(
         {
             "total_applications": _prop_int("统计范围内总投递量"),
             "stage_counts": _prop_obj("各阶段人数分布"),
             "conversion_rates_pct": _prop_obj("各阶段转化率（百分比）"),
+            "breakdown": _prop_arr("按部门或需求分组的漏斗明细"),
         },
-        extra_required=["total_applications", "stage_counts", "conversion_rates_pct"],
+        extra_required=["total_applications", "stage_counts", "conversion_rates_pct", "breakdown"],
     ),
     "ana_get_hc_and_ttf_metrics": _obj(
         {
             "summary": _prop_obj("HC 汇总与平均 TTF 指标"),
             "overdue_open_requisitions": _prop_arr("超时未关闭的需求列表"),
             "department_budgets": _prop_arr("各部门编制预算对照表"),
+            "breakdown": _prop_arr("按部门分组的 HC 与 TTF 汇总明细"),
         },
-        extra_required=["summary", "overdue_open_requisitions", "department_budgets"],
+        extra_required=["summary", "overdue_open_requisitions", "department_budgets", "breakdown"],
     ),
     "ana_get_channel_roi_report": _obj(
         {

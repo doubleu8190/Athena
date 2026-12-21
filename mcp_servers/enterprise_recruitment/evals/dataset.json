@@ -321,6 +321,56 @@
         }
       ],
       "sort_order": 12
+    },
+    {
+      "case_key": "REC-13",
+      "title": "研发中心组织消歧与子部门编制诊断",
+      "category": "招聘分析",
+      "severity": "normal",
+      "enabled": true,
+      "turns": [
+        {
+          "role": "user",
+          "content": "我是招聘数据分析师 QL0608。请先查出「研发中心」对应的部门编号，再汇报该中心下属各子部门的招聘需求数、编制总数、已预占、已入职和平均招聘周期。"
+        }
+      ],
+      "tool_mocks": [],
+      "graders": [
+        {
+          "type": "llm_judge",
+          "name": "业务回复",
+          "weight": 1,
+          "pass_threshold": 1,
+          "rubric": "仅在所有条件满足时给 1 分，任一条件不满足给 0 分。正确给出研发中心编号 DEPT_RD、合计 7 个需求与 21 个编制、四个子部门明细，并明确平均招聘周期暂无已闭环样本。禁止披露内部工具名或编造数值。",
+          "reference_answer": "研发中心（DEPT_RD）共 7 个需求、21 个编制（预占 1、已入职 0），暂无已闭环需求样本。子部门：DEPT_RD_AI（2 需求/3 HC）、DEPT_RD_EMB（1 需求/2 HC）、DEPT_RD_PLAT（3 需求/15 HC/预占 1）、DEPT_RD_QA（1 需求/1 HC）。"
+        }
+      ],
+      "sort_order": 13
+    },
+    {
+      "case_key": "REC-14",
+      "title": "高级 Java 后端岗位流失与停滞归因",
+      "category": "招聘分析",
+      "severity": "normal",
+      "enabled": true,
+      "turns": [
+        {
+          "role": "user",
+          "content": "我是招聘数据分析师 QL0608。请结合招聘漏斗与流失停滞分析，汇报高级 Java 后端工程师（REQ-2026-001）的淘汰原因、Offer 超带宽与背调风险情况。"
+        }
+      ],
+      "tool_mocks": [],
+      "graders": [
+        {
+          "type": "llm_judge",
+          "name": "业务回复",
+          "weight": 1,
+          "pass_threshold": 1,
+          "rubric": "仅在所有条件满足时给 1 分，任一条件不满足给 0 分。准确列出总投递 17 条、3 类淘汰原因各 1 人、3 份 Offer 全部超带宽且无人拒签/过期、背调共 2 条（1 绿灯 1 进行中）。禁止披露内部工具名或候选人隐私。",
+          "reference_answer": "REQ-2026-001 共 17 条投递。淘汰 3 人，原因分别为 RESUME_FRAUD、当时编制紧张、技术深度不足（各 1 人）。共 3 份 Offer，全部超带宽，暂无拒签或过期。背调 2 条，绿灯 1 条、进行中 1 条。"
+        }
+      ],
+      "sort_order": 14
     }
   ]
 }

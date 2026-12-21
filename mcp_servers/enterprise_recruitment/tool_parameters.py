@@ -1,4 +1,4 @@
-"""53 个招聘 MCP 工具的参数级 Schema 覆盖（description / enum / 嵌套对象约束）。"""
+"""55 个招聘 MCP 工具的参数级 Schema 覆盖（description / enum / 嵌套对象约束）。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from mcp_servers.enterprise_recruitment.vocab import (
     APPROVAL_BIZ_TYPES,
     APPROVAL_DECISION_FILTERS,
     ATTENDANCE_STATUSES,
+    ANALYTICS_FUNNEL_GROUP_BY,
+    ANALYTICS_HC_GROUP_BY,
     AUDIT_RESULT_STATUSES,
     AVAILABILITY_SLOT_ACTIONS,
     BGC_EXCEPTION_ACTIONS,
@@ -450,24 +452,53 @@ TOOL_PARAMETERS: dict[str, dict[str, dict[str, Any]]] = {
         "count": {"type": "integer", "description": '递补人数（默认 1），须不超过剩余 HC'},
         "idempotency_key": _text('写操作幂等键（可选）。同一操作人对同一工具以相同键、相同参数重复提交时返回首次结果；参数不同返回 IDEMPOTENCY_CONFLICT。'),
     },
-    "ana_get_hiring_funnel": {
+    "ana_list_org_and_requisitions": {
         "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
-        "department_id": _text("部门 ID 筛选"),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
+        "status": _enum("需求状态筛选", REQUISITION_STATUSES),
+        "recruitment_type": _enum("招聘类型筛选", RECRUITMENT_TYPES),
+        "keyword": _text("按部门 ID/名称或需求 ID/岗位名称模糊匹配"),
+        "limit": {"type": "integer", "description": "每页返回需求条数，默认 50"},
+        "offset": {"type": "integer", "description": "需求分页偏移量，默认 0"},
+    },
+    "ana_get_bottleneck_and_loss_reasons": {
+        "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
         "req_id": _text("招聘需求 ID 筛选"),
         "recruitment_type": _enum("招聘类型筛选", RECRUITMENT_TYPES),
+        "start_at": _datetime("投递时间窗起点（过滤 applied_at）"),
+        "end_at": _datetime("投递时间窗终点（过滤 applied_at）"),
+    },
+    "ana_get_hiring_funnel": {
+        "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
+        "req_id": _text("招聘需求 ID 筛选"),
+        "recruitment_type": _enum("招聘类型筛选", RECRUITMENT_TYPES),
+        "start_at": _datetime("投递时间窗起点（过滤 applied_at）"),
+        "end_at": _datetime("投递时间窗终点（过滤 applied_at）"),
+        "group_by": _enum("分组下钻维度（默认 NONE）", ANALYTICS_FUNNEL_GROUP_BY),
     },
     "ana_get_hc_and_ttf_metrics": {
         "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
-        "department_id": _text("部门 ID 筛选"),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
         "fiscal_quarter": _fiscal_quarter('财季筛选（如 2026-Q4），仅用于筛选 department_budgets；省略返回全部财季'),
+        "start_at": _datetime("需求开启时间窗起点（过滤 opened_at）"),
+        "end_at": _datetime("需求开启时间窗终点（过滤 opened_at）"),
+        "group_by": _enum("分组汇总维度（默认 NONE）", ANALYTICS_HC_GROUP_BY),
     },
     "ana_get_channel_roi_report": {
         "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
-        "department_id": _text("部门 ID 筛选"),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
+        "req_id": _text("招聘需求 ID 筛选"),
+        "start_at": _datetime("投递时间窗起点（过滤 applied_at）"),
+        "end_at": _datetime("投递时间窗终点（过滤 applied_at）"),
     },
     "ana_get_interviewer_sla_report": {
         "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
-        "department_id": _text("部门 ID 筛选"),
+        "department_id": _text("部门 ID 筛选（自动展开子部门树）"),
+        "start_at": _datetime("面试开始时间窗起点（过滤 start_at）"),
+        "end_at": _datetime("面试开始时间窗终点（过滤 start_at）"),
+        "only_overdue": {"type": "boolean", "description": "是否仅返回存在超时未交面评的面试官，默认 false"},
     },
     "ana_query_audit_logs": {
         "operator_id": _text('调用人的员工工号，用于 RBAC 角色权限与部门数据范围校验。'),
@@ -475,6 +506,11 @@ TOOL_PARAMETERS: dict[str, dict[str, dict[str, Any]]] = {
         "target_operator_id": _text('被审计操作人的员工工号精确筛选'),
         "result_status": _enum("审计结果状态筛选", AUDIT_RESULT_STATUSES),
         "tool_name": _enum("工具名称筛选", TOOL_NAMES),
+        "start_at": _datetime("审计事件时间窗起点（过滤 occurred_at）"),
+        "end_at": _datetime("审计事件时间窗终点（过滤 occurred_at）"),
+        "error_code": _text("错误码精确筛选（如 PERMISSION_DENIED / SOD_VIOLATION）"),
+        "profile": _text("来源 Profile 精确筛选（如 recruiter / hiring_manager）"),
+        "action": _text("操作动作精确筛选（如 READ / CREATE / APPROVE）"),
         "limit": _text('每页返回条数，默认 50'),
         "offset": _text('分页偏移量，默认 0'),
     },

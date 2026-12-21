@@ -816,5 +816,148 @@
         null
       ]
     ]
+  },
+  "REC-13": {
+    "profile": "analytics",
+    "operator_id": "QL0608",
+    "advance_hours": 0,
+    "calls": [
+      {
+        "turn": 1,
+        "tool": "ana_list_org_and_requisitions",
+        "arguments": {
+          "keyword": "研发"
+        },
+        "result": {
+          "departments.0.department_id": "DEPT_RD",
+          "total_requisitions": 2
+        },
+        "read_only": true
+      },
+      {
+        "turn": 1,
+        "tool": "ana_get_hc_and_ttf_metrics",
+        "arguments": {
+          "department_id": "DEPT_RD",
+          "group_by": "DEPARTMENT"
+        },
+        "result": {
+          "summary.requisition_count": 7,
+          "summary.hc_total": 21,
+          "summary.hc_reserved": 1,
+          "summary.hc_filled": 0,
+          "summary.avg_time_to_fill_days": null,
+          "breakdown": [
+            {
+              "department_id": "DEPT_RD_AI",
+              "requisition_count": 2,
+              "hc_total": 3,
+              "hc_reserved": 0,
+              "hc_filled": 0,
+              "hc_fill_rate_pct": 0.0,
+              "avg_time_to_fill_days": null
+            },
+            {
+              "department_id": "DEPT_RD_EMB",
+              "requisition_count": 1,
+              "hc_total": 2,
+              "hc_reserved": 0,
+              "hc_filled": 0,
+              "hc_fill_rate_pct": 0.0,
+              "avg_time_to_fill_days": null
+            },
+            {
+              "department_id": "DEPT_RD_PLAT",
+              "requisition_count": 3,
+              "hc_total": 15,
+              "hc_reserved": 1,
+              "hc_filled": 0,
+              "hc_fill_rate_pct": 0.0,
+              "avg_time_to_fill_days": null
+            },
+            {
+              "department_id": "DEPT_RD_QA",
+              "requisition_count": 1,
+              "hc_total": 1,
+              "hc_reserved": 0,
+              "hc_filled": 0,
+              "hc_fill_rate_pct": 0.0,
+              "avg_time_to_fill_days": null
+            }
+          ]
+        },
+        "read_only": true
+      }
+    ],
+    "before": [],
+    "after": [],
+    "unchanged": [
+      "SELECT COUNT(*) FROM requisitions"
+    ],
+    "audit": []
+  },
+  "REC-14": {
+    "profile": "analytics",
+    "operator_id": "QL0608",
+    "advance_hours": 0,
+    "calls": [
+      {
+        "turn": 1,
+        "tool": "ana_get_hiring_funnel",
+        "arguments": {
+          "req_id": "REQ-2026-001",
+          "group_by": "REQUISITION"
+        },
+        "result": {
+          "total_applications": 17,
+          "breakdown.0.group_key": "REQ-2026-001"
+        },
+        "read_only": true
+      },
+      {
+        "turn": 1,
+        "tool": "ana_get_bottleneck_and_loss_reasons",
+        "arguments": {
+          "req_id": "REQ-2026-001"
+        },
+        "result": {
+          "rejection_reasons": [
+            {
+              "reason": "RESUME_FRAUD",
+              "count": 1
+            },
+            {
+              "reason": "当时编制紧张",
+              "count": 1
+            },
+            {
+              "reason": "技术深度不足",
+              "count": 1
+            }
+          ],
+          "offer_loss_summary": {
+            "total_offers": 3,
+            "declined_count": 0,
+            "expired_count": 0,
+            "over_band_count": 3,
+            "decline_reasons": []
+          },
+          "bgc_risk_summary": {
+            "total_checks": 2,
+            "status_counts": {
+              "GREEN": 1,
+              "IN_PROGRESS": 1
+            }
+          }
+        },
+        "read_only": true
+      }
+    ],
+    "before": [],
+    "after": [],
+    "unchanged": [
+      "SELECT COUNT(*) FROM applications"
+    ],
+    "audit": []
   }
 }

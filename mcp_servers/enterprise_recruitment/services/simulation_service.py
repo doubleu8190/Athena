@@ -15,6 +15,10 @@ from mcp_servers.enterprise_recruitment.clock import (
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB, next_entity_id
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
 from mcp_servers.enterprise_recruitment.services import require_enum
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     BGC_RESULT_STATUSES,
     CANDIDATE_INTERVIEW_REPLIES,
@@ -109,18 +113,51 @@ class SimulationService:
             old_status = str(iv["status"])
             if rep == "CONFIRM":
                 new_status = "CANDIDATE_CONFIRMED"
+                assert_entity_transition(
+                    "interview",
+                    old_status,
+                    new_status,
+                    entity_id=interview_id,
+                    action="CANDIDATE_CONFIRM",
+                )
                 conn.execute(
                     "UPDATE interviews SET status = ? WHERE interview_id = ?",
                     (new_status, interview_id),
                 )
             elif rep == "REQUEST_RESCHEDULE":
                 new_status = "RESCHEDULE_REQUESTED"
+                assert_entity_transition(
+                    "interview",
+                    old_status,
+                    new_status,
+                    entity_id=interview_id,
+                    action="CANDIDATE_REQUEST_RESCHEDULE",
+                )
                 conn.execute(
                     "UPDATE interviews SET status = ? WHERE interview_id = ?",
                     (new_status, interview_id),
                 )
             elif rep == "WITHDRAW":
                 new_status = "CANCELLED"
+                assert_entity_transition(
+                    "interview",
+                    old_status,
+                    new_status,
+                    entity_id=interview_id,
+                    action="CANDIDATE_WITHDRAW",
+                )
+                app_row = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (iv["application_id"],),
+                ).fetchone()
+                if app_row is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_row["stage"]),
+                        "WITHDRAWN",
+                        entity_id=str(iv["application_id"]),
+                        action="CANDIDATE_WITHDRAW",
+                    )
                 conn.execute(
                     "UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?",
                     (interview_id,),
@@ -179,6 +216,13 @@ class SimulationService:
                 new_status = "PASSED"
             else:
                 new_status = "FAILED"
+            assert_entity_transition(
+                "assessment",
+                old_status,
+                new_status,
+                entity_id=assessment_id,
+                action="ASSESSMENT_CALLBACK",
+            )
             conn.execute(
                 "UPDATE assessments SET status = ?, score = ?, completed_at = ?, report_summary = ? "
                 "WHERE assessment_id = ?",
@@ -191,11 +235,23 @@ class SimulationService:
                 ),
             )
             if new_status == "PASSED":
-                conn.execute(
-                    "UPDATE applications SET stage = 'INTERVIEWING', updated_at = ? "
-                    "WHERE application_id = ? AND stage = 'ASSESSMENT'",
-                    (clock, asm["application_id"]),
-                )
+                app_row = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (asm["application_id"],),
+                ).fetchone()
+                if app_row is not None and str(app_row["stage"]) == "ASSESSMENT":
+                    assert_entity_transition(
+                        "application",
+                        "ASSESSMENT",
+                        "INTERVIEWING",
+                        entity_id=str(asm["application_id"]),
+                        action="ASSESSMENT_CALLBACK",
+                    )
+                    conn.execute(
+                        "UPDATE applications SET stage = 'INTERVIEWING', updated_at = ? "
+                        "WHERE application_id = ? AND stage = 'ASSESSMENT'",
+                        (clock, asm["application_id"]),
+                    )
             self._db.append_audit_log(
                 conn,
                 profile="sim_admin",
@@ -242,6 +298,13 @@ class SimulationService:
                     ErrorCode.NOT_FOUND, f"背调记录 {bgc_id} 不存在。"
                 )
             old_status = str(bgc["status"])
+            assert_entity_transition(
+                "background_check",
+                old_status,
+                res_u,
+                entity_id=bgc_id,
+                action="BGC_CALLBACK",
+            )
             conn.execute(
                 "UPDATE background_checks SET status = ?, items_json = ?, risk_summary = ?, completed_at = ? "
                 "WHERE bgc_id = ?",
@@ -287,12 +350,34 @@ class SimulationService:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"Offer {offer_id} 不存在。"
                 )
-            if ofr["status"] != "EXTENDED":
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"Offer {offer_id} 当前状态为 {ofr['status']}，仅 EXTENDED 状态可接收候选人回复。",
-                )
+            app_row = conn.execute(
+                "SELECT stage FROM applications WHERE application_id = ?",
+                (ofr["application_id"],),
+            ).fetchone()
+            assert_entity_state(
+                "offer",
+                str(ofr["status"]),
+                ("EXTENDED",),
+                entity_id=offer_id,
+                action=f"OFFER_{rep}",
+                message=f"Offer {offer_id} 当前状态为 {ofr['status']}，仅 EXTENDED 状态可接收候选人回复。",
+            )
             if rep == "ACCEPT":
+                assert_entity_transition(
+                    "offer",
+                    str(ofr["status"]),
+                    "ACCEPTED",
+                    entity_id=offer_id,
+                    action="OFFER_ACCEPT",
+                )
+                if app_row is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_row["stage"]),
+                        "OFFER_ACCEPTED",
+                        entity_id=str(ofr["application_id"]),
+                        action="OFFER_ACCEPT",
+                    )
                 conn.execute(
                     "UPDATE offers SET status = 'ACCEPTED', responded_at = ? WHERE offer_id = ?",
                     (clock, offer_id),
@@ -303,6 +388,21 @@ class SimulationService:
                 )
                 new_status = "ACCEPTED"
             elif rep == "COUNTER_OFFER":
+                assert_entity_transition(
+                    "offer",
+                    str(ofr["status"]),
+                    "NEGOTIATING",
+                    entity_id=offer_id,
+                    action="OFFER_COUNTER_OFFER",
+                )
+                if app_row is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_row["stage"]),
+                        "NEGOTIATING",
+                        entity_id=str(ofr["application_id"]),
+                        action="OFFER_COUNTER_OFFER",
+                    )
                 counter_note = note or (
                     f"候选人期望月薪调整至 {counter_salary_cny} 元"
                     if counter_salary_cny
@@ -318,6 +418,21 @@ class SimulationService:
                 )
                 new_status = "NEGOTIATING"
             elif rep == "DECLINE":
+                assert_entity_transition(
+                    "offer",
+                    str(ofr["status"]),
+                    "DECLINED",
+                    entity_id=offer_id,
+                    action="OFFER_DECLINE",
+                )
+                if app_row is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_row["stage"]),
+                        "WITHDRAWN",
+                        entity_id=str(ofr["application_id"]),
+                        action="OFFER_DECLINE",
+                    )
                 conn.execute(
                     "UPDATE offers SET status = 'DECLINED', responded_at = ?, decline_reason = ? WHERE offer_id = ?",
                     (clock, note or "候选人拒签", offer_id),
@@ -389,9 +504,25 @@ class SimulationService:
             old_status = str(ho["status"])
 
             if act == "SUBMIT_MEDICAL":
+                assert_entity_state(
+                    "onboarding_handoff",
+                    old_status,
+                    ("PRE_ONBOARDING", "READY"),
+                    entity_id=handoff_id,
+                    action="SUBMIT_MEDICAL",
+                    message=f"交接单状态为 {old_status}，不可提交体检结果。",
+                )
                 med_status = "PASSED" if medical_passed else "FAILED"
                 docs = 1 if medical_passed else int(ho["documents_verified"])
                 new_status = "READY" if medical_passed else "PRE_ONBOARDING"
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    old_status,
+                    new_status,
+                    entity_id=handoff_id,
+                    action="SUBMIT_MEDICAL",
+                    allow_same=True,
+                )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET medical_check_status = ?, documents_verified = ?, status = ?, updated_at = ? "
                     "WHERE handoff_id = ?",
@@ -410,10 +541,25 @@ class SimulationService:
                 }
 
             if act == "REPORT_ONBOARDED":
-                if old_status not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"交接单状态为 {old_status}，不可办理入职。",
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    old_status,
+                    "ONBOARDED",
+                    entity_id=handoff_id,
+                    action="REPORT_ONBOARDED",
+                    message=f"交接单状态为 {old_status}，不可办理入职。",
+                )
+                app_pre = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (ho["application_id"],),
+                ).fetchone()
+                if app_pre is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_pre["stage"]),
+                        "ONBOARDED",
+                        entity_id=str(ho["application_id"]),
+                        action="REPORT_ONBOARDED",
                     )
                 actual_date_str = clock_date.isoformat()
                 conn.execute(
@@ -434,7 +580,14 @@ class SimulationService:
                 req = conn.execute(
                     "SELECT * FROM requisitions WHERE req_id = ?", (ho["req_id"],)
                 ).fetchone()
-                if int(req["hc_filled"]) >= int(req["hc_total"]):
+                if int(req["hc_filled"]) >= int(req["hc_total"]) and str(req["status"]) != "FILLED":
+                    assert_entity_transition(
+                        "requisition",
+                        str(req["status"]),
+                        "FILLED",
+                        entity_id=str(ho["req_id"]),
+                        action="REPORT_ONBOARDED",
+                    )
                     conn.execute(
                         "UPDATE requisitions SET status = 'FILLED', closed_at = ?, updated_at = ? WHERE req_id = ?",
                         (clock, clock, ho["req_id"]),
@@ -496,11 +649,23 @@ class SimulationService:
 
                 # R18：若为内推渠道，更新内推奖金进入 90 天过保等待期
                 eligible_dt_str = (clock_date + timedelta(days=90)).isoformat()
-                conn.execute(
-                    "UPDATE referral_bonuses SET status = 'WAITING_PROBATION', eligible_date = ? "
-                    "WHERE application_id = ? AND status = 'PENDING_ONBOARD'",
-                    (eligible_dt_str, ho["application_id"]),
-                )
+                ref_row = conn.execute(
+                    "SELECT bonus_id, status FROM referral_bonuses WHERE application_id = ? AND status = 'PENDING_ONBOARD'",
+                    (ho["application_id"],),
+                ).fetchone()
+                if ref_row is not None:
+                    assert_entity_transition(
+                        "referral_bonus",
+                        str(ref_row["status"]),
+                        "WAITING_PROBATION",
+                        entity_id=str(ref_row["bonus_id"]),
+                        action="REPORT_ONBOARDED",
+                    )
+                    conn.execute(
+                        "UPDATE referral_bonuses SET status = 'WAITING_PROBATION', eligible_date = ? "
+                        "WHERE bonus_id = ?",
+                        (eligible_dt_str, ref_row["bonus_id"]),
+                    )
 
                 self._db.append_audit_log(
                     conn,
@@ -535,10 +700,25 @@ class SimulationService:
                 }
 
             if act == "MARK_NO_SHOW":
-                if old_status not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"交接单状态为 {old_status}，不可标记爽约。",
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    old_status,
+                    "NO_SHOW",
+                    entity_id=handoff_id,
+                    action="MARK_NO_SHOW",
+                    message=f"交接单状态为 {old_status}，不可标记爽约。",
+                )
+                app_pre = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (ho["application_id"],),
+                ).fetchone()
+                if app_pre is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_pre["stage"]),
+                        "NO_SHOW",
+                        entity_id=str(ho["application_id"]),
+                        action="MARK_NO_SHOW",
                     )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'NO_SHOW', updated_at = ? WHERE handoff_id = ?",
@@ -578,11 +758,14 @@ class SimulationService:
                 }
 
             if act == "PROBATION_EXIT":
-                if old_status != "ONBOARDED":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"仅 ONBOARDED 记录可触发试用期离职，当前为 {old_status}。",
-                    )
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    old_status,
+                    "PROBATION_EXITED",
+                    entity_id=handoff_id,
+                    action="PROBATION_EXIT",
+                    message=f"仅 ONBOARDED 记录可触发试用期离职，当前为 {old_status}。",
+                )
                 ex_date = exit_date or date.isoformat(clock_date)
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'PROBATION_EXITED', probation_exit_date = ?, updated_at = ? "
@@ -590,16 +773,39 @@ class SimulationService:
                     (ex_date, clock, handoff_id),
                 )
                 # 自动冲红尚未付款的猎头结算与内推奖金
-                conn.execute(
-                    "UPDATE agency_settlements SET status = 'VOIDED_PROBATION_EXIT', updated_at = ? "
+                for stl_row in conn.execute(
+                    "SELECT settlement_id, status FROM agency_settlements "
                     "WHERE handoff_id = ? AND status IN ('LOCKED_IN_GUARANTEE', 'ELIGIBLE', 'PENDING_APPROVAL')",
-                    (clock, handoff_id),
-                )
-                conn.execute(
-                    "UPDATE referral_bonuses SET status = 'VOIDED' "
+                    (handoff_id,),
+                ).fetchall():
+                    assert_entity_transition(
+                        "agency_settlement",
+                        str(stl_row["status"]),
+                        "VOIDED_PROBATION_EXIT",
+                        entity_id=str(stl_row["settlement_id"]),
+                        action="PROBATION_EXIT",
+                    )
+                    conn.execute(
+                        "UPDATE agency_settlements SET status = 'VOIDED_PROBATION_EXIT', updated_at = ? "
+                        "WHERE settlement_id = ?",
+                        (clock, stl_row["settlement_id"]),
+                    )
+                for ref_row in conn.execute(
+                    "SELECT bonus_id, status FROM referral_bonuses "
                     "WHERE application_id = ? AND status IN ('WAITING_PROBATION', 'ELIGIBLE')",
                     (ho["application_id"],),
-                )
+                ).fetchall():
+                    assert_entity_transition(
+                        "referral_bonus",
+                        str(ref_row["status"]),
+                        "VOIDED",
+                        entity_id=str(ref_row["bonus_id"]),
+                        action="PROBATION_EXIT",
+                    )
+                    conn.execute(
+                        "UPDATE referral_bonuses SET status = 'VOIDED' WHERE bonus_id = ?",
+                        (ref_row["bonus_id"],),
+                    )
                 self._db.append_audit_log(
                     conn,
                     profile="sim_admin",

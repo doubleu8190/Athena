@@ -29,6 +29,10 @@ from mcp_servers.enterprise_recruitment.services import (
     optional_enum,
     require_enum,
 )
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     AVAILABILITY_SLOT_ACTIONS,
     FEEDBACK_RECOMMENDATIONS,
@@ -286,11 +290,16 @@ class InterviewService:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
                 )
-            if app["stage"] not in ("APPLIED", "SCREENING", "ASSESSMENT"):
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"投递 {application_id} 当前处于 {app['stage']}，仅初筛或测评阶段可派发笔试。",
-                )
+            old_stage = str(app["stage"])
+            assert_entity_transition(
+                "application",
+                old_stage,
+                "ASSESSMENT",
+                entity_id=application_id,
+                action="ASSIGN_ASSESSMENT",
+                allow_same=True,
+                message=f"投递 {application_id} 当前处于 {old_stage}，仅初筛或测评阶段可派发笔试。",
+            )
             req = conn.execute(
                 "SELECT assessment_pass_score FROM requisitions WHERE req_id = ?",
                 (app["req_id"],),
@@ -309,7 +318,6 @@ class InterviewService:
                 "VALUES (?, ?, ?, 'ASSIGNED', ?, NULL, ?, ?, NULL, NULL)",
                 (asm_id, application_id, test_template, pass_score, clock, deadline),
             )
-            old_stage = str(app["stage"])
             if old_stage != "ASSESSMENT":
                 conn.execute(
                     "UPDATE applications SET stage = 'ASSESSMENT', updated_at = ? WHERE application_id = ?",
@@ -483,6 +491,14 @@ class InterviewService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
                     )
+                assert_entity_state(
+                    "application",
+                    str(app["stage"]),
+                    ("APPLIED", "SCREENING", "ASSESSMENT", "INTERVIEWING"),
+                    entity_id=application_id,
+                    action="SCHEDULE",
+                    message=f"投递 {application_id} 当前阶段为 {app['stage']}，不可安排面试。",
+                )
                 req = conn.execute(
                     "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
                 ).fetchone()
@@ -568,6 +584,13 @@ class InterviewService:
                         (iv_id, emp_id, end_key, start_key),
                     )
                 if app["stage"] in ("APPLIED", "SCREENING", "ASSESSMENT"):
+                    assert_entity_transition(
+                        "application",
+                        str(app["stage"]),
+                        "INTERVIEWING",
+                        entity_id=application_id,
+                        action="SCHEDULE",
+                    )
                     conn.execute(
                         "UPDATE applications SET stage = 'INTERVIEWING', updated_at = ? WHERE application_id = ?",
                         (clock, application_id),
@@ -595,11 +618,22 @@ class InterviewService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
                     )
-                if iv["status"] in ("COMPLETED", "CANCELLED"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"面试 {interview_id} 状态为 {iv['status']}，不可改期。",
-                    )
+                assert_entity_state(
+                    "interview",
+                    str(iv["status"]),
+                    ("SCHEDULED", "CANDIDATE_CONFIRMED", "RESCHEDULE_REQUESTED"),
+                    entity_id=interview_id,
+                    action="RESCHEDULE",
+                    message=f"面试 {interview_id} 状态为 {iv['status']}，不可改期。",
+                )
+                assert_entity_transition(
+                    "interview",
+                    str(iv["status"]),
+                    "SCHEDULED",
+                    entity_id=interview_id,
+                    action="RESCHEDULE",
+                    allow_same=True,
+                )
                 app = conn.execute(
                     "SELECT * FROM applications WHERE application_id = ?",
                     (iv["application_id"],),
@@ -681,10 +715,18 @@ class InterviewService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, f"面试 {interview_id} 不存在。"
                     )
-                if iv["status"] == "COMPLETED":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION, "已完成面试不可取消。"
-                    )
+                assert_entity_transition(
+                    "interview",
+                    str(iv["status"]),
+                    "CANCELLED",
+                    entity_id=interview_id,
+                    action="CANCEL",
+                    message=(
+                        "已完成面试不可取消。"
+                        if iv["status"] == "COMPLETED"
+                        else f"面试 {interview_id} 状态为 {iv['status']}，不可取消。"
+                    ),
+                )
                 conn.execute(
                     "UPDATE interviews SET status = 'CANCELLED' WHERE interview_id = ?",
                     (interview_id,),
@@ -1080,10 +1122,15 @@ class InterviewService:
                     ErrorCode.PERMISSION_DENIED,
                     f"员工 {op.employee_id} 非面试 {interview_id} 的指派面试官。",
                 )
-            if iv["status"] in ("CANCELLED", "CANDIDATE_NO_SHOW"):
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"面试 {interview_id} 状态为 {iv['status']}，不可提交面评。",
+            old_iv_status = str(iv["status"])
+            if old_iv_status != "COMPLETED":
+                assert_entity_transition(
+                    "interview",
+                    old_iv_status,
+                    "COMPLETED",
+                    entity_id=interview_id,
+                    action="SUBMIT_FEEDBACK",
+                    message=f"面试 {interview_id} 状态为 {old_iv_status}，不可提交面评。",
                 )
 
             dup = conn.execute(
@@ -1214,11 +1261,14 @@ class InterviewService:
                 raise RecruitmentError(
                     ErrorCode.PERMISSION_DENIED, "仅指派面试官可上报候选人缺席。"
                 )
-            if iv["status"] in ("COMPLETED", "CANCELLED"):
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"面试 {interview_id} 当前状态不可标记缺席。",
-                )
+            assert_entity_transition(
+                "interview",
+                str(iv["status"]),
+                "CANDIDATE_NO_SHOW",
+                entity_id=interview_id,
+                action="REPORT_NO_SHOW",
+                message=f"面试 {interview_id} 当前状态为 {iv['status']}，不可标记缺席。",
+            )
             conn.execute(
                 "UPDATE interviews SET status = 'CANDIDATE_NO_SHOW' WHERE interview_id = ?",
                 (interview_id,),
@@ -1366,6 +1416,15 @@ class InterviewService:
             ).fetchone()
             assert_department_scope(conn, op, req["department_id"])
 
+            old_stage = str(app["stage"])
+            assert_entity_state(
+                "application",
+                old_stage,
+                ("INTERVIEWING", "OFFER_DRAFT"),
+                entity_id=application_id,
+                action="SUBMIT_LEVEL_COMP_PROPOSAL",
+                message=f"投递 {application_id} 当前阶段为 {old_stage}，仅 INTERVIEWING/OFFER_DRAFT 允许提交定级定薪建议。",
+            )
             rounds_ok, rounds_detail = check_interview_rounds_complete(
                 conn, application_id
             )
@@ -1375,8 +1434,15 @@ class InterviewService:
                     f"投递 {application_id} 尚未完成岗位要求的全部面试轮次或存在未通过面评，不可提交定级定薪建议。",
                     rounds_detail,
                 )
-            old_stage = str(app["stage"])
             new_stage = "OFFER_DRAFT" if old_stage == "INTERVIEWING" else old_stage
+            assert_entity_transition(
+                "application",
+                old_stage,
+                new_stage,
+                entity_id=application_id,
+                action="SUBMIT_LEVEL_COMP_PROPOSAL",
+                allow_same=True,
+            )
             conn.execute(
                 "UPDATE applications SET hm_proposed_level = ?, hm_proposed_salary_cny = ?, "
                 "screening_note = COALESCE(screening_note, '') || ?, stage = ?, updated_at = ? "

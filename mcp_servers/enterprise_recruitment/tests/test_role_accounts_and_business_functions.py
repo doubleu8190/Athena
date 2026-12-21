@@ -1041,20 +1041,20 @@ class RoleAccountBusinessFunctionTest(unittest.TestCase):
 
             initiated = vendor.call(
                 "vop_initiate_background_check",
-                application_id=agency_app,
+                application_id="APP-2026-028",
                 vendor_name="全景背调",
                 package_level="STANDARD",
             )["background_check"]
             self.assertEqual(initiated["status"], "INITIATED")
             bgc_id = initiated["bgc_id"]
-            green = simulator.call(
+            red = simulator.call(
                 "sim_bgc_callback",
                 bgc_id=bgc_id,
-                result="GREEN",
-                items_json={"identity": "PASS", "education": "PASS", "employment": "PASS"},
-                risk_summary="核验通过",
+                result="RED",
+                items_json={"education": "FAIL"},
+                risk_summary="学历核验异常",
             )
-            self.assertEqual(green["background_check"]["status"], "GREEN")
+            self.assertEqual(red["background_check"]["status"], "RED")
             yellow = simulator.call(
                 "sim_bgc_callback",
                 bgc_id="BGC-2026-001",
@@ -1063,14 +1063,6 @@ class RoleAccountBusinessFunctionTest(unittest.TestCase):
                 risk_summary="履历日期存在 1 个月偏差",
             )
             self.assertEqual(yellow["background_check"]["status"], "YELLOW")
-            red = simulator.call(
-                "sim_bgc_callback",
-                bgc_id="BGC-2026-002",
-                result="RED",
-                items_json={"education": "FAIL"},
-                risk_summary="学历核验异常",
-            )
-            self.assertEqual(red["background_check"]["status"], "RED")
             report = vendor.call(
                 "vop_handle_bgc_exception", action="GET_REPORT", bgc_id=bgc_id
             )

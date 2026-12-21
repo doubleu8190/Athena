@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS requisitions (
     hc_total INTEGER NOT NULL,
     hc_reserved INTEGER NOT NULL DEFAULT 0,
     hc_filled INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('DRAFT', 'PENDING_APPROVAL', 'OPEN', 'FROZEN', 'FILLED', 'CLOSED', 'CANCELLED')),
     priority TEXT NOT NULL,
     hiring_manager_id TEXT NOT NULL REFERENCES employees(employee_id),
     recruiter_id TEXT NOT NULL REFERENCES employees(employee_id),
@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS approval_workflows (
     biz_type TEXT NOT NULL,
     biz_id TEXT NOT NULL,
     requester_id TEXT NOT NULL REFERENCES employees(employee_id),
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
     current_step_no INTEGER NOT NULL DEFAULT 1,
     total_steps INTEGER NOT NULL,
     payload_json TEXT NOT NULL,
@@ -222,7 +222,7 @@ CREATE TABLE IF NOT EXISTS approval_nodes (
     step_no INTEGER NOT NULL,
     approver_role TEXT NOT NULL,
     assignee_id TEXT NOT NULL REFERENCES employees(employee_id),
-    decision TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('PENDING', 'APPROVED', 'REJECTED', 'DELEGATED', 'SKIPPED')),
     comment TEXT,
     decided_at TEXT,
     decided_by TEXT
@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS applications (
     source_channel TEXT NOT NULL,
     referrer_employee_id TEXT REFERENCES employees(employee_id),
     agency_id TEXT REFERENCES agencies(agency_id),
-    stage TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN ('APPLIED', 'SCREENING', 'ASSESSMENT', 'INTERVIEWING', 'OFFER_DRAFT', 'OFFER_APPROVAL', 'OFFER_EXTENDED', 'NEGOTIATING', 'OFFER_ACCEPTED', 'PRE_ONBOARDING', 'ONBOARDED', 'REJECTED', 'WITHDRAWN', 'NO_SHOW', 'TALENT_POOLED')),
     screening_score REAL,
     screening_note TEXT,
     hm_proposed_level TEXT,
@@ -299,7 +299,7 @@ CREATE TABLE IF NOT EXISTS assessments (
     assessment_id TEXT PRIMARY KEY,
     application_id TEXT NOT NULL REFERENCES applications(application_id),
     test_template TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ASSIGNED', 'IN_PROGRESS', 'PASSED', 'FAILED', 'EXPIRED', 'CHEATING_FLAGGED')),
     pass_score REAL NOT NULL,
     score REAL,
     assigned_at TEXT NOT NULL,
@@ -335,7 +335,7 @@ CREATE TABLE IF NOT EXISTS interviews (
     interviewer_ids_json TEXT NOT NULL,
     start_at TEXT NOT NULL,
     end_at TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('SCHEDULED', 'CANDIDATE_CONFIRMED', 'RESCHEDULE_REQUESTED', 'COMPLETED', 'CANCELLED', 'CANDIDATE_NO_SHOW')),
     feedback_due_at TEXT NOT NULL,
     sla_overdue INTEGER NOT NULL DEFAULT 0
 );
@@ -376,7 +376,7 @@ CREATE TABLE IF NOT EXISTS offers (
     planned_start_date TEXT NOT NULL,
     band_status TEXT NOT NULL,
     approval_id TEXT REFERENCES approval_workflows(approval_id),
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'EXTENDED', 'NEGOTIATING', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'REVOKED', 'SUPERSEDED')),
     expires_at TEXT,
     extended_at TEXT,
     responded_at TEXT,
@@ -392,7 +392,7 @@ CREATE TABLE IF NOT EXISTS background_checks (
     candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
     vendor_name TEXT NOT NULL,
     package_level TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('INITIATED', 'IN_PROGRESS', 'GREEN', 'YELLOW', 'RED', 'YELLOW_WAIVED', 'APPEAL_PENDING', 'APPEAL_CLEARED')),
     items_json TEXT NOT NULL,
     risk_summary TEXT,
     waiver_approval_id TEXT REFERENCES approval_workflows(approval_id),
@@ -414,7 +414,7 @@ CREATE TABLE IF NOT EXISTS onboarding_handoffs (
     mentor_employee_id TEXT REFERENCES employees(employee_id),
     laptop_spec TEXT NOT NULL,
     workstation_city TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PRE_ONBOARDING', 'READY', 'ONBOARDED', 'NO_SHOW', 'WITHDRAWN', 'PROBATION_EXITED')),
     probation_exit_date TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -440,7 +440,7 @@ CREATE TABLE IF NOT EXISTS agency_settlements (
     fee_rate_pct REAL NOT NULL,
     fee_amount_cny REAL NOT NULL,
     guarantee_end_date TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('LOCKED_IN_GUARANTEE', 'ELIGIBLE', 'PENDING_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID', 'VOIDED_PROBATION_EXIT')),
     approval_id TEXT REFERENCES approval_workflows(approval_id),
     updated_at TEXT NOT NULL
 );
@@ -452,7 +452,7 @@ CREATE TABLE IF NOT EXISTS referral_bonuses (
     candidate_level TEXT NOT NULL,
     bonus_amount_cny REAL NOT NULL,
     eligible_date TEXT,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PENDING_ONBOARD', 'WAITING_PROBATION', 'ELIGIBLE', 'APPROVED', 'INELIGIBLE_POLICY', 'VOIDED')),
     ineligible_reason TEXT
 );
 
@@ -467,7 +467,7 @@ CREATE TABLE IF NOT EXISTS campus_events (
     end_at TEXT NOT NULL,
     capacity INTEGER NOT NULL,
     interviewer_ids_json TEXT NOT NULL,
-    status TEXT NOT NULL
+    status TEXT NOT NULL CHECK (status IN ('OPEN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'))
 );
 
 CREATE TABLE IF NOT EXISTS campus_event_participants (

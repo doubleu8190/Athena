@@ -22,6 +22,13 @@ from mcp_servers.enterprise_recruitment.services import (
     optional_enum,
     require_enum,
 )
+from mcp_servers.enterprise_recruitment.services.interview_service import (
+    check_interview_rounds_complete,
+)
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     ADVANCE_TARGET_STAGES,
     APPLICATION_ADVANCE_ACTIONS,
@@ -842,10 +849,21 @@ class CandidateService:
                     elif old_stage == "INTERVIEWING":
                         next_stage = "OFFER_DRAFT"
                     else:
-                        raise RecruitmentError(
-                            ErrorCode.INVALID_STATE_TRANSITION,
-                            f"阶段 {old_stage} 无法自动推进，请指定合法操作。",
+                        assert_entity_state(
+                            "application",
+                            old_stage,
+                            ("APPLIED", "SCREENING", "ASSESSMENT", "INTERVIEWING"),
+                            entity_id=application_id,
+                            action="ADVANCE",
+                            message=f"阶段 {old_stage} 无法自动推进，请指定合法操作。",
                         )
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    next_stage,
+                    entity_id=application_id,
+                    action="ADVANCE",
+                )
                 if (
                     next_stage == "INTERVIEWING"
                     and int(req["assessment_required"]) == 1
@@ -859,6 +877,16 @@ class CandidateService:
                             ErrorCode.ASSESSMENT_NOT_PASSED,
                             f"岗位 {req['req_id']} 要求笔试通过，投递 {application_id} 尚未通过测评。",
                             {"application_id": application_id, "req_id": req["req_id"]},
+                        )
+                if next_stage == "OFFER_DRAFT":
+                    rounds_ok, rounds_detail = check_interview_rounds_complete(
+                        conn, application_id
+                    )
+                    if not rounds_ok:
+                        raise RecruitmentError(
+                            ErrorCode.INTERVIEW_ROUNDS_INCOMPLETE,
+                            f"投递 {application_id} 尚未通过全部必要面试轮次，禁止进入 OFFER_DRAFT。",
+                            rounds_detail,
                         )
                 conn.execute(
                     "UPDATE applications SET stage = ?, screening_note = COALESCE(NULLIF(?, ''), screening_note), updated_at = ? "
@@ -874,10 +902,18 @@ class CandidateService:
                 return ({"application": updated}, application_id, old_stage, next_stage)
 
             if act == "REJECT":
-                if old_stage in ("ONBOARDED",):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION, "已入职投递不可淘汰。"
-                    )
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    "REJECTED",
+                    entity_id=application_id,
+                    action="REJECT",
+                    message=(
+                        "已入职投递不可淘汰。"
+                        if old_stage == "ONBOARDED"
+                        else f"投递 {application_id} 当前阶段为 {old_stage}，不可直接淘汰（Offer 或待入职阶段须走撤回或爽约流程）。"
+                    ),
+                )
                 cooldown_until = add_days_iso(clock, 90)
                 conn.execute(
                     "UPDATE applications SET stage = 'REJECTED', rejection_reason = ?, cooldown_until = ?, updated_at = ? "
@@ -893,16 +929,14 @@ class CandidateService:
                 return ({"application": updated}, application_id, old_stage, "REJECTED")
 
             if act == "TALENT_POOL":
-                if old_stage not in (
-                    "REJECTED",
-                    "WITHDRAWN",
-                    "INTERVIEWING",
-                    "SCREENING",
-                ):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"阶段 {old_stage} 不可直接归档入人才库。",
-                    )
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    "TALENT_POOLED",
+                    entity_id=application_id,
+                    action="TALENT_POOL",
+                    message=f"阶段 {old_stage} 不可直接归档入人才库。",
+                )
                 conn.execute(
                     "UPDATE applications SET stage = 'TALENT_POOLED', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
@@ -1247,17 +1281,27 @@ class CandidateService:
                 "SELECT * FROM requisitions WHERE req_id = ?", (app["req_id"],)
             ).fetchone()
             assert_department_scope(conn, op, req["department_id"])
-            if app["stage"] not in ("APPLIED", "SCREENING"):
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"投递 {application_id} 当前处于 {app['stage']}，仅 APPLIED/SCREENING 阶段允许主管初筛。",
-                )
             old_stage = str(app["stage"])
+            assert_entity_state(
+                "application",
+                old_stage,
+                ("APPLIED", "SCREENING"),
+                entity_id=application_id,
+                action=f"HM_SCREEN_{dec}",
+                message=f"投递 {application_id} 当前处于 {old_stage}，仅 APPLIED/SCREENING 阶段允许主管初筛。",
+            )
             if dec == "PASS":
                 next_stage = (
                     "ASSESSMENT"
                     if int(req["assessment_required"]) == 1
                     else "INTERVIEWING"
+                )
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    next_stage,
+                    entity_id=application_id,
+                    action="HM_SCREEN_PASS",
                 )
                 conn.execute(
                     "UPDATE applications SET stage = ?, screening_note = ?, updated_at = ? WHERE application_id = ?",
@@ -1270,6 +1314,13 @@ class CandidateService:
                 )
             elif dec == "REJECT":
                 next_stage = "REJECTED"
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    next_stage,
+                    entity_id=application_id,
+                    action="HM_SCREEN_REJECT",
+                )
                 cd_until = add_days_iso(clock, 90)
                 conn.execute(
                     "UPDATE applications SET stage = 'REJECTED', rejection_reason = ?, cooldown_until = ?, updated_at = ? "
@@ -1278,6 +1329,14 @@ class CandidateService:
                 )
             elif dec == "TRANSFER_SUGGEST":
                 next_stage = "SCREENING"
+                assert_entity_transition(
+                    "application",
+                    old_stage,
+                    next_stage,
+                    entity_id=application_id,
+                    action="HM_SCREEN_TRANSFER_SUGGEST",
+                    allow_same=True,
+                )
                 conn.execute(
                     "UPDATE applications SET stage = 'SCREENING', screening_note = ?, updated_at = ? WHERE application_id = ?",
                     (f"[HM建议转岗] {comment}".strip(), clock, application_id),

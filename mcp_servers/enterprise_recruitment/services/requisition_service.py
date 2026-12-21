@@ -26,6 +26,11 @@ from mcp_servers.enterprise_recruitment.services import (
     resolve_city_tier,
     resolve_dept_vp,
 )
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+    cancel_pending_approvals_for_entity,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     APPROVAL_BIZ_TYPES,
     APPROVAL_DECISION_FILTERS,
@@ -118,6 +123,21 @@ def _apply_approval_outcome(
     biz_type = wf["biz_type"]
     biz_id = wf["biz_id"]
     if biz_type == "REQ_INCREMENTAL":
+        req = conn.execute(
+            "SELECT status FROM requisitions WHERE req_id = ?", (biz_id,)
+        ).fetchone()
+        if req is None:
+            raise RecruitmentError(
+                ErrorCode.NOT_FOUND, f"审批关联的招聘需求 {biz_id} 不存在。"
+            )
+        target_status = "OPEN" if approved else "DRAFT"
+        assert_entity_transition(
+            "requisition",
+            str(req["status"]),
+            target_status,
+            entity_id=biz_id,
+            action="APPROVAL_OUTCOME",
+        )
         if approved:
             conn.execute(
                 "UPDATE requisitions SET status = 'OPEN', opened_at = COALESCE(opened_at, ?), updated_at = ? "
@@ -141,8 +161,20 @@ def _apply_approval_outcome(
 
     if biz_type == "OFFER_APPROVAL":
         offer = conn.execute(
-            "SELECT application_id FROM offers WHERE offer_id = ?", (biz_id,)
+            "SELECT application_id, status FROM offers WHERE offer_id = ?", (biz_id,)
         ).fetchone()
+        if offer is None:
+            raise RecruitmentError(
+                ErrorCode.NOT_FOUND, f"审批关联的 Offer {biz_id} 不存在。"
+            )
+        target_status = "APPROVED" if approved else "DRAFT"
+        assert_entity_transition(
+            "offer",
+            str(offer["status"]),
+            target_status,
+            entity_id=biz_id,
+            action="APPROVAL_OUTCOME",
+        )
         if approved:
             conn.execute(
                 "UPDATE offers SET status = 'APPROVED' WHERE offer_id = ?", (biz_id,)
@@ -152,8 +184,20 @@ def _apply_approval_outcome(
                 "entity_id": biz_id,
                 "new_status": "APPROVED",
             }
+        app = conn.execute(
+            "SELECT stage FROM applications WHERE application_id = ?",
+            (offer["application_id"],),
+        ).fetchone()
+        if app is not None:
+            assert_entity_transition(
+                "application",
+                str(app["stage"]),
+                "OFFER_DRAFT",
+                entity_id=str(offer["application_id"]),
+                action="APPROVAL_REJECT_OUTCOME",
+            )
         conn.execute("UPDATE offers SET status = 'DRAFT' WHERE offer_id = ?", (biz_id,))
-        if offer is not None:
+        if app is not None:
             conn.execute(
                 "UPDATE applications SET stage = 'OFFER_DRAFT', updated_at = ? WHERE application_id = ?",
                 (clock_iso, offer["application_id"]),
@@ -161,7 +205,21 @@ def _apply_approval_outcome(
         return {"entity_type": "offer", "entity_id": biz_id, "new_status": "DRAFT"}
 
     if biz_type == "BGC_YELLOW_WAIVER":
+        bgc = conn.execute(
+            "SELECT status FROM background_checks WHERE bgc_id = ?", (biz_id,)
+        ).fetchone()
+        if bgc is None:
+            raise RecruitmentError(
+                ErrorCode.NOT_FOUND, f"审批关联的背调记录 {biz_id} 不存在。"
+            )
         if approved:
+            assert_entity_transition(
+                "background_check",
+                str(bgc["status"]),
+                "YELLOW_WAIVED",
+                entity_id=biz_id,
+                action="APPROVAL_OUTCOME",
+            )
             conn.execute(
                 "UPDATE background_checks SET status = 'YELLOW_WAIVED' WHERE bgc_id = ?",
                 (biz_id,),
@@ -171,6 +229,13 @@ def _apply_approval_outcome(
                 "entity_id": biz_id,
                 "new_status": "YELLOW_WAIVED",
             }
+        assert_entity_state(
+            "background_check",
+            str(bgc["status"]),
+            ("YELLOW",),
+            entity_id=biz_id,
+            action="APPROVAL_REJECT_OUTCOME",
+        )
         return {
             "entity_type": "background_check",
             "entity_id": biz_id,
@@ -178,7 +243,21 @@ def _apply_approval_outcome(
         }
 
     if biz_type == "AGENCY_EXCEPTION":
+        stl = conn.execute(
+            "SELECT status FROM agency_settlements WHERE settlement_id = ?", (biz_id,)
+        ).fetchone()
+        if stl is None:
+            raise RecruitmentError(
+                ErrorCode.NOT_FOUND, f"审批关联的猎头结算单 {biz_id} 不存在。"
+            )
         new_status = "APPROVED_FOR_PAYMENT" if approved else "LOCKED_IN_GUARANTEE"
+        assert_entity_transition(
+            "agency_settlement",
+            str(stl["status"]),
+            new_status,
+            entity_id=biz_id,
+            action="APPROVAL_OUTCOME",
+        )
         conn.execute(
             "UPDATE agency_settlements SET status = ?, updated_at = ? WHERE settlement_id = ?",
             (new_status, clock_iso, biz_id),
@@ -536,13 +615,28 @@ class RequisitionService:
             old_status = str(row["status"])
 
             if act == "UPDATE":
-                if old_status not in ("DRAFT", "OPEN"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"需求 {req_id} 当前状态为 {old_status}，仅 DRAFT/OPEN 允许修订。",
-                    )
+                assert_entity_state(
+                    "requisition",
+                    old_status,
+                    ("DRAFT", "OPEN"),
+                    entity_id=req_id,
+                    action="UPDATE",
+                    message=f"需求 {req_id} 当前状态为 {old_status}，仅 DRAFT/OPEN 允许修订。",
+                )
                 new_title = job_title or row["job_title"]
                 new_hc = hc_total if hc_total is not None else int(row["hc_total"])
+                min_hc = int(row["hc_reserved"]) + int(row["hc_filled"])
+                if new_hc < min_hc:
+                    raise RecruitmentError(
+                        ErrorCode.INVALID_PARAMETER,
+                        f"需求 {req_id} 的 hc_total ({new_hc}) 不能小于已锁定与已入职人数之和 ({min_hc})。",
+                        {
+                            "req_id": req_id,
+                            "hc_total": new_hc,
+                            "hc_reserved": int(row["hc_reserved"]),
+                            "hc_filled": int(row["hc_filled"]),
+                        },
+                    )
                 new_rounds = (
                     json.dumps(required_interview_rounds, ensure_ascii=False)
                     if required_interview_rounds is not None
@@ -554,6 +648,13 @@ class RequisitionService:
                 if old_status == "DRAFT":
                     if row["hc_type"] == "INCREMENTAL" or row["level"] in HIGH_LEVELS:
                         new_status = "PENDING_APPROVAL"
+                        assert_entity_transition(
+                            "requisition",
+                            old_status,
+                            new_status,
+                            entity_id=req_id,
+                            action="UPDATE",
+                        )
                         approval_info = create_approval_workflow(
                             conn,
                             biz_type="REQ_INCREMENTAL",
@@ -571,6 +672,13 @@ class RequisitionService:
                         )
                     else:
                         new_status = "OPEN"
+                        assert_entity_transition(
+                            "requisition",
+                            old_status,
+                            new_status,
+                            entity_id=req_id,
+                            action="UPDATE",
+                        )
                 conn.execute(
                     "UPDATE requisitions SET job_title = ?, hc_total = ?, required_interview_rounds_json = ?, "
                     "status = ?, opened_at = CASE WHEN ? = 'OPEN' AND opened_at IS NULL THEN ? ELSE opened_at END, "
@@ -600,11 +708,14 @@ class RequisitionService:
                 )
 
             if act == "FREEZE":
-                if old_status != "OPEN":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"仅 OPEN 状态需求允许冻结，当前状态为 {old_status}。",
-                    )
+                assert_entity_transition(
+                    "requisition",
+                    old_status,
+                    "FROZEN",
+                    entity_id=req_id,
+                    action="FREEZE",
+                    message=f"仅 OPEN 状态需求允许冻结，当前状态为 {old_status}。",
+                )
                 conn.execute(
                     "UPDATE requisitions SET status = 'FROZEN', updated_at = ? WHERE req_id = ?",
                     (clock, req_id),
@@ -620,11 +731,22 @@ class RequisitionService:
                 )
 
             if act == "UNFREEZE":
-                if old_status != "FROZEN":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"仅 FROZEN 状态需求允许解冻，当前状态为 {old_status}。",
-                    )
+                assert_entity_state(
+                    "requisition",
+                    old_status,
+                    ("FROZEN",),
+                    entity_id=req_id,
+                    action="UNFREEZE",
+                    message=f"仅 FROZEN 状态需求允许解冻，当前状态为 {old_status}。",
+                )
+                assert_entity_transition(
+                    "requisition",
+                    old_status,
+                    "OPEN",
+                    entity_id=req_id,
+                    action="UNFREEZE",
+                    message=f"仅 FROZEN 状态需求允许解冻，当前状态为 {old_status}。",
+                )
                 if is_department_frozen(conn, row["department_id"]):
                     raise RecruitmentError(
                         ErrorCode.DEPARTMENT_HC_FROZEN,
@@ -646,11 +768,21 @@ class RequisitionService:
                 )
 
             if act == "CLOSE":
-                if old_status not in ("OPEN", "FROZEN", "DRAFT"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"需求 {req_id} 当前状态 {old_status} 不可关闭。",
-                    )
+                assert_entity_transition(
+                    "requisition",
+                    old_status,
+                    "CLOSED",
+                    entity_id=req_id,
+                    action="CLOSE",
+                    message=f"需求 {req_id} 当前状态 {old_status} 不可关闭。",
+                )
+                cancelled_approvals = cancel_pending_approvals_for_entity(
+                    conn,
+                    biz_types=("REQ_INCREMENTAL",),
+                    biz_id=req_id,
+                    clock_iso=clock,
+                    reason=f"需求 {req_id} 已关闭，自动取消待审审批单。",
+                )
                 conn.execute(
                     "UPDATE requisitions SET status = 'CLOSED', closed_at = ?, updated_at = ? WHERE req_id = ?",
                     (clock, clock, req_id),
@@ -658,8 +790,13 @@ class RequisitionService:
                 updated = conn.execute(
                     "SELECT * FROM requisitions WHERE req_id = ?", (req_id,)
                 ).fetchone()
+                payload_out: dict[str, Any] = {
+                    "requisition": _format_requisition(updated)
+                }
+                if cancelled_approvals:
+                    payload_out["cancelled_approvals"] = cancelled_approvals
                 return (
-                    {"requisition": _format_requisition(updated)},
+                    payload_out,
                     req_id,
                     old_status,
                     "CLOSED",
@@ -717,6 +854,14 @@ class RequisitionService:
                     ErrorCode.NOT_FOUND, f"招聘需求 {req_id} 不存在。"
                 )
             assert_department_scope(conn, op, req["department_id"])
+            assert_entity_state(
+                "requisition",
+                str(req["status"]),
+                ("DRAFT", "PENDING_APPROVAL", "OPEN", "FROZEN"),
+                entity_id=req_id,
+                action="CONFIGURE_INTERVIEWER_POOL",
+                message=f"需求 {req_id} 当前状态为 {req['status']}，不可修改面试官池。",
+            )
             if not interviewer_ids:
                 raise RecruitmentError(
                     ErrorCode.INVALID_PARAMETER, "interviewer_ids 不能为空。"
@@ -950,9 +1095,13 @@ class RequisitionService:
                     ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
                 )
             if wf["status"] != "PENDING":
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"审批单 {approval_id} 当前状态为 {wf['status']}，不可继续审批。",
+                assert_entity_transition(
+                    "approval_workflow",
+                    str(wf["status"]),
+                    "APPROVED",
+                    entity_id=approval_id,
+                    action="APPROVE",
+                    message=f"审批单 {approval_id} 当前状态为 {wf['status']}，不可继续审批。",
                 )
             assert_sod_for_approval(
                 conn,
@@ -1061,9 +1210,13 @@ class RequisitionService:
                     ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
                 )
             if wf["status"] != "PENDING":
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"审批单 {approval_id} 当前状态为 {wf['status']}，不可驳回。",
+                assert_entity_transition(
+                    "approval_workflow",
+                    str(wf["status"]),
+                    "REJECTED",
+                    entity_id=approval_id,
+                    action="REJECT",
+                    message=f"审批单 {approval_id} 当前状态为 {wf['status']}，不可驳回。",
                 )
             assert_sod_for_approval(
                 conn,
@@ -1148,10 +1301,14 @@ class RequisitionService:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"审批单 {approval_id} 不存在。"
                 )
-            if wf["status"] != "PENDING":
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION, "仅 PENDING 审批单允许转审。"
-                )
+            assert_entity_state(
+                "approval_workflow",
+                str(wf["status"]),
+                ("PENDING",),
+                entity_id=approval_id,
+                action="DELEGATE",
+                message="仅 PENDING 审批单允许转审。",
+            )
             node = conn.execute(
                 "SELECT * FROM approval_nodes WHERE approval_id = ? AND step_no = ?",
                 (approval_id, wf["current_step_no"]),

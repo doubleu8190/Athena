@@ -10,6 +10,13 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
+from mcp_servers.enterprise_recruitment.state_machine import (
+    AGENCY_SETTLEMENT_SM,
+    APPLICATION_SM,
+    ASSESSMENT_SM,
+    OFFER_SM,
+    REFERRAL_BONUS_SM,
+)
 
 CN_TZ = timezone(timedelta(hours=8))
 
@@ -92,6 +99,12 @@ def run_due_jobs(conn: sqlite3.Connection, clock_iso: str) -> dict[str, Any]:
 
     try:
         # 1. Offer 逾期回收作业：EXTENDED 且 expires_at <= clock -> EXPIRED，投递 WITHDRAWN，原子释放 hc_reserved
+        OFFER_SM.assert_transition(
+            "EXTENDED", "EXPIRED", entity_id="DUE_JOB", action="AUTO_EXPIRE_OFFER"
+        )
+        APPLICATION_SM.assert_transition(
+            "OFFER_EXTENDED", "WITHDRAWN", entity_id="DUE_JOB", action="AUTO_EXPIRE_OFFER"
+        )
         conn.execute(
             """
             CREATE TEMP TABLE _athena_due_offers AS
@@ -131,6 +144,12 @@ def run_due_jobs(conn: sqlite3.Connection, clock_iso: str) -> dict[str, Any]:
         ]
 
         # 2. 测评超时作业：ASSIGNED / IN_PROGRESS 且 deadline_at <= clock -> EXPIRED
+        ASSESSMENT_SM.assert_transition(
+            "ASSIGNED", "EXPIRED", entity_id="DUE_JOB", action="AUTO_EXPIRE_ASSESSMENT"
+        )
+        ASSESSMENT_SM.assert_transition(
+            "IN_PROGRESS", "EXPIRED", entity_id="DUE_JOB", action="AUTO_EXPIRE_ASSESSMENT"
+        )
         conn.execute(
             """
             CREATE TEMP TABLE _athena_due_assessments AS
@@ -212,6 +231,12 @@ def run_due_jobs(conn: sqlite3.Connection, clock_iso: str) -> dict[str, Any]:
         ]
 
         # 5a. 猎头过保期满期作业：LOCKED_IN_GUARANTEE 且 guarantee_end_date <= clock_date 且未试用期离职 -> ELIGIBLE
+        AGENCY_SETTLEMENT_SM.assert_transition(
+            "LOCKED_IN_GUARANTEE",
+            "ELIGIBLE",
+            entity_id="DUE_JOB",
+            action="AUTO_ELIGIBLE_SETTLEMENT",
+        )
         conn.execute(
             """
             CREATE TEMP TABLE _athena_due_settlements AS
@@ -239,6 +264,12 @@ def run_due_jobs(conn: sqlite3.Connection, clock_iso: str) -> dict[str, Any]:
         ]
 
         # 5b. 内推 90 天满期作业：WAITING_PROBATION 且 eligible_date <= clock_date -> ELIGIBLE
+        REFERRAL_BONUS_SM.assert_transition(
+            "WAITING_PROBATION",
+            "ELIGIBLE",
+            entity_id="DUE_JOB",
+            action="AUTO_ELIGIBLE_REFERRAL",
+        )
         conn.execute(
             """
             CREATE TEMP TABLE _athena_due_referrals AS

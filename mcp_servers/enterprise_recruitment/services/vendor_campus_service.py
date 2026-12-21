@@ -20,6 +20,10 @@ from mcp_servers.enterprise_recruitment.services import (
 from mcp_servers.enterprise_recruitment.services.requisition_service import (
     create_approval_workflow,
 )
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     AGENCY_SETTLEMENT_ACTIONS,
     AGENCY_SETTLEMENT_STATUSES,
@@ -152,11 +156,14 @@ class VendorCampusService:
                         f"结算单 {settlement_id} 因候选人试用期离职已冲红作废，禁止付款。",
                         {"settlement_id": settlement_id, "status": old_status},
                     )
-                if old_status not in ("ELIGIBLE", "APPROVED_FOR_PAYMENT"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"结算单 {settlement_id} 当前状态为 {old_status}，不可确认付款。",
-                    )
+                assert_entity_transition(
+                    "agency_settlement",
+                    old_status,
+                    "PAID",
+                    entity_id=settlement_id,
+                    action="CONFIRM_PAYMENT",
+                    message=f"结算单 {settlement_id} 当前状态为 {old_status}，不可确认付款。",
+                )
                 conn.execute(
                     "UPDATE agency_settlements SET status = 'PAID', updated_at = ? WHERE settlement_id = ?",
                     (clock, settlement_id),
@@ -170,11 +177,14 @@ class VendorCampusService:
                 return ({"settlement": updated}, settlement_id, old_status, "PAID")
 
             if act == "REQUEST_EXCEPTION":
-                if old_status in ("PAID", "VOIDED_PROBATION_EXIT"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"结算单状态 {old_status} 不可提交异常审批。",
-                    )
+                assert_entity_transition(
+                    "agency_settlement",
+                    old_status,
+                    "PENDING_APPROVAL",
+                    entity_id=settlement_id,
+                    action="REQUEST_EXCEPTION",
+                    message=f"结算单状态 {old_status} 不可提交异常审批。",
+                )
                 approval = create_approval_workflow(
                     conn,
                     biz_type="AGENCY_EXCEPTION",
@@ -299,7 +309,7 @@ class VendorCampusService:
                             "ineligible_reason": row["ineligible_reason"],
                         },
                     )
-                if old_status != "ELIGIBLE":
+                if old_status in ("PENDING_ONBOARD", "WAITING_PROBATION"):
                     raise RecruitmentError(
                         ErrorCode.GUARANTEE_PERIOD_NOT_MET,
                         f"内推记录 {bonus_id} 当前状态为 {old_status}（生效日期 {row['eligible_date']}），未满 90 天不可发放。",
@@ -309,6 +319,14 @@ class VendorCampusService:
                             "eligible_date": row["eligible_date"],
                         },
                     )
+                assert_entity_transition(
+                    "referral_bonus",
+                    old_status,
+                    "APPROVED",
+                    entity_id=bonus_id,
+                    action="APPROVE_PAYOUT",
+                    message=f"内推记录 {bonus_id} 当前状态为 {old_status}，不可重复发放或已作废。",
+                )
                 conn.execute(
                     "UPDATE referral_bonuses SET status = 'APPROVED' WHERE bonus_id = ?",
                     (bonus_id,),
@@ -464,6 +482,14 @@ class VendorCampusService:
                 )
 
             if act == "UPDATE":
+                assert_entity_state(
+                    "campus_event",
+                    str(ev["status"]),
+                    ("OPEN", "IN_PROGRESS"),
+                    entity_id=event_id,
+                    action="UPDATE",
+                    message=f"校招场次 {event_id} 当前状态为 {ev['status']}，不可修改。",
+                )
                 conn.execute(
                     "UPDATE campus_events SET event_name = ?, capacity = ?, interviewer_ids_json = ? WHERE event_id = ?",
                     (
@@ -484,6 +510,14 @@ class VendorCampusService:
                 return ({"event": row}, event_id, ev["status"], row["status"])
 
             if act == "CLOSE":
+                assert_entity_transition(
+                    "campus_event",
+                    str(ev["status"]),
+                    "COMPLETED",
+                    entity_id=event_id,
+                    action="CLOSE",
+                    message=f"校招场次 {event_id} 当前状态为 {ev['status']}，不可关闭。",
+                )
                 conn.execute(
                     "UPDATE campus_events SET status = 'COMPLETED' WHERE event_id = ?",
                     (event_id,),
@@ -545,11 +579,14 @@ class VendorCampusService:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
                 )
-            if ev["status"] not in ("OPEN", "IN_PROGRESS"):
-                raise RecruitmentError(
-                    ErrorCode.INVALID_STATE_TRANSITION,
-                    f"场次 {event_id} 状态为 {ev['status']}，不可分配人员。",
-                )
+            assert_entity_state(
+                "campus_event",
+                str(ev["status"]),
+                ("OPEN", "IN_PROGRESS"),
+                entity_id=event_id,
+                action="BATCH_ASSIGN",
+                message=f"场次 {event_id} 状态为 {ev['status']}，不可分配人员。",
+            )
             existing_cnt = int(
                 conn.execute(
                     "SELECT COUNT(*) FROM campus_event_participants WHERE event_id = ?",
@@ -569,7 +606,7 @@ class VendorCampusService:
             assigned = []
             for app_id in application_ids:
                 app = conn.execute(
-                    "SELECT req_id FROM applications WHERE application_id = ?",
+                    "SELECT req_id, stage FROM applications WHERE application_id = ?",
                     (app_id,),
                 ).fetchone()
                 if app is None:
@@ -581,6 +618,14 @@ class VendorCampusService:
                         ErrorCode.INVALID_PARAMETER,
                         f"投递 {app_id} 所属岗位 {app['req_id']} 与场次关联岗位 {ev['req_id']} 不匹配。",
                     )
+                assert_entity_state(
+                    "application",
+                    str(app["stage"]),
+                    ("APPLIED", "SCREENING", "ASSESSMENT", "INTERVIEWING"),
+                    entity_id=app_id,
+                    action="BATCH_ASSIGN",
+                    message=f"投递 {app_id} 当前阶段为 {app['stage']}，不可分配至校招场次。",
+                )
                 pid = next_entity_id(
                     conn,
                     "campus_event_participants",
@@ -645,6 +690,14 @@ class VendorCampusService:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"校招场次 {event_id} 不存在。"
                 )
+            assert_entity_state(
+                "campus_event",
+                str(ev["status"]),
+                ("OPEN", "IN_PROGRESS"),
+                entity_id=event_id,
+                action="RECORD_GROUP_RESULTS",
+                message=f"校招场次 {event_id} 当前状态为 {ev['status']}，不可录入群面结果。",
+            )
             summary = {"PASS": 0, "WAITLIST": 0, "FAIL": 0}
             for item in results:
                 app_id = str(item.get("application_id") or "")
@@ -668,6 +721,23 @@ class VendorCampusService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, f"场次 {event_id} 未找到参与者 {app_id}。"
                     )
+                app_row = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (app_id,),
+                ).fetchone()
+                if app_row is None:
+                    raise RecruitmentError(
+                        ErrorCode.NOT_FOUND, f"投递 {app_id} 不存在。"
+                    )
+                target_stage = "REJECTED" if eval_res == "FAIL" else "INTERVIEWING"
+                assert_entity_transition(
+                    "application",
+                    str(app_row["stage"]),
+                    target_stage,
+                    entity_id=app_id,
+                    action="RECORD_GROUP_RESULTS",
+                    allow_same=(target_stage == "INTERVIEWING"),
+                )
                 conn.execute(
                     "UPDATE campus_event_participants SET attendance_status = ?, evaluation_result = ?, score = ?, note = ? "
                     "WHERE participant_id = ?",
@@ -793,6 +863,21 @@ class VendorCampusService:
                         ErrorCode.INVALID_PARAMETER,
                         f"投递 {app_id} 不存在或不属于岗位 {req_id}。",
                     )
+                assert_entity_state(
+                    "application",
+                    str(app["stage"]),
+                    ("INTERVIEWING", "OFFER_DRAFT"),
+                    entity_id=app_id,
+                    action="BATCH_ISSUE_CAMPUS_OFFERS",
+                    message=f"投递 {app_id} 当前阶段为 {app['stage']}，不可批量签发校招标准包 Offer。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "OFFER_EXTENDED",
+                    entity_id=app_id,
+                    action="BATCH_ISSUE_CAMPUS_OFFERS",
+                )
                 ofr_id = next_entity_id(
                     conn, "offers", "offer_id", "OFR-2026-", width=3
                 )
@@ -958,6 +1043,18 @@ class VendorCampusService:
             ).fetchall()
             converted = []
             for r in rows:
+                app_row = conn.execute(
+                    "SELECT stage FROM applications WHERE application_id = ?",
+                    (r["application_id"],),
+                ).fetchone()
+                if app_row is not None:
+                    assert_entity_transition(
+                        "application",
+                        str(app_row["stage"]),
+                        "OFFER_DRAFT",
+                        entity_id=str(r["application_id"]),
+                        action="CONVERT_WAITLIST",
+                    )
                 conn.execute(
                     "UPDATE campus_event_participants SET evaluation_result = 'PASS', note = COALESCE(note, '') || ' [候补转正]' "
                     "WHERE participant_id = ?",

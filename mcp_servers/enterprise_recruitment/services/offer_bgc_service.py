@@ -24,6 +24,11 @@ from mcp_servers.enterprise_recruitment.services.requisition_service import (
     HIGH_LEVELS,
     create_approval_workflow,
 )
+from mcp_servers.enterprise_recruitment.state_machine import (
+    assert_entity_state,
+    assert_entity_transition,
+    cancel_pending_approvals_for_entity,
+)
 from mcp_servers.enterprise_recruitment.vocab import (
     BGC_EXCEPTION_ACTIONS,
     BGC_PACKAGE_LEVELS,
@@ -167,11 +172,23 @@ class OfferBgcService:
                             f"投递 {application_id} 尚未通过全部必要面试轮次，禁止起草 Offer。",
                             rounds_detail,
                         )
-                elif app["stage"] not in ("OFFER_DRAFT",):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"投递 {application_id} 当前阶段为 {app['stage']}，不可新建 Offer 草案。",
+                else:
+                    assert_entity_state(
+                        "application",
+                        str(app["stage"]),
+                        ("INTERVIEWING", "OFFER_DRAFT"),
+                        entity_id=application_id,
+                        action="CREATE",
+                        message=f"投递 {application_id} 当前阶段为 {app['stage']}，不可新建 Offer 草案。",
                     )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "OFFER_DRAFT",
+                    entity_id=application_id,
+                    action="CREATE",
+                    allow_same=True,
+                )
 
                 band_status, role_chain, band_meta = evaluate_salary_band(
                     conn,
@@ -241,11 +258,21 @@ class OfferBgcService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, "未找到待提审的 Offer 草案。"
                     )
-                if ofr["status"] != "DRAFT":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"Offer {ofr['offer_id']} 当前状态为 {ofr['status']}，仅 DRAFT 允许提交审批。",
-                    )
+                assert_entity_transition(
+                    "offer",
+                    str(ofr["status"]),
+                    "PENDING_APPROVAL",
+                    entity_id=str(ofr["offer_id"]),
+                    action="SUBMIT_APPROVAL",
+                    message=f"Offer {ofr['offer_id']} 当前状态为 {ofr['status']}，仅 DRAFT 允许提交审批。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "OFFER_APPROVAL",
+                    entity_id=application_id,
+                    action="SUBMIT_APPROVAL",
+                )
                 band_status, role_chain, band_meta = evaluate_salary_band(
                     conn,
                     job_family=req["job_family"],
@@ -310,11 +337,34 @@ class OfferBgcService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, "未找到可修订的既有 Offer。"
                     )
-                if old_ofr["status"] not in ("NEGOTIATING", "DRAFT", "EXTENDED"):
+                if int(old_ofr["is_latest"]) != 1:
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
-                        f"Offer {old_ofr['offer_id']} 当前状态为 {old_ofr['status']}，不可修订。",
+                        f"Offer {old_ofr['offer_id']} 非最新版本，不可修订。",
+                        {
+                            "entity_type": "offer",
+                            "entity_id": str(old_ofr["offer_id"]),
+                            "current_state": str(old_ofr["status"]),
+                            "target_state": "SUPERSEDED",
+                            "allowed_states": [],
+                            "action": "REVISE",
+                        },
                     )
+                assert_entity_transition(
+                    "offer",
+                    str(old_ofr["status"]),
+                    "SUPERSEDED",
+                    entity_id=str(old_ofr["offer_id"]),
+                    action="REVISE",
+                    message=f"Offer {old_ofr['offer_id']} 当前状态为 {old_ofr['status']}，不可修订。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "OFFER_APPROVAL",
+                    entity_id=application_id,
+                    action="REVISE",
+                )
                 # 若旧版本已锁定 HC，则在作废旧版本时先释放，待新版本签发时再原子锁定
                 if old_ofr["status"] in ("EXTENDED", "NEGOTIATING"):
                     conn.execute(
@@ -445,6 +495,47 @@ class OfferBgcService:
                         ErrorCode.NOT_FOUND, "未找到可撤回的 Offer。"
                     )
                 old_status = str(ofr["status"])
+                assert_entity_transition(
+                    "offer",
+                    old_status,
+                    "REVOKED",
+                    entity_id=str(ofr["offer_id"]),
+                    action="REVOKE",
+                    message=f"Offer {ofr['offer_id']} 当前状态为 {old_status}，不可撤回。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "WITHDRAWN",
+                    entity_id=application_id,
+                    action="REVOKE",
+                    message=f"投递 {application_id} 当前阶段为 {app['stage']}，不可随 Offer 撤回。",
+                )
+                cancelled_approvals = []
+                if old_status == "PENDING_APPROVAL":
+                    cancelled_approvals = cancel_pending_approvals_for_entity(
+                        conn,
+                        biz_types=("OFFER_APPROVAL",),
+                        biz_id=str(ofr["offer_id"]),
+                        clock_iso=clock,
+                        reason=f"Offer {ofr['offer_id']} 已撤回，自动取消待审审批单。",
+                    )
+                ho = conn.execute(
+                    "SELECT handoff_id, status FROM onboarding_handoffs WHERE application_id = ?",
+                    (application_id,),
+                ).fetchone()
+                if ho is not None and str(ho["status"]) in ("PRE_ONBOARDING", "READY"):
+                    assert_entity_transition(
+                        "onboarding_handoff",
+                        str(ho["status"]),
+                        "WITHDRAWN",
+                        entity_id=str(ho["handoff_id"]),
+                        action="REVOKE",
+                    )
+                    conn.execute(
+                        "UPDATE onboarding_handoffs SET status = 'WITHDRAWN', updated_at = ? WHERE handoff_id = ?",
+                        (clock, ho["handoff_id"]),
+                    )
                 if old_status in ("EXTENDED", "NEGOTIATING", "ACCEPTED"):
                     conn.execute(
                         "UPDATE requisitions SET hc_reserved = MAX(0, hc_reserved - 1), updated_at = ? WHERE req_id = ?",
@@ -458,8 +549,14 @@ class OfferBgcService:
                     "UPDATE applications SET stage = 'WITHDRAWN', updated_at = ? WHERE application_id = ?",
                     (clock, application_id),
                 )
+                revoke_out: dict[str, Any] = {
+                    "offer_id": ofr["offer_id"],
+                    "status": "REVOKED",
+                }
+                if cancelled_approvals:
+                    revoke_out["cancelled_approvals"] = cancelled_approvals
                 return (
-                    {"offer_id": ofr["offer_id"], "status": "REVOKED"},
+                    revoke_out,
                     ofr["offer_id"],
                     old_status,
                     "REVOKED",
@@ -541,11 +638,21 @@ class OfferBgcService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, "未找到待签发的 Offer。"
                     )
-                if ofr["status"] != "APPROVED":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"Offer {ofr['offer_id']} 当前状态为 {ofr['status']}，仅审批通过（APPROVED）后允许正式签发。",
-                    )
+                assert_entity_transition(
+                    "offer",
+                    str(ofr["status"]),
+                    "EXTENDED",
+                    entity_id=str(ofr["offer_id"]),
+                    action="EXTEND_OFFER",
+                    message=f"Offer {ofr['offer_id']} 当前状态为 {ofr['status']}，仅审批通过（APPROVED）后允许正式签发。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "OFFER_EXTENDED",
+                    entity_id=application_id,
+                    action="EXTEND_OFFER",
+                )
                 # R02 冻结部门阻断
                 if is_department_frozen(conn, req["department_id"]):
                     raise RecruitmentError(
@@ -612,11 +719,14 @@ class OfferBgcService:
                 )
 
             if act == "INITIATE_ONBOARDING":
-                if app["stage"] != "OFFER_ACCEPTED":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"投递 {application_id} 当前处于 {app['stage']}，须先接受 Offer（OFFER_ACCEPTED）。",
-                    )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "PRE_ONBOARDING",
+                    entity_id=application_id,
+                    action="INITIATE_ONBOARDING",
+                    message=f"投递 {application_id} 当前处于 {app['stage']}，须先接受 Offer（OFFER_ACCEPTED）。",
+                )
                 # R14 社招与高管背调红黄绿灯门禁
                 if req["recruitment_type"] in ("SOCIAL", "EXECUTIVE"):
                     bgc = conn.execute(
@@ -706,11 +816,14 @@ class OfferBgcService:
                         ErrorCode.NOT_FOUND,
                         f"投递 {application_id} 尚未创建待入职交接单。",
                     )
-                if ho["status"] not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"交接单状态为 {ho['status']}，不可修改。",
-                    )
+                assert_entity_state(
+                    "onboarding_handoff",
+                    str(ho["status"]),
+                    ("PRE_ONBOARDING", "READY"),
+                    entity_id=str(ho["handoff_id"]),
+                    action="UPDATE_ONBOARDING",
+                    message=f"交接单状态为 {ho['status']}，不可修改。",
+                )
                 new_start = planned_start_date or ho["planned_start_date"]
                 new_mentor = mentor_employee_id or ho["mentor_employee_id"]
                 new_laptop = laptop_spec or ho["laptop_spec"]
@@ -723,6 +836,14 @@ class OfferBgcService:
                     "READY"
                     if (ho["medical_check_status"] == "PASSED" and new_docs == 1)
                     else "PRE_ONBOARDING"
+                )
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    str(ho["status"]),
+                    new_status,
+                    entity_id=str(ho["handoff_id"]),
+                    action="UPDATE_ONBOARDING",
+                    allow_same=True,
                 )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET planned_start_date = ?, mentor_employee_id = ?, "
@@ -759,11 +880,21 @@ class OfferBgcService:
                     raise RecruitmentError(
                         ErrorCode.NOT_FOUND, f"投递 {application_id} 无待入职交接单。"
                     )
-                if ho["status"] not in ("PRE_ONBOARDING", "READY"):
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"交接单状态为 {ho['status']}，不可标记爽约。",
-                    )
+                assert_entity_transition(
+                    "onboarding_handoff",
+                    str(ho["status"]),
+                    "NO_SHOW",
+                    entity_id=str(ho["handoff_id"]),
+                    action="MARK_NO_SHOW",
+                    message=f"交接单状态为 {ho['status']}，不可标记爽约。",
+                )
+                assert_entity_transition(
+                    "application",
+                    str(app["stage"]),
+                    "NO_SHOW",
+                    entity_id=application_id,
+                    action="MARK_NO_SHOW",
+                )
                 conn.execute(
                     "UPDATE onboarding_handoffs SET status = 'NO_SHOW', updated_at = ? WHERE handoff_id = ?",
                     (clock, ho["handoff_id"]),
@@ -846,6 +977,34 @@ class OfferBgcService:
             if app is None:
                 raise RecruitmentError(
                     ErrorCode.NOT_FOUND, f"投递记录 {application_id} 不存在。"
+                )
+            assert_entity_state(
+                "application",
+                str(app["stage"]),
+                ("OFFER_ACCEPTED",),
+                entity_id=application_id,
+                action="INITIATE_BGC",
+                message=f"投递 {application_id} 当前处于 {app['stage']}，仅 OFFER_ACCEPTED 阶段允许发起背调。",
+            )
+            existing_bgc = conn.execute(
+                "SELECT bgc_id, status FROM background_checks "
+                "WHERE application_id = ? "
+                "AND status IN ('INITIATED', 'IN_PROGRESS', 'GREEN', 'YELLOW_WAIVED', 'APPEAL_CLEARED') "
+                "ORDER BY initiated_at DESC LIMIT 1",
+                (application_id,),
+            ).fetchone()
+            if existing_bgc is not None:
+                raise RecruitmentError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    f"投递 {application_id} 已存在进行中或已放行的背调记录 {existing_bgc['bgc_id']}（{existing_bgc['status']}），禁止重复发起。",
+                    {
+                        "entity_type": "background_check",
+                        "entity_id": str(existing_bgc["bgc_id"]),
+                        "current_state": str(existing_bgc["status"]),
+                        "target_state": "INITIATED",
+                        "allowed_states": [],
+                        "action": "INITIATE_BGC",
+                    },
                 )
             cand = conn.execute(
                 "SELECT * FROM candidates WHERE candidate_id = ?",
@@ -978,10 +1137,31 @@ class OfferBgcService:
                         f"背调 {bgc_id} 为红灯严重风险，禁止走黄灯特批，仅允许发起申诉复核（FILE_RED_APPEAL）。",
                         {"bgc_id": bgc_id, "status": old_status},
                     )
-                if old_status != "YELLOW":
+                assert_entity_state(
+                    "background_check",
+                    old_status,
+                    ("YELLOW",),
+                    entity_id=bgc_id,
+                    action="REQUEST_YELLOW_WAIVER",
+                    message=f"仅 YELLOW 状态背调可申请黄灯特批，当前状态为 {old_status}。",
+                )
+                pending_waiver = conn.execute(
+                    "SELECT approval_id FROM approval_workflows "
+                    "WHERE biz_type = 'BGC_YELLOW_WAIVER' AND biz_id = ? AND status = 'PENDING' LIMIT 1",
+                    (bgc_id,),
+                ).fetchone()
+                if pending_waiver is not None:
                     raise RecruitmentError(
                         ErrorCode.INVALID_STATE_TRANSITION,
-                        f"仅 YELLOW 状态背调可申请黄灯特批，当前状态为 {old_status}。",
+                        f"背调 {bgc_id} 已存在待审黄灯特批单 {pending_waiver['approval_id']}，禁止重复发起。",
+                        {
+                            "entity_type": "background_check",
+                            "entity_id": bgc_id,
+                            "current_state": old_status,
+                            "target_state": "YELLOW_WAIVED",
+                            "allowed_states": ["YELLOW_WAIVED"],
+                            "action": "REQUEST_YELLOW_WAIVER",
+                        },
                     )
                 approval = create_approval_workflow(
                     conn,
@@ -1018,11 +1198,14 @@ class OfferBgcService:
                 )
 
             if act == "FILE_RED_APPEAL":
-                if old_status != "RED":
-                    raise RecruitmentError(
-                        ErrorCode.INVALID_STATE_TRANSITION,
-                        f"仅 RED 状态背调可发起申诉复核，当前状态为 {old_status}。",
-                    )
+                assert_entity_transition(
+                    "background_check",
+                    old_status,
+                    "APPEAL_PENDING",
+                    entity_id=bgc_id,
+                    action="FILE_RED_APPEAL",
+                    message=f"仅 RED 状态背调可发起申诉复核，当前状态为 {old_status}。",
+                )
                 conn.execute(
                     "UPDATE background_checks SET status = 'APPEAL_PENDING', risk_summary = COALESCE(risk_summary, '') || ? "
                     "WHERE bgc_id = ?",

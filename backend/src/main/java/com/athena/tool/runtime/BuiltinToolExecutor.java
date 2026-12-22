@@ -159,7 +159,8 @@ public class BuiltinToolExecutor {
             Map<String, Object> data = toMemoryDataMap(outcome.memory());
             data.put("save_status", outcome.status().value());
             String msg = outcome.status() == SaveMemoryStatus.UNCHANGED
-                    ? "相同内容的记忆已存在，未重复创建。" : "已保存用户的长期记忆。";
+                    ? "相同内容的记忆已存在，未重复创建。"
+                    : "已保存用户的长期记忆。";
             return okResult("user_memory_saved", msg, data);
         });
     }
@@ -172,7 +173,8 @@ public class BuiltinToolExecutor {
         String scope = arguments.get("scope") instanceof String s ? s : "all";
         String category = arguments.get("category") instanceof String c ? c : null;
         int limit = arguments.get("limit") instanceof Number num
-                ? Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue())) : 8;
+                ? Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue()))
+                : 8;
         return runMemoryOp("记忆检索服务暂时不可用。", () -> {
             SearchMemoriesOutcome outcome = memoryService.searchMemories(
                     context.ownerId(), context.projectId(), query, scope, category, null,

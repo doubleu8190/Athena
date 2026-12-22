@@ -55,10 +55,9 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @RequestBody RunSubmitRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        RunResponse created =
-                runService.createRun(sessionId, ctx.user().id(), ctx.sessionId(), body);
+        RunResponse created = runService.createRun(sessionId, ctx.user().id(), ctx.sessionId(), body);
         return ResponseEntity.created(
-                        URI.create("/api/v1/sessions/" + sessionId + "/runs/" + created.id()))
+                URI.create("/api/v1/sessions/" + sessionId + "/runs/" + created.id()))
                 .body(created);
     }
 
@@ -176,8 +175,7 @@ public class RunController {
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         String resumeCursor = resolveResumeCursor(afterCursor, lastEventId);
-        SseEmitter emitter =
-                runStreamService.streamRun(sessionId, ctx.user().id(), runId, resumeCursor);
+        SseEmitter emitter = runStreamService.streamRun(sessionId, ctx.user().id(), runId, resumeCursor);
         HttpHeaders headers = new HttpHeaders();
         headers.setCacheControl("no-cache, no-transform");
         headers.set("X-Accel-Buffering", "no");

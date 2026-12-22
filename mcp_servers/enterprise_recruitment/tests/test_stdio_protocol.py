@@ -100,6 +100,19 @@ class StdioProtocolAndCliTest(unittest.TestCase):
                 }])
                 self.assertEqual(responses[0]["result"]["protocolVersion"], expected)
 
+    def test_ping_returns_empty_result(self) -> None:
+        responses, _ = _run_stdio_session(
+            "analytics",
+            self.db_path,
+            [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            ],
+        )
+        self.assertEqual(len(responses), 2)
+        self.assertNotIn("error", responses[1])
+        self.assertEqual(responses[1].get("result"), {})
+
     def test_all_8_profiles_initialize_and_tool_isolation(self) -> None:
         all_tool_names: set[str] = set()
         for profile, expected_count in EXPECTED_PROFILE_COUNTS.items():

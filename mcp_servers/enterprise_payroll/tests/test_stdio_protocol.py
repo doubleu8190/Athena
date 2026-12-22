@@ -60,6 +60,10 @@ class StdioProtocolTest(unittest.TestCase):
                 )
                 self.assertIn("result", init)
 
+                ping_resp = _rpc({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+                self.assertNotIn("error", ping_resp)
+                self.assertEqual(ping_resp.get("result"), {})
+
                 tools_resp = _rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
                 tools = tools_resp["result"]["tools"]
                 self.assertEqual(len(tools), 8)

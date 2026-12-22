@@ -222,6 +222,13 @@ class MCPServer:
                 },
             }
 
+        if method == "ping":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {},
+            }
+
         if method == "tools/list":
             tools_payload = [
                 {

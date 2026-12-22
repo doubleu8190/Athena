@@ -4,10 +4,10 @@ Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识
 
 ## 主要能力
 
-- **对话与运行** — 接入兼容 OpenAI Chat Completions 的模型，支持流式正文和思考、工具调用、上下文压缩及用量记录。RunWorker 从 PostgreSQL 队列领取任务，通过租约和执行代次控制状态写入。SSE 使用 Redis Streams 缓存增量，支持断线续传和从持久化快照恢复。
+- **对话与运行** — 提供多厂商 LLM 网关，支持 `OpenAI 标准协议`（`chat_completions`）、`Anthropic 标准协议`（`anthropic_messages`），支持供应商管理、上游模型目录同步、模型限流（`max_rpm`）、流式正文和思考、工具调用、上下文压缩及用量记录。RunWorker 从 PostgreSQL 队列领取任务，通过租约和执行代次控制状态写入。SSE 使用 Redis Streams 缓存增量，支持断线续传和从持久化快照恢复。
 - **项目与会话** — 支持项目指令、默认技能、关联知识库，以及会话附件与生成文件的预览和下载。个人偏好页可管理手动记录和通过 `save_user_memory` 保存的记忆。
-- **工具与权限** — 管理员可配置模型、MCP Server、工具审批、系统提示词、Skill 和 Subagent。主对话只负责需求澄清、子智能体调度与结果汇总，不直接调用业务工具；MCP、知识库、Skill 与沙盒工具仅能授权给子智能体。会话可在等待用户输入或工具审批后继续运行。
-- **知识库** — 文档由 KnowledgeWorker 异步解析、切片并索引。Qdrant 执行 BM25、向量检索和 RRF 融合，Java 负责 Jieba 分词、调用 Embedding 和 Rerank 服务以及组装上下文。PostgreSQL 保存文档版本和切片，MinIO/S3 保存原文件。
+- **工具与权限** — 管理后台支持配置 LLM 供应商、模型与压缩策略、系统提示词、MCP 服务、工具管理（审批策略与结果摘要模板）、企业与部门技能、子智能体以及评测系统。主对话只负责需求澄清、子智能体调度与结果汇总，业务工具（MCP、知识库、Skill 与沙盒）仅授权给子智能体。会话可在等待用户输入或工具审批后继续运行。系统支持身份参数自动绑定（`athena.security.identity-bound-params`）及工具重试与熔断机制。
+- **知识库** — 文档由 KnowledgeWorker 异步解析、切片并索引。Qdrant 执行 BM25、向量检索和 RRF 融合，Java 负责 Jieba 分词、调用 Embedding 和 Rerank 服务以及组装上下文。PostgreSQL 保存文档版本和切片，MinIO/S3 保存原文件，PaddleOCR 提供文档 OCR 识别。
 
 ## 仓库结构
 
@@ -16,7 +16,9 @@ Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识
 | [backend/](backend/) | Java 后端、Flyway 迁移、Worker、运维 CLI 和容器配置 |
 | [frontend/](frontend/) | Web 前端、Vite 开发服务器和 Nginx 容器配置 |
 | [infra/](infra/) | PostgreSQL 18 + pgvector、Qdrant 1.20.3、Redis 7.4、MinIO、隔离沙盒网关和 PaddleOCR |
-| [mcp_servers/](mcp_servers/) | 本地联调和测试用 Python stdio MCP Server |
+| [mcp_servers/](mcp_servers/) | 本地联调和测试用 Python stdio MCP Server（含 `enterprise_recruitment` 与 `enterprise_payroll`） |
+| [docs/](docs/) | 设计文档、数据库表结构、运维切换及场景测试集 |
+| [compose.yml](compose.yml) / [start.sh](start.sh) | 全栈一键编排与启动脚本 |
 
 ## 本地开发
 
@@ -60,18 +62,35 @@ npm run dev
 
 - 前端默认地址为 `http://localhost:5173`。Vite 将 `/api` 代理到 `http://127.0.0.1:8000`，可通过 `VITE_API_PROXY_TARGET` 覆盖。
 - 后端存活探针为 `GET /health`，OpenAPI 文档位于 `GET /v3/api-docs`，Swagger UI 位于 `/swagger-ui/index.html`。
-- 首次登录前可用下文的 `bootstrap-super-admin` 创建本地管理员。登录后进入“管理 → 模型”，配置并启用一个支持流式输出和工具调用的默认模型，再发起对话。
+- 首次登录前可用下文的 `bootstrap-super-admin` 创建本地管理员。登录后先进入“管理后台 → LLM 供应商”创建供应商并同步或配置模型，再进入“管理后台 → 模型与压缩策略”启用并设为默认模型，然后发起对话。
 - 知识库向量索引需要单独提供 Embedding 服务（`ATHENA_EMBEDDING_*`）。可通过 `ATHENA_RERANK_*` 配置重排服务。
 
-### 测试环境账号选择登录
+### 测试环境账号选择登录与业务 MCP 联动
 
-非生产环境设置 `ATHENA_AUTH_MOCK_ENABLED=true` 后，后端启动时会幂等预置 5 个测试部门、6 个平台测试账号与 14 个招聘系统角色测试账号，覆盖 `super_admin`、`dept_admin`、`member` 三个平台角色以及招聘系统的 14 个 RBAC 角色。招聘角色账号的工号为 `U9001` 至 `U9014`，与招聘 MCP 的 `operator_id` 一致；`athena.security.identity-bound-params.operator_id=employee_no` 会把已登录用户的工号自动绑定到 MCP 的 `operator_id`，模型不会看到该身份参数。登录页会默认跳转到 `/select-account`，按平台角色列出所有启用账号（包括已有账号）；点击任一账号即可建立真实会话。退出登录后也会回到该页面。
+非生产环境设置 `ATHENA_AUTH_MOCK_ENABLED=true` 后，后端启动时会幂等预置 5 个测试部门、6 个平台测试账号（`MOCK001`–`MOCK006`，覆盖 `super_admin`、`dept_admin`、`member`）与 12 个场景角色测试账号（4 个招聘角色账号 `U9002`、`U9003`、`U9009`、`U9012`；8 个薪酬角色账号 `P9001`–`P9005`、`P9007`–`P9009`）。场景角色账号的 `employee_no` 与对应 MCP 的身份参数一致；`athena.security.identity-bound-params` 会将已登录用户的 `employee_no` 自动绑定到 `operator_id`、`operator_no`、`auditor_no`、`applicant_no`、`requester_no` 等参数，模型不可见。登录页会默认跳转到 `/select-account`，按平台角色列出所有启用账号（包括已有账号）；点击任一账号即可建立真实会话。退出登录后也会回到该页面。
 
 账号选择页保留“使用邮箱密码登录”入口，跳转到 `/login?local=1`。`ATHENA_ENV=production` 时测试账号选择接口不可用，即使环境变量设为 `true`；生产环境的普通登录仍使用 `/login`。`ATHENA_AUTH_MOCK_ENABLED` 在根目录 `compose.yml` 中透传给后端。
 
-同一测试环境启动流程会挂载 `mcp_servers/` 并幂等注册 8 个招聘系统 MCP Profile（共 53 个工具），工具目录可在“管理后台 → MCP 服务”和“工具审批策略”查看。详见 [测试环境招聘 MCP 联动](mcp_servers/README.md#测试环境招聘-mcp-联动)。
+- **招聘系统 MCP（`mcp_servers/enterprise_recruitment`）**：提供 8 个 Profile（共 55 个工具，含集中式状态机约束）。根目录 `compose.yml` 会只读挂载 `mcp_servers/`；`start.sh` 在 `ATHENA_AUTH_MOCK_ENABLED=true` 时自动初始化招聘状态并执行 `mcp_servers/enterprise_recruitment/athena_integration.py`，幂等注册 8 个 MCP Server 与只读子智能体 `recruitment-analytics-auditor`。详见 [测试环境招聘 MCP 联动](mcp_servers/README.md#测试环境招聘-mcp-联动)。
+- **薪酬系统 MCP（`mcp_servers/enterprise_payroll`）**：提供 2 个只读 Profile（`payroll_audit` 8 个工具、`comp_analytics` 7 个工具，共 15 个工具）。可通过以下命令幂等注册 2 个 MCP Server 与 2 个只读子智能体（`payroll-variance-auditor`、`comp-analytics-auditor`）：
+
+```bash
+python3 mcp_servers/enterprise_payroll/athena_integration.py --athena-url http://127.0.0.1:8000
+```
 
 ## Docker Compose 启动
+
+### 一键启动（推荐）
+
+在仓库根目录准备 `.env` 文件（包含数据库、Redis、MinIO、Qdrant、MCP、沙盒及 OCR 等连接配置）后，执行：
+
+```bash
+./start.sh
+```
+
+需要重新构建镜像时追加 `--build`（或 `-b`）。脚本会依次启动 `infra/compose.yml` 中的基础设施并等待健康检查通过，再拉起根目录 `compose.yml` 中的 `backend`（默认端口 `8000`，可用 `BACKEND_PORT` 覆盖）和 `frontend`（默认端口 `8081`，可用 `FRONTEND_PORT` 覆盖）。若 `.env` 中设置了 `ATHENA_AUTH_MOCK_ENABLED=true`，脚本还会自动初始化招聘系统状态并注册招聘 MCP。
+
+### 独立 Compose 启动
 
 先按本地开发步骤启动基础设施并导出凭据。后端和前端使用各自的 Compose 项目。默认通过 `host.docker.internal` 访问宿主机映射端口。部署时需确认容器可达各依赖。如果宿主机只向回环地址发布依赖端口，且该地址对容器不可达，可使用宿主机运行后端，或为容器配置共享网络及对应的依赖地址。
 
@@ -131,7 +150,7 @@ docker compose run --rm backend cli file-maintenance
 
 ## 数据库升级与测试
 
-Flyway 启动时自动应用迁移。全新数据库仍需安装 pgvector，以执行历史 V1 迁移。已有 PostgreSQL 知识库索引的环境应先停写、备份、回填 Qdrant 并核验，再启动会自动应用 V5 的新后端。V5 会删除旧检索列和索引。升级、重建和备份恢复步骤见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。
+Flyway 启动时自动应用 `backend/src/main/resources/db/migration/` 下的迁移脚本（当前包含至 `V18__add_llm_providers_and_protocol.sql`）。全新数据库仍需安装 `pgvector`，以执行历史 V1 迁移。旧版 PostgreSQL 知识库向 Qdrant 迁移、索引重建和备份恢复步骤见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。
 
 ```bash
 mvn -f backend/pom.xml test

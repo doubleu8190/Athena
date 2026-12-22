@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -150,8 +151,10 @@ public final class MidRunContextCompactor {
 
     private static int runMicrocompactStep(CompactionContext ctx, int totalTokens) {
         long startMs = System.currentTimeMillis();
+        Set<String> excludeTools = ctx.props().expandedToolClearingExcludeTools();
         boolean cleared = clearOldToolResults(
-                ctx.messages(), ctx.safePrefixEnd(), KEEP_RECENT_TOOL_ROUNDS, ctx.hasRecallTool(), ctx.rawOutputs());
+                ctx.messages(), ctx.safePrefixEnd(), KEEP_RECENT_TOOL_ROUNDS,
+                ctx.hasRecallTool(), ctx.rawOutputs(), excludeTools);
         if (!cleared) {
             return totalTokens;
         }
@@ -394,7 +397,8 @@ public final class MidRunContextCompactor {
             int prefixEndIndex,
             int keepRecentRounds,
             boolean hasRecallTool,
-            Map<String, String> rawOutputs) {
+            Map<String, String> rawOutputs,
+            Set<String> excludeTools) {
         List<ToolRoundSpan> rounds = findToolRounds(messages, prefixEndIndex);
         if (rounds.size() <= keepRecentRounds) {
             return false;
@@ -403,15 +407,13 @@ public final class MidRunContextCompactor {
         boolean clearedAny = false;
         for (int r = 0; r < clearEndRound; r++) {
             ToolRoundSpan span = rounds.get(r);
-            for (int idx = span.startIdx(); idx < span.endExclusive(); idx++) {
+            Map<String, String> toolNamesByCallId = indexRoundToolNames(messages.get(span.startIdx()));
+            for (int idx = span.startIdx() + 1; idx < span.endExclusive(); idx++) {
                 LlmMessage msg = messages.get(idx);
-                if (msg.role() != LlmRole.TOOL) {
+                if (shouldSkipToolClearing(msg, toolNamesByCallId, excludeTools)) {
                     continue;
                 }
                 String raw = msg.plainText();
-                if (raw.startsWith(CLEARED_PREFIX)) {
-                    continue;
-                }
                 if (msg.toolCallId() != null) {
                     rawOutputs.putIfAbsent(msg.toolCallId(), raw);
                 }
@@ -424,6 +426,28 @@ public final class MidRunContextCompactor {
             }
         }
         return clearedAny;
+    }
+
+    private static boolean shouldSkipToolClearing(
+            LlmMessage msg, Map<String, String> toolNamesByCallId, Set<String> excludeTools) {
+        if (msg.role() != LlmRole.TOOL || msg.plainText().startsWith(CLEARED_PREFIX)) {
+            return true;
+        }
+        String toolName = msg.toolCallId() != null ? toolNamesByCallId.get(msg.toolCallId()) : null;
+        return toolName != null && excludeTools != null && excludeTools.contains(toolName);
+    }
+
+    private static Map<String, String> indexRoundToolNames(LlmMessage assistantMsg) {
+        if (assistantMsg == null || assistantMsg.toolCalls() == null || assistantMsg.toolCalls().isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> index = new HashMap<>(assistantMsg.toolCalls().size());
+        for (LlmToolCall tc : assistantMsg.toolCalls()) {
+            if (tc != null && tc.id() != null && !tc.id().isBlank() && tc.name() != null && !tc.name().isBlank()) {
+                index.put(tc.id(), tc.name().trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        return index;
     }
 
     private static String buildClearedPlaceholder(String toolCallId, boolean hasRecallTool) {

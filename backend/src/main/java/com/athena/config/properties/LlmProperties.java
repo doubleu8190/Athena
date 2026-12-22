@@ -1,8 +1,11 @@
 package com.athena.config.properties;
 
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -28,9 +31,34 @@ public record LlmProperties(
         @DefaultValue("10000") long rateLimitRenewIntervalMillis,
         @DefaultValue("false") boolean promptCacheKeyEnabled,
         @DefaultValue("false") boolean allowPrivateEndpoints,
-        List<String> allowedPrivateHosts) {
+        List<String> allowedPrivateHosts,
+        List<String> toolClearingExcludeTools) {
 
     public static final long MIN_RATE_LIMIT_LEASE_MILLIS = 300L;
+    public static final List<String> DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS = List.of(
+            "builtin_memory_search",
+            "memory_search",
+            "builtin_memory_save",
+            "memory_save",
+            "builtin_memory_update",
+            "memory_update",
+            "builtin_session_history_search",
+            "search_session_history",
+            "builtin_tool_call_result_get",
+            "get_tool_call_result");
+    private static final Map<String, String> BUILTIN_TOOL_DUAL_NAMES = Map.ofEntries(
+            Map.entry("builtin_memory_search", "memory_search"),
+            Map.entry("memory_search", "builtin_memory_search"),
+            Map.entry("builtin_memory_save", "memory_save"),
+            Map.entry("memory_save", "builtin_memory_save"),
+            Map.entry("builtin_memory_update", "memory_update"),
+            Map.entry("memory_update", "builtin_memory_update"),
+            Map.entry("builtin_memory_delete", "memory_delete"),
+            Map.entry("memory_delete", "builtin_memory_delete"),
+            Map.entry("builtin_session_history_search", "search_session_history"),
+            Map.entry("search_session_history", "builtin_session_history_search"),
+            Map.entry("builtin_tool_call_result_get", "get_tool_call_result"),
+            Map.entry("get_tool_call_result", "builtin_tool_call_result_get"));
 
     public LlmProperties {
         defaultTriggerTokens = positiveOrDefault(defaultTriggerTokens, 48_000L);
@@ -52,6 +80,7 @@ public record LlmProperties(
         rateLimitRenewIntervalMillis =
                 normalizeRateLimitRenewIntervalMillis(rateLimitRenewIntervalMillis, rateLimitLeaseMillis);
         allowedPrivateHosts = normalizeHosts(allowedPrivateHosts);
+        toolClearingExcludeTools = normalizeToolClearingExcludeTools(toolClearingExcludeTools);
     }
 
     private static List<String> normalizeHosts(List<String> rawHosts) {
@@ -61,6 +90,20 @@ public record LlmProperties(
         return rawHosts.stream()
                 .filter(host -> host != null && !host.isBlank())
                 .map(host -> host.trim().toLowerCase(Locale.ROOT))
+                .distinct()
+                .toList();
+    }
+
+    private static List<String> normalizeToolClearingExcludeTools(List<String> rawTools) {
+        if (rawTools == null) {
+            return DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS;
+        }
+        if (rawTools.isEmpty()) {
+            return List.of();
+        }
+        return rawTools.stream()
+                .filter(tool -> tool != null && !tool.isBlank())
+                .map(tool -> tool.trim().toLowerCase(Locale.ROOT))
                 .distinct()
                 .toList();
     }
@@ -101,9 +144,30 @@ public record LlmProperties(
         return Duration.ofMillis(Math.max(20L, cancelPollIntervalMillis));
     }
 
+    /** 返回展开双名（工具 ID 与函数名）后的 Tool Clearing 排除集合（小写）。 */
+    public Set<String> expandedToolClearingExcludeTools() {
+        if (toolClearingExcludeTools == null || toolClearingExcludeTools.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> expanded = new HashSet<>();
+        for (String tool : toolClearingExcludeTools) {
+            if (tool == null || tool.isBlank()) {
+                continue;
+            }
+            String normalized = tool.trim().toLowerCase(Locale.ROOT);
+            expanded.add(normalized);
+            String dual = BUILTIN_TOOL_DUAL_NAMES.get(normalized);
+            if (dual != null) {
+                expanded.add(dual);
+            }
+        }
+        return Set.copyOf(expanded);
+    }
+
     public static LlmProperties defaults() {
         return new LlmProperties(
                 48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true,
-                16, 4, 15_000L, 0, 30_000L, 10_000L, false, false, List.of());
+                16, 4, 15_000L, 0, 30_000L, 10_000L, false, false, List.of(),
+                DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS);
     }
 }

@@ -562,6 +562,7 @@ public final class TestProperties {
         private boolean promptCacheKeyEnabled;
         private boolean allowPrivateEndpoints;
         private List<String> allowedPrivateHosts;
+        private List<String> toolClearingExcludeTools;
 
         private LlmBuilder(LlmProperties base) {
             this.defaultTriggerTokens = base.defaultTriggerTokens();
@@ -585,6 +586,7 @@ public final class TestProperties {
             this.promptCacheKeyEnabled = base.promptCacheKeyEnabled();
             this.allowPrivateEndpoints = base.allowPrivateEndpoints();
             this.allowedPrivateHosts = base.allowedPrivateHosts();
+            this.toolClearingExcludeTools = base.toolClearingExcludeTools();
         }
 
         public LlmBuilder defaultTriggerTokens(long defaultTriggerTokens) {
@@ -692,8 +694,13 @@ public final class TestProperties {
             return this;
         }
 
+        public LlmBuilder toolClearingExcludeTools(List<String> toolClearingExcludeTools) {
+            this.toolClearingExcludeTools = toolClearingExcludeTools;
+            return this;
+        }
+
         public LlmProperties build() {
-            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled, allowPrivateEndpoints, allowedPrivateHosts);
+            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled, allowPrivateEndpoints, allowedPrivateHosts, toolClearingExcludeTools);
         }
     }
 

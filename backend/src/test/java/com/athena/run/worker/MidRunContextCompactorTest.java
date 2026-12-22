@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmToolCall;
@@ -94,9 +96,14 @@ class MidRunContextCompactorTest {
 
     private static void appendToolRound(
             List<LlmMessage> messages, String callId, String resultText) {
+        appendToolRound(messages, callId, "fetch_data", resultText);
+    }
+
+    private static void appendToolRound(
+            List<LlmMessage> messages, String callId, String toolName, String resultText) {
         messages.add(
                 LlmMessage.ofAssistantToolCalls(
-                        "", List.of(new LlmToolCall(callId, "fetch_data", "{}"))));
+                        "", List.of(new LlmToolCall(callId, toolName, "{}"))));
         messages.add(LlmMessage.ofToolResult(callId, resultText));
     }
 
@@ -464,5 +471,110 @@ class MidRunContextCompactorTest {
                 null,
                 cache);
         assertEquals(callsAfterFirstCheck + 5, counting.countCalls);
+    }
+
+    @Test
+    void microcompactPreservesDefaultExcludedToolsWhileClearingRegularToolsInSameRound() {
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        String memoryPayload = "MEMORY_ITEM_ALPHA ".repeat(60);
+        String recallPayload = "RECALL_RESULT_BETA ".repeat(60);
+        String regularPayload = "DATA_ROW_GAMMA ".repeat(80);
+        messages.add(
+                LlmMessage.ofAssistantToolCalls(
+                        "",
+                        List.of(
+                                new LlmToolCall("call_mem", "memory_search", "{}"),
+                                new LlmToolCall("call_recall", "get_tool_call_result", "{}"),
+                                new LlmToolCall("call_regular", "fetch_data", "{}"))));
+        messages.add(LlmMessage.ofToolResult("call_mem", memoryPayload));
+        messages.add(LlmMessage.ofToolResult("call_recall", recallPayload));
+        messages.add(LlmMessage.ofToolResult("call_regular", regularPayload));
+        appendToolRound(messages, "call_recent_1", "recent_1");
+        appendToolRound(messages, "call_recent_2", "recent_2");
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(4_000, 200),
+                policy("llmprof_comp", 450L),
+                LlmProperties.defaults(),
+                messages,
+                2,
+                List.of(new LlmToolDefinition("get_tool_call_result", "", Map.of("type", "object"))),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null);
+
+        assertEquals(memoryPayload, messages.get(3).plainText());
+        assertEquals(recallPayload, messages.get(4).plainText());
+        assertTrue(messages.get(5).plainText().contains("旧工具输出已清理"));
+    }
+
+    @Test
+    void microcompactMatchesDualNamesAndSupportsCustomOrEmptyExcludeList() {
+        LlmProperties dualNameProps = TestProperties.llm()
+                .toolClearingExcludeTools(List.of("builtin_memory_search", "custom_mcp_tool"))
+                .build();
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        String memoryPayload = "MEM_DUAL_PAYLOAD ".repeat(60);
+        String customPayload = "CUSTOM_MCP_PAYLOAD ".repeat(60);
+        String searchHistoryPayload = "HISTORY_PAYLOAD ".repeat(60);
+        appendToolRound(messages, "call_mem", "memory_search", memoryPayload);
+        appendToolRound(messages, "call_custom", "CUSTOM_MCP_TOOL", customPayload);
+        appendToolRound(messages, "call_hist", "search_session_history", searchHistoryPayload);
+        appendToolRound(messages, "call_recent_1", "recent_1");
+        appendToolRound(messages, "call_recent_2", "recent_2");
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(4_000, 200),
+                policy("llmprof_comp", 450L),
+                dualNameProps,
+                messages,
+                2,
+                List.of(),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null);
+
+        assertEquals(memoryPayload, messages.get(3).plainText());
+        assertEquals(customPayload, messages.get(5).plainText());
+        assertTrue(messages.get(7).plainText().contains("旧工具输出已清理"));
+
+        LlmProperties emptyExcludeProps = TestProperties.llm()
+                .toolClearingExcludeTools(List.of())
+                .build();
+        List<LlmMessage> emptyListMessages = new ArrayList<>();
+        emptyListMessages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        emptyListMessages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        appendToolRound(emptyListMessages, "call_mem", "memory_search", memoryPayload);
+        appendToolRound(emptyListMessages, "call_recent_1", "recent_1");
+        appendToolRound(emptyListMessages, "call_recent_2", "recent_2");
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(4_000, 200),
+                policy("llmprof_comp", 200L),
+                emptyExcludeProps,
+                emptyListMessages,
+                2,
+                List.of(),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP,
+                null,
+                null);
+
+        assertTrue(emptyListMessages.get(3).plainText().contains("旧工具输出已清理"));
     }
 }

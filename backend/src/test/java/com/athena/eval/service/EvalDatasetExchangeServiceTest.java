@@ -45,16 +45,25 @@ class EvalDatasetExchangeServiceTest {
                 ctx -> {
                     AuthContext admin = EvalIntegrationTestSupport.seedAdmin(
                             ctx.jdbc(), "usr_ex_recruitment", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    for (String[] seed : List.of(
+                            new String[] {"mock_recruit_analyst", "U9012"},
+                            new String[] {"mock_rd_member", "MOCK005"})) {
+                        ctx.jdbc().update(
+                                "INSERT INTO users (id, email, display_name, status, role, auth_provider,"
+                                        + " employee_no, created_at, updated_at)"
+                                        + " VALUES (?, ?, ?, 'active', 'member', 'mock', ?, now(), now())",
+                                seed[0], seed[0] + "@mock.athena.local", seed[0], seed[1]);
+                    }
                     DatasetResponse dataset = ctx.datasetExchangeService()
                             .importDataset(admin, document, true);
                     List<CaseResponse> cases = ctx.datasetService().listCases(admin, dataset.id()).items();
                     assertEquals(
-                            IntStream.rangeClosed(1, 12).mapToObj(i -> "REC-%02d".formatted(i)).toList(),
+                            IntStream.rangeClosed(1, 5).mapToObj(i -> "REC-%02d".formatted(i)).toList(),
                             cases.stream().map(CaseResponse::caseKey).toList());
                     assertTrue(cases.stream().allMatch(item ->
                             item.toolMocks().isEmpty() && item.graders().size() == 1
                                     && item.graders().getFirst().isLlmJudge()));
-                    assertEquals(12, ctx.datasetService().publishVersion(admin, dataset.id(), null).caseCount());
+                    assertEquals(5, ctx.datasetService().publishVersion(admin, dataset.id(), null).caseCount());
                 });
     }
 

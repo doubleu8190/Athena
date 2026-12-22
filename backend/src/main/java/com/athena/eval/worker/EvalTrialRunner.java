@@ -25,7 +25,9 @@ import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
+import com.athena.eval.service.EvalAuthHelper;
 import com.athena.eval.service.EvalRunService;
+import com.athena.org.mapper.UserMapper;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.enums.FileExtractionStatus;
 import com.athena.file.enums.SessionFileSource;
@@ -101,6 +103,7 @@ public class EvalTrialRunner {
     private final EvalProperties evalProperties;
     private final Clock clock;
     private final EvalInterruptHandler interrupts;
+    private final UserMapper userMapper;
 
     @Autowired
     public EvalTrialRunner(
@@ -122,7 +125,8 @@ public class EvalTrialRunner {
             RunSnapshotService runSnapshotService,
             EvalProperties evalProperties,
             Clock clock,
-            EvalInterruptHandler interrupts) {
+            EvalInterruptHandler interrupts,
+            UserMapper userMapper) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -142,6 +146,7 @@ public class EvalTrialRunner {
         this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
         this.interrupts = interrupts;
+        this.userMapper = userMapper;
     }
 
     EvalTrialRunner withExecutorPort(EvalRunExecutorPort port) {
@@ -222,7 +227,13 @@ public class EvalTrialRunner {
         RunExecutionOptions options = buildExecutionOptions(
                 evalProperties, evalTrialMapper, trialId, payload, overrides, budget);
 
-        String ownerId = evalRun.getTriggeredBy();
+        String effectiveRunAs = contextSetup.runAsUserId() != null
+                ? contextSetup.runAsUserId()
+                : overrides.runAsUserId();
+        if (effectiveRunAs != null) {
+            EvalAuthHelper.validateRunAsUser(userMapper, effectiveRunAs);
+        }
+        String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
         String sessionId = createEvalSession(
                 sessionMapper, evalTrialMapper, trial, ownerId,
                 contextSetup.projectId(), versionCase, clock.instant());

@@ -372,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("ATHENA_URL", DEFAULT_ATHENA_URL),
     )
     parser.add_argument("--state-file", default=DEFAULT_CONTAINER_STATE_FILE)
-    parser.add_argument("--bind-operator", default="P9001")
+    parser.add_argument("--bind-operator", default=None)
     parser.add_argument("--rediscover", action="store_true")
     parser.add_argument(
         "--profile",

@@ -37,6 +37,7 @@ import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
+import com.athena.org.mapper.UserMapper;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
@@ -78,6 +79,7 @@ public class EvalRunService {
     private final ConversationMessageMapper messageMapper;
     private final RunToolCallMapper toolCallMapper;
     private final Clock clock;
+    private final UserMapper userMapper;
 
     @Autowired
     public EvalRunService(
@@ -88,7 +90,8 @@ public class EvalRunService {
             EvalGraderResultMapper graderResultMapper,
             ConversationMessageMapper messageMapper,
             RunToolCallMapper toolCallMapper,
-            Clock clock) {
+            Clock clock,
+            UserMapper userMapper) {
         this.datasetService = datasetService;
         this.versionCaseMapper = versionCaseMapper;
         this.evalRunMapper = evalRunMapper;
@@ -97,6 +100,7 @@ public class EvalRunService {
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.clock = clock;
+        this.userMapper = userMapper;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -121,6 +125,9 @@ public class EvalRunService {
         List<EvalVersionCaseEntity> versionCases = loadVersionCases(version.getId());
         validateBudget(request.budgetConfig());
         EvalExecutionOverrides.validate(request.executionOverrides());
+        if (request.executionOverrides() != null) {
+            EvalAuthHelper.validateRunAsUser(userMapper, request.executionOverrides().runAsUserId());
+        }
 
         Instant now = clock.instant();
         EvalRunEntity run = buildEvalRunEntity(

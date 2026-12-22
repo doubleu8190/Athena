@@ -400,7 +400,8 @@ public final class EvalIntegrationTestSupport {
                     graderResultMapper,
                     messageMapper,
                     toolCallMapper,
-                    customClock);
+                    customClock,
+                    userMapper);
         }
 
         public EvalReportService reportServiceWithClock(Clock customClock) {
@@ -766,7 +767,8 @@ public final class EvalIntegrationTestSupport {
                 UserMemoryMapper userMemoryMapper,
                 SessionMapper sessionMapper,
                 SessionPurgeService sessionPurgeService,
-                Clock clock) {
+                Clock clock,
+                UserMapper userMapper) {
             return new EvalDatasetService(
                     datasetMapper,
                     caseDraftMapper,
@@ -777,7 +779,8 @@ public final class EvalIntegrationTestSupport {
                     userMemoryMapper,
                     sessionMapper,
                     sessionPurgeService,
-                    clock);
+                    clock,
+                    userMapper);
         }
 
         @Bean
@@ -797,7 +800,8 @@ public final class EvalIntegrationTestSupport {
                 EvalGraderResultMapper graderResultMapper,
                 ConversationMessageMapper messageMapper,
                 RunToolCallMapper toolCallMapper,
-                Clock clock) {
+                Clock clock,
+                UserMapper userMapper) {
             return new EvalRunService(
                     datasetService,
                     versionCaseMapper,
@@ -806,7 +810,8 @@ public final class EvalIntegrationTestSupport {
                     graderResultMapper,
                     messageMapper,
                     toolCallMapper,
-                    clock);
+                    clock,
+                    userMapper);
         }
 
         @Bean

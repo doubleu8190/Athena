@@ -29,6 +29,7 @@ import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.DatasetUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetVersionResponse;
 import com.athena.maintenance.service.SessionPurgeService;
+import com.athena.org.mapper.UserMapper;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.security.model.AuthContext;
@@ -78,6 +79,7 @@ public class EvalDatasetService {
     private final SessionMapper sessionMapper;
     private final SessionPurgeService sessionPurgeService;
     private final Clock clock;
+    private final UserMapper userMapper;
 
     public EvalDatasetService(
             EvalDatasetMapper datasetMapper,
@@ -89,7 +91,8 @@ public class EvalDatasetService {
             UserMemoryMapper userMemoryMapper,
             SessionMapper sessionMapper,
             SessionPurgeService sessionPurgeService,
-            Clock clock) {
+            Clock clock,
+            UserMapper userMapper) {
         this.datasetMapper = datasetMapper;
         this.caseDraftMapper = caseDraftMapper;
         this.versionMapper = versionMapper;
@@ -100,6 +103,7 @@ public class EvalDatasetService {
         this.sessionMapper = sessionMapper;
         this.sessionPurgeService = sessionPurgeService;
         this.clock = clock;
+        this.userMapper = userMapper;
     }
 
     @SuppressWarnings("null")
@@ -304,6 +308,9 @@ public class EvalDatasetService {
         String caseKey = request.caseKey().trim();
         ensureCaseKeyUnique(datasetId, caseKey);
         EvalCaseValidator.validateContextSetup(request.contextSetup());
+        if (request.contextSetup() != null) {
+            EvalAuthHelper.validateRunAsUser(userMapper, request.contextSetup().runAsUserId());
+        }
         EvalCaseValidator.validateTurns(request.turns());
         EvalCaseValidator.validateToolMocks(request.toolMocks());
         EvalCaseValidator.validateApprovalPolicy(request.approvalPolicy());
@@ -529,9 +536,10 @@ public class EvalDatasetService {
         }
     }
 
-    private static void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseCreateRequest req) {
+    private void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseCreateRequest req) {
         if (req.contextSetup() != null) {
             EvalCaseValidator.validateContextSetup(req.contextSetup());
+            EvalAuthHelper.validateRunAsUser(userMapper, req.contextSetup().runAsUserId());
             entity.setContextSetup(req.contextSetup());
         }
         if (req.turns() != null) {

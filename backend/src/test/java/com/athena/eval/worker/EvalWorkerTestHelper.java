@@ -51,6 +51,7 @@ final class EvalWorkerTestHelper {
                 ctx.runSnapshotService(),
                 evalProperties != null ? evalProperties : EvalProperties.defaults(),
                 effectiveClock,
-                newInterruptHandler(ctx)).withExecutorPort(executorPort);
+                newInterruptHandler(ctx),
+                ctx.userMapper()).withExecutorPort(executorPort);
     }
 }

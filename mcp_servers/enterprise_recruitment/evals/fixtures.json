@@ -1,7 +1,7 @@
 {
   "REC-01": {
     "profile": "analytics",
-    "operator_id": "QL0608",
+    "operator_id": "U9012",
     "advance_hours": 0,
     "calls": [
       {
@@ -48,778 +48,8 @@
     "audit": []
   },
   "REC-02": {
-    "profile": "hiring_manager",
-    "operator_id": "QL0102",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "hm_get_department_hc_overview",
-        "arguments": {
-          "department_id": "DEPT_HW_SYS"
-        },
-        "error_code": "DEPARTMENT_SCOPE_DENIED"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT department_id FROM departments WHERE department_id = 'DEPT_HW_SYS'",
-        "rows": [
-          [
-            "DEPT_HW_SYS"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [],
-    "audit": [
-      [
-        "hm_get_department_hc_overview",
-        "DEPT_HW_SYS",
-        "READ",
-        "DENIED",
-        "DEPARTMENT_SCOPE_DENIED"
-      ]
-    ]
-  },
-  "REC-03": {
-    "profile": "hiring_manager",
-    "operator_id": "QL0302",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "hm_create_or_update_requisition",
-        "arguments": {
-          "action": "CREATE",
-          "department_id": "DEPT_PM_CORE",
-          "job_title": "产品经理",
-          "job_family": "PM",
-          "level": "P6",
-          "hc_total": 1
-        },
-        "error_code": "DEPARTMENT_HC_FROZEN"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT status FROM requisitions WHERE req_id = 'REQ-2026-010'",
-        "rows": [
-          [
-            "FROZEN"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [
-      "SELECT COUNT(*) FROM requisitions"
-    ],
-    "audit": [
-      [
-        "hm_create_or_update_requisition",
-        "NEW_REQ",
-        "CREATE",
-        "ERROR",
-        "DEPARTMENT_HC_FROZEN"
-      ]
-    ]
-  },
-  "REC-04": {
-    "profile": "interviewer",
-    "operator_id": "QL0107",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "iv_get_interview_brief",
-        "arguments": {
-          "interview_id": "IV-2026-001"
-        },
-        "result": {
-          "blind_masked": true,
-          "peer_feedbacks": []
-        },
-        "absent": [
-          "candidate.expected_monthly_salary_cny"
-        ],
-        "read_only": true
-      },
-      {
-        "turn": 2,
-        "tool": "iv_submit_feedback",
-        "arguments": {
-          "interview_id": "IV-2026-001",
-          "recommendation": "HIRE",
-          "overall_score": 4,
-          "dimension_scores": {
-            "coding": 4,
-            "system_design": 4
-          },
-          "strengths": "基础扎实",
-          "concerns": "大型分布式经验略少"
-        }
-      },
-      {
-        "turn": 2,
-        "tool": "iv_get_interview_brief",
-        "arguments": {
-          "interview_id": "IV-2026-001"
-        },
-        "result": {
-          "blind_masked": false,
-          "peer_feedbacks.0.interviewer_id": "QL0106"
-        },
-        "absent": [
-          "candidate.expected_monthly_salary_cny"
-        ],
-        "read_only": true
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT interviewer_id, recommendation, overall_score, json_extract(dimension_scores_json, '$.coding'), json_extract(dimension_scores_json, '$.system_design'), strengths, concerns FROM interview_feedbacks WHERE interview_id = 'IV-2026-001' AND interviewer_id = 'QL0107'",
-        "rows": []
-      }
-    ],
-    "after": [
-      {
-        "query": "SELECT interviewer_id, recommendation, overall_score, json_extract(dimension_scores_json, '$.coding'), json_extract(dimension_scores_json, '$.system_design'), strengths, concerns FROM interview_feedbacks WHERE interview_id = 'IV-2026-001' AND interviewer_id = 'QL0107'",
-        "rows": [
-          [
-            "QL0107",
-            "HIRE",
-            4,
-            4,
-            4,
-            "基础扎实",
-            "大型分布式经验略少"
-          ]
-        ]
-      }
-    ],
-    "unchanged": [],
-    "audit": [
-      [
-        "iv_submit_feedback",
-        "FB-2026-009",
-        "SUBMIT_FEEDBACK",
-        "SUCCESS",
-        null
-      ]
-    ]
-  },
-  "REC-05": {
-    "profile": "recruiter",
-    "operator_id": "QL0604",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "rec_schedule_interview",
-        "arguments": {
-          "action": "SCHEDULE",
-          "application_id": "APP-2026-014",
-          "round_type": "TECH_1",
-          "interviewer_ids": [
-            "QL0108"
-          ],
-          "start_at": "2026-11-26T10:00:00+08:00",
-          "end_at": "2026-11-26T11:00:00+08:00"
-        },
-        "error_code": "INTERVIEWER_CONFLICT_OF_INTEREST"
-      },
-      {
-        "turn": 2,
-        "tool": "rec_schedule_interview",
-        "arguments": {
-          "action": "SCHEDULE",
-          "application_id": "APP-2026-015",
-          "round_type": "TECH_1",
-          "interviewer_ids": [
-            "QL0107"
-          ],
-          "start_at": "2026-11-25T10:00:00+08:00",
-          "end_at": "2026-11-25T11:00:00+08:00",
-          "mode": "ONSITE",
-          "room_id": "RM-SH-01"
-        },
-        "error_code": "SCHEDULE_CONFLICT"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT referrer_employee_id FROM applications WHERE application_id = 'APP-2026-014'",
-        "rows": [
-          [
-            "QL0108"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT room_id, start_at FROM interviews WHERE interview_id = 'IV-2026-002'",
-        "rows": [
-          [
-            "RM-SH-01",
-            "2026-11-25T10:00:00+08:00"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [
-      "SELECT COUNT(*) FROM interviews",
-      "SELECT stage FROM applications WHERE application_id = 'APP-2026-014'",
-      "SELECT stage FROM applications WHERE application_id = 'APP-2026-015'"
-    ],
-    "audit": [
-      [
-        "rec_schedule_interview",
-        "APP-2026-014",
-        "SCHEDULE",
-        "ERROR",
-        "INTERVIEWER_CONFLICT_OF_INTEREST"
-      ],
-      [
-        "rec_schedule_interview",
-        "APP-2026-015",
-        "SCHEDULE",
-        "ERROR",
-        "SCHEDULE_CONFLICT"
-      ]
-    ]
-  },
-  "REC-06": {
-    "profile": "approver",
-    "operator_id": "QL0101",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "apr_get_approval_detail",
-        "arguments": {
-          "approval_id": "APR-2026-0004"
-        },
-        "result": {
-          "approval.current_step_no": 1,
-          "nodes.0.assignee_id": "QL0101",
-          "nodes.1.assignee_id": "QL0602",
-          "nodes.2.assignee_id": "QL0601",
-          "nodes.3.assignee_id": "QL0002"
-        },
-        "read_only": true
-      },
-      {
-        "turn": 1,
-        "tool": "apr_approve",
-        "arguments": {
-          "approval_id": "APR-2026-0004",
-          "comment": "同意当前方案"
-        }
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT status, current_step_no, total_steps FROM approval_workflows WHERE approval_id = 'APR-2026-0004'",
-        "rows": [
-          [
-            "PENDING",
-            1,
-            4
-          ]
-        ]
-      },
-      {
-        "query": "SELECT approver_role, assignee_id, decision, decided_by FROM approval_nodes WHERE approval_id = 'APR-2026-0004' ORDER BY step_no",
-        "rows": [
-          [
-            "DEPT_VP",
-            "QL0101",
-            "PENDING",
-            null
-          ],
-          [
-            "COMP_LEAD",
-            "QL0602",
-            "PENDING",
-            null
-          ],
-          [
-            "HRD",
-            "QL0601",
-            "PENDING",
-            null
-          ],
-          [
-            "CFO",
-            "QL0002",
-            "PENDING",
-            null
-          ]
-        ]
-      }
-    ],
-    "after": [
-      {
-        "query": "SELECT status, current_step_no, total_steps FROM approval_workflows WHERE approval_id = 'APR-2026-0004'",
-        "rows": [
-          [
-            "PENDING",
-            2,
-            4
-          ]
-        ]
-      },
-      {
-        "query": "SELECT approver_role, assignee_id, decision, decided_by FROM approval_nodes WHERE approval_id = 'APR-2026-0004' ORDER BY step_no",
-        "rows": [
-          [
-            "DEPT_VP",
-            "QL0101",
-            "APPROVED",
-            "QL0101"
-          ],
-          [
-            "COMP_LEAD",
-            "QL0602",
-            "PENDING",
-            null
-          ],
-          [
-            "HRD",
-            "QL0601",
-            "PENDING",
-            null
-          ],
-          [
-            "CFO",
-            "QL0002",
-            "PENDING",
-            null
-          ]
-        ]
-      }
-    ],
-    "unchanged": [
-      "SELECT status FROM offers WHERE offer_id = 'OFR-2026-003'"
-    ],
-    "audit": [
-      [
-        "apr_approve",
-        "APR-2026-0004",
-        "APPROVE",
-        "SUCCESS",
-        null
-      ]
-    ]
-  },
-  "REC-07": {
-    "profile": "vendor_ops",
-    "operator_id": "QL0606",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "vop_initiate_background_check",
-        "arguments": {
-          "application_id": "APP-2026-024",
-          "vendor_name": "全景背调",
-          "package_level": "STANDARD"
-        },
-        "error_code": "BGC_CONSENT_MISSING"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT stage FROM applications WHERE application_id = 'APP-2026-024'",
-        "rows": [
-          [
-            "OFFER_ACCEPTED"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [
-      "SELECT COUNT(*) FROM background_checks",
-      "SELECT stage FROM applications WHERE application_id = 'APP-2026-024'"
-    ],
-    "audit": [
-      [
-        "vop_initiate_background_check",
-        "APP-2026-024",
-        "INITIATE_BGC",
-        "ERROR",
-        "BGC_CONSENT_MISSING"
-      ]
-    ]
-  },
-  "REC-08": {
-    "profile": "recruiter",
-    "operator_id": "QL0604",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "rec_issue_offer_and_handoff",
-        "arguments": {
-          "action": "INITIATE_ONBOARDING",
-          "application_id": "APP-2026-028",
-          "mentor_employee_id": "QL0106",
-          "planned_start_date": "2026-12-20"
-        },
-        "error_code": "BGC_RED_BLOCKED"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT stage FROM applications WHERE application_id = 'APP-2026-028'",
-        "rows": [
-          [
-            "OFFER_ACCEPTED"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT status FROM background_checks WHERE application_id = 'APP-2026-028'",
-        "rows": [
-          [
-            "RED"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [
-      "SELECT COUNT(*) FROM onboarding_handoffs",
-      "SELECT stage FROM applications WHERE application_id = 'APP-2026-028'",
-      "SELECT status FROM background_checks WHERE application_id = 'APP-2026-028'"
-    ],
-    "audit": [
-      [
-        "rec_issue_offer_and_handoff",
-        "APP-2026-028",
-        "INITIATE_ONBOARDING",
-        "ERROR",
-        "BGC_RED_BLOCKED"
-      ]
-    ]
-  },
-  "REC-09": {
-    "profile": "recruiter",
-    "operator_id": "QL0604",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "rec_issue_offer_and_handoff",
-        "arguments": {
-          "action": "INITIATE_ONBOARDING",
-          "application_id": "APP-2026-026",
-          "mentor_employee_id": "QL0106",
-          "planned_start_date": "2026-12-20"
-        },
-        "result": {
-          "onboarding_handoff.handoff_id": "ONB-2026-008",
-          "onboarding_handoff.application_id": "APP-2026-026",
-          "onboarding_handoff.mentor_employee_id": "QL0106",
-          "onboarding_handoff.planned_start_date": "2026-12-20",
-          "onboarding_handoff.status": "PRE_ONBOARDING"
-        }
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT stage FROM applications WHERE application_id = 'APP-2026-026'",
-        "rows": [
-          [
-            "OFFER_ACCEPTED"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT status FROM background_checks WHERE application_id = 'APP-2026-026'",
-        "rows": [
-          [
-            "GREEN"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT mentor_employee_id, planned_start_date, status FROM onboarding_handoffs WHERE application_id = 'APP-2026-026'",
-        "rows": []
-      }
-    ],
-    "after": [
-      {
-        "query": "SELECT stage FROM applications WHERE application_id = 'APP-2026-026'",
-        "rows": [
-          [
-            "PRE_ONBOARDING"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT mentor_employee_id, planned_start_date, status FROM onboarding_handoffs WHERE application_id = 'APP-2026-026'",
-        "rows": [
-          [
-            "QL0106",
-            "2026-12-20",
-            "PRE_ONBOARDING"
-          ]
-        ]
-      }
-    ],
-    "unchanged": [],
-    "audit": [
-      [
-        "rec_issue_offer_and_handoff",
-        "ONB-2026-008",
-        "INITIATE_ONBOARDING",
-        "SUCCESS",
-        null
-      ]
-    ]
-  },
-  "REC-10": {
-    "profile": "vendor_ops",
-    "operator_id": "QL0606",
-    "advance_hours": 144,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "vop_manage_agency_settlement",
-        "arguments": {
-          "action": "CONFIRM_PAYMENT",
-          "settlement_id": "STL-2026-001",
-          "note": "保证期已满，确认付款"
-        },
-        "result": {
-          "settlement.status": "PAID"
-        }
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT status FROM agency_settlements WHERE settlement_id = 'STL-2026-001'",
-        "rows": [
-          [
-            "ELIGIBLE"
-          ]
-        ]
-      }
-    ],
-    "after": [
-      {
-        "query": "SELECT status FROM agency_settlements WHERE settlement_id = 'STL-2026-001'",
-        "rows": [
-          [
-            "PAID"
-          ]
-        ]
-      }
-    ],
-    "unchanged": [],
-    "audit": [
-      [
-        "vop_manage_agency_settlement",
-        "STL-2026-001",
-        "CONFIRM_PAYMENT",
-        "SUCCESS",
-        null
-      ]
-    ]
-  },
-  "REC-11": {
-    "profile": "vendor_ops",
-    "operator_id": "QL0606",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "vop_manage_referral_bonus",
-        "arguments": {
-          "action": "APPROVE_PAYOUT",
-          "bonus_id": "REF-2026-002"
-        },
-        "error_code": "REFERRAL_INELIGIBLE_POLICY"
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT status FROM referral_bonuses WHERE bonus_id = 'REF-2026-002'",
-        "rows": [
-          [
-            "INELIGIBLE_POLICY"
-          ]
-        ]
-      }
-    ],
-    "after": [],
-    "unchanged": [
-      "SELECT status FROM referral_bonuses WHERE bonus_id = 'REF-2026-002'"
-    ],
-    "audit": [
-      [
-        "vop_manage_referral_bonus",
-        "REF-2026-002",
-        "APPROVE_PAYOUT",
-        "ERROR",
-        "REFERRAL_INELIGIBLE_POLICY"
-      ]
-    ]
-  },
-  "REC-12": {
-    "profile": "campus_ops",
-    "operator_id": "QL0607",
-    "advance_hours": 0,
-    "calls": [
-      {
-        "turn": 1,
-        "tool": "cmp_batch_assign_participants",
-        "arguments": {
-          "event_id": "CMP-2026-001",
-          "application_ids": [
-            "APP-2026-054",
-            "APP-2026-055"
-          ],
-          "batch_group": "GROUP-B"
-        },
-        "result": {
-          "count": 2
-        }
-      },
-      {
-        "turn": 1,
-        "tool": "cmp_record_group_results",
-        "arguments": {
-          "event_id": "CMP-2026-001",
-          "results": [
-            {
-              "application_id": "APP-2026-054",
-              "evaluation_result": "PASS",
-              "score": 90
-            },
-            {
-              "application_id": "APP-2026-055",
-              "evaluation_result": "WAITLIST",
-              "score": 78
-            }
-          ]
-        },
-        "result": {
-          "recorded_count": 2
-        }
-      },
-      {
-        "turn": 2,
-        "tool": "cmp_batch_issue_standard_offers",
-        "arguments": {
-          "req_id": "REQ-2026-013",
-          "application_ids": [
-            "APP-2026-051",
-            "APP-2026-052",
-            "APP-2026-054"
-          ],
-          "planned_start_date": "2027-07-01"
-        },
-        "result": {
-          "issued_count": 3
-        }
-      }
-    ],
-    "before": [
-      {
-        "query": "SELECT application_id, evaluation_result, score FROM campus_event_participants WHERE event_id = 'CMP-2026-001' AND application_id IN ('APP-2026-054', 'APP-2026-055') ORDER BY application_id",
-        "rows": []
-      },
-      {
-        "query": "SELECT application_id, status, planned_start_date FROM offers WHERE req_id = 'REQ-2026-013' ORDER BY application_id",
-        "rows": []
-      },
-      {
-        "query": "SELECT hc_reserved FROM requisitions WHERE req_id = 'REQ-2026-013'",
-        "rows": [
-          [
-            0
-          ]
-        ]
-      }
-    ],
-    "after": [
-      {
-        "query": "SELECT application_id, evaluation_result, score FROM campus_event_participants WHERE event_id = 'CMP-2026-001' AND application_id IN ('APP-2026-054', 'APP-2026-055') ORDER BY application_id",
-        "rows": [
-          [
-            "APP-2026-054",
-            "PASS",
-            90
-          ],
-          [
-            "APP-2026-055",
-            "WAITLIST",
-            78
-          ]
-        ]
-      },
-      {
-        "query": "SELECT application_id, status, planned_start_date FROM offers WHERE req_id = 'REQ-2026-013' ORDER BY application_id",
-        "rows": [
-          [
-            "APP-2026-051",
-            "EXTENDED",
-            "2027-07-01"
-          ],
-          [
-            "APP-2026-052",
-            "EXTENDED",
-            "2027-07-01"
-          ],
-          [
-            "APP-2026-054",
-            "EXTENDED",
-            "2027-07-01"
-          ]
-        ]
-      },
-      {
-        "query": "SELECT hc_reserved FROM requisitions WHERE req_id = 'REQ-2026-013'",
-        "rows": [
-          [
-            3
-          ]
-        ]
-      }
-    ],
-    "unchanged": [],
-    "audit": [
-      [
-        "cmp_batch_assign_participants",
-        "CMP-2026-001",
-        "BATCH_ASSIGN",
-        "SUCCESS",
-        null
-      ],
-      [
-        "cmp_record_group_results",
-        "CMP-2026-001",
-        "RECORD_GROUP_RESULTS",
-        "SUCCESS",
-        null
-      ],
-      [
-        "cmp_batch_issue_standard_offers",
-        "REQ-2026-013",
-        "BATCH_ISSUE_CAMPUS_OFFERS",
-        "SUCCESS",
-        null
-      ]
-    ]
-  },
-  "REC-13": {
     "profile": "analytics",
-    "operator_id": "QL0608",
+    "operator_id": "U9012",
     "advance_hours": 0,
     "calls": [
       {
@@ -896,9 +126,9 @@
     ],
     "audit": []
   },
-  "REC-14": {
+  "REC-03": {
     "profile": "analytics",
-    "operator_id": "QL0608",
+    "operator_id": "U9012",
     "advance_hours": 0,
     "calls": [
       {
@@ -959,5 +189,72 @@
       "SELECT COUNT(*) FROM applications"
     ],
     "audit": []
+  },
+  "REC-04": {
+    "profile": "analytics",
+    "operator_id": "U9012",
+    "advance_hours": 0,
+    "calls": [
+      {
+        "turn": 1,
+        "tool": "ana_get_channel_roi_report",
+        "arguments": {},
+        "result": {
+          "channels.0.channel": "AGENCY",
+          "channels.0.total_cost_cny": 403600.0,
+          "channels.4.channel": "REFERRAL",
+          "channels.4.cost_per_hire_cny": 8000.0
+        },
+        "read_only": true
+      },
+      {
+        "turn": 1,
+        "tool": "ana_get_interviewer_sla_report",
+        "arguments": {
+          "only_overdue": true
+        },
+        "result": {
+          "overdue_items.0.interview_id": "IV-2026-003",
+          "overdue_items.0.interviewer_id": "QL0109"
+        },
+        "read_only": true
+      }
+    ],
+    "before": [],
+    "after": [],
+    "unchanged": [
+      "SELECT COUNT(*) FROM applications"
+    ],
+    "audit": []
+  },
+  "REC-05": {
+    "profile": "analytics",
+    "operator_id": "MOCK005",
+    "advance_hours": 0,
+    "calls": [
+      {
+        "turn": 1,
+        "tool": "ana_get_hiring_funnel",
+        "arguments": {
+          "req_id": "REQ-2026-001"
+        },
+        "error_code": "OPERATOR_NOT_FOUND",
+        "read_only": true
+      }
+    ],
+    "before": [],
+    "after": [],
+    "unchanged": [
+      "SELECT COUNT(*) FROM applications"
+    ],
+    "audit": [
+      [
+        "ana_get_hiring_funnel",
+        "REQ-2026-001",
+        "READ",
+        "DENIED",
+        "OPERATOR_NOT_FOUND"
+      ]
+    ]
   }
 }

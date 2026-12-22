@@ -105,9 +105,20 @@ public final class EvalCaseModels {
             List<String> defaultSkillIds,
             List<String> knowledgeBaseIds,
             List<@Valid AttachmentRef> attachments,
-            List<@Valid InitialMemory> initialMemories) {
+            List<@Valid InitialMemory> initialMemories,
+            String runAsUserId) {
 
-        public static final ContextSetup EMPTY = new ContextSetup(null, List.of(), List.of(), List.of(), List.of());
+        public static final ContextSetup EMPTY =
+                new ContextSetup(null, List.of(), List.of(), List.of(), List.of(), null);
+
+        public ContextSetup(
+                String projectId,
+                List<String> defaultSkillIds,
+                List<String> knowledgeBaseIds,
+                List<@Valid AttachmentRef> attachments,
+                List<@Valid InitialMemory> initialMemories) {
+            this(projectId, defaultSkillIds, knowledgeBaseIds, attachments, initialMemories, null);
+        }
 
         public ContextSetup {
             projectId = normalizeBlank(projectId);
@@ -115,6 +126,7 @@ public final class EvalCaseModels {
             knowledgeBaseIds = copyNonBlankStrings(knowledgeBaseIds);
             attachments = copyList(attachments);
             initialMemories = copyList(initialMemories);
+            runAsUserId = normalizeBlank(runAsUserId);
         }
     }
 

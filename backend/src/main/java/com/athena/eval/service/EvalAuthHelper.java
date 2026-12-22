@@ -1,12 +1,15 @@
 package com.athena.eval.service;
 
-import com.athena.security.model.AuthContext;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
 import com.athena.security.enums.UserRole;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import org.springframework.http.HttpStatus;
 
 /**
- * 评测模块统一权限校验：仅允许超级管理员访问与操作。
+ * 评测模块统一权限校验：仅允许超级管理员访问与操作，并校验扮演账号有效性。
  */
 public final class EvalAuthHelper {
 
@@ -21,5 +24,16 @@ public final class EvalAuthHelper {
             throw new DomainException(HttpStatus.FORBIDDEN, "super_admin_required");
         }
         return actor.user().id();
+    }
+
+    public static void validateRunAsUser(UserMapper userMapper, String runAsUserId) {
+        if (runAsUserId == null) {
+            return;
+        }
+        UserEntity user = userMapper.selectById(runAsUserId);
+        if (user == null || user.getDeletedAt() != null || user.getStatus() != UserStatus.ACTIVE) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_run_as_user_invalid");
+        }
     }
 }

@@ -46,7 +46,7 @@ def load_scenarios() -> dict[str, Scenario]:
 def initialize_state(db_path: Path, advance_hours: int) -> None:
     subprocess.run(
         [sys.executable, "-m", SERVER_MODULE, "--state-file", str(db_path),
-         "--reset-state", "--advance-hours", str(advance_hours)],
+         "--reset-state", "--provision-role-accounts", "--advance-hours", str(advance_hours)],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
@@ -75,7 +75,7 @@ def verify_business_state(db_path: Path, scenario: Scenario, unchanged: list[Que
     verify_rows(db_path, scenario["after"] + unchanged)
     audit = (
         "SELECT profile, operator_id, tool_name, entity_id, action, result_status, error_code "
-        "FROM audit_logs WHERE profile <> 'sim_admin' ORDER BY rowid"
+        "FROM audit_logs WHERE profile NOT IN ('sim_admin', 'admin') ORDER BY rowid"
     )
     expected = [[scenario["profile"], scenario["operator_id"], *row] for row in scenario["audit"]]
     verify_rows(db_path, [{"query": audit, "rows": expected}])

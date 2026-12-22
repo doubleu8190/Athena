@@ -44,17 +44,52 @@ public final class EvalRunModels {
             @Min(1) @Max(20) Integer topK,
             Boolean rerankEnabled,
             @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold,
-            EvalToolExecutionMode toolExecutionMode) {
+            EvalToolExecutionMode toolExecutionMode,
+            String runAsUserId) {
 
         public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null);
+
+        public ExecutionOverrides(
+                String modelProfileId,
+                Double temperature,
+                Double topP,
+                Integer maxTokens,
+                ReasoningEffort reasoningEffort,
+                String systemPromptOverride,
+                String projectInstructionsOverride,
+                List<String> skillIds,
+                List<String> mcpServerIds,
+                List<String> subagentIds,
+                Integer topK,
+                Boolean rerankEnabled,
+                Double scoreThreshold,
+                EvalToolExecutionMode toolExecutionMode) {
+            this(
+                    modelProfileId,
+                    temperature,
+                    topP,
+                    maxTokens,
+                    reasoningEffort,
+                    systemPromptOverride,
+                    projectInstructionsOverride,
+                    skillIds,
+                    mcpServerIds,
+                    subagentIds,
+                    topK,
+                    rerankEnabled,
+                    scoreThreshold,
+                    toolExecutionMode,
+                    null);
+        }
 
         public ExecutionOverrides {
             modelProfileId = CommonUtils.trimToNull(modelProfileId);
             skillIds = CommonUtils.copyNullableList(skillIds);
             mcpServerIds = CommonUtils.copyNullableList(mcpServerIds);
             subagentIds = CommonUtils.copyNullableList(subagentIds);
+            runAsUserId = CommonUtils.trimToNull(runAsUserId);
         }
     }
 

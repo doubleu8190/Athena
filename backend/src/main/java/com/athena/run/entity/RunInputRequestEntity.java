@@ -1,14 +1,17 @@
 package com.athena.run.entity;
 
+import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.run.enums.RunInputRequestStatus;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Run 补充输入澄清请求实体（对应 run_input_requests 表）。
  */
-@TableName("run_input_requests")
+@TableName(value = "run_input_requests", autoResultMap = true)
 public class RunInputRequestEntity {
 
     @TableId
@@ -17,6 +20,12 @@ public class RunInputRequestEntity {
     private String runId;
     private String sessionId;
     private String questionMessageId;
+    private String protocolToolCallId;
+
+    @TableField(value = "options_json", typeHandler = StringListJsonbTypeHandler.class)
+    private List<String> options;
+
+    private Boolean allowMultiple;
     private RunInputRequestStatus status;
     private String answerMessageId;
     private Instant createdAt;
@@ -53,6 +62,30 @@ public class RunInputRequestEntity {
 
     public void setQuestionMessageId(String questionMessageId) {
         this.questionMessageId = questionMessageId;
+    }
+
+    public String getProtocolToolCallId() {
+        return protocolToolCallId;
+    }
+
+    public void setProtocolToolCallId(String protocolToolCallId) {
+        this.protocolToolCallId = protocolToolCallId;
+    }
+
+    public List<String> getOptions() {
+        return options;
+    }
+
+    public void setOptions(List<String> options) {
+        this.options = options;
+    }
+
+    public Boolean getAllowMultiple() {
+        return allowMultiple;
+    }
+
+    public void setAllowMultiple(Boolean allowMultiple) {
+        this.allowMultiple = allowMultiple;
     }
 
     public RunInputRequestStatus getStatus() {

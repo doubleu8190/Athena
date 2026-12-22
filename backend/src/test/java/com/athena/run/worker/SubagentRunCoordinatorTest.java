@@ -257,7 +257,10 @@ class SubagentRunCoordinatorTest {
                     assertEquals(1, child1.getToolSnapshot().taskIndex());
                     assertEquals("查财报 2024", child1.getToolSnapshot().taskSummary());
                     assertEquals(
-                            List.of("builtin_knowledge_search", "builtin_tool_call_result_get"),
+                            List.of(
+                                    "builtin_knowledge_search",
+                                    "builtin_tool_call_result_get",
+                                    "builtin_request_user_input"),
                             child1.getToolSnapshot().allowedToolIds());
 
                     RunEntity child2 =

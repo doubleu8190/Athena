@@ -190,7 +190,13 @@ public final class RunModels {
             String inputRequestId,
             String questionMessageId,
             String questionText,
+            List<String> options,
+            boolean allowMultiple,
             Instant createdAt) {
+
+        public PendingSubagentInputResponse {
+            options = options != null ? List.copyOf(options) : List.of();
+        }
     }
 
     public record PendingSubagentApprovalResponse(

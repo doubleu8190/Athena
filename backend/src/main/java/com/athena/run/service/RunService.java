@@ -361,16 +361,35 @@ public class RunService {
 
         boolean isSubagent = run.isSubagent();
         if (isSubagent) {
-            executionMessageWriter.writeParts(
-                    null, sessionId, runId, ExecutionMessageRole.USER, answerMsg.parts(), null, answerMsgId, now);
+            String protocolToolCallId = inputReq.getProtocolToolCallId();
+            if (protocolToolCallId != null && !protocolToolCallId.isBlank()) {
+                String resultMsgId = executionMessageWriter.writeToolResult(
+                        null, sessionId, runId, protocolToolCallId, req.text(), now);
+                RunToolCallEntity inputCall = runToolCallMapper.selectByRunAndCallIdForUpdate(
+                        runId, sessionId, protocolToolCallId);
+                if (inputCall != null) {
+                    String summary = req.text().length() > 300 ? req.text().substring(0, 300) : req.text();
+                    inputCall.setStatus(RunToolCallStatus.COMPLETED);
+                    inputCall.setFinishedAt(now);
+                    inputCall.setResultMessageId(resultMsgId);
+                    inputCall.setOutcome(Map.of("status", "ok", "summary", summary, "truncated", false));
+                    runToolCallMapper.updateById(inputCall);
+                }
+            } else {
+                executionMessageWriter.writeParts(
+                        null, sessionId, runId, ExecutionMessageRole.USER, answerMsg.parts(), null, answerMsgId, now);
+            }
         }
 
-        // 仅局部更新入队与上下文截断字段，避免全字段 updateById 覆盖 event_sequence
-        updateRunFields(runId, sessionId, ownerId, w -> w
-                .set("status", RunStatus.QUEUED.value())
-                .set("context_cutoff_sequence", answerMsg.sequence())
-                .set("queued_at", now)
-                .set("updated_at", now));
+        // 仅局部更新入队字段，避免全字段 updateById 覆盖 event_sequence；子 Run 不覆盖父上下文截断序号
+        updateRunFields(runId, sessionId, ownerId, w -> {
+            w.set("status", RunStatus.QUEUED.value())
+                    .set("queued_at", now)
+                    .set("updated_at", now);
+            if (!isSubagent) {
+                w.set("context_cutoff_sequence", answerMsg.sequence());
+            }
+        });
 
         recordRunRequest(
                 ownerId,
@@ -724,6 +743,8 @@ public class RunService {
         if (isRootRun) {
             subagentRunCoordinator.cascadeCancelChildren(run, now);
         } else {
+            runToolCallMapper.cancelToolCalls(
+                    runToolCallMapper.selectExecutingUserInputCalls(runId), now, "run_cancelled", "Cancelled by user");
             runToolCallMapper.cancelToolCalls(
                     runToolCallMapper.selectPendingApprovals(runId), now, "run_cancelled", "Cancelled by user");
             runToolCallMapper.cancelToolCalls(

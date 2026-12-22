@@ -1,5 +1,6 @@
 package com.athena.run.worker;
 
+import com.athena.common.BuiltinToolIds;
 import com.athena.common.Ids;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
@@ -7,19 +8,28 @@ import com.athena.file.service.SessionFileService;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmStreamResult;
 import com.athena.llm.client.LlmToolCall;
+import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.enums.ExecutionMessageRole;
+import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.message.service.ExecutionMessageWriter.WrittenExecutionMessage;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunInputRequestStatus;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
+import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.session.entity.SessionEntity;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.RunEventPublisher;
@@ -75,10 +85,19 @@ public class ToolRoundCoordinator {
 
     public enum ToolRoundOutcome {
         CONTINUE,
+        WAITING_FOR_INPUT,
         WAITING_FOR_APPROVAL,
         WAITING_FOR_SUBAGENTS,
         LEASE_LOST,
         CANCELLED
+    }
+
+    private record PendingUserInputCall(
+            RunToolCallEntity entity,
+            String question,
+            List<String> options,
+            boolean allowMultiple,
+            boolean alreadyPersisted) {
     }
 
     private record RunnableToolTask(
@@ -96,6 +115,9 @@ public class ToolRoundCoordinator {
 
     private final RunMapper runMapper;
     private final RunToolCallMapper runToolCallMapper;
+    private final RunInputRequestMapper runInputRequestMapper;
+    private final ConversationMessageMapper conversationMessageMapper;
+    private final SessionMapper sessionMapper;
     private final ExecutionMessageWriter executionMessageWriter;
     private final ToolExecutionBridge toolBridge;
     private final RunEventPublisher eventPublisher;
@@ -113,6 +135,9 @@ public class ToolRoundCoordinator {
     public ToolRoundCoordinator(
             RunMapper runMapper,
             RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            SessionMapper sessionMapper,
             ExecutionMessageWriter executionMessageWriter,
             ToolExecutionBridge toolBridge,
             RunEventPublisher eventPublisher,
@@ -127,6 +152,9 @@ public class ToolRoundCoordinator {
             @Nullable SandboxToolExecutor sandboxToolExecutor) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
+        this.runInputRequestMapper = runInputRequestMapper;
+        this.conversationMessageMapper = conversationMessageMapper;
+        this.sessionMapper = sessionMapper;
         this.executionMessageWriter = executionMessageWriter;
         this.toolBridge = toolBridge;
         this.eventPublisher = eventPublisher;
@@ -189,10 +217,27 @@ public class ToolRoundCoordinator {
         }
 
         if (!staging.pendingApprovals.isEmpty()) {
+            List<RunnableToolTask> deferredTools = new ArrayList<>(staging.runnableTasks);
+            if (staging.pendingUserInput != null) {
+                deferredTools.add(new RunnableToolTask(
+                        -1,
+                        staging.pendingUserInput.entity(),
+                        staging.pendingUserInput.entity().getFunctionName(),
+                        null,
+                        null,
+                        true));
+            }
             saveWaitingContextSnapshot(
                     run, epoch, staging.callMsgSeq, executionPrefixEndIndex, messages, midRunState);
             return suspendForToolApproval(
-                    run, epoch, staging.pendingApprovals, staging.runnableTasks, staging.pendingSubagentDispatches);
+                    run, epoch, staging.pendingApprovals, deferredTools, staging.pendingSubagentDispatches);
+        }
+
+        if (staging.pendingUserInput != null) {
+            saveWaitingContextSnapshot(
+                    run, epoch, staging.callMsgSeq, executionPrefixEndIndex, messages, midRunState);
+            return suspendForUserInput(
+                    run, epoch, staging.pendingUserInput, staging.runnableTasks, staging.pendingSubagentDispatches);
         }
 
         return dispatchAndExecuteRound(
@@ -203,11 +248,26 @@ public class ToolRoundCoordinator {
     public ToolRoundOutcome executeApprovedTools(
             RunEntity run, List<RunToolCallEntity> approved, ToolOptions options) {
         long epoch = run.effectiveEpoch(1L);
+        List<RunToolCallEntity> remainingApproved = new ArrayList<>(approved.size());
+        for (RunToolCallEntity entity : approved) {
+            if (runMapper.isRunOrParentCancelled(run)) {
+                return ToolRoundOutcome.CANCELLED;
+            }
+            if (isRequestUserInputCall(entity.getFunctionName(), entity.getToolId())) {
+                ToolRoundOutcome inputOutcome = handleApprovedUserInput(run, epoch, entity, options);
+                if (inputOutcome != null) {
+                    return inputOutcome;
+                }
+                continue;
+            }
+            remainingApproved.add(entity);
+        }
+
         List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
         List<RunnableToolTask> runnableTasks = new ArrayList<>();
 
-        for (int i = 0; i < approved.size(); i++) {
-            RunToolCallEntity entity = approved.get(i);
+        for (int i = 0; i < remainingApproved.size(); i++) {
+            RunToolCallEntity entity = remainingApproved.get(i);
             if (runMapper.isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
@@ -246,6 +306,27 @@ public class ToolRoundCoordinator {
             return ToolRoundOutcome.CONTINUE;
         }
         return finalizeApprovedSubagentDispatches(run, epoch, preDispatch);
+    }
+
+    private ToolRoundOutcome handleApprovedUserInput(
+            RunEntity run, long epoch, RunToolCallEntity entity, ToolOptions options) {
+        String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
+        ToolExecutionContext ctx = new ToolExecutionContext(
+                run.getId(), run.getSessionId(), run.getOwnerId(),
+                entity.getProtocolToolCallId(), entity.getFunctionName(),
+                argumentsJson, entity.getId(), options);
+        PreparedToolCall prepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), ctx);
+        if (prepared == null || !prepared.isValid()) {
+            ToolExecutionResult failedRes = formatFailedResultForLlm(
+                    prepared != null
+                            ? prepared.validationError()
+                            : ToolExecutionResult.error("tool_unavailable", "工具不可用。"));
+            return persistImmediateToolResult(run, entity, failedRes, false, null)
+                    ? null
+                    : interruptedRound(run);
+        }
+        PendingUserInputCall pending = buildPendingUserInputCall(entity, prepared.arguments(), true);
+        return suspendForUserInput(run, epoch, pending, List.of(), List.of());
     }
 
     private WrittenExecutionMessage recordAssistantToolCallsMessage(
@@ -320,6 +401,30 @@ public class ToolRoundCoordinator {
                 return interruptedRound(run);
             }
             staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+            return null;
+        }
+        if (isRequestUserInputCall(tc.name(), prepared.toolId())) {
+            if (!run.isSubagent()) {
+                ToolExecutionResult denied = formatFailedResultForLlm(
+                        ToolExecutionResult.error("tool_unavailable", "当前角色不允许调用 request_user_input。"));
+                List<LlmMessage> immediateMsgs = new ArrayList<>(1);
+                if (!persistImmediateToolResult(run, entity, denied, true, immediateMsgs)) {
+                    return interruptedRound(run);
+                }
+                staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+                return null;
+            }
+            if (staging.pendingUserInput != null) {
+                ToolExecutionResult dup = formatFailedResultForLlm(
+                        ToolExecutionResult.error("single_user_input_per_round", "每轮仅允许调用一次 request_user_input。"));
+                List<LlmMessage> immediateMsgs = new ArrayList<>(1);
+                if (!persistImmediateToolResult(run, entity, dup, true, immediateMsgs)) {
+                    return interruptedRound(run);
+                }
+                staging.slotMessages[slotIndex] = immediateMsgs.get(0);
+                return null;
+            }
+            staging.pendingUserInput = buildPendingUserInputCall(entity, prepared.arguments(), false);
             return null;
         }
         if (prepared.requiresApproval()) {
@@ -798,6 +903,129 @@ public class ToolRoundCoordinator {
         return ToolRoundOutcome.WAITING_FOR_APPROVAL;
     }
 
+    private ToolRoundOutcome suspendForUserInput(
+            RunEntity run,
+            long epoch,
+            PendingUserInputCall pending,
+            List<RunnableToolTask> deferredTools,
+            List<PendingSubagentDispatch> deferredDispatches) {
+        String runId = run.getId();
+        Instant now = clock.instant();
+        String inputRequestId = Ids.newId("inpreq");
+        String questionMsgId = Ids.newId("msg");
+
+        boolean suspended = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            if (runMapper.markWaitingStatusIfOwner(
+                    runId, run.getWorkerId(), epoch, RunStatus.WAITING_FOR_INPUT, now) == 0) {
+                return false;
+            }
+            SessionEntity session = sessionMapper.selectByIdAndOwnerForUpdate(run.getSessionId(), run.getOwnerId());
+            if (session == null) {
+                throw new IllegalStateException("Session not found while suspending for user input: " + run.getSessionId());
+            }
+            long nextSeq = (session.getLastMessageSequence() != null ? session.getLastMessageSequence() : 0L) + 1L;
+            session.setLastMessageSequence(nextSeq);
+            session.setUpdatedAt(now);
+            sessionMapper.updateById(session);
+
+            ConversationMessageEntity questionMsg = new ConversationMessageEntity();
+            questionMsg.setId(questionMsgId);
+            questionMsg.setSessionId(run.getSessionId());
+            questionMsg.setRole(ConversationMessageRole.ASSISTANT);
+            questionMsg.setStatus(ConversationMessageStatus.COMPLETED);
+            questionMsg.setSequence(nextSeq);
+            questionMsg.setParts(MessagePart.textParts(pending.question()));
+            questionMsg.setRunId(runId);
+            questionMsg.setContextTurnId(
+                    run.getTriggerMessageId() != null && !run.getTriggerMessageId().isBlank()
+                            ? run.getTriggerMessageId()
+                            : questionMsgId);
+            questionMsg.setCreatedAt(now);
+            questionMsg.setCompletedAt(now);
+            questionMsg.setMetadata(Map.of());
+            conversationMessageMapper.insert(questionMsg);
+
+            RunInputRequestEntity req = new RunInputRequestEntity();
+            req.setId(inputRequestId);
+            req.setRunId(runId);
+            req.setSessionId(run.getSessionId());
+            req.setQuestionMessageId(questionMsgId);
+            req.setProtocolToolCallId(pending.entity().getProtocolToolCallId());
+            req.setOptions(pending.options());
+            req.setAllowMultiple(pending.allowMultiple());
+            req.setStatus(RunInputRequestStatus.PENDING);
+            req.setCreatedAt(now);
+            runInputRequestMapper.insert(req);
+
+            RunToolCallEntity inputCall = pending.entity();
+            inputCall.setStatus(RunToolCallStatus.EXECUTING);
+            inputCall.setStartedAt(now);
+            if (pending.alreadyPersisted()) {
+                runToolCallMapper.updateById(inputCall);
+            } else {
+                runToolCallMapper.insert(inputCall);
+                for (RunnableToolTask task : deferredTools) {
+                    RunToolCallEntity call = task.entity();
+                    call.setStatus(RunToolCallStatus.APPROVED);
+                    runToolCallMapper.insert(call);
+                }
+                for (PendingSubagentDispatch dispatch : deferredDispatches) {
+                    RunToolCallEntity call = dispatch.toolCall();
+                    call.setStatus(RunToolCallStatus.APPROVED);
+                    runToolCallMapper.insert(call);
+                }
+            }
+
+            eventPublisher.publish(
+                    runId,
+                    run.getSessionId(),
+                    RunEventType.RUN_WAITING_FOR_INPUT,
+                    Map.of(
+                            "run_id", runId,
+                            "status", RunStatus.WAITING_FOR_INPUT.value(),
+                            "input_request_id", inputRequestId,
+                            "question_message_id", questionMsgId));
+            return true;
+        }));
+        if (!suspended) {
+            return runMapper.isRunOrParentCancelled(run)
+                    ? ToolRoundOutcome.CANCELLED
+                    : ToolRoundOutcome.LEASE_LOST;
+        }
+        if (run.isSubagent()) {
+            subagentRunCoordinator.notifyParentSubagentStatusChanged(
+                    run, RunStatus.WAITING_FOR_INPUT);
+        } else {
+            eventPublisher.applyTerminalRetention(runId);
+        }
+        return ToolRoundOutcome.WAITING_FOR_INPUT;
+    }
+
+    private static boolean isRequestUserInputCall(String functionName, String toolId) {
+        return BuiltinToolIds.REQUEST_USER_INPUT_FUNCTION_NAME.equals(functionName)
+                || BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID.equals(toolId);
+    }
+
+    private static PendingUserInputCall buildPendingUserInputCall(
+            RunToolCallEntity entity, Map<String, Object> parsedArgs, boolean alreadyPersisted) {
+        String question = parsedArgs != null && parsedArgs.get("question") instanceof String s ? s.trim() : "";
+        List<String> options = new ArrayList<>();
+        if (parsedArgs != null && parsedArgs.get("options") instanceof List<?> rawList) {
+            for (Object item : rawList) {
+                if (item instanceof String s) {
+                    String trimmed = s.trim();
+                    if (!trimmed.isEmpty() && !options.contains(trimmed)) {
+                        options.add(trimmed);
+                    }
+                }
+            }
+        }
+        boolean allowMultiple = !options.isEmpty()
+                && parsedArgs != null
+                && Boolean.TRUE.equals(parsedArgs.get("allow_multiple"));
+        return new PendingUserInputCall(entity, question, List.copyOf(options), allowMultiple, alreadyPersisted);
+    }
+
     private boolean persistImmediateToolResult(
             RunEntity run,
             RunToolCallEntity entity,
@@ -1145,6 +1373,7 @@ public class ToolRoundCoordinator {
 
     private static final class RoundStaging {
         final List<RunToolCallEntity> pendingApprovals = new ArrayList<>();
+        PendingUserInputCall pendingUserInput;
         final List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
         final Map<String, Integer> subagentSlotByToolCallId = new LinkedHashMap<>();
         final List<RunnableToolTask> runnableTasks = new ArrayList<>();

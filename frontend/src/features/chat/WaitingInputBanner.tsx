@@ -1,7 +1,7 @@
-import { MessageCircleQuestion } from "lucide-react";
-import { memo } from "react";
+import { Check, MessageCircleQuestion } from "lucide-react";
+import { memo, useEffect, useState } from "react";
 
-import { Badge, cn } from "../../shared/ui";
+import { Badge, Button, cn } from "../../shared/ui";
 import { MarkdownContent } from "../../shared/ui/MarkdownContent";
 import type { PendingSubagentInput } from "./model";
 import { subagentInputKey } from "./SubagentHitlPanels";
@@ -11,7 +11,9 @@ export interface WaitingInputBannerProps {
   isWaitingMainInput: boolean;
   mainQuestionText: string | null;
   onSelectSubagentInput: (item: PendingSubagentInput) => void;
+  onSubmitSubagentAnswer?: (text: string) => void | Promise<unknown>;
   pendingSubagentInputs: PendingSubagentInput[];
+  submitting?: boolean;
 }
 
 /**
@@ -25,10 +27,38 @@ export const WaitingInputBanner = memo(function WaitingInputBanner({
   isWaitingMainInput,
   mainQuestionText,
   onSelectSubagentInput,
+  onSubmitSubagentAnswer,
   pendingSubagentInputs,
+  submitting = false,
 }: WaitingInputBannerProps) {
+  const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
+  const activeInputRequestId = activeSubagentInput?.input_request_id ?? null;
+
+  useEffect(() => {
+    setSelectedOptions([]);
+  }, [activeInputRequestId]);
+
   if (pendingSubagentInputs.length > 0 && activeSubagentInput) {
     const activeKey = subagentInputKey(activeSubagentInput);
+    const options = activeSubagentInput.options ?? [];
+    const allowMultiple = Boolean(activeSubagentInput.allow_multiple);
+    const hasOptions = options.length > 0;
+
+    const toggleOption = (option: string) => {
+      setSelectedOptions((prev) =>
+        prev.includes(option)
+          ? prev.filter((item) => item !== option)
+          : [...prev, option],
+      );
+    };
+
+    const handleConfirmMultiple = () => {
+      if (submitting || selectedOptions.length === 0 || !onSubmitSubagentAnswer) {
+        return;
+      }
+      const ordered = options.filter((opt) => selectedOptions.includes(opt));
+      void onSubmitSubagentAnswer(ordered.join("、"));
+    };
 
     return (
       <section
@@ -107,6 +137,62 @@ export const WaitingInputBanner = memo(function WaitingInputBanner({
             className="text-sm"
             text={activeSubagentInput.question_text}
           />
+          {hasOptions ? (
+            <div className="mt-3 space-y-2">
+              <div
+                aria-label={allowMultiple ? "多选快捷选项" : "单选快捷选项"}
+                className="flex flex-wrap gap-2"
+                role="group"
+              >
+                {options.map((option) => {
+                  const selected = allowMultiple && selectedOptions.includes(option);
+                  return (
+                    <button
+                      aria-pressed={allowMultiple ? selected : undefined}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-xs font-medium transition-colors",
+                        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
+                        "disabled:cursor-not-allowed disabled:opacity-60",
+                        selected
+                          ? "border-info bg-info text-white"
+                          : "border-info-border bg-canvas text-text-primary hover:border-info hover:bg-info-bg/60",
+                      )}
+                      disabled={submitting}
+                      key={option}
+                      onClick={() => {
+                        if (allowMultiple) {
+                          toggleOption(option);
+                        } else if (!submitting) {
+                          void onSubmitSubagentAnswer?.(option);
+                        }
+                      }}
+                      type="button"
+                    >
+                      {allowMultiple && selected ? (
+                        <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      ) : null}
+                      <span>{option}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-text-secondary">
+                  也可直接在下方输入框输入其他内容。
+                </p>
+                {allowMultiple ? (
+                  <Button
+                    disabled={submitting || selectedOptions.length === 0}
+                    onClick={handleConfirmMultiple}
+                    size="sm"
+                    type="button"
+                  >
+                    确认提交（已选 {selectedOptions.length} 项）
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
     );

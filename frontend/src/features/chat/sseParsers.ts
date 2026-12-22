@@ -299,7 +299,12 @@ function parsePendingSubagentInput(value: unknown): PendingSubagentInput | null 
   if (!isRecord(value)) return null;
   const base = parseSubagentBase(value);
   const fields = reqStrings(value, ["created_at", "input_request_id", "question_message_id", "question_text"]);
-  return base && fields ? { ...base, ...fields } : null;
+  if (!base || !fields) return null;
+  const options = Array.isArray(value.options)
+    ? value.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  const allow_multiple = value.allow_multiple === true;
+  return { ...base, ...fields, options, allow_multiple };
 }
 
 function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval | null {

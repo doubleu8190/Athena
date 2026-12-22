@@ -896,6 +896,107 @@ export function useSessionChatCommands({
     status,
   ]);
 
+  const handleQuickSubagentAnswer = useCallback(
+    async (text: string): Promise<boolean> => {
+      const trimmed = text.trim();
+      if (!activeSubagentInput || !trimmed) {
+        return false;
+      }
+      const targetInput = activeSubagentInput;
+      const commandToken = beginRunCommand("answer", targetInput.sub_run_id);
+      if (commandToken === null) {
+        return false;
+      }
+      const requestId = newRequestId();
+      setCommandError(null);
+      try {
+        const nextRun = await answerRunInput(
+          sessionId,
+          targetInput.sub_run_id,
+          targetInput.input_request_id,
+          requestId,
+          trimmed,
+          [],
+        );
+        queryClient.setQueryData<Run>(
+          chatKeys.run(sessionId, nextRun.id),
+          (existing) => {
+            if (
+              !nextRun.input_interactions?.length &&
+              existing?.input_interactions?.length
+            ) {
+              return {
+                ...nextRun,
+                input_interactions: existing.input_interactions.map((item) =>
+                  item.input_request_id === targetInput.input_request_id
+                    ? {
+                        ...item,
+                        answer_text: trimmed,
+                        answered_at:
+                          item.answered_at ?? new Date().toISOString(),
+                        status: "answered",
+                      }
+                    : item,
+                ),
+              };
+            }
+            return nextRun;
+          },
+        );
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.run(sessionId, nextRun.id),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.toolCalls(sessionId, nextRun.id),
+        });
+        if (currentRunId) {
+          patchCachedRunProjection(
+            queryClient,
+            sessionId,
+            currentRunId,
+            (existing) => ({
+              ...existing,
+              pending_subagent_inputs: (
+                existing.pending_subagent_inputs ?? []
+              ).filter(
+                (item) =>
+                  item.input_request_id !== targetInput.input_request_id,
+              ),
+            }),
+          );
+        }
+        flushReconcile();
+        if (isCurrentRunCommand(commandToken)) {
+          setFailedCommand(null);
+          setCommandNotice(
+            `已向「${targetInput.subagent_name}」提交回复，正在继续处理。`,
+          );
+          return true;
+        }
+        return false;
+      } catch (error) {
+        if (isCurrentRunCommand(commandToken)) {
+          setCommandNotice(null);
+          setCommandError(chatErrorMessage(error));
+          flushReconcile();
+        }
+        return false;
+      } finally {
+        endRunCommand(commandToken);
+      }
+    },
+    [
+      activeSubagentInput,
+      beginRunCommand,
+      currentRunId,
+      endRunCommand,
+      flushReconcile,
+      isCurrentRunCommand,
+      queryClient,
+      sessionId,
+    ],
+  );
+
   const sending = activeCommand === "submit" || activeCommand === "answer";
   const stopping = activeCommand === "cancel";
   const retrying = activeCommand === "retry";
@@ -921,6 +1022,7 @@ export function useSessionChatCommands({
     commandPending,
     handleApproval,
     handleCancel,
+    handleQuickSubagentAnswer,
     handleRetry,
     handleSubagentApproval,
     handleSubmit,

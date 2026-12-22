@@ -3439,6 +3439,10 @@ export interface components {
             created_at: string;
             /** Input Request Id */
             input_request_id: string;
+            /** Options */
+            options?: string[];
+            /** Allow Multiple */
+            allow_multiple?: boolean;
             /** Question Message Id */
             question_message_id: string;
             /** Question Text */

@@ -139,6 +139,12 @@ public class RunContextAssembler {
     }
 
     private final ProjectMapper projectMapper;
+    static final String SUBAGENT_USER_INPUT_GUIDANCE = """
+            ## 向用户补充确认规范
+            仅在缺少继续完成任务所必需的关键前置条件且无法从已有上下文或工具获取时，才调用 `request_user_input` 向用户提问。
+            存在明确枚举候选时通过 `options` 提供简明选项；需要多选时将 `allow_multiple` 设为 `true`。
+            每次仅提出一个聚焦问题。""";
+
     private final ConversationMessageMapper conversationMessageMapper;
     private final ExecutionMessageMapper executionMessageMapper;
     private final RunToolCallMapper runToolCallMapper;
@@ -417,9 +423,12 @@ public class RunContextAssembler {
             LlmCompressionPolicyVersionEntity compressionPolicy) {
         String runId = run.getId();
         if (run.isSubagent()) {
-            String systemPrompt = run.getSubagentSystemPrompt() != null
+            String basePrompt = run.getSubagentSystemPrompt() != null
                     ? run.getSubagentSystemPrompt().strip()
                     : "";
+            String systemPrompt = basePrompt.isEmpty()
+                    ? SUBAGENT_USER_INPUT_GUIDANCE
+                    : basePrompt + "\n\n" + SUBAGENT_USER_INPUT_GUIDANCE;
             return buildSubagentMessages(runId, systemPrompt);
         }
         PromptSources sources = loadPromptSources(run, session);

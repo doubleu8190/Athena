@@ -70,7 +70,9 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
                         + "outcome = jsonb_build_object('status', 'unknown', 'summary', '工具执行中断，结果未知。', 'truncated', false) "
                         + "WHERE run_id = #{runId} AND status = 'executing' "
                         + "AND function_name <> 'dispatch_subagents' "
-                        + "AND tool_id IS DISTINCT FROM 'builtin_dispatch_subagents'")
+                        + "AND tool_id IS DISTINCT FROM 'builtin_dispatch_subagents' "
+                        + "AND function_name <> 'request_user_input' "
+                        + "AND tool_id IS DISTINCT FROM 'builtin_request_user_input'")
         int markExecutingRegularCallsUnknown(
                         @Param("runId") String runId, @Param("now") Instant now);
 
@@ -83,6 +85,16 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
                         + "ORDER BY ordinal ASC")
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectExecutingDispatchCalls(@Param("runId") String runId);
+
+        /**
+         * 查询处于 executing 状态的澄清提问工具调用。
+         */
+        @Select("SELECT * FROM run_tool_calls "
+                        + "WHERE run_id = #{runId} AND status = 'executing' "
+                        + "AND (function_name = 'request_user_input' OR tool_id = 'builtin_request_user_input') "
+                        + "ORDER BY ordinal ASC")
+        @ResultMap("mybatis-plus_RunToolCallEntity")
+        List<RunToolCallEntity> selectExecutingUserInputCalls(@Param("runId") String runId);
 
         /**
          * 查询已拒绝/取消但尚未写入 tool 执行轨迹结果的工具调用（用于审批拒绝恢复时补齐工具回执）。

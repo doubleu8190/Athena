@@ -128,6 +128,8 @@ public class SubagentProjectionService {
                         nonNull(pending.getId()),
                         nonNull(pending.getQuestionMessageId()),
                         questionText,
+                        pending.getOptions() != null ? List.copyOf(pending.getOptions()) : List.of(),
+                        Boolean.TRUE.equals(pending.getAllowMultiple()),
                         reqCreatedAt));
     }
 

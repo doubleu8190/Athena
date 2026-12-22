@@ -3,6 +3,7 @@ package com.athena.run.worker;
 import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.common.BuiltinToolIds;
 import com.athena.common.Ids;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
@@ -742,6 +743,8 @@ public class SubagentRunCoordinator {
                         .set("updated_at", now));
         runInputRequestMapper.closePendingByRunId(child.getId(), now);
         runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectExecutingUserInputCalls(child.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
                 runToolCallMapper.selectPendingApprovals(child.getId()), now, errorCode, summary);
         runToolCallMapper.cancelToolCalls(
                 runToolCallMapper.selectApprovedCalls(child.getId()), now, errorCode, summary);
@@ -1010,6 +1013,9 @@ public class SubagentRunCoordinator {
         }
         if (!effective.contains(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID)) {
             effective.add(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID);
+        }
+        if (!effective.contains(BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID)) {
+            effective.add(BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID);
         }
         return List.copyOf(effective);
     }

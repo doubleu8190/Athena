@@ -14,6 +14,8 @@ public final class BuiltinToolIds {
     public static final String KNOWLEDGE_SEARCH_TOOL_ID = "builtin_knowledge_search";
     public static final String SESSION_HISTORY_SEARCH_TOOL_ID = "builtin_session_history_search";
     public static final String TOOL_CALL_RESULT_GET_TOOL_ID = "builtin_tool_call_result_get";
+    public static final String REQUEST_USER_INPUT_TOOL_ID = "builtin_request_user_input";
+    public static final String REQUEST_USER_INPUT_FUNCTION_NAME = "request_user_input";
 
     public static final String SKILL_LOAD_TOOL_ID = "builtin_skill_load";
     public static final String SKILL_READ_RESOURCE_TOOL_ID = "builtin_skill_read_resource";

@@ -84,6 +84,9 @@ class RunWorkerSchedulerTest {
                     new ToolRoundCoordinator(
                             ctx.runMapper(),
                             ctx.runToolCallMapper(),
+                            ctx.runInputRequestMapper(),
+                            ctx.conversationMessageMapper(),
+                            ctx.sessionMapper(),
                             ctx.executionMessageWriter(),
                             NOOP_TOOL_BRIDGE,
                             ctx.eventPublisher(),

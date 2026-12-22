@@ -168,6 +168,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     handleApproval,
     handleCancel,
     handleLoadMoreMessages,
+    handleQuickSubagentAnswer,
     handleRetry,
     handleRetryMessages,
     handleSubagentApproval,
@@ -568,7 +569,9 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
             isWaitingMainInput={isWaitingInput && Boolean(run)}
             mainQuestionText={questionText}
             onSelectSubagentInput={handleSelectSubagentInput}
+            onSubmitSubagentAnswer={handleQuickSubagentAnswer}
             pendingSubagentInputs={pendingSubagentInputs}
+            submitting={sending || commandPending}
           />
 
           {commandNotice ? (

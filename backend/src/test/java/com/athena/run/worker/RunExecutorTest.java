@@ -118,6 +118,9 @@ class RunExecutorTest {
                 new ToolRoundCoordinator(
                         ctx.runMapper(),
                         ctx.runToolCallMapper(),
+                        ctx.runInputRequestMapper(),
+                        ctx.conversationMessageMapper(),
+                        ctx.sessionMapper(),
                         ctx.executionMessageWriter(),
                         bridge,
                         ctx.eventPublisher(),
@@ -677,7 +680,9 @@ class RunExecutorTest {
                     JsonNode msgs = sent.path("messages");
                     assertEquals(2, msgs.size());
                     assertEquals("system", msgs.get(0).path("role").asText());
-                    assertEquals("你是专业分析助手", msgs.get(0).path("content").asText());
+                    String systemContent = msgs.get(0).path("content").asText();
+                    assertTrue(systemContent.startsWith("你是专业分析助手"));
+                    assertTrue(systemContent.contains("request_user_input"));
                     assertEquals("user", msgs.get(1).path("role").asText());
                     assertEquals("请分析利润率", msgs.get(1).path("content").asText());
                 });

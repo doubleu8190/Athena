@@ -315,7 +315,11 @@ class SubagentRoundPgIntegrationTest {
                     null, null, executions, calls, null, null, null, null, modelProfiles,
                     null, null, clock, null, null, null, null, llmProperties, transactions);
             var tools = new ToolRoundCoordinator(
-                    runs, calls, messages, bridge, events, coordinator, contexts,
+                    runs, calls,
+                    sql.getMapper(com.athena.run.mapper.RunInputRequestMapper.class),
+                    sql.getMapper(com.athena.message.mapper.ConversationMessageMapper.class),
+                    sql.getMapper(SessionMapper.class),
+                    messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,
                     clock, runWorkerProperties, llmProperties, transactions, null, null);
             var executor = new RunExecutor(

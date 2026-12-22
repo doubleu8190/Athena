@@ -518,7 +518,7 @@ public class McpTransportClient {
                             }
                         });
         if (!secrets.isEmpty()) {
-            builder.httpRequestCustomizer(
+            builder.addHttpRequestCustomizer(
                     (req, method, endpointUri, body, ctx) -> secrets.forEach(req::header));
         }
         return builder.build();
@@ -1348,8 +1348,11 @@ public class McpTransportClient {
 
         @Override
         public JsonNode callTool(String remoteName, Map<String, Object> arguments, long deadlineNanos) {
+            McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(remoteName)
+                    .arguments(arguments)
+                    .build();
             McpSchema.CallToolResult result = awaitWithinDeadline(
-                    built.client().callTool(new McpSchema.CallToolRequest(remoteName, arguments)),
+                    built.client().callTool(request),
                     deadlineNanos,
                     false);
             if (result == null) {
@@ -1493,10 +1496,6 @@ public class McpTransportClient {
             } else {
                 future.completeExceptionally(failure);
             }
-        }
-
-        void markInitialized() {
-            initialized = true;
         }
 
         boolean isInitialized() {

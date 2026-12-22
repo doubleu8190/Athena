@@ -97,6 +97,8 @@ class AthenaToolExecutionBridgeTest {
         tool.setSideEffectLevel(sideEffectLevel);
         tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
         tool.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
+        tool.setApprovalSummaryTemplate("调用 " + remoteName);
+        tool.setResultSummaryTemplate("执行完成");
         tool.setCreatedAt(now);
         env.mcpToolMapper().insert(tool);
         return tool;
@@ -406,8 +408,9 @@ class AthenaToolExecutionBridgeTest {
                                     ToolOptions.DEFAULT);
                     assertTrue(env.bridge().prepareToolCall(null, context).isValid());
 
-                    // 移出部门后实时拒绝
+                    // 移出部门后实时拒绝（直接 SQL 绕过服务层时需主动失效权限快照缓存）
                     env.jdbc().update("DELETE FROM user_departments WHERE user_id = 'usr_1'");
+                    env.accessPolicyService().evictUserSnapshot("usr_1");
                     assertEquals(
                             "tool_unavailable",
                             env.bridge().executeToolCall(null, context).errorCode());
@@ -415,6 +418,7 @@ class AthenaToolExecutionBridgeTest {
                     // 恢复部门但停用服务 -> 拒绝
                     ToolIntegrationTestSupport.seedUserDepartment(
                             env.jdbc(), "usr_1", "dept_hr", true);
+                    env.accessPolicyService().evictUserSnapshot("usr_1");
                     env.jdbc().update("UPDATE mcp_servers SET enabled = false WHERE id = 'srv_hr'");
                     assertEquals(
                             "tool_unavailable",
@@ -2090,6 +2094,7 @@ class AthenaToolExecutionBridgeTest {
 
                     // 审批恢复路径走 executeToolCall 会重新 prepare：权限撤销后立即拒绝执行
                     env.jdbc().update("DELETE FROM user_departments WHERE user_id = 'usr_1'");
+                    env.accessPolicyService().evictUserSnapshot("usr_1");
                     ToolExecutionResult revoked = env.bridge().executeToolCall(null, ctx);
                     assertFalse(revoked.success());
                     assertEquals("tool_unavailable", revoked.errorCode());
@@ -2206,6 +2211,8 @@ class AthenaToolExecutionBridgeTest {
                             "type", "object",
                             "properties", Map.of("count", Map.of("type", "integer")),
                             "required", List.of("count")));
+                    badScTool.setApprovalSummaryTemplate("调用 stats");
+                    badScTool.setResultSummaryTemplate("执行完成");
                     badScTool.setCreatedAt(now);
                     env.mcpToolMapper().insert(badScTool);
 

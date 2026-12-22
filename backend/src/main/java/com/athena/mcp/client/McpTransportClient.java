@@ -65,6 +65,8 @@ import jakarta.annotation.PreDestroy;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import okhttp3.OkHttpClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -80,6 +82,7 @@ public class McpTransportClient {
     public static final int MAX_DISCOVERY_PAGES = 100;
     public static final int MAX_DISCOVERED_TOOLS = 200;
 
+    private static final Logger log = LoggerFactory.getLogger(McpTransportClient.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final JacksonMcpJsonMapper MCP_JSON_MAPPER = new JacksonMcpJsonMapper(JSON_MAPPER);
     private static final Duration POOL_REQUEST_TIMEOUT = Duration.ofHours(24);
@@ -913,7 +916,7 @@ public class McpTransportClient {
 
     private void invalidateSession(SessionKey key, SessionHandle handle) {
         sessions.remove(key, handle);
-        if (handle.retire()) {
+        if (handle.closeNow()) {
             closeResources(handle);
         }
     }
@@ -1076,6 +1079,13 @@ public class McpTransportClient {
             if (mapped != null) {
                 return mapped;
             }
+        }
+        if (ex != null) {
+            log.warn(
+                    "mcp_protocol_failed discovery={} cause={} message={}",
+                    discovery,
+                    ex.getClass().getName(),
+                    ex.getMessage());
         }
         return new DomainException(
                 HttpStatus.BAD_GATEWAY,
@@ -1249,6 +1259,8 @@ public class McpTransportClient {
                 || lower.contains("session expired")
                 || lower.contains("session id not found")
                 || lower.contains("invalid session")
+                || lower.contains("session terminated")
+                || lower.contains("session with server terminated")
                 || lower.contains("transport closed")
                 || lower.contains("client is closed")
                 || lower.contains("connection closed")
@@ -1446,7 +1458,7 @@ public class McpTransportClient {
             this.initialized = true;
         }
 
-        ClientAdapter detachAdapter() {
+        synchronized ClientAdapter detachAdapter() {
             ClientAdapter current = this.adapter;
             this.adapter = null;
             return current;

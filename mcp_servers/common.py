@@ -31,7 +31,12 @@ except ImportError:
     _SdkToolError = None
 
 _DEFAULT_PROTOCOL_VERSION = "2025-06-18"
-_SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", _DEFAULT_PROTOCOL_VERSION)
+_SUPPORTED_PROTOCOL_VERSIONS = (
+    "2024-11-05",
+    "2025-03-26",
+    _DEFAULT_PROTOCOL_VERSION,
+    "2025-11-25",
+)
 
 
 class ToolError(Exception):
@@ -330,6 +335,37 @@ class MCPServer:
                 sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
                 sys.stdout.flush()
 
+    def run_streamable_http(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8000,
+        path: str = "/mcp",
+        auth_token: str | None = None,
+        tls_cert: str | None = None,
+        tls_key: str | None = None,
+        max_body_bytes: int = 4 * 1024 * 1024,
+        max_workers: int = 16,
+    ) -> None:
+        """以原生 Streamable HTTP 模式运行当前 MCPServer。"""
+        from mcp_servers.streamable_http import StreamableHttpMCPServer
+
+        http_server = StreamableHttpMCPServer(
+            routes={path: self},
+            host=host,
+            port=port,
+            auth_token=auth_token,
+            tls_cert=tls_cert,
+            tls_key=tls_key,
+            max_body_bytes=max_body_bytes,
+            max_workers=max_workers,
+            logger=self._logger,
+        )
+        try:
+            http_server.serve_forever()
+        finally:
+            http_server.server_close()
+
 
 # 保持自定义纯标准库 MCPServer（支持 parameters 与 output_schema 声明及 structuredContent 返回）
 if _SdkToolError is not None:
@@ -468,6 +504,7 @@ class LockedOverlayStore:
 __all__ = [
     "LockedOverlayStore",
     "MCPServer",
+    "StreamableHttpMCPServer",
     "ToolError",
     "call_store",
     "configure_stderr_logging",
@@ -475,3 +512,11 @@ __all__ = [
     "parse_iso_date",
     "resolve_state_path",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "StreamableHttpMCPServer":
+        from mcp_servers.streamable_http import StreamableHttpMCPServer
+
+        return StreamableHttpMCPServer
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -99,7 +99,16 @@ python3 -m mcp_servers.enterprise_recruitment.mcp_server \
 python3 -m mcp_servers.enterprise_recruitment.mcp_server \
   --dump-json /tmp/recruitment_snapshot.json \
   --state-file /tmp/athena-enterprise-recruitment/state.db
+
+# 5. 以原生 Streamable HTTP 启动全部 8 个 Profile（挂载在 /mcp/<profile>）
+python3 -m mcp_servers.enterprise_recruitment.mcp_server \
+  --transport streamable-http \
+  --profile all \
+  --host 127.0.0.1 --port 8080 \
+  --state-file /tmp/athena-enterprise-recruitment/state.db
 ```
+
+Streamable HTTP 模式支持 `--path`（默认 `/mcp`）、`--auth-token`（或环境变量 `MCP_AUTH_TOKEN`）、`--tls-cert` 与 `--tls-key`、`--max-workers`（默认 `16`）；`GET /healthz` 返回服务状态与端点列表。
 
 ## Athena 多 Profile 注册示例
 

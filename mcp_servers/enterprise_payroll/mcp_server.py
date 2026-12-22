@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
+import os
+import signal
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from mcp_servers.common import MCPServer, call_store, configure_stderr_logging
+from mcp_servers.streamable_http import StreamableHttpMCPServer, normalize_route_path
 from mcp_servers.enterprise_payroll.db import PayrollDB, resolve_db_path
 from mcp_servers.enterprise_payroll.services.comp_analytics_service import (
     CompAnalyticsService,
@@ -417,9 +422,52 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="企业薪酬算薪前异常核查只读 MCP Server")
     parser.add_argument(
         "--profile",
-        choices=VALID_PROFILES,
+        choices=(*VALID_PROFILES, "all"),
         default=None,
-        help="启动指定的只读 MCP Profile（payroll_audit）",
+        help="启动指定的只读 MCP Profile（streamable-http 模式支持 all）",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default="stdio",
+        help="传输协议（默认 stdio）",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="streamable-http 监听地址（默认 127.0.0.1）",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="streamable-http 监听端口（默认 8080，支持 0）",
+    )
+    parser.add_argument(
+        "--path",
+        default="/mcp",
+        help="streamable-http 端点路径（默认 /mcp，all 模式下挂载至 <path>/<profile>）",
+    )
+    parser.add_argument(
+        "--auth-token",
+        default=None,
+        help="可选 Bearer 鉴权 Token（未传时读取环境变量 MCP_AUTH_TOKEN）",
+    )
+    parser.add_argument(
+        "--tls-cert",
+        default=None,
+        help="可选 TLS 证书文件路径（需与 --tls-key 同时提供）",
+    )
+    parser.add_argument(
+        "--tls-key",
+        default=None,
+        help="可选 TLS 私钥文件路径（需与 --tls-cert 同时提供）",
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=16,
+        help="streamable-http 工作线程池大小（默认 16）",
     )
     parser.add_argument(
         "--state-file",
@@ -480,6 +528,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    if args.transport == "streamable-http":
+        tls_cert = (
+            args.tls_cert if args.tls_cert is not None else os.environ.get("MCP_TLS_CERT", "")
+        ).strip() or None
+        tls_key = (
+            args.tls_key if args.tls_key is not None else os.environ.get("MCP_TLS_KEY", "")
+        ).strip() or None
+        if bool(tls_cert) != bool(tls_key):
+            sys.stderr.write("error: --tls-cert 与 --tls-key 须同时提供。\n")
+            return 2
+        if args.profile == "all" and args.bound_operator:
+            sys.stderr.write("error: --profile all 不能与 --bound-operator 同时使用。\n")
+            return 2
+        return _serve_streamable_http(args, db, db_path, logger, tls_cert=tls_cert, tls_key=tls_key)
+
+    if args.profile == "all":
+        sys.stderr.write("error: stdio 模式不支持 --profile all。\n")
+        return 2
+
     server = build_server(args.profile, db, bound_operator=args.bound_operator)
     logger.info(
         "starting_stdio_server profile=%s state_file=%s bound_operator=%s",
@@ -488,6 +555,67 @@ def main(argv: list[str] | None = None) -> int:
         args.bound_operator,
     )
     asyncio.run(server.run_stdio_async())
+    return 0
+
+
+def _serve_streamable_http(
+    args: argparse.Namespace,
+    db: PayrollDB,
+    db_path: Path,
+    logger: logging.Logger,
+    *,
+    tls_cert: str | None,
+    tls_key: str | None,
+) -> int:
+    base_path = normalize_route_path(args.path)
+    if args.profile == "all":
+        prefix = "" if base_path == "/" else base_path
+        routes = {
+            f"{prefix}/{prof}": build_server(prof, db, bound_operator=None)
+            for prof in VALID_PROFILES
+        }
+    else:
+        routes = {
+            base_path: build_server(args.profile, db, bound_operator=args.bound_operator)
+        }
+    auth_token = (
+        args.auth_token if args.auth_token is not None else os.environ.get("MCP_AUTH_TOKEN", "")
+    ).strip() or None
+    http_server = StreamableHttpMCPServer(
+        routes=routes,
+        host=args.host,
+        port=args.port,
+        auth_token=auth_token,
+        tls_cert=tls_cert,
+        tls_key=tls_key,
+        max_body_bytes=4 * 1024 * 1024,
+        max_workers=args.max_workers,
+        logger=logger,
+    )
+
+    def _handle_stop(signum: int, _frame: Any) -> None:
+        logger.info("stopping_streamable_http_server signal=%s", signum)
+        threading.Thread(target=http_server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
+    host, port = http_server.server_address
+    logger.info(
+        "starting_streamable_http_server host=%s port=%s endpoints=%s state_file=%s tls=%s auth=%s",
+        host,
+        port,
+        sorted(http_server.routes.keys()),
+        db_path,
+        bool(tls_cert and tls_key),
+        bool(auth_token),
+    )
+    try:
+        http_server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        http_server.server_close()
     return 0
 
 

@@ -57,3 +57,108 @@ python3 mcp_servers/enterprise_recruitment/athena_integration.py \
 ```
 
 脚本可重复执行，已存在的同名 Server 会跳过并重新核对各 Profile 的工具数量。需要将每个 Profile 绑定到代表性角色账号时，可追加 `--bind-operator`。
+
+## 独立 Streamable HTTP 部署
+
+`enterprise_recruitment` 与 `enterprise_payroll` 支持纯 Python 标准库原生 MCP Streamable HTTP 传输（兼容 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`），无需额外依赖。默认 `--transport` 仍为 `stdio`。
+
+### 启动示例
+
+```bash
+# 单 Profile（挂载在 /mcp）
+python3 -m mcp_servers.enterprise_recruitment.mcp_server \
+  --transport streamable-http \
+  --profile recruiter \
+  --host 127.0.0.1 --port 8080 \
+  --path /mcp \
+  --state-file /tmp/athena-enterprise-recruitment/state.db
+
+# 全 Profile（挂载在 /mcp/<profile>）
+python3 -m mcp_servers.enterprise_recruitment.mcp_server \
+  --transport streamable-http \
+  --profile all \
+  --host 127.0.0.1 --port 8080 \
+  --state-file /tmp/athena-enterprise-recruitment/state.db
+
+# 启用 Bearer 鉴权与 TLS（也可通过环境变量 MCP_AUTH_TOKEN 传入）
+python3 -m mcp_servers.enterprise_payroll.mcp_server \
+  --transport streamable-http \
+  --profile all \
+  --host 0.0.0.0 --port 8443 \
+  --auth-token "$MCP_AUTH_TOKEN" \
+  --tls-cert /path/to/cert.pem \
+  --tls-key /path/to/key.pem \
+  --state-file /tmp/athena-enterprise-payroll/state.db
+```
+
+### 端点与协议约定
+
+- `GET /healthz`：免鉴权健康检查，返回已挂载端点列表。
+- `POST <endpoint>`：处理 JSON-RPC 2.0 单条请求或 batch 数组（`Content-Type: application/json`），支持返回 `application/json` 或 `text/event-stream`，通知返回 `202 Accepted`。
+- `DELETE <endpoint>`：按 `Mcp-Session-Id` 注销会话，返回 `204 No Content`（不存在返回 `404`）。
+- `GET <endpoint>`：返回 `405 Method Not Allowed`（`Allow: POST, DELETE`）。
+- 传入 `--auth-token`（或设置 `MCP_AUTH_TOKEN`）后，除 `/healthz` 外的所有请求须携带 `Authorization: Bearer <token>`。
+- `--profile all` 仅用于 `streamable-http` 模式，不能与 `--bound-operator` 同时使用。
+
+### 管理 API 注册示例（HTTPS Streamable HTTP）
+
+Athena 后端 `streamable_http` 传输要求使用 HTTPS 且通过 `secrets` 映射 HTTP 请求头：
+
+```json
+{
+  "name": "招聘系统-recruiter-http",
+  "transport": "streamable_http",
+  "url": "https://mcp.example.com:8443/mcp/recruiter",
+  "secrets": {
+    "Authorization": "Bearer <token>"
+  }
+}
+```
+
+## Docker Compose 独立部署
+
+目录内提供独立的 [Dockerfile](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/Dockerfile)、[compose.yml](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/compose.yml) 与 [.env.example](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/.env.example)，默认以原生 Streamable HTTP 启动两个服务并使用命名卷持久化 SQLite 状态。
+
+### 启动与管理
+
+```bash
+cd mcp_servers
+cp .env.example .env   # 可选：按需修改端口、Token 或 TLS 路径
+
+# 构建并后台启动全部服务
+docker compose up -d --build
+
+# 仅启动单个服务
+docker compose up -d --build mcp-recruitment
+docker compose up -d --build mcp-payroll
+
+# 查看状态与日志
+docker compose ps
+docker compose logs -f
+
+# 停止并清理容器（保留 SQLite 命名卷）
+docker compose down
+```
+
+### 默认端点
+
+- `mcp-recruitment`：健康检查 `http://127.0.0.1:8101/healthz`，MCP 端点 `http://127.0.0.1:8101/mcp/<profile>`。
+- `mcp-payroll`：健康检查 `http://127.0.0.1:8102/healthz`，MCP 端点 `http://127.0.0.1:8102/mcp/<profile>`。
+
+### Bearer 鉴权与 HTTPS TLS
+
+在 `.env` 中配置 `MCP_AUTH_TOKEN` 即可启用 Bearer 鉴权。启用容器内 TLS 时，在 `compose.yml` 对应服务的 `volumes` 中挂载宿主机证书目录（如 `./certs:/certs:ro`），并在 `.env` 中同时设置 `MCP_TLS_CERT` 与 `MCP_TLS_KEY`（例如 `/certs/server.crt`、`/certs/server.key`）。健康检查会自动切换为 HTTPS 探活本机端口。
+
+### 容器内维护命令
+
+```bash
+# 重置招聘库并初始化 14 个 RBAC 角色测试账号
+docker compose exec mcp-recruitment \
+  python3 -m mcp_servers.enterprise_recruitment.mcp_server \
+  --reset-state --provision-role-accounts --state-file /data/state.db
+
+# 重置薪酬库
+docker compose exec mcp-payroll \
+  python3 -m mcp_servers.enterprise_payroll.mcp_server \
+  --reset-state --state-file /data/state.db
+```

@@ -1,0 +1,104 @@
+name: athena-mcp-servers
+
+services:
+  mcp-recruitment:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: athena-mcp-servers:latest
+    container_name: athena-mcp-recruitment
+    command:
+      - mcp_servers.enterprise_recruitment.mcp_server
+      - --transport
+      - streamable-http
+      - --profile
+      - ${MCP_RECRUITMENT_PROFILE:-all}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --path
+      - ${MCP_ENDPOINT_PATH:-/mcp}
+      - --state-file
+      - /data/state.db
+      - --max-workers
+      - ${MCP_MAX_WORKERS:-16}
+    ports:
+      - "${MCP_RECRUITMENT_PORT:-8101}:8080"
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_TLS_CERT: ${MCP_TLS_CERT:-}
+      MCP_TLS_KEY: ${MCP_TLS_KEY:-}
+    volumes:
+      - mcp-recruitment-state:/data
+      # 启用 TLS 时取消注释并挂载宿主机证书目录：
+      # - ./certs:/certs:ro
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import os, ssl, urllib.request; tls = bool(os.environ.get('MCP_TLS_CERT', '').strip()); url = ('https' if tls else 'http') + '://127.0.0.1:8080/healthz'; ctx = ssl._create_unverified_context() if tls else None; urllib.request.urlopen(url, timeout=3, context=ctx).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - mcp-network
+
+  mcp-payroll:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: athena-mcp-servers:latest
+    container_name: athena-mcp-payroll
+    command:
+      - mcp_servers.enterprise_payroll.mcp_server
+      - --transport
+      - streamable-http
+      - --profile
+      - ${MCP_PAYROLL_PROFILE:-all}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --path
+      - ${MCP_ENDPOINT_PATH:-/mcp}
+      - --state-file
+      - /data/state.db
+      - --max-workers
+      - ${MCP_MAX_WORKERS:-16}
+    ports:
+      - "${MCP_PAYROLL_PORT:-8102}:8080"
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_TLS_CERT: ${MCP_TLS_CERT:-}
+      MCP_TLS_KEY: ${MCP_TLS_KEY:-}
+    volumes:
+      - mcp-payroll-state:/data
+      # 启用 TLS 时取消注释并挂载宿主机证书目录：
+      # - ./certs:/certs:ro
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import os, ssl, urllib.request; tls = bool(os.environ.get('MCP_TLS_CERT', '').strip()); url = ('https' if tls else 'http') + '://127.0.0.1:8080/healthz'; ctx = ssl._create_unverified_context() if tls else None; urllib.request.urlopen(url, timeout=3, context=ctx).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - mcp-network
+
+networks:
+  mcp-network:
+    driver: bridge
+
+volumes:
+  mcp-recruitment-state:
+    driver: local
+  mcp-payroll-state:
+    driver: local

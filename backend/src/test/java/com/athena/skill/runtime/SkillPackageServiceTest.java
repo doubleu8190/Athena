@@ -251,4 +251,37 @@ class SkillPackageServiceTest {
                     }
                 });
     }
+
+    @Test
+    void validateZipBytes_enforcesFileCountAndGuideLengthBoundaries() throws Exception {
+        // 1. 超过 MAX_PACKAGE_FILES (500) 个文件触发 skill_package_file_count_exceeded
+        Map<String, String> tooManyFiles = new LinkedHashMap<>();
+        tooManyFiles.put("SKILL.md", "---\nslug: max-files\nname: N\ndescription: D\n---\n# Guide\n");
+        for (int i = 0; i < com.athena.skill.model.SkillModels.MAX_PACKAGE_FILES; i++) {
+            tooManyFiles.put("references/f" + i + ".txt", "ok");
+        }
+        assertThatThrownBy(
+                        () ->
+                                offlineService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(tooManyFiles)))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("skill_package_file_count_exceeded");
+
+        // 2. guide 超过 MAX_GUIDE_CHARACTERS (100_000) 触发 skill_guide_too_large
+        String oversizedGuide =
+                "---\nslug: big-guide\nname: N\ndescription: D\n---\n"
+                        + "x".repeat(com.athena.skill.model.SkillModels.MAX_GUIDE_CHARACTERS + 1);
+        SkillProperties relaxedRatio =
+                TestProperties.skill().maxZipCompressionRatio(5000.0).build();
+        SkillPackageService relaxedService =
+                new SkillPackageService(
+                        new ObjectStorageService(StorageProperties.defaults()), relaxedRatio);
+        assertThatThrownBy(
+                        () ->
+                                relaxedService.validateZipBytes(
+                                        SkillIntegrationTestSupport.buildZip(
+                                                Map.of("SKILL.md", oversizedGuide))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("skill_guide_too_large");
+    }
 }

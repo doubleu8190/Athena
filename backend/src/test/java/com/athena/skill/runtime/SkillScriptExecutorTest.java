@@ -346,4 +346,107 @@ class SkillScriptExecutorTest {
                     assertEquals(VisibilityScope.COMPANY, skill.getVisibilityScope());
                 });
     }
+
+    @Test
+    void supportsNodeJsSkillScriptDispatchAndPersistsReturnedArtifacts() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_exec_node",
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(10),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    var admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_n1", UserRole.SUPER_ADMIN, now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "usr_n1", "sess_n1", "run_n1", "rtcall_node_1", now);
+
+                    String skillMd =
+                            """
+                            ---
+                            name: node-skill
+                            description: Node.js skill test
+                            slug: node-skill
+                            scripts:
+                              - path: scripts/calc.js
+                                label: Node 计算
+                                purpose: Node.js 计算产出
+                                parameters:
+                                  type: object
+                            ---
+                            # Guide
+                            """;
+                    byte[] zipBytes =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            skillMd,
+                                            "scripts/calc.js",
+                                            "console.log('node_ok');\n"));
+                    var imported =
+                            ctx.skillService()
+                                    .importPackage(
+                                            admin, zipBytes, "idem-node-1", "v1", "company", null, null);
+                    SkillEntity skill = ctx.skillMapper().selectById(imported.id());
+                    SkillVersionEntity version =
+                            ctx.versionMapper().selectById(imported.currentVersionId());
+
+                    java.util.concurrent.atomic.AtomicReference<String> capturedRuntime =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    com.athena.sandbox.SandboxExecutionClient nodeClient =
+                            new com.athena.sandbox.SandboxExecutionClient() {
+                                @Override
+                                public com.athena.sandbox.SandboxModels.SandboxExecutionResult execute(
+                                        com.athena.sandbox.SandboxModels.SandboxExecutionRequest req) {
+                                    capturedRuntime.set(req.runtime());
+                                    byte[] content =
+                                            "{\"sum\":42}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                                    return new com.athena.sandbox.SandboxModels.SandboxExecutionResult(
+                                            0,
+                                            false,
+                                            "node_ok\n",
+                                            false,
+                                            List.of(
+                                                    new com.athena.sandbox.SandboxModels.SandboxArtifactFile(
+                                                            "result.json",
+                                                            content,
+                                                            content.length)),
+                                            false,
+                                            List.of());
+                                }
+
+                                @Override
+                                public boolean isRemote() {
+                                    return true;
+                                }
+                            };
+
+                    SkillScriptExecutor nodeExecutor =
+                            new SkillScriptExecutor(
+                                    ctx.packageService(),
+                                    ctx.objectStorageService(),
+                                    ctx.executionMapper(),
+                                    Duration.ofSeconds(10),
+                                    new com.athena.tool.runtime.ToolArgumentsValidator(),
+                                    nodeClient,
+                                    ctx.sandboxToolExecutor());
+
+                    ScriptExecutionOutcome outcome =
+                            nodeExecutor.executeScript(
+                                    "run_n1",
+                                    "sess_n1",
+                                    "rtcall_node_1",
+                                    skill,
+                                    version,
+                                    "scripts/calc.js",
+                                    Map.of(),
+                                    List.of(),
+                                    "usr_n1");
+
+                    assertTrue(outcome.success());
+                    assertEquals("node", capturedRuntime.get());
+                    assertTrue(outcome.outputText().contains("node_ok"));
+                    assertEquals(1, outcome.artifacts().size());
+                    assertEquals("result.json", outcome.artifacts().get(0).filename());
+                });
+    }
 }

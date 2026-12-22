@@ -188,7 +188,8 @@ public class SkillToolProvider implements ToolProvider {
                                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
                                                 name)) {
                         return ToolProvider.subagentForbidden(
-                                        spec.toolId(), "builtin", fallbackSkillApprovalRequired(spec, context.ownerId()), name);
+                                        spec.toolId(), "builtin",
+                                        fallbackSkillApprovalRequired(spec, context.ownerId()), name);
                 }
                 ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 spec.schema());

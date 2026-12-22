@@ -279,4 +279,98 @@ class SkillScriptExecutorExtendedTest {
                             .contains("scripts/run.sh", "scripts/fail.sh");
                 });
     }
+
+    @Test
+    void oversizedLogIsTruncatedAndPersistsLogTruncatedFlag() throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_exec_log_trunc",
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(10),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    var admin =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u1", UserRole.SUPER_ADMIN, now);
+                    SkillIntegrationTestSupport.seedSessionAndRunToolCall(
+                            ctx.jdbc(), "u1", "s1", "r1", "tc_log_trunc", now);
+
+                    String skillMd =
+                            """
+                            ---
+                            slug: trunc-skill
+                            name: Trunc Skill
+                            description: Log truncation test
+                            scripts:
+                              - path: scripts/big.sh
+                                label: Big Log
+                                purpose: Emit oversized output
+                                parameters:
+                                  type: object
+                            ---
+                            # Guide
+                            """;
+                    byte[] zipBytes =
+                            SkillIntegrationTestSupport.buildZip(
+                                    Map.of(
+                                            "SKILL.md",
+                                            skillMd,
+                                            "scripts/big.sh",
+                                            "#!/usr/bin/env bash\necho big\n"));
+                    var imported =
+                            ctx.skillService()
+                                    .importPackage(
+                                            admin, zipBytes, "idem-trunc-1", "v1", "company", null, null);
+                    SkillEntity skill = ctx.skillMapper().selectById(imported.id());
+                    SkillVersionEntity ver =
+                            ctx.versionMapper().selectById(imported.currentVersionId());
+
+                    int oversizedBytes = com.athena.sandbox.SandboxModels.MAX_LOG_BYTES + 1024;
+                    String bigOutput = "A".repeat(oversizedBytes);
+                    com.athena.sandbox.SandboxExecutionClient bigOutputClient =
+                            new com.athena.sandbox.SandboxExecutionClient() {
+                                @Override
+                                public SandboxExecutionResult execute(
+                                        com.athena.sandbox.SandboxModels.SandboxExecutionRequest req) {
+                                    return new SandboxExecutionResult(
+                                            0, false, bigOutput, false, List.of(), false, List.of());
+                                }
+
+                                @Override
+                                public boolean isRemote() {
+                                    return true;
+                                }
+                            };
+
+                    SkillScriptExecutor executor =
+                            new SkillScriptExecutor(
+                                    ctx.packageService(),
+                                    ctx.objectStorageService(),
+                                    ctx.executionMapper(),
+                                    Duration.ofSeconds(5),
+                                    new ToolArgumentsValidator(),
+                                    bigOutputClient,
+                                    ctx.sandboxToolExecutor());
+
+                    ScriptExecutionOutcome outcome =
+                            executor.executeScript(
+                                    "r1",
+                                    "s1",
+                                    "tc_log_trunc",
+                                    skill,
+                                    ver,
+                                    "scripts/big.sh",
+                                    Map.of(),
+                                    List.of(),
+                                    "u1");
+
+                    assertThat(outcome.success()).isTrue();
+                    SkillExecutionEntity persisted =
+                            ctx.executionMapper().selectById(outcome.executionId());
+                    assertThat(persisted.getLogTruncated()).isTrue();
+                    assertThat(persisted.getLogObjectKey()).isNotBlank();
+                    try (var in = ctx.objectStorageService().getStream(persisted.getLogObjectKey())) {
+                        assertThat(in.readAllBytes())
+                                .hasSize(com.athena.sandbox.SandboxModels.MAX_LOG_BYTES);
+                    }
+                });
+    }
 }

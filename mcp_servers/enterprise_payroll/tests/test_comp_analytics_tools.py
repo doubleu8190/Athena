@@ -52,18 +52,29 @@ class CompAnalyticsToolsTest(unittest.TestCase):
         self.assertEqual(by_comp["OVERTIME"]["variance_yuan"], 4500.0)
 
     def test_comp02_pay_band_compliance_and_pseudonymization(self) -> None:
-        res = self.svc.comp_get_pay_band_compliance(
+        # HRD（P9009）属于业务核心授权角色，可见真实工号与姓名
+        hrd_res = self.svc.comp_get_pay_band_compliance(
             operator_id="P9009", period="2026-12", only_outliers=True
         )
-        self.assertEqual(res["above_max_count"], 2)
-        self.assertEqual(res["with_valid_override_count"], 1)
-        self.assertEqual(res["missing_override_count"], 1)
-        self.assertEqual(res["total_overage_yuan"], 4000.0)
-        raw_text = json.dumps(res, ensure_ascii=False)
+        self.assertEqual(hrd_res["above_max_count"], 2)
+        self.assertEqual(hrd_res["with_valid_override_count"], 1)
+        self.assertEqual(hrd_res["missing_override_count"], 1)
+        self.assertEqual(hrd_res["total_overage_yuan"], 4000.0)
+        self.assertEqual(
+            [(i["employee_id"], i["employee_name"]) for i in hrd_res["items"]],
+            [("E1028", "张涛"), ("E1031", "刘洋")],
+        )
+
+        # INTERNAL_AUDITOR（P9004）保持假名化，不返回真实姓名与工号
+        aud_res = self.svc.comp_get_pay_band_compliance(
+            operator_id="P9004", period="2026-12", only_outliers=True
+        )
+        raw_text = json.dumps(aud_res, ensure_ascii=False)
         for name in ("张涛", "刘洋", "黄伟", "吴桐", "郑凯", "冯磊", "徐浩"):
             self.assertNotIn(name, raw_text)
-        for item in res["items"]:
+        for item in aud_res["items"]:
             self.assertTrue(item["employee_id"].startswith("EMP-MASK-"))
+            self.assertIsNone(item["employee_name"])
 
     def test_comp03_exception_and_manual_adj_audit(self) -> None:
         res = self.svc.comp_get_exception_and_manual_adj_audit(

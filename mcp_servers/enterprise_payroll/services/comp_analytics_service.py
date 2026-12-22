@@ -687,7 +687,7 @@ class CompAnalyticsService:
 
             rows = conn.execute(
                 f"""
-                SELECT r.employee_id, r.department_id, r.is_confidential,
+                SELECT r.employee_id, e.name AS employee_name, r.department_id, r.is_confidential,
                        e.job_family, e.level, e.band_id,
                        li.amount_cents AS base_cents,
                        b.min_monthly_base_cents, b.mid_monthly_base_cents, b.max_monthly_base_cents
@@ -777,7 +777,11 @@ class CompAnalyticsService:
                             if should_pseudonymize_in_comp_analytics(ctx)
                             else r["employee_id"]
                         ),
-                        "employee_name": None,
+                        "employee_name": (
+                            None
+                            if should_pseudonymize_in_comp_analytics(ctx)
+                            else r["employee_name"]
+                        ),
                         "department_id": r["department_id"],
                         "job_family": r["job_family"],
                         "level": r["level"],

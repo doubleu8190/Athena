@@ -236,7 +236,9 @@ def is_hrbp_only(ctx: OperatorContext) -> bool:
 
 
 def should_pseudonymize_in_comp_analytics(ctx: OperatorContext) -> bool:
-    return bool(ctx.roles & {"CFO", "HRD", "INTERNAL_AUDITOR", "HRBP"})
+    return bool(ctx.roles & {"INTERNAL_AUDITOR", "HRBP"}) and ctx.roles.isdisjoint(
+        {"PAYROLL_AUDITOR", "PAYROLL_SPECIALIST", "HRD", "CFO"}
+    )
 
 
 def resolve_allowed_department_ids(

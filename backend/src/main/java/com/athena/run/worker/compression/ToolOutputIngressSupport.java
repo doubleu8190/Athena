@@ -140,6 +140,20 @@ public final class ToolOutputIngressSupport {
         return safePrefix(text, keep) + HARD_CAP_SUFFIX;
     }
 
+    private static String assembleWithFooter(String body, String footer, int maxChars) {
+        if (footer == null || footer.isEmpty()) {
+            return capTotalLength(body, maxChars);
+        }
+        if (body.length() + footer.length() <= maxChars) {
+            return body + footer;
+        }
+        int bodyCap = maxChars - footer.length() - HARD_CAP_SUFFIX.length() - 1;
+        if (bodyCap > 0) {
+            return safePrefix(body, bodyCap) + HARD_CAP_SUFFIX + "\n" + footer;
+        }
+        return capTotalLength(body + footer, maxChars);
+    }
+
     public static OffloadResult tryOffloadStructuredList(
             SessionFileService fileService, String sessionId, String ownerId,
             String toolCallId, String rawOutput, int maxChars, boolean sandboxEnabled) {
@@ -304,7 +318,8 @@ public final class ToolOutputIngressSupport {
         }
         String footer = buildFooter(toolCallId, hasRecallTool, offload, false);
         int previewBudget = Math.max(120, maxChars - sb.length() - footer.length() - 16);
-        return sb.append(safePrefix(obj.toString(), previewBudget)).append("\n").append(footer).toString();
+        return assembleWithFooter(sb.append(safePrefix(obj.toString(), previewBudget)).append("\n").toString(), footer,
+                maxChars);
     }
 
     private static PrimaryArrayHit inspectJsonObject(
@@ -376,21 +391,24 @@ public final class ToolOutputIngressSupport {
         String header = buildJsonArrayHeader(total, wrapperField, statusSummary, arrayCounts, totalChars);
         String lastItem = total > 0 ? safePrefix(array.get(total - 1).toString(), Math.max(120, maxChars / 4)) : "";
         String footer = buildFooter(toolCallId, hasRecallTool, offload, true);
-        int headBudget = Math.max(120, maxChars - header.length() - lastItem.length() - footer.length() - 260);
-        List<String> keptHead = collectWithinBudget(
-                Math.max(0, total - 1), i -> array.get(i).toString(), headBudget, 4);
+        int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
+        int omittedReserve = keyCharBudget + 120;
+        int headBudget = Math.max(0, maxChars - header.length() - lastItem.length() - footer.length()
+                - omittedReserve - 40);
+        List<String> keptHead = headBudget > 0
+                ? collectWithinBudget(Math.max(0, total - 1), i -> array.get(i).toString(), headBudget, 4)
+                : List.of();
         int omittedStart = keptHead.size();
         int omittedEnd = Math.max(omittedStart, total - 1);
 
         StringBuilder sb = new StringBuilder(header).append("前 ").append(keptHead.size()).append(" 条样本:\n");
         keptHead.forEach(item -> sb.append("  ").append(item).append("\n"));
-        int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
         appendOmittedKeys(sb, "条", "省略主键", omittedStart, omittedEnd, keyCharBudget,
                 i -> extractPrimaryKey(array.get(i)));
         if (total > 0 && omittedStart < total) {
             sb.append("最后 1 条样本:\n  ").append(lastItem).append("\n");
         }
-        return sb.append(footer).toString();
+        return assembleWithFooter(sb.toString(), footer, maxChars);
     }
 
     private static String buildJsonArrayHeader(
@@ -462,11 +480,15 @@ public final class ToolOutputIngressSupport {
         headerLines.forEach(hl -> sb.append(hl).append("\n"));
         String footer = buildFooter(toolCallId, hasRecallTool, offload, true);
         String lastRow = totalRows > 0 ? safePrefix(dataRows.get(totalRows - 1), Math.max(120, maxChars / 4)) : "";
-        int headBudget = Math.max(120, maxChars - sb.length() - lastRow.length() - footer.length() - 240);
-        List<String> keptHead = collectWithinBudget(Math.max(0, totalRows - 1), dataRows::get, headBudget, 1);
+        int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
+        int omittedReserve = keyCharBudget + 120;
+        int headBudget = Math.max(0, maxChars - sb.length() - lastRow.length() - footer.length()
+                - omittedReserve - 20);
+        List<String> keptHead = headBudget > 0
+                ? collectWithinBudget(Math.max(0, totalRows - 1), dataRows::get, headBudget, 1)
+                : List.of();
         keptHead.forEach(row -> sb.append(row).append("\n"));
         int omittedStart = keptHead.size();
-        int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
         appendOmittedKeys(sb, "行", "省略首列主键", omittedStart, Math.max(omittedStart, totalRows - 1),
                 keyCharBudget, i -> {
                     String key = extractFirstTableColumn(dataRows.get(i), delimiter);
@@ -475,7 +497,7 @@ public final class ToolOutputIngressSupport {
         if (totalRows > 0 && omittedStart < totalRows) {
             sb.append(lastRow).append("\n");
         }
-        return sb.append(footer).toString();
+        return assembleWithFooter(sb.toString(), footer, maxChars);
     }
 
     private static void appendOmittedKeys(
@@ -546,7 +568,7 @@ public final class ToolOutputIngressSupport {
             sb.append(lines[idx]).append("\n");
             prev = idx;
         }
-        return sb.append(footer).toString();
+        return assembleWithFooter(sb.toString(), footer, maxChars);
     }
 
     private static Set<Integer> selectLogIndices(String[] lines) {
@@ -586,8 +608,9 @@ public final class ToolOutputIngressSupport {
             tail = tail.substring(firstNewline + 1);
         }
         int omitted = Math.max(0, rawOutput.length() - head.length() - tail.length());
-        return head + "\n... [已省略 " + omitted + " 字符 / 原总长 " + rawOutput.length() + " 字符] ...\n"
-                + tail + "\n" + footer;
+        String body = head + "\n... [已省略 " + omitted + " 字符 / 原总长 " + rawOutput.length() + " 字符] ...\n"
+                + tail + "\n";
+        return assembleWithFooter(body, footer, maxChars);
     }
 
     private static String buildFooter(

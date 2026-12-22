@@ -18,6 +18,7 @@ import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
 import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
@@ -28,6 +29,7 @@ import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -576,5 +578,169 @@ class MidRunContextCompactorTest {
                 null);
 
         assertTrue(emptyListMessages.get(3).plainText().contains("旧工具输出已清理"));
+    }
+
+    @Test
+    void microcompactSkipsShortToolResultShorterThanPlaceholder() {
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        messages.add(LlmMessage.ofAssistantToolCalls(
+                "",
+                List.of(
+                        new LlmToolCall("call_short", "fetch_data", "{}"),
+                        new LlmToolCall("call_long", "fetch_data", "{}"))));
+        messages.add(LlmMessage.ofToolResult("call_short", "ok"));
+        messages.add(LlmMessage.ofToolResult("call_long", "DATA_".repeat(150)));
+        appendToolRound(messages, "call_recent_1", "r1");
+        appendToolRound(messages, "call_recent_2", "r2");
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(4_000, 200),
+                policy("llmprof_comp", 200L),
+                messages,
+                2,
+                List.of(),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP);
+
+        assertEquals("ok", messages.get(3).plainText());
+        assertTrue(messages.get(4).plainText().contains("旧工具输出已清理"));
+    }
+
+    @Test
+    void autocompactReadsOriginalToolOutputFromDatabaseWhenMemoryMapEmpty() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_mid_db_raw",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", "测试", now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_1", "ses_1", "usr_1",
+                            RunStatus.RUNNING, now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_tool_1",
+                            "ses_1",
+                            "run_1",
+                            1L,
+                            "tool",
+                            "call_1",
+                            "[{\"type\":\"text\",\"text\":\"DB_RAW_MARKER_9981 " + "Z".repeat(300) + "\"}]",
+                            now);
+
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "Comp");
+                    ctx.openAiServer().enqueueEpisodeJson(
+                            "{\"summary\":\"已读取DB原始结果\","
+                                    + "\"facts\":[{\"fact\":\"包含DB标记\",\"subject\":null,\"scope_hint\":null,"
+                                    + "\"evidence_ref\":\"tool_call_id:call_1\",\"verbatim_spans\":[\"DB_RAW_MARKER_9981\"]}],"
+                                    + "\"ledger_patches\":[],"
+                                    + "\"evidence_refs\":[\"tool_call_id:call_1\"]}");
+
+                    List<LlmMessage> messages = new ArrayList<>();
+                    messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+                    messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+                    appendToolRound(messages, "call_1", "[旧工具输出已清理 | tool_call_id=call_1]");
+                    appendToolRound(messages, "call_2", "recent_2");
+                    appendToolRound(messages, "call_3", "recent_3");
+
+                    MidRunContextCompactor.compactIfNeeded(
+                            sampleRun(),
+                            runtime(2_000, 200),
+                            policy(prof.id(), 50L),
+                            null,
+                            messages,
+                            2,
+                            List.of(),
+                            0,
+                            ctx.tokenCounter(),
+                            ctx.contextAssembler(),
+                            CompressionEventListener.NOOP,
+                            MidRunCompressionState.empty(),
+                            new HashMap<>());
+
+                    String reqBody = ctx.openAiServer().lastRequestBody();
+                    assertTrue(reqBody.contains("DB_RAW_MARKER_9981"));
+                    assertFalse(reqBody.contains("旧工具输出已清理"));
+                });
+    }
+
+    @Test
+    void hardLimitGuardLevel3OffloadsEpisodeAndLevel4TruncatesLargestMessage() {
+        MidRunEpisode singleL1 = new MidRunEpisode(
+                1, 1, 3,
+                new EpisodePayload(
+                        "不可继续合并的超长摘要 " + "S".repeat(800),
+                        List.of(new EpisodeFact("记录A", null, null, "tool_call_id:c1", List.of("SPAN_A"))),
+                        List.of(),
+                        List.of("tool_call_id:c1")),
+                "verified");
+        MidRunCompressionState l3State = new MidRunCompressionState(
+                3, WorkingStateLedger.empty(), List.of(singleL1));
+        List<LlmMessage> l3Messages = new ArrayList<>();
+        l3Messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        l3Messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        l3Messages.add(LlmMessage.ofText(
+                LlmRole.USER,
+                "<reference_context><run_execution_summary>"
+                        + "S".repeat(800)
+                        + "</run_execution_summary></reference_context>"));
+        l3Messages.add(LlmMessage.ofText(LlmRole.ASSISTANT, RunContextAssembler.REFERENCE_CONTEXT_ACK));
+        appendToolRound(l3Messages, "call_recent", "ok");
+
+        MidRunCompressionState afterL3 = MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                runtime(300, 100),
+                null,
+                null,
+                l3Messages,
+                2,
+                List.of(),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP,
+                l3State,
+                null);
+
+        assertTrue(afterL3.activeEpisodes().get(0).payload().summary().contains("[已卸载执行分块正文 | round:"));
+
+        List<LlmMessage> l4Messages = new ArrayList<>();
+        l4Messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        l4Messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+        String hugeToolOutput = "PAYLOAD_LINE_".repeat(320);
+        appendToolRound(l4Messages, "call_huge", hugeToolOutput);
+
+        RuntimeModelProfile l4Runtime = runtime(400, 100);
+        LlmProperties props = LlmProperties.defaults();
+        var budget = ContextBudgetCalculator.computeBudget(l4Runtime, null, props);
+
+        MidRunContextCompactor.compactIfNeeded(
+                sampleRun(),
+                l4Runtime,
+                null,
+                props,
+                l4Messages,
+                2,
+                List.of(),
+                0,
+                tokenCounter,
+                null,
+                CompressionEventListener.NOOP,
+                MidRunCompressionState.empty(),
+                null);
+
+        String afterL4Text = l4Messages.get(3).plainText();
+        assertTrue(afterL4Text.length() < hugeToolOutput.length());
+        MessageTokenCache checkCache =
+                new MessageTokenCache(tokenCounter, ContextBudgetCalculator.resolveEncoding(l4Runtime));
+        int finalTokens = checkCache.countMessages(l4Messages);
+        assertTrue(finalTokens <= budget.hardInputLimitTokens());
     }
 }

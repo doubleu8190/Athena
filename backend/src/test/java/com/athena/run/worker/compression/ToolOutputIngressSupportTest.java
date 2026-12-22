@@ -277,4 +277,262 @@ class ToolOutputIngressSupportTest {
 
         assertThat(out).contains("各数组字段条数: {requisitions=14, applications=62}");
     }
+
+    @Test
+    void truncateForContextHandlesNullEmptyBoundaryAndMinimumCap() {
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_null", null, 500, true)).isEmpty();
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_empty", "", 500, true)).isEmpty();
+
+        String exact = "A".repeat(500);
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_exact", exact, 500, true))
+                .isEqualTo(exact);
+
+        String overByOne = "A".repeat(501);
+        String truncated = ToolOutputIngressSupport.truncateForContext("tc_over", overByOne, 500, true);
+        assertThat(truncated.length()).isLessThanOrEqualTo(500);
+        assertThat(truncated).contains("已省略");
+
+        String longText = "B".repeat(600);
+        String minCapped = ToolOutputIngressSupport.truncateForContext("tc_min", longText, 50, true);
+        assertThat(minCapped).isNotEmpty();
+        assertThat(minCapped.length()).isLessThanOrEqualTo(200);
+    }
+
+    @Test
+    void truncateJsonArrayWithOversizedSingleElementCapsTotalLength() {
+        String raw = "[{\"candidate_id\":\"CAND-001\",\"notes\":\"" + "长文本内容".repeat(200)
+                + "\"},{\"candidate_id\":\"CAND-002\",\"notes\":\"tail\"}]";
+
+        String out = ToolOutputIngressSupport.truncateForContext("tc_single_big", raw, 600, true);
+
+        assertThat(out).contains("JSON 数组已截断");
+        assertThat(out.length()).isLessThanOrEqualTo(600);
+    }
+
+    @Test
+    void truncatePlainJsonObjectReportsTopKeysStatusAndArrayCounts() {
+        String raw = "{\"status\":\"ok\",\"code\":200,\"tags\":[\"a\"],\"detail\":\""
+                + "详情内容".repeat(300) + "\"}";
+
+        String out = ToolOutputIngressSupport.truncateForContext("tc_obj", raw, 800, true);
+
+        assertThat(out).contains("[JSON 对象已截断");
+        assertThat(out).contains("顶层键=");
+        assertThat(out).contains("关键状态字段:");
+        assertThat(out).contains("各数组字段条数: {tags=1}");
+        assertThat(out.length()).isLessThanOrEqualTo(800);
+    }
+
+    @Test
+    void truncateCsvTsvAndFallbackInconsistentCommaText() {
+        StringBuilder csv = new StringBuilder("id,city,level\n");
+        for (int i = 1; i <= 30; i++) {
+            csv.append("CAND-").append(String.format("%03d", i))
+                    .append(",\"Beijing, China\",\"\"\"senior\"\" ")
+                    .append("详细评价".repeat(8)).append("\"\n");
+        }
+        String csvOut = ToolOutputIngressSupport.truncateForContext("tc_csv", csv.toString(), 1000, true);
+        assertThat(csvOut).contains("CSV 表格已截断");
+        assertThat(csvOut).contains("id,city,level");
+        assertThat(csvOut).contains("省略首列主键");
+        assertThat(csvOut).contains("CAND-015");
+        assertThat(csvOut.length()).isLessThanOrEqualTo(1000);
+
+        StringBuilder tsv = new StringBuilder("id\tstage\tnotes\n");
+        for (int i = 1; i <= 30; i++) {
+            tsv.append("CAND-").append(String.format("%03d", i))
+                    .append("\t终面\t").append("面试记录".repeat(12)).append("\n");
+        }
+        String tsvOut = ToolOutputIngressSupport.truncateForContext("tc_tsv", tsv.toString(), 1000, true);
+        assertThat(tsvOut).contains("TSV 表格已截断");
+        assertThat(tsvOut).contains("id\tstage\tnotes");
+        assertThat(tsvOut).contains("省略首列主键");
+        assertThat(tsvOut.length()).isLessThanOrEqualTo(1000);
+
+        StringBuilder inconsistent = new StringBuilder();
+        for (int i = 1; i <= 25; i++) {
+            if (i % 3 == 0) {
+                inconsistent.append("a,b,c,d,e,").append("x".repeat(30)).append("\n");
+            } else if (i % 3 == 1) {
+                inconsistent.append("a,b,").append("y".repeat(30)).append("\n");
+            } else {
+                inconsistent.append("a,b,c,d,").append("z".repeat(30)).append("\n");
+            }
+        }
+        String fallbackOut =
+                ToolOutputIngressSupport.truncateForContext("tc_not_csv", inconsistent.toString(), 600, true);
+        assertThat(fallbackOut).doesNotContain("CSV 表格");
+        assertThat(fallbackOut).contains("已省略");
+        assertThat(fallbackOut.length()).isLessThanOrEqualTo(600);
+    }
+
+    @Test
+    void truncateLogOutputCapsOversizedErrorLine() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 30; i++) {
+            if (i == 16) {
+                sb.append("2026-12-12 10:00:16 ERROR oversized_stack ").append("E".repeat(1600)).append("\n");
+            } else {
+                sb.append("2026-12-12 10:00:").append(String.format("%02d", i))
+                        .append(" INFO line_").append(i).append("\n");
+            }
+        }
+
+        String out = ToolOutputIngressSupport.truncateForContext("tc_biglog", sb.toString(), 800, false);
+
+        assertThat(out).contains("日志/堆栈已截断");
+        assertThat(out).contains("超出日志预览上限");
+        assertThat(out).doesNotContain("get_tool_call_result");
+        assertThat(out.length()).isLessThanOrEqualTo(800);
+    }
+
+    @Test
+    void truncatePlainTextAlignsToNewlineAndHandlesNoNewline() {
+        StringBuilder multiLine = new StringBuilder();
+        for (int i = 1; i <= 60; i++) {
+            multiLine.append("LINE_").append(String.format("%02d", i)).append("_CONTENT_ABCDEF\n");
+        }
+        String multiOut =
+                ToolOutputIngressSupport.truncateForContext("tc_plain", multiLine.toString(), 600, false);
+        assertThat(multiOut).contains("LINE_01_CONTENT_ABCDEF");
+        assertThat(multiOut).contains("LINE_60_CONTENT_ABCDEF");
+        assertThat(multiOut).contains("已省略");
+        assertThat(multiOut).contains("ABCDEF\n... [已省略");
+        assertThat(multiOut).doesNotContain("get_tool_call_result");
+        assertThat(multiOut.length()).isLessThanOrEqualTo(600);
+
+        String noNewline = "N".repeat(1500);
+        String noNewlineOut =
+                ToolOutputIngressSupport.truncateForContext("tc_flat", noNewline, 600, false);
+        assertThat(noNewlineOut).contains("已省略");
+        assertThat(noNewlineOut.length()).isLessThanOrEqualTo(600);
+    }
+
+    @Test
+    void offloadSkipsNonStructuredOutputAndFallsBackOnStorageFailure() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_ingress_offload_err",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_off_2", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_off_2", "ses_off_2", "usr_1",
+                            RunStatus.RUNNING, now);
+                    RunIntegrationTestSupport.seedToolCall(
+                            ctx.jdbc(), "rtcall_off_2", "run_off_2", "ses_off_2", "tc_off_2",
+                            1L, 0L, "mcp_ats", ToolKind.MCP.value(), "ats_list_candidates",
+                            RunToolCallStatus.COMPLETED.value(), null, null, null, null, now);
+
+                    Map<String, byte[]> store = new ConcurrentHashMap<>();
+                    ObjectStorageService okStorage = new ObjectStorageService(StorageProperties.defaults()) {
+                        @Override
+                        public void putBytes(String key, byte[] content, String contentType) {
+                            validateKey(key);
+                            store.put(key, content.clone());
+                        }
+
+                        @Override
+                        public InputStream getStream(String key) {
+                            return new ByteArrayInputStream(store.getOrDefault(key, new byte[0]));
+                        }
+
+                        @Override
+                        public void delete(String key) {
+                            store.remove(key);
+                        }
+                    };
+                    SessionFileService okFileService = new SessionFileService(
+                            ctx.sessionFileMapper(), ctx.sessionMapper(), okStorage,
+                            ctx.transactionTemplate(), ctx.clock());
+
+                    String plainText = "普通文本内容".repeat(250);
+                    ToolOutputIngressSupport.IngestResult plainRes = ToolOutputIngressSupport.ingestForContext(
+                            okFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_plain_off",
+                            plainText, 800, true, true);
+                    assertThat(plainRes.offload().isPresent()).isFalse();
+
+                    String logText = ("2026-12-12 10:00:00 ERROR fail_msg " + "X".repeat(80) + "\n").repeat(30);
+                    ToolOutputIngressSupport.IngestResult logRes = ToolOutputIngressSupport.ingestForContext(
+                            okFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_log_off",
+                            logText, 800, true, true);
+                    assertThat(logRes.offload().isPresent()).isFalse();
+
+                    ObjectStorageService failingStorage = new ObjectStorageService(StorageProperties.defaults()) {
+                        @Override
+                        public void putBytes(String key, byte[] content, String contentType) {
+                            throw new IllegalStateException("storage down");
+                        }
+
+                        @Override
+                        public InputStream getStream(String key) {
+                            throw new IllegalStateException("storage down");
+                        }
+
+                        @Override
+                        public void delete(String key) {
+                            throw new IllegalStateException("storage down");
+                        }
+                    };
+                    SessionFileService failingFileService = new SessionFileService(
+                            ctx.sessionFileMapper(), ctx.sessionMapper(), failingStorage,
+                            ctx.transactionTemplate(), ctx.clock());
+
+                    StringBuilder json = new StringBuilder("[");
+                    for (int i = 1; i <= 25; i++) {
+                        if (i > 1) {
+                            json.append(",");
+                        }
+                        json.append("{\"candidate_id\":\"CAND-").append(String.format("%03d", i))
+                                .append("\",\"notes\":\"").append("详细记录".repeat(25)).append("\"}");
+                    }
+                    json.append("]");
+
+                    ToolOutputIngressSupport.IngestResult fallbackRes = ToolOutputIngressSupport.ingestForContext(
+                            failingFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_off_2",
+                            json.toString(), 800, true, true);
+                    assertThat(fallbackRes.offload().isPresent()).isFalse();
+                    assertThat(fallbackRes.content()).contains("JSON 数组已截断");
+                    assertThat(fallbackRes.content().length()).isLessThanOrEqualTo(800);
+                });
+    }
+
+    @Test
+    void truncateJsonArrayAndCsvAlwaysPreserveFullFooterAndOffloadFileId() {
+        StringBuilder json = new StringBuilder("[");
+        StringBuilder csv = new StringBuilder("candidate_id,stage,notes\n");
+        for (int i = 1; i <= 40; i++) {
+            if (i > 1) {
+                json.append(",");
+            }
+            String id = "CAND-" + String.format("%03d", i);
+            json.append("{\"candidate_id\":\"").append(id)
+                    .append("\",\"notes\":\"").append("面试记录与项目背景详情".repeat(8)).append("\"}");
+            csv.append(id).append(",终面,").append("结构化评估内容".repeat(8)).append("\n");
+        }
+        json.append("]");
+
+        OffloadResult offload = new OffloadResult(
+                "file_019abcdef123456",
+                "tool_output_rtcall_1.json",
+                List.of("candidate_id", "notes"),
+                40);
+
+        String jsonOut = ToolOutputIngressSupport.truncateForContext(
+                "call_json_footer", json.toString(), 1500, true, offload);
+        assertThat(jsonOut.length()).isLessThanOrEqualTo(1500);
+        assertThat(jsonOut).contains("file_id=file_019abcdef123456");
+        assertThat(jsonOut).contains("get_tool_call_result(tool_call_id=\"call_json_footer\")");
+
+        OffloadResult csvOffload = new OffloadResult(
+                "file_019abcdef123456",
+                "tool_output_rtcall_2.csv",
+                List.of("candidate_id", "stage", "notes"),
+                40);
+        String csvOut = ToolOutputIngressSupport.truncateForContext(
+                "call_csv_footer", csv.toString(), 1500, true, csvOffload);
+        assertThat(csvOut.length()).isLessThanOrEqualTo(1500);
+        assertThat(csvOut).contains("file_id=file_019abcdef123456");
+        assertThat(csvOut).contains("get_tool_call_result(tool_call_id=\"call_csv_footer\")");
+    }
 }

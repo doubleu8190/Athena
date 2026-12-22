@@ -60,6 +60,19 @@ class StdioProtocolTest(unittest.TestCase):
                 )
                 self.assertIn("result", init)
 
+                discover_resp = _rpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 9,
+                        "method": "server/discover",
+                        "params": {
+                            "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+                        },
+                    }
+                )
+                self.assertEqual(discover_resp["result"]["resultType"], "complete")
+                self.assertIn("2026-07-28", discover_resp["result"]["supportedVersions"])
+
                 ping_resp = _rpc({"jsonrpc": "2.0", "id": 5, "method": "ping"})
                 self.assertNotIn("error", ping_resp)
                 self.assertEqual(ping_resp.get("result"), {})

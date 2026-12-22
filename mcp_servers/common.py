@@ -31,12 +31,21 @@ except ImportError:
     _SdkToolError = None
 
 _DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+_MODERN_PROTOCOL_VERSION = "2026-07-28"
 _SUPPORTED_PROTOCOL_VERSIONS = (
     "2024-11-05",
     "2025-03-26",
     _DEFAULT_PROTOCOL_VERSION,
     "2025-11-25",
+    _MODERN_PROTOCOL_VERSION,
 )
+
+
+def _is_modern_request(params: Any) -> bool:
+    if not isinstance(params, dict):
+        return False
+    meta = params.get("_meta")
+    return isinstance(meta, dict) and meta.get("io.modelcontextprotocol/protocolVersion") == _MODERN_PROTOCOL_VERSION
 
 
 class ToolError(Exception):
@@ -212,6 +221,25 @@ class MCPServer:
         if req_id is None and "id" not in request:
             return None
 
+        if method == "server/discover":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "resultType": "complete",
+                    "supportedVersions": list(_SUPPORTED_PROTOCOL_VERSIONS),
+                    "capabilities": {"tools": {}},
+                    "_meta": {
+                        "io.modelcontextprotocol/serverInfo": {
+                            "name": self.name,
+                            "version": "1.0.0",
+                        }
+                    },
+                    "ttlMs": 0,
+                    "cacheScope": "private",
+                },
+            }
+
         if method == "initialize":
             requested_version = params.get("protocolVersion") if isinstance(params, dict) else None
             protocol_version = (
@@ -245,13 +273,19 @@ class MCPServer:
                 }
                 for entry in self._tools.values()
             ]
+            result_obj: dict[str, Any] = {"tools": tools_payload}
+            if _is_modern_request(params):
+                result_obj["resultType"] = "complete"
+                result_obj["ttlMs"] = 0
+                result_obj["cacheScope"] = "private"
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"tools": tools_payload},
+                "result": result_obj,
             }
 
         if method == "tools/call":
+            is_modern = _is_modern_request(params)
             tool_name = params.get("name")
             arguments = params.get("arguments") or {}
             entry = self._tools.get(tool_name) if isinstance(tool_name, str) else None
@@ -268,29 +302,37 @@ class MCPServer:
                 result_payload: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
                 if isinstance(res, dict):
                     result_payload["structuredContent"] = res
+                if is_modern:
+                    result_payload["resultType"] = "complete"
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": result_payload,
                 }
             except ToolError as exc:
+                err_payload: dict[str, Any] = {
+                    "content": [{"type": "text", "text": str(exc)}],
+                    "isError": True,
+                }
+                if is_modern:
+                    err_payload["resultType"] = "complete"
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": str(exc)}],
-                        "isError": True,
-                    },
+                    "result": err_payload,
                 }
             except Exception as exc:
                 self._logger.exception("tool_call_failed tool=%s", tool_name)
+                err_payload = {
+                    "content": [{"type": "text", "text": f"internal_error: {exc}"}],
+                    "isError": True,
+                }
+                if is_modern:
+                    err_payload["resultType"] = "complete"
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": f"internal_error: {exc}"}],
-                        "isError": True,
-                    },
+                    "result": err_payload,
                 }
 
         return {

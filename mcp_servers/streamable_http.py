@@ -1,4 +1,4 @@
-"""纯标准库 MCP Streamable HTTP 传输层（兼容 2024-11-05 ~ 2025-11-25）。"""
+"""纯标准库 MCP Streamable HTTP 传输层（兼容 2024-11-05 ~ 2026-07-28）。"""
 
 from __future__ import annotations
 
@@ -386,10 +386,20 @@ class StreamableHttpMCPServer:
                     self._send_json(400, _jsonrpc_error(None, -32600, "Invalid Request"))
                     return
 
+                def _is_modern_message(msg: dict[str, Any]) -> bool:
+                    if msg.get("method") == "server/discover":
+                        return True
+                    params = msg.get("params")
+                    if not isinstance(params, dict):
+                        return False
+                    meta = params.get("_meta")
+                    return isinstance(meta, dict) and meta.get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+
                 has_initialize = any(msg.get("method") == "initialize" for msg in messages)
+                is_modern = any(_is_modern_message(msg) for msg in messages)
                 incoming_session_id = (self.headers.get("Mcp-Session-Id") or "").strip()
                 active_session: _SessionState | None = None
-                if not has_initialize and incoming_session_id:
+                if not has_initialize and not is_modern and incoming_session_id:
                     active_session = owner._get_session(incoming_session_id, route_path)
                     if active_session is None:
                         self._send_json(404, {"error": "session_not_found"})
@@ -398,7 +408,8 @@ class StreamableHttpMCPServer:
                 responses: list[dict[str, Any]] = []
                 new_session_id: str | None = None
                 protocol_version: str | None = (
-                    active_session.protocol_version if active_session is not None else None
+                    "2026-07-28" if is_modern
+                    else (active_session.protocol_version if active_session is not None else None)
                 )
 
                 for msg in messages:

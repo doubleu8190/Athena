@@ -232,7 +232,28 @@ class McpTransportClientTest {
                                     authHeader != null ? authHeader : "",
                                     "session",
                                     sessionHeader != null ? sessionHeader : ""));
-                    int n = callCount.getAndIncrement();
+                    int n = callCount.get();
+                    if ("server/discover".equals(method)) {
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        if (n == 3) {
+                            callCount.incrementAndGet();
+                            exchange.getResponseHeaders()
+                                    .add("Location", "https://169.254.169.254/latest");
+                            sendResponse(exchange, 302, "text/plain", "");
+                            return;
+                        }
+                        if (n == 4) {
+                            callCount.incrementAndGet();
+                            sendResponse(exchange, 403, "text/plain", "");
+                            return;
+                        }
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
+                    n = callCount.getAndIncrement();
                     if ("initialize".equals(method)) {
                         if (n == 0) {
                             exchange.getResponseHeaders().add("Mcp-Session-Id", "mcp-sess-1");
@@ -288,17 +309,19 @@ class McpTransportClientTest {
         assertEquals("query_crm", tools.get(0).remoteName());
         assertEquals("查询客户信息", tools.get(0).description());
 
-        assertTrue(capturedHeaders.size() >= 3);
+        assertTrue(capturedHeaders.size() >= 4);
         assertEquals("Bearer sec", capturedHeaders.get(0).get("auth"));
-        assertEquals("mcp-sess-1", capturedHeaders.get(1).get("session"));
+        assertEquals("server/discover", capturedHeaders.get(0).get("method"));
+        assertEquals("initialize", capturedHeaders.get(1).get("method"));
         assertEquals("mcp-sess-1", capturedHeaders.get(2).get("session"));
+        assertEquals("mcp-sess-1", capturedHeaders.get(3).get("session"));
 
         DomainException redirectEx =
                 assertThrows(
                         DomainException.class,
                         () -> client.discover(new StreamableHttpConfig(rpcUrl), Map.of()));
         assertEquals("mcp_redirect_rejected", redirectEx.getCode());
-        assertEquals(4, postCount.get());
+        assertEquals(5, postCount.get());
 
         DomainException deniedEx =
                 assertThrows(
@@ -317,8 +340,18 @@ class McpTransportClientTest {
                         sendResponse(exchange, 405, "text/plain", "");
                         return;
                     }
+                    String reqBody = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(reqBody);
+                    String idJson = extractJsonRpcId(reqBody);
+                    if ("server/discover".equals(method)) {
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
                     int step = phase.getAndIncrement();
-                    String idJson = extractJsonRpcId(readRequestBody(exchange));
                     if (step == 0) {
                         String rawEvent =
                                 "event: message\n"
@@ -393,6 +426,14 @@ class McpTransportClientTest {
                     String body = readRequestBody(exchange);
                     String method = extractJsonRpcMethod(body);
                     String idJson = extractJsonRpcId(body);
+                    if ("server/discover".equals(method)) {
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
                     if ("notifications/initialized".equals(method)) {
                         sendResponse(exchange, 202, "text/plain", "");
                         return;
@@ -521,6 +562,7 @@ class McpTransportClientTest {
                 "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo_env\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
@@ -577,6 +619,7 @@ class McpTransportClientTest {
                 "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"probe_env\",\"description\":\"探针\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"HOME=%s|ALLOWED=%s\"}]}}\\n' \"$id\" \"${HOME:-UNSET}\" \"${ALLOWED_VAR:-UNSET}\" ;; "
@@ -724,6 +767,7 @@ class McpTransportClientTest {
                 "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"modern\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"ping\",\"description\":\"ok\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "esac; "
@@ -738,6 +782,7 @@ class McpTransportClientTest {
                 "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"legacy\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"legacy_tool\",\"description\":\"no output\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "esac; "
@@ -1119,6 +1164,14 @@ class McpTransportClientTest {
                     String body = readRequestBody(exchange);
                     String method = extractJsonRpcMethod(body);
                     String idJson = extractJsonRpcId(body);
+                    if ("server/discover".equals(method)) {
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
                     if ("initialize".equals(method)) {
                         int n = initializeCount.incrementAndGet();
                         exchange.getResponseHeaders().add("Mcp-Session-Id", "retry-" + n);
@@ -1157,7 +1210,7 @@ class McpTransportClientTest {
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
         JsonNode result =
                 client.callTool(
-                        "srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+                        "srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), true);
         assertEquals("ok:retry-2", result.get("content").get(0).get("text").asText());
         assertEquals(2, initializeCount.get());
         assertEquals(1, client.sessionCount());
@@ -1175,7 +1228,8 @@ class McpTransportClientTest {
                                         Map.of(),
                                         "echo",
                                         Map.of(),
-                                        Duration.ofSeconds(5)));
+                                        Duration.ofSeconds(5),
+                                        true));
         assertEquals("mcp_tool_protocol_failed", ex.getCode());
         assertEquals(before + 1, initializeCount.get());
         assertEquals(0, client.sessionCount());
@@ -1194,6 +1248,14 @@ class McpTransportClientTest {
                     String body = readRequestBody(exchange);
                     String method = extractJsonRpcMethod(body);
                     String idJson = extractJsonRpcId(body);
+                    if ("server/discover".equals(method)) {
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
                     if ("initialize".equals(method)) {
                         int n = initializeAttempts.incrementAndGet();
                         if (n == 1) {
@@ -1327,6 +1389,7 @@ class McpTransportClientTest {
                         + "while IFS= read -r line; do "
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"pool\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
@@ -1364,8 +1427,9 @@ class McpTransportClientTest {
             assertEquals("ok:pool", second.get("content").get(0).get("text").asText());
             assertEquals(1, client.sessionCount());
             List<String> lines = Files.readAllLines(statusFile);
-            assertEquals(1, lines.stream().filter("started"::equals).count());
-            assertEquals(0, lines.stream().filter("stopped"::equals).count());
+            assertEquals(2, lines.stream().filter("started"::equals).count());
+            long stoppedBeforeClose = lines.stream().filter("stopped"::equals).count();
+            assertTrue(stoppedBeforeClose >= 1);
 
             client.close();
             assertEquals(0, client.sessionCount());
@@ -1373,7 +1437,7 @@ class McpTransportClientTest {
             boolean stopped = false;
             while (System.nanoTime() < waitDeadline) {
                 List<String> current = Files.readAllLines(statusFile);
-                if (current.stream().anyMatch("stopped"::equals)) {
+                if (current.stream().filter("stopped"::equals).count() > stoppedBeforeClose) {
                     stopped = true;
                     break;
                 }
@@ -1493,6 +1557,7 @@ class McpTransportClientTest {
                         + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
                         + "idx=$(printf '%s' \"$line\" | sed -E -n 's/.*\"idx\":([0-9]+).*/\\1/p'); "
                         + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
                         + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"conc-stdio\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
                         + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$idx\" ;; "
                         + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
@@ -1545,7 +1610,8 @@ class McpTransportClientTest {
             long startedLines = Files.readAllLines(statusFile).stream()
                     .filter("started"::equals)
                     .count();
-            assertEquals(1L, startedLines);
+            // 首次连接包含 Modern 探测子进程（1）与回退 Classic 子进程（1），并发调用均复用同一会话
+        assertEquals(2L, startedLines);
         } finally {
             pool.shutdownNow();
             client.close();
@@ -1708,6 +1774,207 @@ class McpTransportClientTest {
         } else {
             exchange.close();
         }
+    }
+
+    @Test
+    void modernHttpDiscoverListCallAndPoolReuseWithoutInitialize() {
+        AtomicInteger discoverCount = new AtomicInteger();
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicInteger listCount = new AtomicInteger();
+        AtomicInteger callCount = new AtomicInteger();
+        activeHandler.set(
+                exchange -> {
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("server/discover".equals(method)) {
+                        discoverCount.incrementAndGet();
+                        String discoverJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"resultType\":\"complete\","
+                                        + "\"supportedVersions\":[\"2026-07-28\"],"
+                                        + "\"capabilities\":{\"tools\":{}},"
+                                        + "\"ttlMs\":0,\"cacheScope\":\"private\","
+                                        + "\"_meta\":{\"io.modelcontextprotocol/serverInfo\":"
+                                        + "{\"name\":\"modern-http\",\"version\":\"1.0\"}}}}";
+                        sendResponse(exchange, 200, "application/json", discoverJson);
+                        return;
+                    }
+                    if ("initialize".equals(method)) {
+                        initializeCount.incrementAndGet();
+                        sendResponse(exchange, 500, "text/plain", "should_not_initialize");
+                        return;
+                    }
+                    if ("tools/list".equals(method)) {
+                        listCount.incrementAndGet();
+                        String listJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"resultType\":\"complete\","
+                                        + "\"ttlMs\":0,\"cacheScope\":\"private\","
+                                        + "\"tools\":[{\"name\":\"modern_echo\",\"description\":\"现代回显\","
+                                        + "\"inputSchema\":{\"type\":\"object\"},"
+                                        + "\"outputSchema\":{\"type\":\"object\"}}]}}";
+                        sendResponse(exchange, 200, "application/json", listJson);
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        callCount.incrementAndGet();
+                        String callJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"result\":{\"resultType\":\"complete\","
+                                        + "\"content\":[{\"type\":\"text\",\"text\":\"ok:modern\"}],"
+                                        + "\"structuredContent\":{\"status\":\"ok\"}}}";
+                        sendResponse(exchange, 200, "application/json", callJson);
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+
+        List<DiscoveredMcpTool> tools = client.discover("srv-modern-http", config, Map.of());
+        assertEquals(1, tools.size());
+        assertEquals("modern_echo", tools.get(0).remoteName());
+
+        JsonNode res1 =
+                client.callTool(
+                        "srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5));
+        JsonNode res2 =
+                client.callTool(
+                        "srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok:modern", res1.get("content").get(0).get("text").asText());
+        assertEquals("ok:modern", res2.get("content").get(0).get("text").asText());
+        assertEquals(1, discoverCount.get());
+        assertEquals(0, initializeCount.get());
+        assertEquals(1, listCount.get());
+        assertEquals(2, callCount.get());
+    }
+
+    @Test
+    void modernStdioDiscoverListCallAndRejectsMissingOutputSchema() {
+        String validScript =
+                "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"modern-stdio\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"tools\":[{\"name\":\"m_echo\",\"description\":\"现代\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok:modern-stdio\"}]}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done";
+        String missingSchemaScript =
+                "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"modern-stdio\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"tools\":[{\"name\":\"bad\",\"description\":\"缺\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done";
+
+        McpTransportClient client = newClient(Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES);
+        StdioConfig validConfig = new StdioConfig("/bin/sh", List.of("-c", validScript), "/tmp");
+        List<DiscoveredMcpTool> tools = client.discover("srv-modern-stdio", validConfig, Map.of());
+        assertEquals(1, tools.size());
+        assertEquals("m_echo", tools.get(0).remoteName());
+        JsonNode callRes =
+                client.callTool(
+                        "srv-modern-stdio",
+                        validConfig,
+                        Map.of(),
+                        "m_echo",
+                        Map.of(),
+                        Duration.ofSeconds(5));
+        assertEquals("ok:modern-stdio", callRes.get("content").get(0).get("text").asText());
+
+        StdioConfig badConfig = new StdioConfig("/bin/sh", List.of("-c", missingSchemaScript), "/tmp");
+        DomainException ex =
+                assertThrows(
+                        DomainException.class,
+                        () -> client.discover("srv-modern-bad", badConfig, Map.of()));
+        assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
+        assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
+    }
+
+    @Test
+    void modernProbeDoesNotFallbackOnAuthOrRedirectAndCachesClassicFallback() {
+        AtomicInteger discoverCount = new AtomicInteger();
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicInteger mode = new AtomicInteger(0);
+        activeHandler.set(
+                exchange -> {
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "fb-1");
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-11-25"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("server/discover".equals(method)) {
+                        discoverCount.incrementAndGet();
+                        if (mode.get() == 0) {
+                            sendResponse(exchange, 401, "text/plain", "");
+                            return;
+                        }
+                        if (mode.get() == 1) {
+                            exchange.getResponseHeaders().add("Location", "https://example.com");
+                            sendResponse(exchange, 302, "text/plain", "");
+                            return;
+                        }
+                        String errJson =
+                                "{\"jsonrpc\":\"2.0\",\"id\":"
+                                        + idJson
+                                        + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}";
+                        sendResponse(exchange, 200, "application/json", errJson);
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok:fb"));
+                        return;
+                    }
+                    sendResponse(exchange, 200, "application/json", toolsListResultJson(idJson));
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+
+        DomainException authEx =
+                assertThrows(DomainException.class, () -> client.discover("srv-auth", config, Map.of()));
+        assertEquals("mcp_access_denied", authEx.getCode());
+        assertEquals(0, initializeCount.get());
+
+        mode.set(1);
+        DomainException redirectEx =
+                assertThrows(
+                        DomainException.class, () -> client.discover("srv-redir", config, Map.of()));
+        assertEquals("mcp_redirect_rejected", redirectEx.getCode());
+        assertEquals(0, initializeCount.get());
+
+        mode.set(2);
+        discoverCount.set(0);
+        List<DiscoveredMcpTool> tools = client.discover("srv-fb", config, Map.of());
+        assertEquals(1, tools.size());
+        JsonNode callRes =
+                client.callTool("srv-fb", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+        assertEquals("ok:fb", callRes.get("content").get(0).get("text").asText());
+        assertEquals(1, discoverCount.get());
+        assertEquals(1, initializeCount.get());
     }
 
     private static String extractJsonRpcId(String body) {

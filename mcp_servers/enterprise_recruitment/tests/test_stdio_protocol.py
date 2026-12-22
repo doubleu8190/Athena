@@ -89,6 +89,8 @@ class StdioProtocolAndCliTest(unittest.TestCase):
             ("2024-11-05", "2024-11-05"),
             ("2025-03-26", "2025-03-26"),
             ("2025-06-18", "2025-06-18"),
+            ("2025-11-25", "2025-11-25"),
+            ("2026-07-28", "2026-07-28"),
             ("unsupported", "2025-06-18"),
         ):
             with self.subTest(requested=requested):
@@ -99,6 +101,39 @@ class StdioProtocolAndCliTest(unittest.TestCase):
                     "params": {"protocolVersion": requested},
                 }])
                 self.assertEqual(responses[0]["result"]["protocolVersion"], expected)
+
+    def test_modern_discover_tools_list_and_call(self) -> None:
+        modern_meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+        responses, _ = _run_stdio_session(
+            "recruiter",
+            self.db_path,
+            [
+                {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": modern_meta},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": modern_meta},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        **modern_meta,
+                        "name": "rec_list_requisitions",
+                        "arguments": {"operator_id": "QL0604", "status": "OPEN"},
+                    },
+                },
+            ],
+        )
+        self.assertEqual(len(responses), 3)
+        discover_res = responses[0]["result"]
+        self.assertEqual(discover_res["resultType"], "complete")
+        self.assertIn("2026-07-28", discover_res["supportedVersions"])
+        self.assertEqual(discover_res["cacheScope"], "private")
+        list_res = responses[1]["result"]
+        self.assertEqual(list_res["resultType"], "complete")
+        self.assertEqual(list_res["ttlMs"], 0)
+        self.assertEqual(list_res["cacheScope"], "private")
+        call_res = responses[2]["result"]
+        self.assertEqual(call_res["resultType"], "complete")
+        self.assertFalse(call_res.get("isError", False))
 
     def test_ping_returns_empty_result(self) -> None:
         responses, _ = _run_stdio_session(

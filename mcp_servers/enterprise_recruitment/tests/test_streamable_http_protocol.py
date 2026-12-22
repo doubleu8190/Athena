@@ -118,6 +118,54 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
 
+    def test_modern_stateless_2026_07_28_lifecycle(self) -> None:
+        srv = build_server("recruiter", self.db, bound_operator="QL0604")
+        with _RunningHttpServer({"/mcp": srv}) as running:
+            endpoint = f"{running.base_url}/mcp"
+            modern_meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+
+            status, headers, raw = _rpc_post(
+                endpoint,
+                {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": modern_meta},
+            )
+            self.assertEqual(status, 200)
+            self.assertIsNone(headers.get("mcp-session-id"))
+            self.assertEqual(headers.get("mcp-protocol-version"), "2026-07-28")
+            discover_resp = json.loads(raw.decode("utf-8"))["result"]
+            self.assertEqual(discover_resp["resultType"], "complete")
+            self.assertIn("2026-07-28", discover_resp["supportedVersions"])
+
+            status, headers, raw = _rpc_post(
+                endpoint,
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": modern_meta},
+                session_id="ignored-stale-session",
+            )
+            self.assertEqual(status, 200)
+            self.assertIsNone(headers.get("mcp-session-id"))
+            self.assertEqual(headers.get("mcp-protocol-version"), "2026-07-28")
+            list_resp = json.loads(raw.decode("utf-8"))["result"]
+            self.assertEqual(list_resp["resultType"], "complete")
+            self.assertEqual(len(list_resp["tools"]), 9)
+
+            status, headers, raw = _rpc_post(
+                endpoint,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        **modern_meta,
+                        "name": "rec_list_requisitions",
+                        "arguments": {"operator_id": "QL0604", "status": "OPEN"},
+                    },
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("mcp-protocol-version"), "2026-07-28")
+            call_resp = json.loads(raw.decode("utf-8"))["result"]
+            self.assertEqual(call_resp["resultType"], "complete")
+            self.assertFalse(call_resp.get("isError", False))
+
     def test_single_profile_full_lifecycle(self) -> None:
         srv = build_server("recruiter", self.db, bound_operator="QL0604")
         with _RunningHttpServer({"/mcp": srv}) as running:

@@ -60,7 +60,7 @@ python3 mcp_servers/enterprise_recruitment/athena_integration.py \
 
 ## 独立 Streamable HTTP 部署
 
-`enterprise_recruitment` 与 `enterprise_payroll` 支持纯 Python 标准库原生 MCP Streamable HTTP 传输（兼容 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`），无需额外依赖。默认 `--transport` 仍为 `stdio`。
+`enterprise_recruitment` 与 `enterprise_payroll` 支持纯 Python 标准库原生 MCP Streamable HTTP 传输（兼容 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`、`2026-07-28`），无需额外依赖。默认 `--transport` 仍为 `stdio`。
 
 ### 启动示例
 

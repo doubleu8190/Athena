@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { makeMcpServer, makeModelProfile } from "../../test/adminFixtures";
+import {
+  makeLlmProviderDriver,
+  makeMcpServer,
+  makeModelProfile,
+} from "../../test/adminFixtures";
 import {
   compressionPolicyBudgets,
   defaultModelProfileForm,
+  defaultProviderForm,
   extractToolSchemaParamNames,
   approvalSummaryArgExpression,
   resultSummaryFieldExpression,
@@ -15,6 +20,7 @@ import {
   validateMcpServerPatchForm,
   validateModelProfileEditForm,
   validateModelProfileForm,
+  validateProviderCreateForm,
   validateSubagentForm,
   validateSystemPromptContent,
   validateToolMetadataForm,
@@ -48,12 +54,39 @@ function validateSubagentSlug(slug: string) {
 }
 
 describe("管理表单纯校验", () => {
-  it("模型表单拒绝非 HTTPS、容量倒挂和工具并行依赖", () => {
-    const values = defaultModelProfileForm();
+  it("供应商表单校验必填项、HTTPS 地址与驱动 requires_base_url", () => {
+    const customDriver = makeLlmProviderDriver({
+      key: "standard_openai",
+      requires_base_url: true,
+    });
+    const values = defaultProviderForm("standard_openai");
+    values.name = "测试供应商";
+    values.api_key = "sk-test";
+    values.base_url = "";
+
+    const missingUrl = validateProviderCreateForm(values, customDriver);
+    expect(missingUrl.input).toBeNull();
+    expect(missingUrl.errors.base_url).toContain("必须填写");
+
+    values.base_url = "http://llm.example/v1";
+    expect(
+      validateProviderCreateForm(values, customDriver).errors.base_url,
+    ).toContain("HTTPS");
+
+    values.base_url = "https://llm.example/v1";
+    expect(validateProviderCreateForm(values, customDriver).input).toMatchObject({
+      name: "测试供应商",
+      driver_key: "standard_openai",
+      api_key: "sk-test",
+      base_url: "https://llm.example/v1",
+      auto_sync_models: true,
+    });
+  });
+
+  it("模型表单拒绝容量倒挂、工具并行依赖与 Anthropic 温度越界", () => {
+    const values = defaultModelProfileForm("provider-1", "chat_completions");
     values.name = "审核模型";
     values.model = "atlas-review";
-    values.base_url = "http://llm.example/v1";
-    values.api_key = "test-key";
     values.context_window_tokens = "100";
     values.max_output_tokens = "200";
     values.supports_parallel_tool_calls = true;
@@ -61,30 +94,31 @@ describe("管理表单纯校验", () => {
 
     const invalid = validateModelProfileForm(values);
     expect(invalid.input).toBeNull();
-    expect(invalid.errors.base_url).toContain("HTTPS");
     expect(invalid.errors.max_output_tokens).toContain("不能超过");
-    expect(
-      invalid.errors.supports_parallel_tool_calls,
-    ).toContain("工具支持");
+    expect(invalid.errors.supports_parallel_tool_calls).toContain("工具支持");
 
-    values.base_url = "https://llm.example/v1";
     values.context_window_tokens = "100000";
     values.max_output_tokens = "8192";
     values.supports_tools = true;
+    values.protocol = "anthropic_messages";
+    values.temperature = "1.5";
+    expect(validateModelProfileForm(values).errors.temperature).toContain("0–1");
+
+    values.temperature = "0.8";
     const valid = validateModelProfileForm(values);
     expect(valid.input).toMatchObject({
-      base_url: "https://llm.example/v1",
+      provider_id: "provider-1",
+      protocol: "anthropic_messages",
       supports_parallel_tool_calls: true,
       supports_tools: true,
+      temperature: 0.8,
     });
   });
 
   it("上下文窗口上限为 1,048,576，最大输出仍使用独立上限", () => {
-    const values = defaultModelProfileForm();
+    const values = defaultModelProfileForm("provider-1", "chat_completions");
     values.name = "大上下文模型";
     values.model = "large-context";
-    values.base_url = "https://llm.example/v1";
-    values.api_key = "test-key";
     values.context_window_tokens = "1048576";
     values.max_output_tokens = "1000000";
     expect(validateModelProfileForm(values).input?.context_window_tokens).toBe(
@@ -104,23 +138,18 @@ describe("管理表单纯校验", () => {
   });
 
   it("模型表单校验每分钟最大请求数（RPM）可选整数边界与编辑归空", () => {
-    const values = defaultModelProfileForm();
+    const values = defaultModelProfileForm("provider-1", "chat_completions");
     values.name = "限流模型";
     values.model = "atlas-rl";
-    values.base_url = "https://llm.example/v1";
-    values.api_key = "test-key";
 
-    // 留空 -> null（继承全局默认）
     values.max_rpm = "   ";
     expect(validateModelProfileForm(values).input?.max_rpm).toBeNull();
 
-    // 合法边界值
     values.max_rpm = "60";
     expect(validateModelProfileForm(values).input?.max_rpm).toBe(60);
     values.max_rpm = "100000";
     expect(validateModelProfileForm(values).input?.max_rpm).toBe(100_000);
 
-    // 越界与小数拒绝
     for (const bad of ["0", "-5", "100001", "10.5", "abc"]) {
       values.max_rpm = bad;
       const res = validateModelProfileForm(values);
@@ -128,7 +157,6 @@ describe("管理表单纯校验", () => {
       expect(res.errors.max_rpm).toContain("1–100,000");
     }
 
-    // 编辑态回填与清空
     const profile = makeModelProfile({
       id: "model-rpm",
       name: "限流模型",
@@ -502,7 +530,7 @@ describe("管理表单纯校验", () => {
     expect(profile.allowed_tool_ids).toEqual(["tool_1", "tool_2"]);
   });
 
-  it("模型编辑校验支持留空 api_key 保留原密文与可选场景字段归空", () => {
+  it("模型编辑校验不提交 provider_id/base_url/api_key 且支持可选场景字段归空", () => {
     const profile = makeModelProfile({
       id: "model-edit",
       name: "日常模型",
@@ -513,24 +541,21 @@ describe("管理表单纯校验", () => {
       version: 4,
     });
     const form = modelProfileForm(profile);
-    expect(form.api_key).toBe("");
     form.scenario_label = "   ";
     form.scenario_description = "";
     form.visible_to_users = true;
 
-    const editWithoutKey = validateModelProfileEditForm(form, profile.version);
-    expect(editWithoutKey.input).toMatchObject({
+    const edit = validateModelProfileEditForm(form, profile.version);
+    expect(edit.input).toMatchObject({
       expected_version: 4,
       scenario_label: null,
       scenario_description: null,
       supports_vision: true,
       visible_to_users: true,
     });
-    expect(editWithoutKey.input).not.toHaveProperty("api_key");
-
-    form.api_key = "new-secret-key";
-    const editWithKey = validateModelProfileEditForm(form, profile.version);
-    expect(editWithKey.input?.api_key).toBe("new-secret-key");
+    expect(edit.input).not.toHaveProperty("api_key");
+    expect(edit.input).not.toHaveProperty("base_url");
+    expect(edit.input).not.toHaveProperty("provider_id");
   });
 
   it("MCP 局部更新校验正确区分保留、更新、删除与同名替换凭据", () => {

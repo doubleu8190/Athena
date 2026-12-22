@@ -40,10 +40,11 @@ import {
   useUpdateModelProfileMutation,
 } from "./hooks";
 import {
-  compressionPolicyFormBudgets,
   compressionPolicyForm,
+  compressionPolicyFormBudgets,
   CONTEXT_WINDOW_TOKEN_LIMIT_MAX,
   defaultModelProfileForm,
+  LLM_PROTOCOLS,
   MAX_RPM_LIMIT,
   modelProfileForm,
   OUTPUT_TOKEN_LIMIT_MAX,
@@ -55,48 +56,83 @@ import {
   validateModelProfileForm,
   type CompressionPolicy,
   type CompressionPolicyField,
+  type CompressionPolicyFormValues,
   type FieldErrors,
+  type LlmProtocol,
+  type LlmProvider,
+  type LlmProviderDriver,
   type ModelProfile,
   type ModelProfileField,
   type ModelProfileFormValues,
-  type CompressionPolicyFormValues,
 } from "./model";
-import { formatTokenCount } from "./display";
+import { formatTokenCount, protocolLabel } from "./display";
 
 interface ModelProfileFormDialogProps {
+  drivers: LlmProviderDriver[];
   onClose: () => void;
   onCreated?: () => void;
   onRefreshProfiles?: () => Promise<unknown>;
   open: boolean;
   profile?: ModelProfile | null;
+  providers: LlmProvider[];
 }
 
 function ModelProfileFormDialog({
+  drivers,
   onClose,
   onCreated,
   onRefreshProfiles,
   open,
   profile,
+  providers,
 }: ModelProfileFormDialogProps) {
   const editing = Boolean(profile);
   const formId = useId();
+  const defaultProvider = providers[0];
+  const defaultDriver = defaultProvider
+    ? drivers.find((d) => d.key === defaultProvider.driver_key)
+    : undefined;
   const [values, setValues] = useState<ModelProfileFormValues>(() =>
-    profile ? modelProfileForm(profile) : defaultModelProfileForm(),
+    profile
+      ? modelProfileForm(profile)
+      : defaultModelProfileForm(
+          defaultProvider?.id ?? "",
+          defaultDriver?.default_protocol ?? "chat_completions",
+        ),
   );
-  const [errors, setErrors] = useState<
-    FieldErrors<ModelProfileField>
-  >({});
+  const [errors, setErrors] = useState<FieldErrors<ModelProfileField>>({});
   const [requestError, setRequestError] = useState<string | null>(null);
   const [versionConflict, setVersionConflict] = useState(false);
-  const [loadedVersionKey, setLoadedVersionKey] = useState<string | null>(
-    null,
-  );
+  const [loadedVersionKey, setLoadedVersionKey] = useState<string | null>(null);
   const submitLock = useRef(false);
   const createMutation = useCreateModelProfileMutation();
   const updateMutation = useUpdateModelProfileMutation(profile?.id ?? "");
   const { reset: resetCreateMutation } = createMutation;
   const { reset: resetUpdateMutation } = updateMutation;
   const pending = createMutation.isPending || updateMutation.isPending;
+
+  const selectedProvider = useMemo(
+    () => providers.find((p) => p.id === values.provider_id),
+    [providers, values.provider_id],
+  );
+  const selectedDriver = useMemo(() => {
+    const key = selectedProvider?.driver_key ?? profile?.driver_key;
+    return key ? drivers.find((d) => d.key === key) : undefined;
+  }, [drivers, profile?.driver_key, selectedProvider?.driver_key]);
+
+  const supportedProtocols: readonly LlmProtocol[] =
+    selectedDriver?.supported_protocols?.length
+      ? selectedDriver.supported_protocols
+      : LLM_PROTOCOLS;
+
+  const derivedEndpoint =
+    profile && values.protocol === profile.protocol
+      ? profile.base_url
+      : selectedProvider?.base_url ??
+        selectedDriver?.default_base_urls[values.protocol] ??
+        "由所选供应商与驱动自动推导";
+
+  const maxTemperature = values.protocol === "anthropic_messages" ? 1 : 2;
 
   useEffect(() => {
     if (!open) {
@@ -111,10 +147,26 @@ function ModelProfileFormDialog({
     resetUpdateMutation();
     submitLock.current = false;
     if (!profile) {
-      setValues(defaultModelProfileForm());
+      const firstProvider = providers[0];
+      const firstDriver = firstProvider
+        ? drivers.find((d) => d.key === firstProvider.driver_key)
+        : undefined;
+      setValues(
+        defaultModelProfileForm(
+          firstProvider?.id ?? "",
+          firstDriver?.default_protocol ?? "chat_completions",
+        ),
+      );
       setLoadedVersionKey("create");
     }
-  }, [open, profile, resetCreateMutation, resetUpdateMutation]);
+  }, [
+    drivers,
+    open,
+    profile,
+    providers,
+    resetCreateMutation,
+    resetUpdateMutation,
+  ]);
 
   useEffect(() => {
     if (!open || !profile) {
@@ -142,14 +194,27 @@ function ModelProfileFormDialog({
     value: ModelProfileFormValues[Field],
   ) => {
     setValues((current) => {
-      if (
-        field === "supports_tools" &&
-        value === false
-      ) {
+      if (field === "supports_tools" && value === false) {
         return {
           ...current,
           supports_tools: false,
           supports_parallel_tool_calls: false,
+        };
+      }
+      if (field === "provider_id" && typeof value === "string") {
+        const nextProvider = providers.find((p) => p.id === value);
+        const nextDriver = nextProvider
+          ? drivers.find((d) => d.key === nextProvider.driver_key)
+          : undefined;
+        const nextProtocol = nextDriver
+          ? nextDriver.supported_protocols.includes(current.protocol)
+            ? current.protocol
+            : nextDriver.default_protocol
+          : current.protocol;
+        return {
+          ...current,
+          provider_id: value,
+          protocol: nextProtocol,
         };
       }
       return { ...current, [field]: value };
@@ -219,8 +284,8 @@ function ModelProfileFormDialog({
       closeDisabled={pending}
       description={
         editing
-          ? "局部编辑模型配置与场景展示信息；API Key 留空将保留后端原加密凭据。"
-          : "配置模型端点、能力边界、场景展示信息与用户可见策略。"
+          ? "局部编辑模型参数与场景信息；凭据与端点由所属供应商统一管理。"
+          : "在已注册供应商下创建模型配置，API Key 与 Base URL 自动继承自供应商。"
       }
       footer={
         <>
@@ -233,7 +298,7 @@ function ModelProfileFormDialog({
             取消
           </Button>
           <Button
-            disabled={pending}
+            disabled={pending || (!editing && providers.length === 0)}
             form={formId}
             type="submit"
             variant="primary"
@@ -266,7 +331,80 @@ function ModelProfileFormDialog({
           className={cn(FORM_STACK_CLASS, "m-0 border-0 p-0")}
           disabled={pending}
         >
-          {/* 双列网格内使用独立字段容器包裹 label、input 与错误提示，防止报错节点挤占网格列并保持无障碍标签纯净 */}
+          <div className={FORM_GRID_2_CLASS}>
+            <div className={FIELD_CLASS}>
+              <label htmlFor={fieldId("provider_id")}>所属供应商</label>
+              <Select
+                disabled={pending || editing}
+                onValueChange={(value) => update("provider_id", value)}
+                value={values.provider_id}
+              >
+                <SelectTrigger
+                  aria-label="所属供应商"
+                  id={fieldId("provider_id")}
+                >
+                  <SelectValue placeholder="请选择供应商" />
+                </SelectTrigger>
+                <SelectContent>
+                  {providers.map((provider) => (
+                    <SelectItem key={provider.id} value={provider.id}>
+                      {provider.name}（{provider.driver_display_name}）
+                    </SelectItem>
+                  ))}
+                  {editing &&
+                  profile &&
+                  !providers.some((p) => p.id === profile.provider_id) ? (
+                    <SelectItem value={profile.provider_id}>
+                      {profile.provider_name}
+                    </SelectItem>
+                  ) : null}
+                </SelectContent>
+              </Select>
+              <FieldError
+                error={errors.provider_id}
+                id={fieldId("provider_id-error")}
+              />
+            </div>
+
+            <div className={FIELD_CLASS}>
+              <label htmlFor={fieldId("protocol")}>调用协议</label>
+              <Select
+                disabled={pending}
+                onValueChange={(value) =>
+                  update("protocol", value as LlmProtocol)
+                }
+                value={values.protocol}
+              >
+                <SelectTrigger
+                  aria-label="调用协议"
+                  id={fieldId("protocol")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {supportedProtocols.map((protocol) => (
+                    <SelectItem key={protocol} value={protocol}>
+                      {protocolLabel(protocol)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldError
+                error={errors.protocol}
+                id={fieldId("protocol-error")}
+              />
+            </div>
+          </div>
+
+          <div className={FIELD_CLASS}>
+            <span className="text-xs font-medium text-text-secondary">
+              推导服务端点（只读，由供应商管理）
+            </span>
+            <p className="rounded-lg border border-border-default bg-subtle px-3 py-2 font-mono text-xs text-text-secondary break-all">
+              {derivedEndpoint}
+            </p>
+          </div>
+
           <div className={FORM_GRID_2_CLASS}>
             <div className={FIELD_CLASS}>
               <label htmlFor={fieldId("name")}>版本名称</label>
@@ -283,10 +421,7 @@ function ModelProfileFormDialog({
                 placeholder="例如：Atlas 主模型 v1"
                 value={values.name}
               />
-              <FieldError
-                error={errors.name}
-                id={fieldId("name-error")}
-              />
+              <FieldError error={errors.name} id={fieldId("name-error")} />
             </div>
 
             <div className={FIELD_CLASS}>
@@ -303,74 +438,9 @@ function ModelProfileFormDialog({
                 placeholder="服务端实际接收的 model"
                 value={values.model}
               />
-              <FieldError
-                error={errors.model}
-                id={fieldId("model-error")}
-              />
+              <FieldError error={errors.model} id={fieldId("model-error")} />
             </div>
           </div>
-
-          <label className={FIELD_CLASS} htmlFor={fieldId("base_url")}>
-            <span>HTTPS Base URL</span>
-            <input
-              aria-describedby={
-                errors.base_url
-                  ? fieldId("base_url-error")
-                  : fieldId("base_url-help")
-              }
-              aria-invalid={Boolean(errors.base_url)}
-              autoComplete="url"
-              className={FIELD_INPUT_CLASS}
-              id={fieldId("base_url")}
-              onChange={(event) =>
-                update("base_url", event.target.value)
-              }
-              placeholder="https://llm.example/v1"
-              value={values.base_url}
-            />
-            <small id={fieldId("base_url-help")}>
-              必须使用 HTTPS，不能包含账号、查询参数或 URL 片段。
-            </small>
-          </label>
-          <FieldError
-            error={errors.base_url}
-            id={fieldId("base_url-error")}
-          />
-
-          <label className={FIELD_CLASS} htmlFor={fieldId("api_key")}>
-            <span>
-              {editing
-                ? "API Key（可选，留空保留原加密凭据）"
-                : "API Key"}
-            </span>
-            <input
-              aria-describedby={
-                errors.api_key
-                  ? fieldId("api_key-error")
-                  : fieldId("api_key-help")
-              }
-              aria-invalid={Boolean(errors.api_key)}
-              autoComplete="off"
-              className={FIELD_INPUT_CLASS}
-              id={fieldId("api_key")}
-              onChange={(event) =>
-                update("api_key", event.target.value)
-              }
-              placeholder={editing ? "留空保留原加密凭据" : undefined}
-              spellCheck={false}
-              type="password"
-              value={values.api_key}
-            />
-            <small id={fieldId("api_key-help")}>
-              {editing
-                ? "留空不提交该字段，后端将保留原加密凭据；输入新值则覆盖更新。"
-                : "API Key 会加密保存，创建后不会再次显示。"}
-            </small>
-          </label>
-          <FieldError
-            error={errors.api_key}
-            id={fieldId("api_key-error")}
-          />
 
           <div className={FORM_GRID_2_CLASS}>
             <div className={FIELD_CLASS}>
@@ -403,7 +473,6 @@ function ModelProfileFormDialog({
             <div className={FIELD_CLASS}>
               <label htmlFor={fieldId("tokenizer")}>Tokenizer 编码</label>
               <Select
-                // 显式传入 disabled，避免外层 fieldset disabled 时 Radix Select 触发器状态不同步。
                 disabled={pending}
                 onValueChange={(value) =>
                   update(
@@ -469,10 +538,7 @@ function ModelProfileFormDialog({
                 max={CONTEXT_WINDOW_TOKEN_LIMIT_MAX}
                 min={1}
                 onChange={(event) =>
-                  update(
-                    "context_window_tokens",
-                    event.target.value,
-                  )
+                  update("context_window_tokens", event.target.value)
                 }
                 type="number"
                 value={values.context_window_tokens}
@@ -496,10 +562,7 @@ function ModelProfileFormDialog({
             </label>
           </div>
           <FieldError
-            error={
-              errors.context_window_tokens ??
-              errors.max_output_tokens
-            }
+            error={errors.context_window_tokens ?? errors.max_output_tokens}
             id={fieldId("tokens-error")}
           />
 
@@ -532,10 +595,7 @@ function ModelProfileFormDialog({
                 className={CHECKBOX_INPUT_CLASS}
                 disabled={!values.supports_tools}
                 onChange={(event) =>
-                  update(
-                    "supports_parallel_tool_calls",
-                    event.target.checked,
-                  )
+                  update("supports_parallel_tool_calls", event.target.checked)
                 }
                 type="checkbox"
               />
@@ -582,10 +642,7 @@ function ModelProfileFormDialog({
                 max={3_600}
                 min={1}
                 onChange={(event) =>
-                  update(
-                    "request_timeout_seconds",
-                    event.target.value,
-                  )
+                  update("request_timeout_seconds", event.target.value)
                 }
                 type="number"
                 value={values.request_timeout_seconds}
@@ -603,10 +660,7 @@ function ModelProfileFormDialog({
                 max={3_600}
                 min={1}
                 onChange={(event) =>
-                  update(
-                    "execution_timeout_seconds",
-                    event.target.value,
-                  )
+                  update("execution_timeout_seconds", event.target.value)
                 }
                 type="number"
                 value={values.execution_timeout_seconds}
@@ -652,9 +706,7 @@ function ModelProfileFormDialog({
                 inputMode="numeric"
                 max={MAX_RPM_LIMIT}
                 min={1}
-                onChange={(event) =>
-                  update("max_rpm", event.target.value)
-                }
+                onChange={(event) => update("max_rpm", event.target.value)}
                 placeholder="继承全局默认"
                 step={1}
                 type="number"
@@ -677,12 +729,10 @@ function ModelProfileFormDialog({
                 aria-invalid={Boolean(errors.temperature)}
                 className={FIELD_INPUT_CLASS}
                 id={fieldId("temperature")}
-                max={2}
+                max={maxTemperature}
                 min={0}
-                onChange={(event) =>
-                  update("temperature", event.target.value)
-                }
-                placeholder="0–2"
+                onChange={(event) => update("temperature", event.target.value)}
+                placeholder={`0–${maxTemperature}`}
                 step="0.1"
                 type="number"
                 value={values.temperature}
@@ -730,44 +780,56 @@ function ModelProfileFormDialog({
 }
 
 interface ModelProfileCreateDialogProps {
+  drivers: LlmProviderDriver[];
   onClose: () => void;
   onCreated: () => void;
   open: boolean;
+  providers: LlmProvider[];
 }
 
 export function ModelProfileCreateDialog({
+  drivers,
   onClose,
   onCreated,
   open,
+  providers,
 }: ModelProfileCreateDialogProps) {
   return (
     <ModelProfileFormDialog
+      drivers={drivers}
       onClose={onClose}
       onCreated={onCreated}
       open={open}
+      providers={providers}
     />
   );
 }
 
 interface ModelProfileEditDialogProps {
+  drivers: LlmProviderDriver[];
   onClose: () => void;
   onRefreshProfiles: () => Promise<unknown>;
   open: boolean;
   profile: ModelProfile;
+  providers: LlmProvider[];
 }
 
 export function ModelProfileEditDialog({
+  drivers,
   onClose,
   onRefreshProfiles,
   open,
   profile,
+  providers,
 }: ModelProfileEditDialogProps) {
   return (
     <ModelProfileFormDialog
+      drivers={drivers}
       onClose={onClose}
       onRefreshProfiles={onRefreshProfiles}
       open={open}
       profile={profile}
+      providers={providers}
     />
   );
 }
@@ -839,8 +901,14 @@ export function DeleteModelProfileDialog({
       title={`删除模型「${profile.name}」`}
     >
       <p className={CONFIRM_COPY_CLASS}>
-        确认删除模型配置 <code>{profile.model}</code>（v{profile.version}）吗？若该模型正被默认模型、压缩策略或活跃子智能体引用，后端将拒绝删除。
+        确认删除模型配置 <code>{profile.model}</code>（v{profile.version}
+        ）吗？若该模型正被默认模型、压缩策略或活跃子智能体引用，后端将拒绝删除。
       </p>
+      {profile.sync_source === "synced" ? (
+        <p className={cn(NOTICE_WARNING_CLASS, "mt-3")} role="status">
+          该模型来自上游目录同步。若上游仍返回该模型，下次执行同步时可能再次出现；如仅想暂停使用，建议改用“停用版本”。
+        </p>
+      ) : null}
       {requestError ? (
         <div className="mt-3">
           <InlineAlert size="compact" variant="danger">
@@ -963,12 +1031,12 @@ export function CompressionPolicyDialog({
     () => profiles.filter((profile) => profile.enabled),
     [profiles],
   );
-  const [values, setValues] = useState<CompressionPolicyFormValues>(
-    () => compressionPolicyForm(policy),
+  const [values, setValues] = useState<CompressionPolicyFormValues>(() =>
+    compressionPolicyForm(policy),
   );
-  const [errors, setErrors] = useState<
-    FieldErrors<CompressionPolicyField>
-  >({});
+  const [errors, setErrors] = useState<FieldErrors<CompressionPolicyField>>(
+    {},
+  );
   const [requestError, setRequestError] = useState<string | null>(null);
   const mutation = useUpdateCompressionPolicyMutation();
   const { reset: resetMutation } = mutation;
@@ -978,8 +1046,7 @@ export function CompressionPolicyDialog({
       const initial = compressionPolicyForm(policy);
       if (
         !enabledProfiles.some(
-          (profile) =>
-            profile.id === initial.compression_model_profile_id,
+          (profile) => profile.id === initial.compression_model_profile_id,
         )
       ) {
         initial.compression_model_profile_id = "";
@@ -1007,10 +1074,7 @@ export function CompressionPolicyDialog({
   };
 
   const handleSubmit = async () => {
-    const result = validateCompressionPolicyForm(
-      values,
-      enabledProfiles,
-    );
+    const result = validateCompressionPolicyForm(values, enabledProfiles);
     setErrors(result.errors);
     if (!result.input) {
       return;
@@ -1040,9 +1104,7 @@ export function CompressionPolicyDialog({
             取消
           </Button>
           <Button
-            disabled={
-              mutation.isPending || enabledProfiles.length === 0
-            }
+            disabled={mutation.isPending || enabledProfiles.length === 0}
             form={formId}
             type="submit"
             variant="primary"
@@ -1281,4 +1343,3 @@ export function CompressionPolicyDialog({
     </Modal>
   );
 }
-

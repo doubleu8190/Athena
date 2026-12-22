@@ -18,7 +18,21 @@ export const adminKeys = {
     ] as const,
   mcpServersAll: () => ["admin", "mcp", "servers"] as const,
   mcpServersAllPages: () => ["admin", "mcp", "servers", "all"] as const,
-  modelProfiles: () =>
+  llmProviderDrivers: () =>
+    ["admin", "llm", "provider-drivers"] as const,
+  llmProviders: () =>
+    ["admin", "llm", "providers"] as const,
+  modelProfiles: (filters?: { providerId?: string | null; enabled?: boolean | null }) =>
+    filters === undefined
+      ? (["admin", "llm", "model-profiles"] as const)
+      : ([
+          "admin",
+          "llm",
+          "model-profiles",
+          filters.providerId ?? null,
+          filters.enabled ?? null,
+        ] as const),
+  modelProfilesAll: () =>
     ["admin", "llm", "model-profiles"] as const,
   skill: (skillId: string) =>
     ["admin", "skills", "detail", skillId] as const,

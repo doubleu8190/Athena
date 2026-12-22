@@ -78,6 +78,12 @@ function installShellFetch(options: ShellFetchOptions = {}) {
       if (url.pathname === "/api/v1/admin/skills" && method === "GET") {
         return jsonResponse({ items: [] });
       }
+      if (url.pathname === "/api/v1/admin/llm/provider-drivers") {
+        return jsonResponse({ items: [] });
+      }
+      if (url.pathname === "/api/v1/admin/llm/providers") {
+        return jsonResponse({ items: [] });
+      }
       if (url.pathname === "/api/v1/admin/llm/model-profiles") {
         return jsonResponse({ default_profile_id: null, items: [] });
       }
@@ -659,7 +665,10 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
 
     await user.click(adminTrigger);
     const adminGroup = screen.getByRole("group", { name: "管理后台" });
-    expect(within(adminGroup).getAllByRole("link")).toHaveLength(7);
+    expect(within(adminGroup).getAllByRole("link")).toHaveLength(8);
+    expect(
+      within(adminGroup).getByRole("link", { name: "LLM 供应商" }),
+    ).toHaveAttribute("href", "/admin/providers");
     expect(
       within(adminGroup).getByRole("link", { name: "模型与压缩策略" }),
     ).toHaveAttribute("href", "/admin/models");

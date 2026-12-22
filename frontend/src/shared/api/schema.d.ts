@@ -96,6 +96,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/llm/provider-drivers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Provider Drivers
+         * @description 列出已注册的供应商驱动元信息。
+         */
+        get: operations["list_provider_drivers_api_v1_admin_llm_provider_drivers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Providers
+         * @description 列出所有 LLM 供应商。
+         */
+        get: operations["list_providers_api_v1_admin_llm_providers_get"];
+        put?: never;
+        /**
+         * Create Provider
+         * @description 注册 LLM 供应商（可选自动同步模型目录）。
+         */
+        post: operations["create_provider_api_v1_admin_llm_providers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Provider
+         * @description 删除未被强引用的 LLM 供应商及其下模型。
+         */
+        delete: operations["delete_provider_api_v1_admin_llm_providers__provider_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Provider
+         * @description 更新供应商信息、地址或轮换 API Key。
+         */
+        patch: operations["update_provider_api_v1_admin_llm_providers__provider_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/llm/providers/{provider_id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Provider Enabled
+         * @description 启用或停用 LLM 供应商。
+         */
+        put: operations["set_provider_enabled_api_v1_admin_llm_providers__provider_id__enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm/providers/{provider_id}/sync-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Provider Models
+         * @description 同步供应商上游模型目录。
+         */
+        post: operations["sync_provider_models_api_v1_admin_llm_providers__provider_id__sync_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/llm/model-profiles/default": {
         parameters: {
             query?: never;
@@ -2862,14 +2970,167 @@ export interface components {
             role: components["schemas"]["UserRole"];
         };
         /**
-         * ModelProfileCreateRequest
-         * @description 创建 Chat Completions 配置版本。
+         * LlmProtocol
+         * @enum {string}
          */
-        ModelProfileCreateRequest: {
+        LlmProtocol: "chat_completions" | "anthropic_messages";
+        /**
+         * LlmProviderSyncStatus
+         * @enum {string}
+         */
+        LlmProviderSyncStatus: "success" | "failed";
+        /**
+         * LlmSyncSource
+         * @enum {string}
+         */
+        LlmSyncSource: "manual" | "synced";
+        /**
+         * LlmSyncStatus
+         * @enum {string}
+         */
+        LlmSyncStatus: "active" | "missing_upstream";
+        /**
+         * LlmProviderDriverResponse
+         * @description LLM 供应商驱动元信息。
+         */
+        LlmProviderDriverResponse: {
+            /** Key */
+            key: string;
+            /** Display Name */
+            display_name: string;
+            /** Supported Protocols */
+            supported_protocols: components["schemas"]["LlmProtocol"][];
+            default_protocol: components["schemas"]["LlmProtocol"];
+            /** Default Base Urls */
+            default_base_urls: {
+                [key: string]: string;
+            };
+            /** Default Catalog Base Url */
+            default_catalog_base_url: string | null;
+            /** Requires Base Url */
+            requires_base_url: boolean;
+            /** Auth Hint */
+            auth_hint: string | null;
+        };
+        /**
+         * LlmProviderDriverListResponse
+         */
+        LlmProviderDriverListResponse: {
+            /** Items */
+            items: components["schemas"]["LlmProviderDriverResponse"][];
+        };
+        /**
+         * LlmProviderCreateRequest
+         */
+        LlmProviderCreateRequest: {
+            /** Name */
+            name: string;
+            /** Driver Key */
+            driver_key: string;
             /** Api Key */
             api_key: string;
             /** Base Url */
-            base_url: string;
+            base_url?: string | null;
+            /** Catalog Base Url */
+            catalog_base_url?: string | null;
+            /** Auto Sync Models */
+            auto_sync_models?: boolean;
+        };
+        /**
+         * LlmProviderUpdateRequest
+         */
+        LlmProviderUpdateRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Catalog Base Url */
+            catalog_base_url?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+        };
+        /**
+         * LlmProviderEnabledRequest
+         */
+        LlmProviderEnabledRequest: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * LlmProviderResponse
+         */
+        LlmProviderResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Driver Key */
+            driver_key: string;
+            /** Driver Display Name */
+            driver_display_name: string;
+            /** Base Url */
+            base_url: string | null;
+            /** Catalog Base Url */
+            catalog_base_url: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Total Models */
+            total_models: number;
+            /** Enabled Models */
+            enabled_models: number;
+            /** Last Synced At */
+            last_synced_at: string | null;
+            /** Last Sync Status */
+            last_sync_status: components["schemas"]["LlmProviderSyncStatus"] | null;
+            /** Last Sync Error */
+            last_sync_error: string | null;
+            /** Version */
+            version: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * LlmProviderListResponse
+         */
+        LlmProviderListResponse: {
+            /** Items */
+            items: components["schemas"]["LlmProviderResponse"][];
+        };
+        /**
+         * LlmProviderSyncSummary
+         */
+        LlmProviderSyncSummary: {
+            /** Fetched Count */
+            fetched_count: number;
+            /** Added Count */
+            added_count: number;
+            /** Updated Count */
+            updated_count: number;
+            /** Missing Count */
+            missing_count: number;
+            /** Status */
+            status: components["schemas"]["LlmProviderSyncStatus"];
+            /** Error */
+            error: string | null;
+        };
+        /**
+         * LlmProviderCreateResponse
+         */
+        LlmProviderCreateResponse: {
+            provider: components["schemas"]["LlmProviderResponse"];
+            sync_summary: components["schemas"]["LlmProviderSyncSummary"] | null;
+        };
+        /**
+         * ModelProfileCreateRequest
+         * @description 在已注册供应商下创建模型配置版本（不再接收 api_key 或 base_url）。
+         */
+        ModelProfileCreateRequest: {
+            /** Provider Id */
+            provider_id: string;
             /** Context Window Tokens */
             context_window_tokens: number;
             /**
@@ -2890,6 +3151,7 @@ export interface components {
             model: string;
             /** Name */
             name: string;
+            protocol: components["schemas"]["LlmProtocol"];
             /**
              * Request Timeout Seconds
              * @default 120
@@ -2972,12 +3234,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Driver Key */
+            driver_key: string;
             /** Enabled */
             enabled: boolean;
             /** Execution Timeout Seconds */
             execution_timeout_seconds: number;
             /** Id */
             id: string;
+            /** Last Synced At */
+            last_synced_at: string | null;
             /** Max Concurrency */
             max_concurrency: number;
             /** Max Rpm */
@@ -2988,11 +3254,13 @@ export interface components {
             model: string;
             /** Name */
             name: string;
-            /**
-             * Protocol
-             * @constant
-             */
-            protocol: "chat_completions";
+            protocol: components["schemas"]["LlmProtocol"];
+            /** Provider Enabled */
+            provider_enabled: boolean;
+            /** Provider Id */
+            provider_id: string;
+            /** Provider Name */
+            provider_name: string;
             /** Request Timeout Seconds */
             request_timeout_seconds: number;
             /** Scenario Description */
@@ -3007,6 +3275,8 @@ export interface components {
             supports_tools: boolean;
             /** Supports Vision */
             supports_vision: boolean;
+            sync_source: components["schemas"]["LlmSyncSource"];
+            sync_status: components["schemas"]["LlmSyncStatus"];
             /** Temperature */
             temperature: number | null;
             /**
@@ -3026,13 +3296,9 @@ export interface components {
         };
         /**
          * ModelProfileUpdateRequest
-         * @description 局部编辑模型配置请求；api_key 未传或为 null 时严格保留原加密凭据。
+         * @description 局部编辑模型配置请求（不接收 api_key、base_url 或 provider_id）。
          */
         ModelProfileUpdateRequest: {
-            /** Api Key */
-            api_key?: string | null;
-            /** Base Url */
-            base_url?: string | null;
             /** Context Window Tokens */
             context_window_tokens?: number | null;
             /** Enabled */
@@ -3051,6 +3317,8 @@ export interface components {
             model?: string | null;
             /** Name */
             name?: string | null;
+            /** Protocol */
+            protocol?: components["schemas"]["LlmProtocol"] | null;
             /** Request Timeout Seconds */
             request_timeout_seconds?: number | null;
             /** Scenario Description */
@@ -4926,9 +5194,170 @@ export interface operations {
             };
         };
     };
-    list_profiles_api_v1_admin_llm_model_profiles_get: {
+    list_provider_drivers_api_v1_admin_llm_provider_drivers_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderDriverListResponse"];
+                };
+            };
+        };
+    };
+    list_providers_api_v1_admin_llm_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderListResponse"];
+                };
+            };
+        };
+    };
+    create_provider_api_v1_admin_llm_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmProviderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderCreateResponse"];
+                };
+            };
+        };
+    };
+    update_provider_api_v1_admin_llm_providers__provider_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmProviderUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderResponse"];
+                };
+            };
+        };
+    };
+    set_provider_enabled_api_v1_admin_llm_providers__provider_id__enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmProviderEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderResponse"];
+                };
+            };
+        };
+    };
+    delete_provider_api_v1_admin_llm_providers__provider_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sync_provider_models_api_v1_admin_llm_providers__provider_id__sync_models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProviderSyncSummary"];
+                };
+            };
+        };
+    };
+    list_profiles_api_v1_admin_llm_model_profiles_get: {
+        parameters: {
+            query?: {
+                provider_id?: string | null;
+                enabled?: boolean | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;

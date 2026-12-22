@@ -9,6 +9,7 @@ import {
   type FieldErrors,
 } from "./modelShared";
 
+export const PROVIDER_NAME_MAX_LENGTH = 120;
 export const MODEL_PROFILE_NAME_MAX_LENGTH = 120;
 export const MODEL_BASE_URL_MAX_LENGTH = DEFAULT_HTTPS_URL_MAX_LENGTH;
 export const MODEL_NAME_MAX_LENGTH = 200;
@@ -21,7 +22,23 @@ export const TIMEOUT_SECONDS_MAX = 3_600;
 export const MAX_CONCURRENCY = 128;
 export const MAX_RPM_LIMIT = 100_000;
 
-// 直连 OpenAPI 管理端模型配置与上下文压缩策略契约。
+// 直连 OpenAPI 管理端供应商、模型配置与上下文压缩策略契约。
+export type LlmProtocol = ApiSchemas["LlmProtocol"];
+export const LLM_PROTOCOLS: readonly LlmProtocol[] = [
+  "chat_completions",
+  "anthropic_messages",
+] as const;
+
+export type LlmProviderDriver = ApiSchemas["LlmProviderDriverResponse"];
+export type LlmProviderDriverListResponse =
+  ApiSchemas["LlmProviderDriverListResponse"];
+export type LlmProvider = ApiSchemas["LlmProviderResponse"];
+export type LlmProviderListResponse = ApiSchemas["LlmProviderListResponse"];
+export type LlmProviderCreateInput = ApiSchemas["LlmProviderCreateRequest"];
+export type LlmProviderUpdateInput = ApiSchemas["LlmProviderUpdateRequest"];
+export type LlmProviderSyncSummary = ApiSchemas["LlmProviderSyncSummary"];
+export type LlmProviderCreateResponse = ApiSchemas["LlmProviderCreateResponse"];
+
 export type ModelProfile = ApiSchemas["ModelProfileResponse"];
 export type TokenizerEncoding = ModelProfile["tokenizer_encoding"];
 export const TOKENIZER_ENCODINGS: readonly TokenizerEncoding[] = [
@@ -35,11 +52,27 @@ export type ModelProfileUpdateInput = ApiSchemas["ModelProfileUpdateRequest"];
 export type CompressionPolicy = ApiSchemas["CompressionPolicyResponse"];
 export type CompressionPolicyInput = ApiSchemas["CompressionPolicyRequest"];
 
-export interface ModelProfileFormValues {
+export interface ModelProfileListParams {
+  providerId?: string | null;
+  enabled?: boolean | null;
+}
+
+export interface LlmProviderFormValues {
   name: string;
-  base_url: string;
-  model: string;
+  driver_key: string;
   api_key: string;
+  base_url: string;
+  catalog_base_url: string;
+  auto_sync_models: boolean;
+}
+
+export type LlmProviderField = keyof LlmProviderFormValues;
+
+export interface ModelProfileFormValues {
+  provider_id: string;
+  name: string;
+  protocol: LlmProtocol;
+  model: string;
   context_window_tokens: string;
   tokenizer_encoding: TokenizerEncoding;
   supports_stream: boolean;
@@ -70,8 +103,7 @@ export interface CompressionPolicyFormValues {
   summary_token_cap: string;
 }
 
-export type CompressionPolicyField =
-  keyof CompressionPolicyFormValues;
+export type CompressionPolicyField = keyof CompressionPolicyFormValues;
 
 interface CompressionBudgetInput {
   trigger_tokens: number | null;
@@ -88,11 +120,161 @@ export interface CompressionPolicyBudgets {
   summary: number | null;
 }
 
+function validateApiKey(apiKey: string): string | undefined {
+  const apiKeyPayloadBytes = new TextEncoder().encode(
+    JSON.stringify({ api_key: apiKey }),
+  ).length;
+  if (
+    !apiKey ||
+    apiKey.includes("\0") ||
+    apiKeyPayloadBytes > API_KEY_MAX_LENGTH
+  ) {
+    return "API Key 不能为空、不能包含 NUL 字符，且加密内容不能超过 16 KiB。";
+  }
+  return undefined;
+}
+
+/** 校验供应商创建/编辑表单（创建必填 API Key；编辑留空保留原加密凭据）。 */
+function validateProviderFields(
+  values: LlmProviderFormValues,
+  driver: LlmProviderDriver | undefined,
+  mode: "create" | "edit",
+): {
+  errors: FieldErrors<LlmProviderField>;
+  name: string;
+  apiKey: string;
+  baseUrl: string | null;
+  catalogBaseUrl: string | null;
+} {
+  const errors: FieldErrors<LlmProviderField> = {};
+  const name = values.name.trim();
+  const apiKey = values.api_key.trim();
+  const baseUrlRaw = values.base_url.trim();
+  const catalogBaseUrlRaw = values.catalog_base_url.trim();
+
+  if (
+    !name ||
+    unicodeLength(name) > PROVIDER_NAME_MAX_LENGTH ||
+    CONTROL_CHARACTER_PATTERN.test(name)
+  ) {
+    errors.name = "供应商名称需为 1–120 个字符，且不能包含控制字符。";
+  }
+
+  if (mode === "create" && !values.driver_key.trim()) {
+    errors.driver_key = "请选择供应商驱动。";
+  }
+
+  if (mode === "create" || apiKey.length > 0) {
+    const keyError = validateApiKey(apiKey);
+    if (keyError) {
+      errors.api_key = keyError;
+    }
+  }
+
+  if (driver?.requires_base_url && !baseUrlRaw) {
+    errors.base_url = "当前驱动必须填写 HTTPS Base URL。";
+  } else if (baseUrlRaw) {
+    const urlError = validateHttpsUrl(baseUrlRaw, MODEL_BASE_URL_MAX_LENGTH);
+    if (urlError) {
+      errors.base_url = urlError;
+    }
+  }
+
+  if (catalogBaseUrlRaw) {
+    const catalogUrlError = validateHttpsUrl(
+      catalogBaseUrlRaw,
+      MODEL_BASE_URL_MAX_LENGTH,
+    );
+    if (catalogUrlError) {
+      errors.catalog_base_url = catalogUrlError;
+    }
+  }
+
+  return {
+    errors,
+    name,
+    apiKey,
+    baseUrl: baseUrlRaw || null,
+    catalogBaseUrl: catalogBaseUrlRaw || null,
+  };
+}
+
+export function validateProviderCreateForm(
+  values: LlmProviderFormValues,
+  driver: LlmProviderDriver | undefined,
+): {
+  errors: FieldErrors<LlmProviderField>;
+  input: LlmProviderCreateInput | null;
+} {
+  const result = validateProviderFields(values, driver, "create");
+  if (Object.keys(result.errors).length > 0) {
+    return { errors: result.errors, input: null };
+  }
+  return {
+    errors: result.errors,
+    input: {
+      name: result.name,
+      driver_key: values.driver_key.trim(),
+      api_key: result.apiKey,
+      base_url: result.baseUrl,
+      catalog_base_url: result.catalogBaseUrl,
+      auto_sync_models: values.auto_sync_models,
+    },
+  };
+}
+
+export function validateProviderEditForm(
+  values: LlmProviderFormValues,
+  driver: LlmProviderDriver | undefined,
+  expectedVersion: number,
+): {
+  errors: FieldErrors<LlmProviderField>;
+  input: LlmProviderUpdateInput | null;
+} {
+  const result = validateProviderFields(values, driver, "edit");
+  if (Object.keys(result.errors).length > 0) {
+    return { errors: result.errors, input: null };
+  }
+  return {
+    errors: result.errors,
+    input: {
+      expected_version: expectedVersion,
+      name: result.name,
+      base_url: result.baseUrl,
+      catalog_base_url: result.catalogBaseUrl,
+      ...(result.apiKey ? { api_key: result.apiKey } : {}),
+    },
+  };
+}
+
+export function defaultProviderForm(
+  defaultDriverKey = "",
+): LlmProviderFormValues {
+  return {
+    name: "",
+    driver_key: defaultDriverKey,
+    api_key: "",
+    base_url: "",
+    catalog_base_url: "",
+    auto_sync_models: true,
+  };
+}
+
+export function providerForm(provider: LlmProvider): LlmProviderFormValues {
+  return {
+    name: provider.name,
+    driver_key: provider.driver_key,
+    api_key: "",
+    base_url: provider.base_url ?? "",
+    catalog_base_url: provider.catalog_base_url ?? "",
+    auto_sync_models: true,
+  };
+}
+
 interface ValidatedModelProfileCommon {
   name: string;
-  base_url: string;
+  protocol: LlmProtocol;
   model: string;
-  api_key: string;
   context_window_tokens: number;
   tokenizer_encoding: TokenizerEncoding;
   supports_stream: boolean;
@@ -110,36 +292,34 @@ interface ValidatedModelProfileCommon {
   temperature: number | null;
 }
 
-/** 统一校验模型配置表单（创建必填 API Key；编辑留空保留原加密凭据）。 */
+/** 统一校验模型配置表单（供应商级管理 api_key 与 base_url；Anthropic temperature 上限 1.0）。 */
 function validateModelProfileFields(
   values: ModelProfileFormValues,
-  requireApiKey: boolean,
+  requireProviderId: boolean,
 ): {
   errors: FieldErrors<ModelProfileField>;
   validated: ValidatedModelProfileCommon | null;
 } {
   const errors: FieldErrors<ModelProfileField> = {};
   const name = values.name.trim();
-  const baseUrl = values.base_url.trim();
   const model = values.model.trim();
-  const apiKey = values.api_key.trim();
   const contextTokens = parseInteger(values.context_window_tokens);
   const maxOutputTokens = parseInteger(values.max_output_tokens);
-  const requestTimeout = parseInteger(
-    values.request_timeout_seconds,
-  );
-  const executionTimeout = parseInteger(
-    values.execution_timeout_seconds,
-  );
+  const requestTimeout = parseInteger(values.request_timeout_seconds);
+  const executionTimeout = parseInteger(values.execution_timeout_seconds);
   const maxConcurrency = parseInteger(values.max_concurrency);
   const maxRpmTrimmed = values.max_rpm.trim();
   const maxRpm = maxRpmTrimmed ? parseInteger(maxRpmTrimmed) : null;
   const temperature = values.temperature.trim()
     ? Number(values.temperature)
     : null;
+  const maxTemperature = values.protocol === "anthropic_messages" ? 1 : 2;
   const scenarioLabel = values.scenario_label.trim();
   const scenarioDescription = values.scenario_description.trim();
 
+  if (requireProviderId && !values.provider_id.trim()) {
+    errors.provider_id = "请选择所属供应商。";
+  }
   if (
     !name ||
     unicodeLength(name) > MODEL_PROFILE_NAME_MAX_LENGTH ||
@@ -147,29 +327,12 @@ function validateModelProfileFields(
   ) {
     errors.name = "名称需为 1–120 个字符，且不能包含控制字符。";
   }
-  const urlError = validateHttpsUrl(baseUrl, MODEL_BASE_URL_MAX_LENGTH);
-  if (urlError) {
-    errors.base_url = urlError;
-  }
   if (
     !model ||
     unicodeLength(model) > MODEL_NAME_MAX_LENGTH ||
     CONTROL_CHARACTER_PATTERN.test(model)
   ) {
     errors.model = "模型标识需为 1–200 个字符。";
-  }
-  if (requireApiKey || apiKey.length > 0) {
-    const apiKeyPayloadBytes = new TextEncoder().encode(
-      JSON.stringify({ api_key: apiKey }),
-    ).length;
-    if (
-      !apiKey ||
-      apiKey.includes("\0") ||
-      apiKeyPayloadBytes > API_KEY_MAX_LENGTH
-    ) {
-      errors.api_key =
-        "API Key 不能为空、不能包含 NUL 字符，且加密内容不能超过 16 KiB。";
-    }
   }
   if (
     CONTROL_CHARACTER_PATTERN.test(values.scenario_label) ||
@@ -188,8 +351,7 @@ function validateModelProfileFields(
     contextTokens < 1 ||
     contextTokens > CONTEXT_WINDOW_TOKEN_LIMIT_MAX
   ) {
-    errors.context_window_tokens =
-      "上下文窗口需为 1–1,048,576 的整数。";
+    errors.context_window_tokens = "上下文窗口需为 1–1,048,576 的整数。";
   }
   if (
     maxOutputTokens === null ||
@@ -197,15 +359,10 @@ function validateModelProfileFields(
     maxOutputTokens > OUTPUT_TOKEN_LIMIT_MAX ||
     (contextTokens !== null && maxOutputTokens > contextTokens)
   ) {
-    errors.max_output_tokens =
-      "最大输出需为正整数且不能超过上下文窗口。";
+    errors.max_output_tokens = "最大输出需为正整数且不能超过上下文窗口。";
   }
-  if (
-    values.supports_parallel_tool_calls &&
-    !values.supports_tools
-  ) {
-    errors.supports_parallel_tool_calls =
-      "启用并行工具调用前必须先启用工具支持。";
+  if (values.supports_parallel_tool_calls && !values.supports_tools) {
+    errors.supports_parallel_tool_calls = "启用并行工具调用前必须先启用工具支持。";
   }
   if (
     requestTimeout === null ||
@@ -236,9 +393,11 @@ function validateModelProfileFields(
   }
   if (
     temperature !== null &&
-    (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
+    (!Number.isFinite(temperature) ||
+      temperature < 0 ||
+      temperature > maxTemperature)
   ) {
-    errors.temperature = "temperature 需在 0–2 之间，或留空。";
+    errors.temperature = `当前协议下 temperature 需在 0–${maxTemperature} 之间，或留空。`;
   }
 
   if (Object.keys(errors).length > 0) {
@@ -248,9 +407,8 @@ function validateModelProfileFields(
     errors,
     validated: {
       name,
-      base_url: baseUrl,
+      protocol: values.protocol,
       model,
-      api_key: apiKey,
       context_window_tokens: contextTokens as number,
       tokenizer_encoding: values.tokenizer_encoding,
       supports_stream: values.supports_stream,
@@ -272,9 +430,7 @@ function validateModelProfileFields(
 }
 
 /** 校验模型配置表单，合法时组装创建入参。 */
-export function validateModelProfileForm(
-  values: ModelProfileFormValues,
-): {
+export function validateModelProfileForm(values: ModelProfileFormValues): {
   errors: FieldErrors<ModelProfileField>;
   input: ModelProfileCreateInput | null;
 } {
@@ -282,10 +438,16 @@ export function validateModelProfileForm(
   if (!validated) {
     return { errors, input: null };
   }
-  return { errors, input: validated };
+  return {
+    errors,
+    input: {
+      ...validated,
+      provider_id: values.provider_id.trim(),
+    },
+  };
 }
 
-/** 校验编辑模型配置表单；api_key 留空时不传该字段以保留后端原加密凭据。 */
+/** 校验编辑模型配置表单（不传 provider_id、base_url 或 api_key）。 */
 export function validateModelProfileEditForm(
   values: ModelProfileFormValues,
   expectedVersion: number,
@@ -297,13 +459,11 @@ export function validateModelProfileEditForm(
   if (!validated) {
     return { errors, input: null };
   }
-  const { api_key, ...rest } = validated;
   return {
     errors,
     input: {
-      ...rest,
+      ...validated,
       expected_version: expectedVersion,
-      ...(api_key ? { api_key } : {}),
     },
   };
 }
@@ -326,13 +486,11 @@ export function validateCompressionPolicyForm(
   const summaryTokenCap = parseInteger(values.summary_token_cap);
   const selected = enabledProfiles.find(
     (profile) =>
-      profile.id === values.compression_model_profile_id &&
-      profile.enabled,
+      profile.id === values.compression_model_profile_id && profile.enabled,
   );
 
   if (!selected) {
-    errors.compression_model_profile_id =
-      "请选择一个当前已启用的模型版本。";
+    errors.compression_model_profile_id = "请选择一个当前已启用的模型版本。";
   }
   if (triggerTokens === null || triggerTokens <= 0) {
     errors.trigger_tokens = "触发 Token 必须为正整数。";
@@ -360,11 +518,7 @@ export function validateCompressionPolicyForm(
   if (summaryTokenCap === null || summaryTokenCap <= 0) {
     errors.summary_token_cap = "摘要 Token 上限必须为正整数。";
   }
-  if (
-    recent !== null &&
-    summary !== null &&
-    recent + summary >= 1
-  ) {
+  if (recent !== null && summary !== null && recent + summary >= 1) {
     errors.summary_ratio = "近期原文与摘要比例之和必须小于 1。";
   }
 
@@ -428,12 +582,15 @@ export function compressionPolicyFormBudgets(
 }
 
 /** 生成新建模型配置表单的默认初始值。 */
-export function defaultModelProfileForm(): ModelProfileFormValues {
+export function defaultModelProfileForm(
+  defaultProviderId = "",
+  defaultProtocol: LlmProtocol = "chat_completions",
+): ModelProfileFormValues {
   return {
+    provider_id: defaultProviderId,
     name: "",
-    base_url: "",
+    protocol: defaultProtocol,
     model: "",
-    api_key: "",
     context_window_tokens: "128000",
     tokenizer_encoding: "o200k_base",
     supports_stream: true,
@@ -452,15 +609,15 @@ export function defaultModelProfileForm(): ModelProfileFormValues {
   };
 }
 
-/** 将现有模型配置映射为编辑表单初始值（API Key 不回显，留空保留原加密凭据）。 */
+/** 将现有模型配置映射为编辑表单初始值。 */
 export function modelProfileForm(
   profile: ModelProfile,
 ): ModelProfileFormValues {
   return {
+    provider_id: profile.provider_id,
     name: profile.name,
-    base_url: profile.base_url,
+    protocol: profile.protocol,
     model: profile.model,
-    api_key: "",
     context_window_tokens: String(profile.context_window_tokens),
     tokenizer_encoding: profile.tokenizer_encoding,
     supports_stream: profile.supports_stream,
@@ -478,8 +635,7 @@ export function modelProfileForm(
       profile.max_rpm === null || profile.max_rpm === undefined
         ? ""
         : String(profile.max_rpm),
-    temperature:
-      profile.temperature === null ? "" : String(profile.temperature),
+    temperature: profile.temperature === null ? "" : String(profile.temperature),
   };
 }
 
@@ -488,12 +644,9 @@ export function compressionPolicyForm(
   policy: CompressionPolicy,
 ): CompressionPolicyFormValues {
   return {
-    compression_model_profile_id:
-      policy.compression_model_profile_id ?? "",
+    compression_model_profile_id: policy.compression_model_profile_id ?? "",
     trigger_tokens:
-      policy.trigger_tokens === null
-        ? "262144"
-        : String(policy.trigger_tokens),
+      policy.trigger_tokens === null ? "262144" : String(policy.trigger_tokens),
     trigger_ratio:
       policy.trigger_ratio === null || policy.trigger_ratio === undefined
         ? "0.75"
@@ -503,17 +656,13 @@ export function compressionPolicyForm(
         ? "0.55"
         : String(policy.target_ratio),
     recent_ratio:
-      policy.recent_ratio === null
-        ? "0.2"
-        : String(policy.recent_ratio),
+      policy.recent_ratio === null ? "0.2" : String(policy.recent_ratio),
     recent_token_cap:
       policy.recent_token_cap === null
         ? "32768"
         : String(policy.recent_token_cap),
     summary_ratio:
-      policy.summary_ratio === null
-        ? "0.1"
-        : String(policy.summary_ratio),
+      policy.summary_ratio === null ? "0.1" : String(policy.summary_ratio),
     summary_token_cap:
       policy.summary_token_cap === null
         ? "8192"
@@ -521,10 +670,11 @@ export function compressionPolicyForm(
   };
 }
 
-/** 仅同时启用且支持流式与工具调用的模型才可设为默认对话模型。 */
+/** 仅同时启用（含所属供应商启用）且支持流式与工具调用的模型才可设为默认对话模型。 */
 export function modelCanBeDefault(profile: ModelProfile): boolean {
   return (
     profile.enabled &&
+    profile.provider_enabled &&
     profile.supports_stream &&
     profile.supports_tools
   );

@@ -17,6 +17,13 @@ import type {
   AdminToolsQuery,
   CompressionPolicy,
   CompressionPolicyInput,
+  LlmProvider,
+  LlmProviderCreateInput,
+  LlmProviderCreateResponse,
+  LlmProviderDriverListResponse,
+  LlmProviderListResponse,
+  LlmProviderSyncSummary,
+  LlmProviderUpdateInput,
   McpServer,
   McpServerEnabledInput,
   McpServerListResponse,
@@ -25,6 +32,7 @@ import type {
   McpServerWriteInput,
   ModelProfile,
   ModelProfileCreateInput,
+  ModelProfileListParams,
   ModelProfileListResponse,
   ModelProfileUpdateInput,
   OrgDepartmentListResponse,
@@ -38,8 +46,69 @@ import type {
   SystemPromptVersionListResponse,
 } from "./model";
 
-export function listModelProfiles(): Promise<ModelProfileListResponse> {
-  return apiGet("/api/v1/admin/llm/model-profiles");
+export function listLlmProviderDrivers(): Promise<LlmProviderDriverListResponse> {
+  return apiGet("/api/v1/admin/llm/provider-drivers");
+}
+
+export function listLlmProviders(): Promise<LlmProviderListResponse> {
+  return apiGet("/api/v1/admin/llm/providers");
+}
+
+export function createLlmProvider(
+  input: LlmProviderCreateInput,
+): Promise<LlmProviderCreateResponse> {
+  return apiPost("/api/v1/admin/llm/providers", {
+    body: input,
+  });
+}
+
+export function updateLlmProvider(
+  providerId: string,
+  input: LlmProviderUpdateInput,
+): Promise<LlmProvider> {
+  return apiPatch("/api/v1/admin/llm/providers/{provider_id}", {
+    body: input,
+    params: { path: { provider_id: providerId } },
+  });
+}
+
+export function setLlmProviderEnabled(
+  providerId: string,
+  enabled: boolean,
+): Promise<LlmProvider> {
+  return apiPut("/api/v1/admin/llm/providers/{provider_id}/enabled", {
+    body: { enabled },
+    params: { path: { provider_id: providerId } },
+  });
+}
+
+export function deleteLlmProvider(providerId: string): Promise<void> {
+  return apiDelete("/api/v1/admin/llm/providers/{provider_id}", {
+    params: { path: { provider_id: providerId } },
+  });
+}
+
+export function syncLlmProviderModels(
+  providerId: string,
+): Promise<LlmProviderSyncSummary> {
+  return apiPost("/api/v1/admin/llm/providers/{provider_id}/sync-models", {
+    params: { path: { provider_id: providerId } },
+  });
+}
+
+export function listModelProfiles(
+  params?: ModelProfileListParams,
+): Promise<ModelProfileListResponse> {
+  const query: { provider_id?: string | null; enabled?: boolean | null } = {};
+  if (params?.providerId) {
+    query.provider_id = params.providerId;
+  }
+  if (params?.enabled !== undefined && params.enabled !== null) {
+    query.enabled = params.enabled;
+  }
+  return apiGet("/api/v1/admin/llm/model-profiles", {
+    params: Object.keys(query).length > 0 ? { query } : undefined,
+  });
 }
 
 export function createModelProfile(

@@ -821,6 +821,9 @@ public class ToolRoundCoordinator {
 
     private String formatToolResultForContext(
             RunEntity run, RunToolCallEntity entity, String rawOutput, boolean hasRecallTool) {
+        if (isToolCallResultGetCall(entity)) {
+            return rawOutput != null ? rawOutput : "";
+        }
         String recordId = entity != null ? entity.getId() : null;
         String protocolCallId = entity != null ? entity.getProtocolToolCallId() : null;
         boolean sandboxAvailable = sandboxAvailableSupplier.getAsBoolean();
@@ -834,6 +837,14 @@ public class ToolRoundCoordinator {
                 maxToolResultContextChars,
                 hasRecallTool,
                 sandboxAvailable).content();
+    }
+
+    private static boolean isToolCallResultGetCall(RunToolCallEntity entity) {
+        if (entity == null) {
+            return false;
+        }
+        return BuiltinToolIds.isToolCallResultGet(entity.getFunctionName())
+                || BuiltinToolIds.isToolCallResultGet(entity.getToolId());
     }
 
     private void saveWaitingContextSnapshot(

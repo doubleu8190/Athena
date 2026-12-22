@@ -226,6 +226,16 @@ class BuiltinToolExecutorTest {
                     assertTrue(getOk.success());
                     assertEquals("tool_call_result_loaded", getOk.outcome().get("code"));
                     assertEquals("{\"ok\":true,\"batch\":\"BATCH-01\"}", dataOf(getOk).get("result"));
+                    assertTrue(dataOf(getOk).containsKey("arguments"));
+
+                    ToolExecutionResult getPagedOk =
+                            env.builtinToolExecutor()
+                                    .execute(
+                                            "get_tool_call_result",
+                                            execCtx,
+                                            Map.of("tool_call_id", "tc_1", "offset", 10));
+                    assertTrue(getPagedOk.success());
+                    assertFalse(dataOf(getPagedOk).containsKey("arguments"));
 
                     ToolExecutionResult getArgsOk =
                             env.builtinToolExecutor()

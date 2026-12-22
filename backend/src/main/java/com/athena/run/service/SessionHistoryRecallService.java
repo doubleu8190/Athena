@@ -49,6 +49,8 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     private static final int MAX_SNIPPET_CHARS = 300;
     private static final int MAX_TOOL_QUERY_MATCHES = 20;
     private static final int CONTEXT_LINES_AROUND = 2;
+    private static final int MAX_QUERY_LINE_CHARS = 500;
+    private static final int LONG_LINE_SNIPPET_CHARS = 400;
 
     public static final Set<String> RECALL_TOOL_IDENTIFIERS = Set.of(
             "builtin_session_history_search",
@@ -612,6 +614,10 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             if (!lineMatchesAllTokens(lines[i], tokens)) {
                 continue;
             }
+            if (lines[i].length() > MAX_QUERY_LINE_CHARS) {
+                totalHits += collectLongLineMatches(lines[i], i, tokens, matches);
+                continue;
+            }
             totalHits++;
             if (matches.size() < MAX_TOOL_QUERY_MATCHES) {
                 matches.add(buildLineSnippetMatch(lines, i));
@@ -622,6 +628,68 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         data.put("total_matches", totalHits);
         data.put("truncated", totalHits > matches.size());
         data.put("total_chars", targetText.length());
+    }
+
+    private static int collectLongLineMatches(
+            String line, int lineIndex, List<String> tokens, List<Map<String, Object>> matches) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        String anchor = tokens.get(0);
+        int hits = scanLongLineWindows(line, lower, lineIndex, anchor, tokens, true, matches);
+        if (hits == 0 && tokens.size() > 1) {
+            hits = scanLongLineWindows(line, lower, lineIndex, anchor, tokens, false, matches);
+        }
+        return hits;
+    }
+
+    private static int scanLongLineWindows(
+            String line,
+            String lower,
+            int lineIndex,
+            String anchor,
+            List<String> tokens,
+            boolean requireAllInWindow,
+            List<Map<String, Object>> matches) {
+        int hits = 0;
+        int cursor = 0;
+        while (cursor < lower.length()) {
+            int idx = lower.indexOf(anchor, cursor);
+            if (idx < 0) {
+                break;
+            }
+            int start = Math.max(0, idx - (LONG_LINE_SNIPPET_CHARS - anchor.length()) / 2);
+            int end = Math.min(line.length(), start + LONG_LINE_SNIPPET_CHARS);
+            if (end - start < LONG_LINE_SNIPPET_CHARS) {
+                start = Math.max(0, end - LONG_LINE_SNIPPET_CHARS);
+            }
+            String windowLower = lower.substring(start, end);
+            if (!requireAllInWindow || containsAllTokens(windowLower, tokens)) {
+                hits++;
+                if (matches.size() < MAX_TOOL_QUERY_MATCHES) {
+                    String snippet = (start > 0 ? "..." : "")
+                            + line.substring(start, end)
+                            + (end < line.length() ? "..." : "");
+                    matches.add(Map.of(
+                            "line_number", lineIndex + 1,
+                            "start_line", lineIndex + 1,
+                            "end_line", lineIndex + 1,
+                            "offset", start,
+                            "snippet", snippet));
+                }
+                cursor = Math.max(idx + anchor.length(), end);
+            } else {
+                cursor = idx + anchor.length();
+            }
+        }
+        return hits;
+    }
+
+    private static boolean containsAllTokens(String lowerText, List<String> tokens) {
+        for (String token : tokens) {
+            if (!lowerText.contains(token)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<String> tokenizeQuery(String query) {
@@ -639,13 +707,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         if (line == null || tokens.isEmpty()) {
             return false;
         }
-        String lower = line.toLowerCase(Locale.ROOT);
-        for (String token : tokens) {
-            if (!lower.contains(token)) {
-                return false;
-            }
-        }
-        return true;
+        return containsAllTokens(line.toLowerCase(Locale.ROOT), tokens);
     }
 
     private static Map<String, Object> buildLineSnippetMatch(String[] lines, int lineIndex) {
@@ -656,7 +718,10 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             if (j > start) {
                 ctx.append("\n");
             }
-            ctx.append(lines[j]);
+            String current = lines[j];
+            ctx.append(j != lineIndex && current.length() > MAX_QUERY_LINE_CHARS
+                    ? truncate(current, MAX_SNIPPET_CHARS)
+                    : current);
         }
         return Map.of(
                 "line_number", lineIndex + 1,

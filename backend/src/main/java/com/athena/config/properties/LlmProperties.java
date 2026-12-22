@@ -21,7 +21,7 @@ public record LlmProperties(
         @DefaultValue("1000") long cancelPollIntervalMillis,
         @DefaultValue("16000") int compressionChunkMaxInputTokens,
         @DefaultValue("4") int episodeFoldBatchSize,
-        @DefaultValue("4000") int maxToolResultContextChars,
+        @DefaultValue("16000") int maxToolResultContextChars,
         @DefaultValue("true") boolean piiMaskingEnabled,
         @DefaultValue("16") int maxConcurrentPerModel,
         @DefaultValue("4") int maxConcurrentBackground,
@@ -71,7 +71,7 @@ public record LlmProperties(
         cancelPollIntervalMillis = atLeastOrDefault(cancelPollIntervalMillis, 20L, 1_000L);
         compressionChunkMaxInputTokens = positiveOrDefault(compressionChunkMaxInputTokens, 16_000);
         episodeFoldBatchSize = atLeastOrDefault(episodeFoldBatchSize, 2, 4);
-        maxToolResultContextChars = atLeastOrDefault(maxToolResultContextChars, 500, 4_000);
+        maxToolResultContextChars = atLeastOrDefault(maxToolResultContextChars, 500, 16_000);
         maxConcurrentPerModel = positiveOrDefault(maxConcurrentPerModel, 16);
         maxConcurrentBackground = positiveOrDefault(maxConcurrentBackground, 4);
         rateLimitAcquireTimeoutMillis = positiveOrDefault(rateLimitAcquireTimeoutMillis, 15_000L);
@@ -166,7 +166,7 @@ public record LlmProperties(
 
     public static LlmProperties defaults() {
         return new LlmProperties(
-                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true,
+                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 16_000, true,
                 16, 4, 15_000L, 0, 30_000L, 10_000L, false, false, List.of(),
                 DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS);
     }

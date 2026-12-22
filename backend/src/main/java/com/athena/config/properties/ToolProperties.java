@@ -8,7 +8,7 @@ public record ToolProperties(
         RetryProperties retry,
         @DefaultValue("10") int historySearchDefaultLimit,
         @DefaultValue("20") int historySearchMaxLimit,
-        @DefaultValue("4000") int toolCallResultDefaultLength,
+        @DefaultValue("8000") int toolCallResultDefaultLength,
         @DefaultValue("16000") int toolCallResultMaxLength) {
 
     public ToolProperties {
@@ -36,6 +36,6 @@ public record ToolProperties(
     }
 
     public static ToolProperties defaults() {
-        return new ToolProperties(RetryProperties.defaults(), 10, 20, 4000, 16000);
+        return new ToolProperties(RetryProperties.defaults(), 10, 20, 8000, 16000);
     }
 }

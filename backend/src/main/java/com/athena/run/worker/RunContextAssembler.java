@@ -1,5 +1,6 @@
 package com.athena.run.worker;
 
+import com.athena.common.BuiltinToolIds;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.properties.LlmProperties;
@@ -600,10 +601,12 @@ public class RunContextAssembler {
             boolean hasRecallTool) {
         List<ExecutionMessageEntity> execRows = loadExecutionMessagesAfter(runId, includeUserMessages, afterSequence);
         Set<String> seenToolResultIds = new HashSet<>(existingToolResultIds);
+        Set<String> recallResultCallIds = collectToolCallResultGetIds(messages);
         int maxToolChars = llmProperties.maxToolResultContextChars();
         if (execRows != null) {
             for (ExecutionMessageEntity row : execRows) {
-                appendExecutionRow(row, messages, hasRecallTool, maxToolChars, seenToolResultIds);
+                appendExecutionRow(
+                        row, messages, hasRecallTool, maxToolChars, seenToolResultIds, recallResultCallIds);
             }
         }
         appendRejectedToolPlaceholders(runId, messages, afterSequence, seenToolResultIds);
@@ -630,13 +633,15 @@ public class RunContextAssembler {
             List<LlmMessage> messages,
             boolean hasRecallTool,
             int maxToolChars,
-            Set<String> seenToolResultIds) {
+            Set<String> seenToolResultIds,
+            Set<String> recallResultCallIds) {
         if (row.getRole() == ExecutionMessageRole.USER) {
             messages.add(LlmMessage.ofText(LlmRole.USER, MessageModels.extractText(row.getParts())));
             return;
         }
         if (row.getRole() == ExecutionMessageRole.ASSISTANT) {
             List<LlmToolCall> toolCalls = toLlmToolCalls(MessageModels.extractToolCalls(row.getParts()));
+            recordToolCallResultGetIds(toolCalls, recallResultCallIds);
             String text = MessageModels.extractText(row.getParts());
             if (!toolCalls.isEmpty()) {
                 messages.add(LlmMessage.ofAssistantToolCalls(text, toolCalls));
@@ -646,11 +651,40 @@ public class RunContextAssembler {
             return;
         }
         if (row.getRole() == ExecutionMessageRole.TOOL && row.getProtocolToolCallId() != null) {
-            seenToolResultIds.add(row.getProtocolToolCallId());
+            String callId = row.getProtocolToolCallId();
+            seenToolResultIds.add(callId);
             String rawText = MessageModels.extractText(row.getParts());
-            String content = ToolOutputIngressSupport.truncateForContext(
-                    row.getProtocolToolCallId(), rawText, maxToolChars, hasRecallTool);
-            messages.add(LlmMessage.ofToolResult(row.getProtocolToolCallId(), content));
+            String content = recallResultCallIds.contains(callId)
+                    ? rawText
+                    : ToolOutputIngressSupport.truncateForContext(callId, rawText, maxToolChars, hasRecallTool);
+            messages.add(LlmMessage.ofToolResult(callId, content));
+        }
+    }
+
+    private static Set<String> collectToolCallResultGetIds(List<LlmMessage> messages) {
+        Set<String> ids = new HashSet<>();
+        if (messages == null) {
+            return ids;
+        }
+        for (LlmMessage message : messages) {
+            if (message != null && message.role() == LlmRole.ASSISTANT) {
+                recordToolCallResultGetIds(message.toolCalls(), ids);
+            }
+        }
+        return ids;
+    }
+
+    private static void recordToolCallResultGetIds(List<LlmToolCall> toolCalls, Set<String> out) {
+        if (toolCalls == null || toolCalls.isEmpty()) {
+            return;
+        }
+        for (LlmToolCall call : toolCalls) {
+            if (call != null
+                    && call.id() != null
+                    && !call.id().isBlank()
+                    && BuiltinToolIds.isToolCallResultGet(call.name())) {
+                out.add(call.id());
+            }
         }
     }
 

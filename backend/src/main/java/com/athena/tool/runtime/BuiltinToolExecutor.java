@@ -396,11 +396,13 @@ public class BuiltinToolExecutor {
             return validationErr;
         }
         String toolCallId = (String) arguments.get("tool_call_id");
-        boolean includeArguments = arguments.get("include_arguments") instanceof Boolean b ? b : true;
         String part = arguments.get("part") instanceof String p ? p : "result";
         String query = arguments.get("query") instanceof String q ? q : null;
         try {
             int offset = parseBoundedInt(arguments.get("offset"), 0, 0, Integer.MAX_VALUE);
+            boolean includeArguments = arguments.get("include_arguments") instanceof Boolean b
+                    ? b
+                    : offset == 0;
             int length = parseBoundedInt(
                     arguments.get("length"),
                     toolProperties.effectiveToolCallResultDefaultLength(),

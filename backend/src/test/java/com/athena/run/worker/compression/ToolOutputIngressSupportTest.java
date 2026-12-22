@@ -252,4 +252,29 @@ class ToolOutputIngressSupportTest {
         assertThat(result.content()).isEqualTo(expected);
         assertThat(result.offload().isPresent()).isFalse();
     }
+
+    @Test
+    void truncateMultiArrayJsonObjectReportsAllTopLevelArrayCounts() {
+        StringBuilder sb = new StringBuilder("{\"status\":\"ok\",\"requisitions\":[");
+        for (int i = 1; i <= 14; i++) {
+            if (i > 1) {
+                sb.append(',');
+            }
+            sb.append("{\"requisition_id\":\"REQ-2026-").append(String.format("%03d", i))
+                    .append("\",\"title\":\"岗位").append(i).append("\"}");
+        }
+        sb.append("],\"applications\":[");
+        for (int i = 1; i <= 62; i++) {
+            if (i > 1) {
+                sb.append(',');
+            }
+            sb.append("{\"application_id\":\"APP-2026-").append(String.format("%03d", i))
+                    .append("\",\"summary\":\"").append("投递详情".repeat(15)).append("\"}");
+        }
+        sb.append("]}");
+
+        String out = ToolOutputIngressSupport.truncateForContext("tc_snap", sb.toString(), 1200, true);
+
+        assertThat(out).contains("各数组字段条数: {requisitions=14, applications=62}");
+    }
 }

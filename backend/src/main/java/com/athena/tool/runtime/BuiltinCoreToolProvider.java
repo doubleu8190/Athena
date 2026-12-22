@@ -162,7 +162,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                   "properties": {
                     "tool_call_id": {"type": "string", "minLength": 1, "description": "历史工具调用的 tool_call_id"},
                     "part": {"type": "string", "enum": ["result", "arguments"], "description": "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"},
-                    "include_arguments": {"type": "boolean", "description": "part=result 时是否同时返回原始入参 JSON（默认 true）"},
+                    "include_arguments": {"type": "boolean", "description": "part=result 时是否同时返回原始入参 JSON（offset=0 时默认 true，分页续读 offset>0 时默认 false）"},
                     "offset": {"type": "integer", "minimum": 0, "description": "目标字段的字符起始偏移量（默认 0）"},
                     "length": {"type": "integer", "minimum": 1, "maximum": %d, "description": "本次读取的最大字符数（1-%d，默认 %d）"},
                     "query": {"type": "string", "maxLength": 200, "description": "可选关键词检索（按空格分词大小写不敏感匹配，返回最多 20 个命中片段及前后 2 行上下文）"}
@@ -233,7 +233,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
       new BuiltinToolSpec(
           BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID,
           "get_tool_call_result",
-          "按 tool_call_id 分片读取当前会话历史工具调用的原始入参与完整返回结果",
+          "按 tool_call_id 读取历史工具调用原值；查找特定字段或记录时优先传 query 按关键词精准匹配，仅在需要顺序浏览时再按 offset/length 分片读取",
           Map.of(),
           false),
       new BuiltinToolSpec(

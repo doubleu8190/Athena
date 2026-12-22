@@ -263,7 +263,7 @@ public final class ToolOutputIngressSupport {
         int trimmedLength = parsed.trimmed().length();
         if (root.isArray()) {
             return formatTruncatedJsonArray(
-                    toolCallId, root, null, Map.of(), trimmedLength, maxChars, hasRecallTool, offload);
+                    toolCallId, root, null, Map.of(), Map.of(), trimmedLength, maxChars, hasRecallTool, offload);
         }
         return root.isObject()
                 ? formatTruncatedJsonObject(
@@ -286,17 +286,21 @@ public final class ToolOutputIngressSupport {
             String toolCallId, JsonNode obj, int totalChars, int maxChars,
             boolean hasRecallTool, OffloadResult offload) {
         Map<String, String> statusSummary = new LinkedHashMap<>();
+        Map<String, Integer> arrayCounts = new LinkedHashMap<>();
         List<String> topKeys = new ArrayList<>();
-        PrimaryArrayHit arrayHit = inspectJsonObject(obj, topKeys, statusSummary);
+        PrimaryArrayHit arrayHit = inspectJsonObject(obj, topKeys, statusSummary, arrayCounts);
         if (arrayHit != null && arrayHit.array().size() >= 2) {
             return formatTruncatedJsonArray(
-                    toolCallId, arrayHit.array(), arrayHit.fieldName(), statusSummary,
+                    toolCallId, arrayHit.array(), arrayHit.fieldName(), statusSummary, arrayCounts,
                     totalChars, maxChars, hasRecallTool, offload);
         }
         StringBuilder sb = new StringBuilder("[JSON 对象已截断 | 原长度=").append(totalChars)
                 .append(" 字符 | 顶层键=").append(String.join(", ", topKeys)).append("]\n");
         if (!statusSummary.isEmpty()) {
             sb.append("关键状态字段: ").append(statusSummary).append("\n");
+        }
+        if (!arrayCounts.isEmpty()) {
+            sb.append("各数组字段条数: ").append(arrayCounts).append("\n");
         }
         String footer = buildFooter(toolCallId, hasRecallTool, offload, false);
         int previewBudget = Math.max(120, maxChars - sb.length() - footer.length() - 16);
@@ -305,6 +309,14 @@ public final class ToolOutputIngressSupport {
 
     private static PrimaryArrayHit inspectJsonObject(
             JsonNode obj, List<String> topKeys, Map<String, String> statusSummary) {
+        return inspectJsonObject(obj, topKeys, statusSummary, null);
+    }
+
+    private static PrimaryArrayHit inspectJsonObject(
+            JsonNode obj,
+            List<String> topKeys,
+            Map<String, String> statusSummary,
+            Map<String, Integer> arrayCounts) {
         PrimaryArrayHit best = null;
         Iterator<Map.Entry<String, JsonNode>> fields = obj.fields();
         while (fields.hasNext()) {
@@ -314,6 +326,9 @@ public final class ToolOutputIngressSupport {
             topKeys.add(key);
             if (val != null && val.isValueNode() && OBJECT_STATUS_KEYS.contains(key.toLowerCase(Locale.ROOT))) {
                 statusSummary.put(key, val.asText());
+            }
+            if (val != null && val.isArray() && arrayCounts != null) {
+                arrayCounts.put(key, val.size());
             }
             if (isBetterPrimaryArray(key, val, best, true)) {
                 best = new PrimaryArrayHit(key, val);
@@ -355,9 +370,10 @@ public final class ToolOutputIngressSupport {
 
     private static String formatTruncatedJsonArray(
             String toolCallId, JsonNode array, String wrapperField, Map<String, String> statusSummary,
-            int totalChars, int maxChars, boolean hasRecallTool, OffloadResult offload) {
+            Map<String, Integer> arrayCounts, int totalChars, int maxChars,
+            boolean hasRecallTool, OffloadResult offload) {
         int total = array.size();
-        String header = buildJsonArrayHeader(total, wrapperField, statusSummary, totalChars);
+        String header = buildJsonArrayHeader(total, wrapperField, statusSummary, arrayCounts, totalChars);
         String lastItem = total > 0 ? safePrefix(array.get(total - 1).toString(), Math.max(120, maxChars / 4)) : "";
         String footer = buildFooter(toolCallId, hasRecallTool, offload, true);
         int headBudget = Math.max(120, maxChars - header.length() - lastItem.length() - footer.length() - 260);
@@ -378,7 +394,8 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String buildJsonArrayHeader(
-            int total, String wrapperField, Map<String, String> statusSummary, int totalChars) {
+            int total, String wrapperField, Map<String, String> statusSummary,
+            Map<String, Integer> arrayCounts, int totalChars) {
         StringBuilder header = new StringBuilder("[JSON 数组已截断 | 总条数=").append(total);
         if (wrapperField != null) {
             header.append(" | 字段=").append(wrapperField);
@@ -386,6 +403,9 @@ public final class ToolOutputIngressSupport {
         header.append(" | 原长度=").append(totalChars).append(" 字符]\n");
         if (!statusSummary.isEmpty()) {
             header.append("状态字段: ").append(statusSummary).append("\n");
+        }
+        if (arrayCounts != null && arrayCounts.size() >= 2) {
+            header.append("各数组字段条数: ").append(arrayCounts).append("\n");
         }
         return header.toString();
     }

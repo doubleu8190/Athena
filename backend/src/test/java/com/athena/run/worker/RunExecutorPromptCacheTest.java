@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
+import com.athena.llm.client.LlmUsage;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.model.RunModels.RunUsageResponse;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
@@ -67,13 +67,13 @@ class RunExecutorPromptCacheTest {
         RunEntity freshRun = new RunEntity();
         RunExecutor.UsageAccumulator acc = RunExecutor.UsageAccumulator.fromRun(freshRun, 0L);
 
-        acc.record(new UsageInfo(100, 30, 130));
+        acc.record(new LlmUsage(100, 30, 130));
         RunUsage withoutCache = acc.toRunUsage();
         assertNull(withoutCache.cachedInputTokens());
         assertNull(RunUsageResponse.fromUsage(withoutCache, true).cachedInputTokens());
 
-        acc.record(new UsageInfo(120, 40, 160, 96));
-        acc.record(new UsageInfo(150, 25, 175, 120));
+        acc.record(new LlmUsage(120, 40, 160, 96));
+        acc.record(new LlmUsage(150, 25, 175, 120));
         RunUsage accumulated = acc.toRunUsage();
         assertEquals(370L, accumulated.inputTokens());
         assertEquals(95L, accumulated.outputTokens());
@@ -84,7 +84,7 @@ class RunExecutorPromptCacheTest {
         RunEntity resumedRun = new RunEntity();
         resumedRun.setUsage(accumulated);
         RunExecutor.UsageAccumulator resumed = RunExecutor.UsageAccumulator.fromRun(resumedRun, 3L);
-        resumed.record(new UsageInfo(50, 10, 60, 40));
+        resumed.record(new LlmUsage(50, 10, 60, 40));
         RunUsage afterResume = resumed.toRunUsage();
         assertEquals(420L, afterResume.inputTokens());
         assertEquals(105L, afterResume.outputTokens());

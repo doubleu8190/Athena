@@ -39,14 +39,21 @@ import com.athena.eval.service.EvalRunService;
 import com.athena.eval.service.EvalSessionImportService;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.client.LlmClient;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
+import com.athena.llm.model.LlmModels.LlmProviderCreateRequest;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
+import com.athena.llm.provider.LlmProviderDriverRegistry;
+import com.athena.llm.provider.StandardOpenAiDriver;
+import com.athena.llm.service.LlmProviderService;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.maintenance.service.SessionPurgeService;
@@ -345,8 +352,9 @@ public final class EvalIntegrationTestSupport {
             ObjectStorageService objectStorageService,
             LocalOpenAiServer openAiServer,
             LocalQdrantSentinelServer qdrantSentinel,
-            OpenAiStreamingClient openAiClient,
+            LlmClient openAiClient,
             ModelProfileService modelProfileService,
+            LlmProviderService providerService,
             MemoryService memoryService,
             MemoryIndexService memoryIndexService,
             SessionPurgeService sessionPurgeService,
@@ -457,8 +465,36 @@ public final class EvalIntegrationTestSupport {
         }
 
         @Bean
+        LlmProviderDriverRegistry llmProviderDriverRegistry(
+                OkHttpClient okHttpClient, ObjectMapper objectMapper) {
+            return LlmGatewayTestFactory.createDriverRegistry(okHttpClient, objectMapper);
+        }
+
+        @Bean
+        LlmProviderService llmProviderService(
+                LlmProviderMapper providerMapper,
+                LlmModelProfileVersionMapper profileMapper,
+                LlmProviderDriverRegistry driverRegistry,
+                AuthSessionMapper authSessionMapper,
+                UserMapper userMapper,
+                McpProperties mcpProperties,
+                PlatformTransactionManager transactionManager,
+                Clock clock) {
+            return new LlmProviderService(
+                    providerMapper,
+                    profileMapper,
+                    driverRegistry,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    mcpProperties,
+                    transactionManager,
+                    clock);
+        }
+
+        @Bean
         ModelProfileService modelProfileService(
                 LlmModelProfileVersionMapper profileMapper,
+                LlmProviderMapper providerMapper,
+                LlmProviderDriverRegistry driverRegistry,
                 LlmDefaultModelProfileMapper defaultMapper,
                 LlmCompressionPolicyVersionMapper policyVersionMapper,
                 LlmCurrentCompressionPolicyMapper currentPolicyMapper,
@@ -469,6 +505,8 @@ public final class EvalIntegrationTestSupport {
                 Clock clock) {
             return new ModelProfileService(
                     profileMapper,
+                    providerMapper,
+                    driverRegistry,
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
@@ -479,9 +517,8 @@ public final class EvalIntegrationTestSupport {
         }
 
         @Bean
-        OpenAiStreamingClient openAiStreamingClient(
-                OkHttpClient okHttpClient, LlmProperties llmProperties) {
-            return new OpenAiStreamingClient(okHttpClient, llmProperties);
+        LlmClient llmClient(OkHttpClient okHttpClient, LlmProperties llmProperties) {
+            return LlmGatewayTestFactory.createGateway(okHttpClient, llmProperties);
         }
 
         @Bean
@@ -704,7 +741,7 @@ public final class EvalIntegrationTestSupport {
 
         @Bean
         LlmJudgeGrader llmJudgeGrader(
-                ModelProfileService modelProfileService, OpenAiStreamingClient llmClient) {
+                ModelProfileService modelProfileService, LlmClient llmClient) {
             return new LlmJudgeGrader(modelProfileService, llmClient);
         }
 
@@ -915,8 +952,9 @@ public final class EvalIntegrationTestSupport {
                         objectStorageService,
                         openAiServer,
                         qdrantSentinel,
-                        appCtx.getBean(OpenAiStreamingClient.class),
+                        appCtx.getBean(LlmClient.class),
                         appCtx.getBean(ModelProfileService.class),
+                        appCtx.getBean(LlmProviderService.class),
                         appCtx.getBean(MemoryService.class),
                         appCtx.getBean(MemoryIndexService.class),
                         appCtx.getBean(SessionPurgeService.class),
@@ -1003,10 +1041,21 @@ public final class EvalIntegrationTestSupport {
 
     public static ModelProfileResponse seedDefaultModelProfile(
             EvalContext ctx, AuthContext admin, String name) {
+        LlmProviderResponse provider = ctx.providerService()
+                .createProvider(
+                        admin,
+                        new LlmProviderCreateRequest(
+                                "Eval Provider " + name,
+                                StandardOpenAiDriver.DRIVER_KEY,
+                                "sk-eval-test-key",
+                                "https://eval-judge.athena.test/v1",
+                                null,
+                                false))
+                .provider();
         ModelProfileCreateRequest req = new ModelProfileCreateRequest(
+                provider.id(),
                 name,
-                "https://eval-judge.athena.test/v1",
-                "sk-eval-test-key",
+                "chat_completions",
                 "gpt-4o-mini",
                 128_000,
                 TokenizerEncoding.O200K_BASE,
@@ -1017,12 +1066,18 @@ public final class EvalIntegrationTestSupport {
                 60,
                 180,
                 4,
+                null,
                 0.0,
                 true,
                 "Eval",
                 "Eval test model",
                 false);
         ModelProfileResponse created = ctx.modelProfileService().create(admin, req);
+        ctx.jdbc()
+                .update(
+                        "UPDATE llm_providers SET base_url = ? WHERE id = ?",
+                        ctx.openAiServer().baseUrl(),
+                        provider.id());
         ctx.jdbc()
                 .update(
                         "UPDATE llm_model_profile_versions SET base_url = ? WHERE id = ?",
@@ -1116,6 +1171,7 @@ public final class EvalIntegrationTestSupport {
                 McpToolMapper.class,
                 SystemPromptSettingMapper.class,
                 LlmModelProfileVersionMapper.class,
+                LlmProviderMapper.class,
                 LlmDefaultModelProfileMapper.class,
                 LlmCompressionPolicyVersionMapper.class,
                 LlmCurrentCompressionPolicyMapper.class,

@@ -6,6 +6,23 @@ import type {
   ModelProfile,
 } from "./model";
 
+export function protocolLabel(protocol: ModelProfile["protocol"]): string {
+  switch (protocol) {
+    case "chat_completions":
+      return "OpenAI Chat";
+    case "anthropic_messages":
+      return "Anthropic Messages";
+  }
+}
+
+export function syncStatusLabel(syncStatus: ModelProfile["sync_status"]): string {
+  return syncStatus === "missing_upstream" ? "上游已下线" : "正常";
+}
+
+export function syncSourceLabel(syncSource: ModelProfile["sync_source"]): string {
+  return syncSource === "synced" ? "目录同步" : "手动添加";
+}
+
 export function modelCapabilities(profile: ModelProfile): string[] {
   const capabilities: string[] = [];
   if (profile.supports_stream) {

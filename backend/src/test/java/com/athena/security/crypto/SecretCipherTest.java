@@ -47,7 +47,7 @@ class SecretCipherTest {
     void openFailsWhenPurposeOrOwnerDiffers() {
         SecretCipher cipher = new SecretCipher(KEY_32, 1);
         SecretCipher.SealedSecrets sealed =
-                cipher.seal("prof_1", SecretPurpose.LLM_API_KEY, Map.of("api_key", "sk-test"));
+                cipher.seal("prof_1", SecretPurpose.LLM_PROVIDER_API_KEY, Map.of("api_key", "sk-test"));
 
         SecretCipherException wrongPurpose =
                 assertThrows(
@@ -67,7 +67,7 @@ class SecretCipherTest {
                         () ->
                                 cipher.open(
                                         "prof_2",
-                                        SecretPurpose.LLM_API_KEY,
+                                        SecretPurpose.LLM_PROVIDER_API_KEY,
                                         sealed.ciphertext(),
                                         sealed.nonce(),
                                         sealed.keyVersion()));

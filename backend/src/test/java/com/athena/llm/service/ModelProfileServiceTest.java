@@ -10,8 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.config.JacksonConfig;
 import com.athena.llm.LlmPostgresTestSupport;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.entity.LlmProviderEntity;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
+import com.athena.llm.model.LlmModels.LlmProviderUpdatePatch;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
@@ -37,12 +40,25 @@ class ModelProfileServiceTest {
                             LlmPostgresTestSupport.seedUserWithActiveSession(
                                     ctx.jdbc(), "usr_sa", "ses_sa", UserRole.SUPER_ADMIN, now);
 
+                    LlmProviderResponse provider =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "OpenAI Main",
+                                    "https://api.openai.com/v1",
+                                    "sk-super-secret-key");
+                    LlmProviderEntity savedProvider = ctx.providerMapper().selectById(provider.id());
+                    assertNotNull(savedProvider);
+                    assertNotNull(savedProvider.getApiKeyCiphertext());
+                    assertNotNull(savedProvider.getApiKeyNonce());
+                    assertEquals(1, savedProvider.getApiKeyEncryptionKeyVersion());
+
                     ModelProfileCreateRequest req =
                             new ModelProfileCreateRequest(
+                                    provider.id(),
                                     "GPT-4o",
-                                    "https://api.openai.com/v1",
+                                    "chat_completions",
                                     "gpt-4o",
-                                    "sk-super-secret-key",
                                     128_000,
                                     TokenizerEncoding.O200K_BASE,
                                     true,
@@ -52,6 +68,7 @@ class ModelProfileServiceTest {
                                     60,
                                     300,
                                     4,
+                                    null,
                                     0.3,
                                     true,
                                     "通用旗舰",
@@ -61,12 +78,10 @@ class ModelProfileServiceTest {
                     ModelProfileResponse resp = ctx.modelProfileService().create(admin, req);
                     assertEquals("GPT-4o", resp.name());
                     assertEquals(LlmProtocol.CHAT_COMPLETIONS, resp.protocol());
+                    assertEquals(provider.id(), resp.providerId());
 
                     LlmModelProfileVersionEntity saved = ctx.profileMapper().selectById(resp.id());
                     assertNotNull(saved);
-                    assertNotNull(saved.getApiKeyCiphertext());
-                    assertNotNull(saved.getApiKeyNonce());
-                    assertEquals(1, saved.getApiKeyEncryptionKeyVersion());
 
                     RuntimeModelProfile runtime =
                             ctx.modelProfileService().resolveRuntimeCredentials(saved.getId());
@@ -91,15 +106,22 @@ class ModelProfileServiceTest {
                             LlmPostgresTestSupport.seedUserWithActiveSession(
                                     ctx.jdbc(), "usr_sa", "ses_sa", UserRole.SUPER_ADMIN, now);
 
+                    LlmProviderResponse provider =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "OpenAI Patch",
+                                    "https://api.openai.com/v1",
+                                    "sk-original");
                     ModelProfileResponse created =
                             ctx.modelProfileService()
                                     .create(
                                             admin,
                                             new ModelProfileCreateRequest(
+                                                    provider.id(),
                                                     "OldName",
-                                                    "https://api.openai.com/v1",
+                                                    "chat_completions",
                                                     "gpt-4o",
-                                                    "sk-original",
                                                     128_000,
                                                     TokenizerEncoding.O200K_BASE,
                                                     true,
@@ -110,29 +132,33 @@ class ModelProfileServiceTest {
                                                     300,
                                                     4,
                                                     null,
+                                                    null,
                                                     true,
                                                     null,
                                                     null,
                                                     false));
-                    LlmModelProfileVersionEntity before =
-                            ctx.profileMapper().selectById(created.id());
-                    byte[] origCiphertext = before.getApiKeyCiphertext().clone();
-                    byte[] origNonce = before.getApiKeyNonce().clone();
+                    LlmProviderEntity beforeProvider = ctx.providerMapper().selectById(provider.id());
+                    byte[] origCiphertext = beforeProvider.getApiKeyCiphertext().clone();
+                    byte[] origNonce = beforeProvider.getApiKeyNonce().clone();
+
+                    LlmProviderUpdatePatch providerPatch =
+                            LlmProviderUpdatePatch.fromJsonNode(
+                                    JacksonConfig.sharedJsonMapper()
+                                            .readTree("{\"name\":\"RenamedProvider\",\"api_key\":null}"));
+                    ctx.providerService().updateProvider(admin, provider.id(), providerPatch);
 
                     ModelProfileUpdatePatch patch =
                             ModelProfileUpdatePatch.fromJsonNode(
                                     JacksonConfig.sharedJsonMapper()
-                                            .readTree("{\"name\":\"NewName\",\"api_key\":null}"));
-
+                                            .readTree("{\"name\":\"NewName\"}"));
                     ModelProfileResponse updated =
                             ctx.modelProfileService().update(admin, created.id(), patch);
                     assertEquals("NewName", updated.name());
                     assertEquals(2, updated.version());
 
-                    LlmModelProfileVersionEntity after =
-                            ctx.profileMapper().selectById(created.id());
-                    assertArrayEquals(origCiphertext, after.getApiKeyCiphertext());
-                    assertArrayEquals(origNonce, after.getApiKeyNonce());
+                    LlmProviderEntity afterProvider = ctx.providerMapper().selectById(provider.id());
+                    assertArrayEquals(origCiphertext, afterProvider.getApiKeyCiphertext());
+                    assertArrayEquals(origNonce, afterProvider.getApiKeyNonce());
                     assertEquals(
                             "sk-original",
                             ctx.modelProfileService()
@@ -151,15 +177,23 @@ class ModelProfileServiceTest {
                             LlmPostgresTestSupport.seedUserWithActiveSession(
                                     ctx.jdbc(), "usr_sa", "ses_sa", UserRole.SUPER_ADMIN, now);
 
+                    LlmProviderResponse provider =
+                            LlmPostgresTestSupport.createOpenAiProvider(
+                                    ctx,
+                                    admin,
+                                    "OpenAI Catalog",
+                                    "https://api.openai.com/v1",
+                                    "sk-visible-secret");
+
                     ModelProfileResponse visible =
                             ctx.modelProfileService()
                                     .create(
                                             admin,
                                             new ModelProfileCreateRequest(
+                                                    provider.id(),
                                                     "推理模型",
-                                                    "https://api.openai.com/v1",
+                                                    "chat_completions",
                                                     "gpt-4o",
-                                                    "sk-visible-secret",
                                                     128_000,
                                                     TokenizerEncoding.O200K_BASE,
                                                     true,
@@ -170,6 +204,7 @@ class ModelProfileServiceTest {
                                                     300,
                                                     4,
                                                     null,
+                                                    null,
                                                     true,
                                                     "深度推理",
                                                     "擅长分析",
@@ -178,10 +213,10 @@ class ModelProfileServiceTest {
                             .create(
                                     admin,
                                     new ModelProfileCreateRequest(
+                                            provider.id(),
                                             "隐藏模型",
-                                            "https://api.openai.com/v1",
+                                            "chat_completions",
                                             "gpt-4o-mini",
-                                            "sk-hidden-secret",
                                             64_000,
                                             TokenizerEncoding.O200K_BASE,
                                             true,
@@ -191,6 +226,7 @@ class ModelProfileServiceTest {
                                             60,
                                             300,
                                             4,
+                                            null,
                                             null,
                                             false,
                                             null,

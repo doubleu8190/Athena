@@ -21,17 +21,17 @@ class SecretCipherExtendedTest {
         assertThatThrownBy(() -> SecretCipher.fromEncodedKey(Base64.getEncoder().encodeToString(new byte[16]), 1))
                 .isInstanceOf(SecretCipherException.class);
 
-        assertThatThrownBy(() -> cipher.seal(null, SecretPurpose.LLM_API_KEY, Map.of("k", "v")))
+        assertThatThrownBy(() -> cipher.seal(null, SecretPurpose.LLM_PROVIDER_API_KEY, Map.of("k", "v")))
                 .isInstanceOf(SecretCipherException.class);
         assertThatThrownBy(() -> cipher.seal("id1", null, Map.of("k", "v")))
                 .isInstanceOf(SecretCipherException.class);
 
-        SecretCipher.SealedSecrets sealed = cipher.seal("id1", SecretPurpose.LLM_API_KEY, Map.of("api_key", "sk-1"));
-        assertThat(cipher.open("id1", SecretPurpose.LLM_API_KEY, sealed.ciphertext(), sealed.nonce(), sealed.keyVersion()))
+        SecretCipher.SealedSecrets sealed = cipher.seal("id1", SecretPurpose.LLM_PROVIDER_API_KEY, Map.of("api_key", "sk-1"));
+        assertThat(cipher.open("id1", SecretPurpose.LLM_PROVIDER_API_KEY, sealed.ciphertext(), sealed.nonce(), sealed.keyVersion()))
                 .containsEntry("api_key", "sk-1");
 
         // Wrong owner/entity id -> AAD mismatch -> decryption failure
-        assertThatThrownBy(() -> cipher.open("id2", SecretPurpose.LLM_API_KEY, sealed.ciphertext(), sealed.nonce(), sealed.keyVersion()))
+        assertThatThrownBy(() -> cipher.open("id2", SecretPurpose.LLM_PROVIDER_API_KEY, sealed.ciphertext(), sealed.nonce(), sealed.keyVersion()))
                 .isInstanceOf(SecretCipherException.class);
 
         // Wrong purpose -> AAD mismatch
@@ -39,15 +39,15 @@ class SecretCipherExtendedTest {
                 .isInstanceOf(SecretCipherException.class);
 
         // Wrong key version
-        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_API_KEY, sealed.ciphertext(), sealed.nonce(), 99))
+        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_PROVIDER_API_KEY, sealed.ciphertext(), sealed.nonce(), 99))
                 .isInstanceOf(SecretCipherException.class);
 
         // Invalid nonce length
-        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_API_KEY, sealed.ciphertext(), new byte[4], 1))
+        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_PROVIDER_API_KEY, sealed.ciphertext(), new byte[4], 1))
                 .isInstanceOf(SecretCipherException.class);
 
         // Null ciphertext
-        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_API_KEY, null, sealed.nonce(), 1))
+        assertThatThrownBy(() -> cipher.open("id1", SecretPurpose.LLM_PROVIDER_API_KEY, null, sealed.nonce(), 1))
                 .isInstanceOf(SecretCipherException.class);
     }
 }

@@ -5,8 +5,10 @@ import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.client.LlmClient;
 import com.athena.llm.client.TokenCounter;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.RunIntegrationTestSupport.LocalStreamingOpenAiServer;
@@ -35,6 +37,9 @@ class ContextEpisodeEngineIntegrationTest {
     private static RuntimeModelProfile localProfile(String baseUrl, int contextWindow) {
         return new RuntimeModelProfile(
                 "llmprof_comp",
+                "llmprov_comp",
+                "openai_compatible",
+                LlmProtocol.CHAT_COMPLETIONS,
                 "Comp",
                 baseUrl,
                 "gpt-4o-mini",
@@ -48,6 +53,7 @@ class ContextEpisodeEngineIntegrationTest {
                 30,
                 120,
                 4,
+                null,
                 0.0,
                 false,
                 1);
@@ -60,7 +66,7 @@ class ContextEpisodeEngineIntegrationTest {
                 TestProperties.llm()
                         .compressionChunkMaxInputTokens(600)
                         .build();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -108,7 +114,7 @@ class ContextEpisodeEngineIntegrationTest {
                 TestProperties.llm()
                         .episodeFoldBatchSize(2)
                         .build();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -148,7 +154,7 @@ class ContextEpisodeEngineIntegrationTest {
             throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -240,7 +246,7 @@ class ContextEpisodeEngineIntegrationTest {
     void criticalViolationAfterRetryFallsBackToExtractiveAndPropagatesTokenUsage() throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -281,20 +287,23 @@ class ContextEpisodeEngineIntegrationTest {
     void nonStreamingTimeoutTriggersExtractiveFallback() throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         RuntimeModelProfile shortTimeoutProfile = new RuntimeModelProfile(
-                "llmprof_to", "Timeout", null, "gpt-4o-mini", "sk-test", 8192,
-                TokenizerEncoding.O200K_BASE, true, true, true, 512, 5, 10, 4, 0.0, false, 1);
+                "llmprof_to", "llmprov_to", "openai_compatible", LlmProtocol.CHAT_COMPLETIONS,
+                "Timeout", null, "gpt-4o-mini", "sk-test", 8192,
+                TokenizerEncoding.O200K_BASE, true, true, true, 512, 5, 10, 4, null, 0.0, false, 1);
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
             server.enqueueTimeout(6_500L);
             RuntimeModelProfile profile = new RuntimeModelProfile(
-                    shortTimeoutProfile.id(), shortTimeoutProfile.name(), server.baseUrl(),
+                    shortTimeoutProfile.id(), shortTimeoutProfile.providerId(),
+                    shortTimeoutProfile.driverKey(), shortTimeoutProfile.protocol(),
+                    shortTimeoutProfile.name(), server.baseUrl(),
                     shortTimeoutProfile.model(), shortTimeoutProfile.apiKey(),
                     shortTimeoutProfile.contextWindowTokens(), shortTimeoutProfile.tokenizerEncoding(),
-                    true, true, true, 512, 5, 10, 4, 0.0, false, 1);
+                    true, true, true, 512, 5, 10, 4, null, 0.0, false, 1);
             TurnSlice slice = new TurnSlice(
                     1, 1,
                     List.of(new SourceItem("seq:1", "user", "CAND-888 超时回退测试。")),

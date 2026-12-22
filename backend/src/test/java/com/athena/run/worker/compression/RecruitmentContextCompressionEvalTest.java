@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.file.service.SessionFileService;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.TokenCounter;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -55,6 +57,9 @@ class RecruitmentContextCompressionEvalTest {
     private static RuntimeModelProfile localProfile(String baseUrl) {
         return new RuntimeModelProfile(
                 "llmprof_eval",
+                "llmprov_eval",
+                "openai_compatible",
+                LlmProtocol.CHAT_COMPLETIONS,
                 "Eval",
                 baseUrl,
                 "gpt-4o-mini",
@@ -68,6 +73,7 @@ class RecruitmentContextCompressionEvalTest {
                 30,
                 120,
                 4,
+                null,
                 0.0,
                 false,
                 1);
@@ -77,7 +83,7 @@ class RecruitmentContextCompressionEvalTest {
     void evalCase1_eightCandidatesAntiContaminationAcrossThreeCompressions() throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         String[] scores = {"4.8分", "4.2分", "4.5分", "3.9分", "4.7分", "4.1分", "4.6分", "4.0分"};
@@ -162,7 +168,7 @@ class RecruitmentContextCompressionEvalTest {
     void evalCase2_offerUpgradeAndInterviewRescheduleSupersedeOldDecisions() throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -217,7 +223,7 @@ class RecruitmentContextCompressionEvalTest {
     void evalCase3_complianceGatesAndRejectedOfferRetainedAcrossFollowUpTurns() throws Exception {
         OkHttpClient http = new OkHttpClient();
         LlmProperties props = LlmProperties.defaults();
-        OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
+        LlmClient client = LlmGatewayTestFactory.createGateway(http, props);
         TokenCounter counter = new TokenCounter();
 
         try (LocalStreamingOpenAiServer server = new LocalStreamingOpenAiServer()) {
@@ -462,7 +468,7 @@ class RecruitmentContextCompressionEvalTest {
                     run.setContextCutoffSequence(100L);
                     run.setCompressionPolicyVersionId("cmp_eval_pii");
 
-                    List<ChatMessage> msgs =
+                    List<LlmMessage> msgs =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(run, runtime, null, "sys");
                     assertThat(msgs).isNotEmpty();

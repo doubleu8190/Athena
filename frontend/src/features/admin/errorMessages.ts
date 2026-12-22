@@ -3,10 +3,44 @@ import { createApiErrorMessage } from "../../shared/api/errorMessage";
 
 const ADMIN_ERROR_COPY: Record<string, string> = {
   admin_required: "管理员权限已失效，正在重新核验账号。",
+  llm_provider_not_found: "该 LLM 供应商不存在或已被删除。",
+  llm_provider_name_conflict: "已存在同名供应商，请更换名称。",
+  llm_provider_version_conflict:
+    "供应商配置已被其他管理员修改，请刷新最新配置后重试。",
+  llm_provider_driver_invalid: "不支持的供应商驱动类型，请重新选择。",
+  llm_provider_base_url_required: "该驱动类型必须填写服务端点 Base URL。",
+  llm_provider_base_url_invalid:
+    "Base URL 格式不合法，仅允许安全的 HTTPS 地址。",
+  llm_provider_credential_invalid:
+    "API Key 无效或超过 16 KiB 安全限制，请检查后重试。",
+  llm_provider_catalog_unsupported:
+    "当前供应商驱动不支持自动拉取模型目录，请前往「模型与压缩策略」手动添加模型。",
+  llm_provider_catalog_auth_failed:
+    "同步模型目录鉴权失败（401/403），请检查 API Key 是否有效。",
+  llm_provider_catalog_unavailable:
+    "上游模型目录服务暂时不可用或返回异常，请稍后重试。",
+  llm_provider_invalid:
+    "供应商配置参数不合法，请检查名称、驱动与端点设置。",
+  llm_provider_sync_failed: "同步上游模型目录失败，请检查地址与 API Key 后重试。",
+  llm_provider_disabled: "该供应商当前已停用，请先启用后再操作。",
+  llm_provider_in_use:
+    "该供应商下存在被系统默认、压缩策略或子智能体引用的模型，请先解除引用后再删除。",
+  llm_provider_in_use_by_default_model:
+    "该供应商包含系统默认对话模型，请先切换默认模型后再停用或删除。",
+  llm_provider_in_use_by_compression_policy:
+    "该供应商包含上下文压缩策略所用模型，请先更换压缩模型后再停用或删除。",
+  llm_provider_in_use_by_subagent:
+    "该供应商下存在被活跃子智能体绑定的模型，请先解除绑定后再删除。",
+  llm_protocol_invalid:
+    "调用协议不合法或当前供应商驱动不支持该协议，请重新选择。",
+  llm_protocol_unsupported_by_driver:
+    "所选供应商驱动不支持该协议，请切换协议或更换供应商。",
   llm_model_profile_invalid:
-    "模型配置不符合后端约束，请检查地址、API Key 和容量参数。",
+    "模型配置不符合后端约束，请检查协议、参数和容量限制。",
   llm_model_profile_conflict:
     "该模型配置与已有版本冲突，请检查名称或唯一配置字段。",
+  model_profile_model_conflict:
+    "该供应商下已存在相同模型标识的配置，请勿重复创建。",
   llm_model_profile_not_found:
     "该模型版本不存在、已停用，或不再满足默认模型条件。",
   model_profile_not_found: "该模型配置不存在或已被删除。",
@@ -19,7 +53,7 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   model_profile_in_use_by_subagent:
     "该模型仍被子智能体绑定，请先解除绑定后再删除。",
   llm_model_credential_unavailable:
-    "模型 API Key 未配置，无法创建版本。",
+    "供应商 API Key 未配置，无法执行操作。",
   llm_model_credential_invalid:
     "API Key 无效或超过 16 KiB 安全限制，请检查后重试。",
   llm_compression_policy_invalid:
@@ -145,6 +179,30 @@ export function isModelProfileVersionConflict(error: unknown): boolean {
     error.status === 409 &&
     error.detail === "model_profile_version_conflict"
   );
+}
+
+export function isProviderVersionConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.detail === "llm_provider_version_conflict"
+  );
+}
+
+export function isCatalogUnsupportedError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.detail === "llm_provider_catalog_unsupported"
+  );
+}
+
+export function providerSyncErrorMessage(
+  errorCode: string | null | undefined,
+): string {
+  if (!errorCode) {
+    return "未知错误";
+  }
+  return ADMIN_ERROR_COPY[errorCode] ?? errorCode;
 }
 
 export function isSubagentVersionConflict(error: unknown): boolean {

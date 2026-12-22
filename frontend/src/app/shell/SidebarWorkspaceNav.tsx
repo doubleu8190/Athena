@@ -8,6 +8,7 @@ import {
   Folder,
   Plug,
   Plus,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -37,6 +38,8 @@ const MAX_SIDEBAR_PROJECTS = 5;
 function AdminItemIcon({ icon }: { icon: ShellAdminIconKey }) {
   const className = "h-4 w-4 shrink-0";
   switch (icon) {
+    case "providers":
+      return <Server aria-hidden="true" className={className} />;
     case "models":
       return <SlidersHorizontal aria-hidden="true" className={className} />;
     case "prompts":

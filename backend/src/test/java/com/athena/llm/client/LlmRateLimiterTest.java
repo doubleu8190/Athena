@@ -9,7 +9,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;

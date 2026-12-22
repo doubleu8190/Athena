@@ -26,9 +26,23 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.common.SearchTextTokenizer;
 import com.athena.common.TextEmbeddingPort;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.llm.client.OpenAiStreamingClient;
+import com.athena.llm.LlmGatewayTestFactory;
+import com.athena.llm.client.LlmClient;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
+import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
+import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
+import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
+import com.athena.llm.model.LlmModels.LlmProviderCreateRequest;
+import com.athena.llm.model.LlmModels.LlmProviderResponse;
+import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
+import com.athena.llm.model.LlmModels.ModelProfileResponse;
+import com.athena.llm.provider.LlmProviderDriverRegistry;
+import com.athena.llm.provider.StandardOpenAiDriver;
+import com.athena.llm.service.LlmProviderService;
+import com.athena.llm.service.ModelProfileService;
 import com.athena.memory.client.MemoryQdrantClient;
 import com.athena.memory.service.MemoryIndexService;
 import com.athena.memory.service.MemoryService;
@@ -39,13 +53,6 @@ import com.athena.run.mapper.SessionContextEpisodeMapper;
 import com.athena.run.mapper.SessionContextLedgerMapper;
 import com.athena.run.worker.RunContextAssembler;
 import com.athena.security.model.AuthSessionPort;
-import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
-import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
-import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
-import com.athena.llm.mapper.LlmModelProfileVersionMapper;
-import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
-import com.athena.llm.model.LlmModels.ModelProfileResponse;
-import com.athena.llm.service.ModelProfileService;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
@@ -600,8 +607,9 @@ public final class RunIntegrationTestSupport {
             RunStreamNotificationHub notificationHub,
             Set<String> trackedRedisKeys,
             AnnotationConfigApplicationContext appCtx,
-            OpenAiStreamingClient openAiClient,
+            LlmClient openAiClient,
             ModelProfileService modelProfileService,
+            LlmProviderService providerService,
             ExecutionMessageWriter executionMessageWriter,
             AccessPolicyService accessPolicyService,
             SkillService skillService,
@@ -767,8 +775,36 @@ public final class RunIntegrationTestSupport {
         }
 
         @Bean
+        LlmProviderDriverRegistry llmProviderDriverRegistry(
+                OkHttpClient okHttpClient, ObjectMapper objectMapper) {
+            return LlmGatewayTestFactory.createDriverRegistry(okHttpClient, objectMapper);
+        }
+
+        @Bean
+        LlmProviderService llmProviderService(
+                LlmProviderMapper providerMapper,
+                LlmModelProfileVersionMapper profileMapper,
+                LlmProviderDriverRegistry driverRegistry,
+                AuthSessionMapper authSessionMapper,
+                UserMapper userMapper,
+                McpProperties mcpProperties,
+                PlatformTransactionManager transactionManager,
+                Clock clock) {
+            return new LlmProviderService(
+                    providerMapper,
+                    profileMapper,
+                    driverRegistry,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    mcpProperties,
+                    transactionManager,
+                    clock);
+        }
+
+        @Bean
         ModelProfileService modelProfileService(
                 LlmModelProfileVersionMapper profileMapper,
+                LlmProviderMapper providerMapper,
+                LlmProviderDriverRegistry driverRegistry,
                 LlmDefaultModelProfileMapper defaultMapper,
                 LlmCompressionPolicyVersionMapper policyVersionMapper,
                 LlmCurrentCompressionPolicyMapper currentPolicyMapper,
@@ -779,6 +815,8 @@ public final class RunIntegrationTestSupport {
                 Clock clock) {
             return new ModelProfileService(
                     profileMapper,
+                    providerMapper,
+                    driverRegistry,
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
@@ -789,9 +827,8 @@ public final class RunIntegrationTestSupport {
         }
 
         @Bean
-        OpenAiStreamingClient openAiStreamingClient(
-                OkHttpClient okHttpClient, LlmProperties llmProperties) {
-            return new OpenAiStreamingClient(okHttpClient, llmProperties);
+        LlmClient llmClient(OkHttpClient okHttpClient, LlmProperties llmProperties) {
+            return LlmGatewayTestFactory.createGateway(okHttpClient, llmProperties);
         }
 
         @Bean
@@ -849,7 +886,7 @@ public final class RunIntegrationTestSupport {
         AutoTitleService autoTitleService(
                 SessionMapper sessionMapper,
                 ModelProfileService modelProfileService,
-                OpenAiStreamingClient llmClient) {
+                LlmClient llmClient) {
             return new AutoTitleService(sessionMapper, modelProfileService, llmClient);
         }
 
@@ -1126,7 +1163,7 @@ public final class RunIntegrationTestSupport {
                 PreferenceService preferenceService,
                 ModelProfileService modelProfileService,
                 TokenCounter tokenCounter,
-                OpenAiStreamingClient llmClient,
+                LlmClient llmClient,
                 Clock clock,
                 UserMapper userMapper,
                 OrgService orgService,
@@ -1321,8 +1358,9 @@ public final class RunIntegrationTestSupport {
                                 notificationHub,
                                 trackedRedisKeys,
                                 appCtx,
-                                appCtx.getBean(OpenAiStreamingClient.class),
+                                appCtx.getBean(LlmClient.class),
                                 appCtx.getBean(ModelProfileService.class),
+                                appCtx.getBean(LlmProviderService.class),
                                 appCtx.getBean(ExecutionMessageWriter.class),
                                 appCtx.getBean(AccessPolicyService.class),
                                 appCtx.getBean(SkillService.class),
@@ -1445,11 +1483,23 @@ public final class RunIntegrationTestSupport {
 
     public static ModelProfileResponse seedDefaultModelProfile(
             RunContext ctx, AuthContext admin, String name) {
+        LlmProviderResponse provider =
+                ctx.providerService()
+                        .createProvider(
+                                admin,
+                                new LlmProviderCreateRequest(
+                                        "Run Provider " + name,
+                                        StandardOpenAiDriver.DRIVER_KEY,
+                                        "sk-run-test-key",
+                                        "https://run-test.athena.test/v1",
+                                        null,
+                                        false))
+                        .provider();
         ModelProfileCreateRequest req =
                 new ModelProfileCreateRequest(
+                        provider.id(),
                         name,
-                        "https://run-test.athena.test/v1",
-                        "sk-run-test-key",
+                        "chat_completions",
                         "gpt-4o-mini",
                         128_000,
                         TokenizerEncoding.O200K_BASE,
@@ -1460,12 +1510,18 @@ public final class RunIntegrationTestSupport {
                         60,
                         180,
                         4,
+                        null,
                         0.0,
                         true,
                         "General",
                         "Run integration test model",
                         false);
         ModelProfileResponse created = ctx.modelProfileService().create(admin, req);
+        ctx.jdbc()
+                .update(
+                        "UPDATE llm_providers SET base_url = ? WHERE id = ?",
+                        ctx.openAiServer().baseUrl(),
+                        provider.id());
         ctx.jdbc()
                 .update(
                         "UPDATE llm_model_profile_versions SET base_url = ? WHERE id = ?",
@@ -1514,19 +1570,27 @@ public final class RunIntegrationTestSupport {
                     } else {
                         modelProfileId = "llmprof_seed";
                         jdbc.update(
-                                "INSERT INTO llm_model_profile_versions (id, name, protocol,"
-                                        + " base_url, model, api_key_ciphertext, api_key_nonce,"
-                                        + " api_key_encryption_key_version, context_window_tokens,"
+                                "INSERT INTO llm_providers (id, name, driver_key, base_url,"
+                                        + " api_key_ciphertext, api_key_nonce,"
+                                        + " api_key_encryption_key_version, enabled, created_at,"
+                                        + " updated_at) VALUES ('llmprov_seed', 'Seed Provider',"
+                                        + " 'openai', 'http://localhost/v1', ?, ?, 1, true, ?, ?)"
+                                        + " ON CONFLICT (id) DO NOTHING",
+                                new byte[] {1, 2, 3, 4},
+                                new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+                                ts,
+                                ts);
+                        jdbc.update(
+                                "INSERT INTO llm_model_profile_versions (id, provider_id, name,"
+                                        + " protocol, base_url, model, context_window_tokens,"
                                         + " tokenizer_encoding, max_output_tokens,"
                                         + " request_timeout_seconds, execution_timeout_seconds,"
-                                        + " max_concurrency, created_at, updated_at) VALUES (?,"
-                                        + " 'Seed Model', 'chat_completions',"
-                                        + " 'http://localhost/v1', 'gpt-4o-mini', ?, ?, 1, 128000,"
+                                        + " max_concurrency, created_at, updated_at) VALUES (?"
+                                        + ", 'llmprov_seed', 'Seed Model', 'chat_completions',"
+                                        + " 'http://localhost/v1', 'gpt-4o-mini', 128000,"
                                         + " 'o200k_base', 4096, 60, 180, 4, ?, ?) ON CONFLICT (id)"
                                         + " DO NOTHING",
                                 modelProfileId,
-                                new byte[] {1, 2, 3, 4},
-                                new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
                                 ts,
                                 ts);
                     }
@@ -1720,6 +1784,7 @@ public final class RunIntegrationTestSupport {
                 SystemPromptSettingMapper.class,
                 SystemPromptVersionMapper.class,
                 LlmModelProfileVersionMapper.class,
+                LlmProviderMapper.class,
                 LlmDefaultModelProfileMapper.class,
                 LlmCompressionPolicyVersionMapper.class,
                 LlmCurrentCompressionPolicyMapper.class,

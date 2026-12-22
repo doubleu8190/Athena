@@ -1,6 +1,8 @@
 import type {
   AdminTool,
   CompressionPolicy,
+  LlmProvider,
+  LlmProviderDriver,
   McpServer,
   ModelProfile,
   SystemPromptVersion,
@@ -21,6 +23,45 @@ export const TEST_ADMIN: User = makeSuperAdmin({
   id: "admin-1",
 });
 
+export function makeLlmProviderDriver(
+  overrides: Partial<LlmProviderDriver> = {},
+): LlmProviderDriver {
+  return {
+    key: "standard_openai",
+    display_name: "Standard OpenAI",
+    supported_protocols: ["chat_completions"],
+    default_protocol: "chat_completions",
+    default_base_urls: {
+      chat_completions: "https://api.openai.com/v1",
+    },
+    default_catalog_base_url: null,
+    requires_base_url: false,
+    auth_hint: "Bearer API Key",
+    ...overrides,
+  };
+}
+
+export function makeLlmProvider(
+  overrides: Partial<LlmProvider> & Pick<LlmProvider, "id" | "name">,
+): LlmProvider {
+  return {
+    base_url: "https://llm.example/v1",
+    catalog_base_url: null,
+    created_at: "2026-11-08T08:00:00Z",
+    driver_display_name: "Standard OpenAI",
+    driver_key: "standard_openai",
+    enabled: true,
+    enabled_models: 1,
+    last_sync_error: null,
+    last_sync_status: "success",
+    last_synced_at: "2026-11-08T08:05:00Z",
+    total_models: 1,
+    updated_at: "2026-11-08T08:05:00Z",
+    version: 1,
+    ...overrides,
+  };
+}
+
 export function makeModelProfile(
   overrides: Partial<ModelProfile> & Pick<ModelProfile, "id" | "name">,
 ): ModelProfile {
@@ -28,13 +69,18 @@ export function makeModelProfile(
     base_url: "https://llm.example/v1",
     context_window_tokens: 128_000,
     created_at: "2026-11-08T08:00:00Z",
+    driver_key: "standard_openai",
     enabled: true,
     execution_timeout_seconds: 300,
+    last_synced_at: null,
     max_concurrency: 4,
     max_output_tokens: 8_192,
     max_rpm: null,
     model: "atlas-main",
     protocol: "chat_completions",
+    provider_enabled: true,
+    provider_id: "provider-1",
+    provider_name: "默认供应商",
     request_timeout_seconds: 120,
     scenario_description: null,
     scenario_label: null,
@@ -42,6 +88,8 @@ export function makeModelProfile(
     supports_stream: true,
     supports_tools: true,
     supports_vision: false,
+    sync_source: "manual",
+    sync_status: "active",
     temperature: null,
     tokenizer_encoding: "o200k_base",
     updated_at: "2026-11-08T08:00:00Z",

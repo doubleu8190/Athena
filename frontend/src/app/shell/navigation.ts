@@ -11,6 +11,7 @@ export const SIDEBAR_COLLAPSED_STORAGE_KEY = "athena.shell.sidebar-collapsed";
 export const DESKTOP_BREAKPOINT_PX = DEFAULT_DESKTOP_BREAKPOINT_PX;
 
 export type ShellAdminIconKey =
+  | "providers"
   | "models"
   | "prompts"
   | "mcp"
@@ -35,8 +36,9 @@ export interface AdminNavigationSection {
   title: string;
 }
 
-/** 超级管理员完整 6 项企业级后台导航入口。 */
+/** 超级管理员完整企业级后台导航入口。 */
 export const SUPER_ADMIN_NAVIGATION: ShellAdminNavItem[] = [
+  { icon: "providers", label: "LLM 供应商", to: "/admin/providers" },
   { icon: "models", label: "模型与压缩策略", to: "/admin/models" },
   { icon: "prompts", label: "系统提示词", to: "/admin/system-prompts" },
   { icon: "mcp", label: "MCP 服务", to: "/admin/mcp" },

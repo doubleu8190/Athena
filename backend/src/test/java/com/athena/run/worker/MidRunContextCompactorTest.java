@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -43,6 +47,9 @@ class MidRunContextCompactorTest {
     private static RuntimeModelProfile runtime(int window, int maxOut) {
         return new RuntimeModelProfile(
                 "llmprof_1",
+                "llmprov_1",
+                "openai_compatible",
+                LlmProtocol.CHAT_COMPLETIONS,
                 "Test",
                 "https://api.example.com/v1",
                 "gpt-test",
@@ -56,6 +63,7 @@ class MidRunContextCompactorTest {
                 60,
                 300,
                 4,
+                null,
                 0.2,
                 false,
                 1);
@@ -85,21 +93,11 @@ class MidRunContextCompactorTest {
     }
 
     private static void appendToolRound(
-            List<ChatMessage> messages, String callId, String resultText) {
+            List<LlmMessage> messages, String callId, String resultText) {
         messages.add(
-                new ChatMessage(
-                        "assistant",
-                        "",
-                        null,
-                        List.of(
-                                Map.of(
-                                        "id",
-                                        callId,
-                                        "type",
-                                        "function",
-                                        "function",
-                                        Map.of("name", "fetch_data", "arguments", "{}")))));
-        messages.add(ChatMessage.ofToolResult(callId, resultText));
+                LlmMessage.ofAssistantToolCalls(
+                        "", List.of(new LlmToolCall(callId, "fetch_data", "{}"))));
+        messages.add(LlmMessage.ofToolResult(callId, resultText));
     }
 
     @Test
@@ -124,12 +122,12 @@ class MidRunContextCompactorTest {
 
     @Test
     void doesNotMutateMessagesBelowEffectiveTriggerForKvCachePreservation() {
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.ofText("system", "sys"));
-        messages.add(ChatMessage.ofText("user", "hi"));
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "hi"));
         appendToolRound(messages, "call_1", "short result");
 
-        String originalToolContent = (String) messages.get(3).content();
+        String originalToolContent = messages.get(3).plainText();
 
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
@@ -143,26 +141,21 @@ class MidRunContextCompactorTest {
                 null,
                 CompressionEventListener.NOOP);
 
-        assertEquals(originalToolContent, messages.get(3).content());
+        assertEquals(originalToolContent, messages.get(3).plainText());
     }
 
     @Test
     void microcompactClearsOlderToolOutputsAndAdaptsRecallHint() {
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.ofText("system", "sys"));
-        messages.add(ChatMessage.ofText("user", "analyze"));
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
         String bigPayload = "DATA_ROW_12345 ".repeat(120);
         appendToolRound(messages, "call_old", bigPayload);
         appendToolRound(messages, "call_recent_1", "recent_1");
         appendToolRound(messages, "call_recent_2", "recent_2");
 
-        List<Map<String, Object>> toolsWithRecall =
-                List.of(
-                        Map.of(
-                                "type",
-                                "function",
-                                "function",
-                                Map.of("name", "get_tool_call_result")));
+        List<LlmToolDefinition> toolsWithRecall =
+                List.of(new LlmToolDefinition("get_tool_call_result", "", Map.of("type", "object")));
 
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
@@ -176,18 +169,18 @@ class MidRunContextCompactorTest {
                 null,
                 CompressionEventListener.NOOP);
 
-        String clearedOld = (String) messages.get(3).content();
+        String clearedOld = messages.get(3).plainText();
         assertTrue(clearedOld.contains("旧工具输出已清理"));
         assertTrue(clearedOld.contains("get_tool_call_result(tool_call_id=\"call_old\")"));
-        assertEquals("recent_1", messages.get(5).content());
-        assertEquals("recent_2", messages.get(7).content());
+        assertEquals("recent_1", messages.get(5).plainText());
+        assertEquals("recent_2", messages.get(7).plainText());
     }
 
     @Test
     void microcompactOmitsRecallHintWhenRecallToolNotMounted() {
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.ofText("system", "sys"));
-        messages.add(ChatMessage.ofText("user", "analyze"));
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
         appendToolRound(messages, "call_old", "DATA_ROW_98765 ".repeat(120));
         appendToolRound(messages, "call_recent_1", "r1");
         appendToolRound(messages, "call_recent_2", "r2");
@@ -204,7 +197,7 @@ class MidRunContextCompactorTest {
                 null,
                 CompressionEventListener.NOOP);
 
-        String clearedOld = (String) messages.get(3).content();
+        String clearedOld = messages.get(3).plainText();
         assertTrue(clearedOld.contains("旧工具输出已清理"));
         assertFalse(clearedOld.contains("get_tool_call_result"));
     }
@@ -227,9 +220,9 @@ class MidRunContextCompactorTest {
                                             + "\"ledger_patches\":[{\"kind\":\"goal\",\"op\":\"upsert\",\"id\":\"G1\",\"subject\":null,\"text\":\"完成分析\",\"status\":\"active\",\"supersedes_id\":null,\"evidence_ref\":\"tool_call_id:call_1\",\"verbatim_spans\":[\"AAAA\"]}],"
                                             + "\"evidence_refs\":[\"tool_call_id:call_1\"]}");
 
-                    List<ChatMessage> messages = new ArrayList<>();
-                    messages.add(ChatMessage.ofText("system", "sys"));
-                    messages.add(ChatMessage.ofText("user", "analyze"));
+                    List<LlmMessage> messages = new ArrayList<>();
+                    messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+                    messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
                     appendToolRound(messages, "call_1", "A".repeat(400));
                     appendToolRound(messages, "call_2", "B".repeat(400));
                     appendToolRound(messages, "call_3", "C".repeat(400));
@@ -277,12 +270,12 @@ class MidRunContextCompactorTest {
                             null);
 
                     assertEquals(8, messages.size());
-                    String summaryContent = (String) messages.get(2).content();
+                    String summaryContent = messages.get(2).plainText();
                     assertTrue(summaryContent.contains("<run_execution_summary>"));
                     assertTrue(summaryContent.contains("<working_state_ledger"));
                     assertTrue(summaryContent.contains("<context_episodes>"));
-                    assertEquals("recent_4", messages.get(5).content());
-                    assertEquals("recent_5", messages.get(7).content());
+                    assertEquals("recent_4", messages.get(5).plainText());
+                    assertEquals("recent_5", messages.get(7).plainText());
                     assertEquals(3, midState.compactedThroughRound());
                     assertFalse(midState.activeEpisodes().isEmpty());
                     assertEquals(
@@ -315,9 +308,9 @@ class MidRunContextCompactorTest {
                     // 上游返回错误，触发确定性兜底
                     ctx.openAiServer().enqueueError(500, "{\"error\":\"boom\"}");
 
-                    List<ChatMessage> messages = new ArrayList<>();
-                    messages.add(ChatMessage.ofText("system", "sys"));
-                    messages.add(ChatMessage.ofText("user", "analyze"));
+                    List<LlmMessage> messages = new ArrayList<>();
+                    messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+                    messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
                     appendToolRound(messages, "call_1", "Z".repeat(500));
                     appendToolRound(messages, "call_2", "Y".repeat(500));
                     appendToolRound(messages, "call_3", "recent_3");
@@ -341,8 +334,8 @@ class MidRunContextCompactorTest {
                             messages.stream()
                                     .anyMatch(
                                             m ->
-                                                    "tool".equals(m.role())
-                                                            && "recent_3".equals(m.content())));
+                                                    m.role() == LlmRole.TOOL
+                                                            && "recent_3".equals(m.plainText())));
                 });
     }
 
@@ -377,12 +370,12 @@ class MidRunContextCompactorTest {
                     MidRunCompressionState initialState = new MidRunCompressionState(
                             4, WorkingStateLedger.empty(), List.of(ep1, ep2));
 
-                    List<ChatMessage> messages = new ArrayList<>();
-                    messages.add(ChatMessage.ofText("system", "sys"));
-                    messages.add(ChatMessage.ofText("user", "analyze"));
-                    messages.add(ChatMessage.ofText("user", "<reference_context><run_execution_summary>"
+                    List<LlmMessage> messages = new ArrayList<>();
+                    messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+                    messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
+                    messages.add(LlmMessage.ofText(LlmRole.USER, "<reference_context><run_execution_summary>"
                             + "L0".repeat(300) + "</run_execution_summary></reference_context>"));
-                    messages.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
+                    messages.add(LlmMessage.ofText(LlmRole.ASSISTANT, RunContextAssembler.REFERENCE_CONTEXT_ACK));
                     appendToolRound(messages, "call_recent", "ok");
 
                     MidRunCompressionState updated = MidRunContextCompactor.compactIfNeeded(
@@ -412,9 +405,9 @@ class MidRunContextCompactorTest {
     void reusesMessageTokenCacheAcrossRoundsAndCountsOnlyChangedMessages() {
         CountingTokenCounter counting = new CountingTokenCounter();
         MessageTokenCache cache = new MessageTokenCache(counting, TokenizerEncoding.O200K_BASE.value());
-        List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.ofText("system", "sys"));
-        messages.add(ChatMessage.ofText("user", "analyze"));
+        List<LlmMessage> messages = new ArrayList<>();
+        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
+        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
         appendToolRound(messages, "call_1", "short result");
 
         MidRunContextCompactor.compactIfNeeded(
@@ -434,7 +427,7 @@ class MidRunContextCompactorTest {
                 cache);
         int callsAfterFirstCheck = counting.countCalls;
         assertEquals(
-                ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, "o200k_base"),
+                ContextBudgetCalculator.countMessagesTokens(messages, tokenCounter, "o200k_base"),
                 cache.totalTokens());
 
         MidRunContextCompactor.compactIfNeeded(

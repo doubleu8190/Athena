@@ -1,13 +1,15 @@
 package com.athena.run.worker;
 
-
-import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.worker.ContextBudgetCalculator.BudgetSpec;
 import java.util.List;
@@ -19,6 +21,9 @@ class ContextBudgetCalculatorTest {
     private static RuntimeModelProfile profile(int window, int maxOut) {
         return new RuntimeModelProfile(
                 "llmprof_1",
+                "llmprov_1",
+                "openai_compatible",
+                LlmProtocol.CHAT_COMPLETIONS,
                 "Test Model",
                 "https://api.example.com/v1",
                 "gpt-test",
@@ -32,6 +37,7 @@ class ContextBudgetCalculatorTest {
                 60,
                 300,
                 4,
+                null,
                 0.2,
                 false,
                 1);
@@ -80,20 +86,16 @@ class ContextBudgetCalculatorTest {
     @Test
     void countsToolsSchemaAndToolCallMessages() {
         TokenCounter counter = new TokenCounter();
-        List<Map<String, Object>> tools = List.of(
-                Map.of(
-                        "type", "function",
-                        "function", Map.of("name", "search", "description", "Search docs")));
+        List<LlmToolDefinition> tools = List.of(
+                new LlmToolDefinition("search", "Search docs", Map.of("type", "object")));
         int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, counter, "o200k_base");
         assertTrue(toolsTokens > 0);
         assertEquals(0, ContextBudgetCalculator.countToolsTokens(List.of(), counter, "o200k_base"));
 
-        ChatMessage assistantWithCalls = new ChatMessage(
-                "assistant",
+        LlmMessage assistantWithCalls = LlmMessage.ofAssistantToolCalls(
                 "",
-                null,
-                List.of(Map.of("id", "call_1", "type", "function", "function", Map.of("name", "search", "arguments", "{\"q\":\"athena\"}"))));
-        int msgTokens = ContextBudgetCalculator.countChatMessageTokens(assistantWithCalls, counter, "o200k_base");
+                List.of(new LlmToolCall("call_1", "search", "{\"q\":\"athena\"}")));
+        int msgTokens = ContextBudgetCalculator.countMessageTokens(assistantWithCalls, counter, "o200k_base");
         assertTrue(msgTokens > 4);
     }
 }

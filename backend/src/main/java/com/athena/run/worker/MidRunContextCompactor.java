@@ -2,7 +2,11 @@ package com.athena.run.worker;
 
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.properties.LlmProperties;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.LlmContentPart;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -56,9 +60,9 @@ public final class MidRunContextCompactor {
             RunEntity run,
             RuntimeModelProfile runtime,
             LlmCompressionPolicyVersionEntity policy,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int prefixEndIndex,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
@@ -76,9 +80,9 @@ public final class MidRunContextCompactor {
             RuntimeModelProfile runtime,
             LlmCompressionPolicyVersionEntity policy,
             LlmProperties llmProperties,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int prefixEndIndex,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
@@ -96,9 +100,9 @@ public final class MidRunContextCompactor {
             RuntimeModelProfile runtime,
             LlmCompressionPolicyVersionEntity policy,
             LlmProperties llmProperties,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int prefixEndIndex,
-            List<Map<String, Object>> tools,
+            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
@@ -186,7 +190,7 @@ public final class MidRunContextCompactor {
                 .resolveRuntimeCredentials(ctx.policy().getCompressionModelProfileId());
         MidRunChunkResult chunkRes = ContextEpisodeEngine.compressMidRunChunk(
                 startRound, endRound, currentState.ledger(), slices,
-                compProfile, ctx.props(), ctx.contextAssembler().getLlmClient());
+                compProfile, ctx.props(), ctx.contextAssembler().getLlmClient(), ctx.run().getSessionId());
 
         List<MidRunEpisode> nextEpisodes = new ArrayList<>(currentState.activeEpisodes());
         nextEpisodes.add(chunkRes.episode());
@@ -250,7 +254,8 @@ public final class MidRunContextCompactor {
             return false;
         }
         Optional<MidRunFoldOutcome> foldRes = ContextEpisodeEngine.foldMidRunEpisodesIfPossible(
-                mutableEpisodes, ctx.props(), compProfile, ctx.contextAssembler().getLlmClient());
+                mutableEpisodes, ctx.props(), compProfile,
+                ctx.contextAssembler().getLlmClient(), ctx.run().getSessionId());
         if (foldRes.isEmpty()) {
             return false;
         }
@@ -280,21 +285,28 @@ public final class MidRunContextCompactor {
         int targetIdx = -1;
         int maxLen = 400;
         for (int i = ctx.safePrefixEnd(); i < ctx.messages().size(); i++) {
-            ChatMessage msg = ctx.messages().get(i);
-            if (msg != null && msg.content() instanceof String text && text.length() > maxLen) {
-                maxLen = text.length();
-                targetIdx = i;
+            LlmMessage msg = ctx.messages().get(i);
+            if (msg != null) {
+                String text = msg.plainText();
+                if (text.length() > maxLen) {
+                    maxLen = text.length();
+                    targetIdx = i;
+                }
             }
         }
         if (targetIdx < 0) {
             return false;
         }
-        ChatMessage msg = ctx.messages().get(targetIdx);
-        String text = (String) msg.content();
+        LlmMessage msg = ctx.messages().get(targetIdx);
+        String text = msg.plainText();
         int nextLimit = Math.max(200, text.length() / 2);
         String truncated = ToolOutputIngressSupport.truncateForContext(msg.toolCallId(), text, nextLimit,
                 ctx.hasRecallTool());
-        ctx.messages().set(targetIdx, new ChatMessage(msg.role(), truncated, msg.toolCallId(), msg.toolCalls()));
+        ctx.messages().set(targetIdx, new LlmMessage(
+                msg.role(),
+                List.of(new LlmContentPart.TextPart(truncated)),
+                msg.toolCallId(),
+                msg.toolCalls()));
         return true;
     }
 
@@ -304,8 +316,8 @@ public final class MidRunContextCompactor {
         Set<String> missingFromMemory = new LinkedHashSet<>();
         for (ToolRoundSpan span : olderRounds) {
             for (int i = span.startIdx(); i < span.endExclusive(); i++) {
-                ChatMessage msg = ctx.messages().get(i);
-                if ("tool".equals(msg.role()) && msg.toolCallId() != null
+                LlmMessage msg = ctx.messages().get(i);
+                if (msg.role() == LlmRole.TOOL && msg.toolCallId() != null
                         && !ctx.rawOutputs().containsKey(msg.toolCallId())) {
                     missingFromMemory.add(msg.toolCallId());
                 }
@@ -332,15 +344,15 @@ public final class MidRunContextCompactor {
         int tokens = 0;
 
         for (int i = span.startIdx(); i < span.endExclusive(); i++) {
-            ChatMessage msg = ctx.messages().get(i);
-            if ("assistant".equals(msg.role())) {
-                String text = ContextBudgetCalculator.extractContentText(msg.content());
+            LlmMessage msg = ctx.messages().get(i);
+            if (msg.role() == LlmRole.ASSISTANT) {
+                String text = msg.plainText();
                 if (!text.isBlank()) {
                     items.add(new SourceItem("round:" + roundNo, "assistant", text));
                     tokens += ctx.tokenCounter().countTokens(text, ctx.encoding());
                 }
                 collectProtocolToolsFromAssistant(msg, toolRecords);
-            } else if ("tool".equals(msg.role()) && msg.toolCallId() != null) {
+            } else if (msg.role() == LlmRole.TOOL && msg.toolCallId() != null) {
                 String raw = resolveRawToolOutput(msg, ctx.rawOutputs(), dbRaw, maxToolChars, ctx.hasRecallTool());
                 items.add(new SourceItem("tool_call_id:" + msg.toolCallId(), "tool", raw));
                 tokens += ctx.tokenCounter().countTokens(raw, ctx.encoding());
@@ -350,7 +362,7 @@ public final class MidRunContextCompactor {
     }
 
     private static String resolveRawToolOutput(
-            ChatMessage msg, Map<String, String> memRaw, Map<String, String> dbRaw,
+            LlmMessage msg, Map<String, String> memRaw, Map<String, String> dbRaw,
             int maxToolChars, boolean hasRecallTool) {
         String tcId = msg.toolCallId();
         String raw = memRaw.get(tcId);
@@ -358,22 +370,19 @@ public final class MidRunContextCompactor {
             raw = dbRaw.get(tcId);
         }
         if (raw == null || raw.isBlank()) {
-            String current = ContextBudgetCalculator.extractContentText(msg.content());
+            String current = msg.plainText();
             return current.startsWith(CLEARED_PREFIX) ? "" : current;
         }
         return ToolOutputIngressSupport.truncateForContext(tcId, raw, maxToolChars, hasRecallTool);
     }
 
-    private static void collectProtocolToolsFromAssistant(ChatMessage msg, List<ProtocolToolRecord> out) {
-        if (msg.toolCalls() == null) {
+    private static void collectProtocolToolsFromAssistant(LlmMessage msg, List<ProtocolToolRecord> out) {
+        if (msg.toolCalls() == null || msg.toolCalls().isEmpty()) {
             return;
         }
-        for (Map<String, Object> tc : msg.toolCalls()) {
-            String id = tc.get("id") instanceof String s ? s : null;
-            String fnName = "";
-            if (tc.get("function") instanceof Map<?, ?> fn && fn.get("name") instanceof String n) {
-                fnName = n;
-            }
+        for (LlmToolCall tc : msg.toolCalls()) {
+            String id = tc.id();
+            String fnName = tc.name() != null ? tc.name() : "";
             if (id != null && !id.isBlank()) {
                 out.add(new ProtocolToolRecord(id, fnName, "completed", null));
             }
@@ -381,7 +390,7 @@ public final class MidRunContextCompactor {
     }
 
     private static boolean clearOldToolResults(
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int prefixEndIndex,
             int keepRecentRounds,
             boolean hasRecallTool,
@@ -395,9 +404,12 @@ public final class MidRunContextCompactor {
         for (int r = 0; r < clearEndRound; r++) {
             ToolRoundSpan span = rounds.get(r);
             for (int idx = span.startIdx(); idx < span.endExclusive(); idx++) {
-                ChatMessage msg = messages.get(idx);
-                if (!"tool".equals(msg.role()) || !(msg.content() instanceof String raw)
-                        || raw.startsWith(CLEARED_PREFIX)) {
+                LlmMessage msg = messages.get(idx);
+                if (msg.role() != LlmRole.TOOL) {
+                    continue;
+                }
+                String raw = msg.plainText();
+                if (raw.startsWith(CLEARED_PREFIX)) {
                     continue;
                 }
                 if (msg.toolCallId() != null) {
@@ -407,7 +419,7 @@ public final class MidRunContextCompactor {
                 if (raw.length() <= placeholder.length()) {
                     continue;
                 }
-                messages.set(idx, ChatMessage.ofToolResult(msg.toolCallId(), placeholder));
+                messages.set(idx, LlmMessage.ofToolResult(msg.toolCallId(), placeholder));
                 clearedAny = true;
             }
         }
@@ -423,13 +435,13 @@ public final class MidRunContextCompactor {
         return CLEARED_PREFIX + "tool_call_id=" + safeCallId + "]";
     }
 
-    static boolean hasGetToolCallResultTool(List<Map<String, Object>> tools) {
+    static boolean hasGetToolCallResultTool(List<LlmToolDefinition> tools) {
         if (tools == null || tools.isEmpty()) {
             return false;
         }
-        for (Map<String, Object> tool : tools) {
-            if (tool != null && tool.get("function") instanceof Map<?, ?> fn && fn.get("name") instanceof String name) {
-                String trimmed = name.trim();
+        for (LlmToolDefinition tool : tools) {
+            if (tool != null && tool.name() != null) {
+                String trimmed = tool.name().trim();
                 if ("get_tool_call_result".equals(trimmed) || "builtin_tool_call_result_get".equals(trimmed)) {
                     return true;
                 }
@@ -439,21 +451,21 @@ public final class MidRunContextCompactor {
     }
 
     private static int countTotalTokens(
-            List<ChatMessage> messages, int toolsTokens, MessageTokenCache tokenCache) {
+            List<LlmMessage> messages, int toolsTokens, MessageTokenCache tokenCache) {
         return toolsTokens + tokenCache.countMessages(messages);
     }
 
     record ToolRoundSpan(int startIdx, int endExclusive) {
     }
 
-    static List<ToolRoundSpan> findToolRounds(List<ChatMessage> messages, int prefixEndIndex) {
+    static List<ToolRoundSpan> findToolRounds(List<LlmMessage> messages, int prefixEndIndex) {
         List<ToolRoundSpan> spans = new ArrayList<>();
         int i = Math.max(0, prefixEndIndex);
         while (i < messages.size()) {
-            ChatMessage msg = messages.get(i);
-            if ("assistant".equals(msg.role()) && msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
+            LlmMessage msg = messages.get(i);
+            if (msg.role() == LlmRole.ASSISTANT && !msg.toolCalls().isEmpty()) {
                 int j = i + 1;
-                while (j < messages.size() && "tool".equals(messages.get(j).role())) {
+                while (j < messages.size() && messages.get(j).role() == LlmRole.TOOL) {
                     j++;
                 }
                 spans.add(new ToolRoundSpan(i, j));
@@ -466,23 +478,24 @@ public final class MidRunContextCompactor {
     }
 
     private static void replaceRangeWithExecutionSummary(
-            List<ChatMessage> messages, int startIdx, int endExclusive, String summaryText) {
+            List<LlmMessage> messages, int startIdx, int endExclusive, String summaryText) {
         String wrapped = buildExecutionSummaryMessageContent(summaryText);
         if (wrapped.isEmpty()) {
             return;
         }
         messages.subList(startIdx, endExclusive).clear();
-        messages.add(startIdx, ChatMessage.ofText("user", wrapped));
-        messages.add(startIdx + 1, ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
+        messages.add(startIdx, LlmMessage.ofText(LlmRole.USER, wrapped));
+        messages.add(startIdx + 1, LlmMessage.ofText(LlmRole.ASSISTANT, RunContextAssembler.REFERENCE_CONTEXT_ACK));
     }
 
     private static void refreshExecutionSummaryMessage(CompactionContext ctx, String summaryText) {
         int idx = ctx.safePrefixEnd();
         if (idx < ctx.messages().size()
-                && "user".equals(ctx.messages().get(idx).role())
-                && ctx.messages().get(idx).content() instanceof String s
-                && s.contains("<" + PromptBoundarySanitizer.RUN_EXECUTION_SUMMARY_TAG + ">")) {
-            ctx.messages().set(idx, ChatMessage.ofText("user", buildExecutionSummaryMessageContent(summaryText)));
+                && ctx.messages().get(idx).role() == LlmRole.USER
+                && ctx.messages().get(idx).plainText()
+                        .contains("<" + PromptBoundarySanitizer.RUN_EXECUTION_SUMMARY_TAG + ">")) {
+            ctx.messages().set(idx,
+                    LlmMessage.ofText(LlmRole.USER, buildExecutionSummaryMessageContent(summaryText)));
         }
     }
 
@@ -504,7 +517,7 @@ public final class MidRunContextCompactor {
             LlmCompressionPolicyVersionEntity policy,
             LlmProperties props,
             BudgetSpec budget,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             int safePrefixEnd,
             boolean hasRecallTool,
             int toolsTokens,

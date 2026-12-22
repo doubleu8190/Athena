@@ -7,10 +7,11 @@ import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.GraderEvidence;
-import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmCompleteResult;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmRole;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.entity.RunToolCallEntity;
@@ -42,11 +43,11 @@ public class LlmJudgeGrader {
     private static final String DEFAULT_RUBRIC = "评估助手回复是否准确、完整、有依据地回答了用户问题。";
 
     private final ModelProfileService modelProfileService;
-    private final OpenAiStreamingClient llmClient;
+    private final LlmClient llmClient;
 
     @Autowired
     public LlmJudgeGrader(
-            ModelProfileService modelProfileService, OpenAiStreamingClient llmClient) {
+            ModelProfileService modelProfileService, LlmClient llmClient) {
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
     }
@@ -72,7 +73,7 @@ public class LlmJudgeGrader {
             if (runtime != null) {
                 result.setJudgeModelProfileId(runtime.id());
             }
-            CompleteResult completion = llmClient.complete(runtime, buildJudgeRequest(prompt, timeoutSeconds));
+            LlmCompleteResult completion = llmClient.complete(runtime, buildJudgeRequest(prompt, timeoutSeconds));
             if (completion != null && completion.usage() != null) {
                 inputTokens = completion.usage().inputTokens();
                 outputTokens = completion.usage().outputTokens();
@@ -119,17 +120,16 @@ public class LlmJudgeGrader {
         return Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
     }
 
-    private static ChatCompletionRequest buildJudgeRequest(String prompt, int timeoutSeconds) {
-        return new ChatCompletionRequest(
-                List.of(
-                        ChatMessage.ofText("system", SYSTEM_PROMPT),
-                        ChatMessage.ofText("user", prompt)),
-                null,
-                null,
-                1024,
-                0.0,
-                timeoutSeconds,
-                timeoutSeconds);
+    private static LlmRequest buildJudgeRequest(String prompt, int timeoutSeconds) {
+        return LlmRequest.builder()
+                .messages(List.of(
+                        LlmMessage.ofText(LlmRole.SYSTEM, SYSTEM_PROMPT),
+                        LlmMessage.ofText(LlmRole.USER, prompt)))
+                .maxTokens(1024)
+                .temperature(0.0)
+                .timeoutSeconds(timeoutSeconds)
+                .totalTimeoutSeconds(timeoutSeconds)
+                .build();
     }
 
     private static void applyParsedScore(

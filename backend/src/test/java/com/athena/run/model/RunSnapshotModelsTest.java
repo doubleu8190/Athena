@@ -2,6 +2,7 @@ package com.athena.run.model;
 
 
 import com.athena.access.enums.VisibilityScope;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,6 +30,9 @@ class RunSnapshotModelsTest {
         ModelSnapshot original =
                 new ModelSnapshot(
                         "llmprof_1",
+                        "llmprov_1",
+                        "openai_compatible",
+                        LlmProtocol.CHAT_COMPLETIONS,
                         "GPT-4o",
                         "gpt-4o",
                         "通用",
@@ -48,6 +52,9 @@ class RunSnapshotModelsTest {
         String json = mapper.writeValueAsString(original);
         JsonNode node = mapper.readTree(json);
         assertEquals("llmprof_1", node.get("id").asText());
+        assertEquals("llmprov_1", node.get("provider_id").asText());
+        assertEquals("openai_compatible", node.get("driver_key").asText());
+        assertEquals("chat_completions", node.get("protocol").asText());
         assertEquals("通用", node.get("scenario_label").asText());
         assertTrue(node.get("supports_vision").asBoolean());
         assertEquals(128_000, node.get("context_window_tokens").asInt());
@@ -58,6 +65,9 @@ class RunSnapshotModelsTest {
                 """
                 {
                   "id": "llmprof_1",
+                  "provider_id": "llmprov_1",
+                  "driver_key": "openai_compatible",
+                  "protocol": "chat_completions",
                   "name": "GPT-4o",
                   "model": "gpt-4o",
                   "scenario_label": "通用",

@@ -12,9 +12,11 @@ import {
 } from "../../shared/api/client";
 import {
   batchUpdateAdminToolApproval,
+  createLlmProvider,
   createMcpServer,
   createModelProfile,
   createSubagent,
+  deleteLlmProvider,
   deleteMcpServer,
   deleteModelProfile,
   deleteSubagent,
@@ -27,6 +29,8 @@ import {
   getSystemPromptVersion,
   listAdminOrgDepartments,
   listAdminTools,
+  listLlmProviderDrivers,
+  listLlmProviders,
   listMcpServers,
   listModelProfiles,
   listSubagentAvailableTools,
@@ -37,11 +41,14 @@ import {
   restoreSystemPrompt,
   saveSystemPrompt,
   setDefaultModelProfile,
+  setLlmProviderEnabled,
   setMcpServerEnabled,
   setModelProfileEnabled,
   setSubagentEnabled,
+  syncLlmProviderModels,
   updateAdminToolMetadata,
   updateCompressionPolicy,
+  updateLlmProvider,
   updateMcpServer,
   updateModelProfile,
   updateSubagent,
@@ -55,6 +62,8 @@ import type {
   AdminToolUpdateInput,
   AdminToolsQuery,
   CompressionPolicyInput,
+  LlmProviderCreateInput,
+  LlmProviderUpdateInput,
   McpServer,
   McpServerEnabledInput,
   McpServerPatchInput,
@@ -62,6 +71,7 @@ import type {
   McpServerWriteInput,
   ModelProfile,
   ModelProfileCreateInput,
+  ModelProfileListParams,
   ModelProfileUpdateInput,
   SubagentCreateInput,
   SubagentUpdateInput,
@@ -70,11 +80,100 @@ import type {
 import { adminKeys } from "./queryKeys";
 import { isAdminForbidden } from "./errorMessages";
 
-export function useModelProfiles(enabled = true) {
+export function useLlmProviderDrivers(enabled = true) {
   return useQuery({
     enabled,
-    queryKey: adminKeys.modelProfiles(),
-    queryFn: listModelProfiles,
+    queryKey: adminKeys.llmProviderDrivers(),
+    queryFn: listLlmProviderDrivers,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useLlmProviders(enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: adminKeys.llmProviders(),
+    queryFn: listLlmProviders,
+  });
+}
+
+async function invalidateLlmCatalog(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: adminKeys.llmProviders() }),
+    queryClient.invalidateQueries({ queryKey: adminKeys.modelProfilesAll() }),
+    queryClient.invalidateQueries({ queryKey: adminKeys.compressionPolicy() }),
+  ]);
+}
+
+export function useCreateLlmProviderMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: LlmProviderCreateInput) => createLlmProvider(input),
+    onSuccess: async () => {
+      await invalidateLlmCatalog(queryClient);
+    },
+  });
+}
+
+export function useUpdateLlmProviderMutation(providerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: LlmProviderUpdateInput) =>
+      updateLlmProvider(providerId, input),
+    onSuccess: async () => {
+      await invalidateLlmCatalog(queryClient);
+    },
+  });
+}
+
+export function useSetLlmProviderEnabledMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      enabled,
+      providerId,
+    }: {
+      enabled: boolean;
+      providerId: string;
+    }) => setLlmProviderEnabled(providerId, enabled),
+    onSuccess: async () => {
+      await invalidateLlmCatalog(queryClient);
+    },
+  });
+}
+
+export function useDeleteLlmProviderMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (providerId: string) => deleteLlmProvider(providerId),
+    onSuccess: async () => {
+      await invalidateLlmCatalog(queryClient);
+    },
+  });
+}
+
+export function useSyncLlmProviderModelsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (providerId: string) => syncLlmProviderModels(providerId),
+    onSuccess: async () => {
+      await invalidateLlmCatalog(queryClient);
+    },
+  });
+}
+
+export function useModelProfiles(
+  enabledOrParams: boolean | ModelProfileListParams = true,
+) {
+  const enabled = typeof enabledOrParams === "boolean" ? enabledOrParams : true;
+  const params =
+    typeof enabledOrParams === "object" ? enabledOrParams : undefined;
+  return useQuery({
+    enabled,
+    queryKey: adminKeys.modelProfiles(params),
+    queryFn: () => listModelProfiles(params),
   });
 }
 
@@ -192,14 +291,7 @@ export function useCreateModelProfileMutation() {
     mutationFn: (input: ModelProfileCreateInput) =>
       createModelProfile(input),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.modelProfiles(),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.compressionPolicy(),
-        }),
-      ]);
+      await invalidateLlmCatalog(queryClient);
     },
   });
 }
@@ -223,14 +315,7 @@ export function useUpdateModelProfileMutation(profileId: string) {
             }
           : current,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.modelProfiles(),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.compressionPolicy(),
-        }),
-      ]);
+      await invalidateLlmCatalog(queryClient);
     },
   });
 }
@@ -240,14 +325,7 @@ export function useDeleteModelProfileMutation() {
   return useMutation({
     mutationFn: (profileId: string) => deleteModelProfile(profileId),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.modelProfiles(),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: adminKeys.compressionPolicy(),
-        }),
-      ]);
+      await invalidateLlmCatalog(queryClient);
     },
   });
 }
@@ -276,9 +354,7 @@ export function useSetModelProfileEnabledMutation() {
             }
           : current,
       );
-      await queryClient.invalidateQueries({
-        queryKey: adminKeys.compressionPolicy(),
-      });
+      await invalidateLlmCatalog(queryClient);
     },
   });
 }
@@ -303,6 +379,7 @@ export function useSetDefaultModelProfileMutation() {
             }
           : current,
       );
+      await invalidateLlmCatalog(queryClient);
     },
   });
 }

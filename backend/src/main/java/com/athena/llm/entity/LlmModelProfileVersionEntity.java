@@ -1,6 +1,8 @@
 package com.athena.llm.entity;
 
 import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.LlmSyncSource;
+import com.athena.llm.enums.LlmSyncStatus;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -17,13 +19,11 @@ public class LlmModelProfileVersionEntity {
     @TableId
     private String id;
 
+    private String providerId;
     private String name;
     private LlmProtocol protocol;
     private String baseUrl;
     private String model;
-    private byte[] apiKeyCiphertext;
-    private byte[] apiKeyNonce;
-    private Integer apiKeyEncryptionKeyVersion;
     private Integer contextWindowTokens;
     private TokenizerEncoding tokenizerEncoding;
     private Boolean supportsStream;
@@ -50,6 +50,9 @@ public class LlmModelProfileVersionEntity {
     private String scenarioDescription;
 
     private Boolean supportsVision;
+    private LlmSyncSource syncSource;
+    private LlmSyncStatus syncStatus;
+    private Instant lastSyncedAt;
     private Instant deletedAt;
     private Integer version;
     private Instant createdAt;
@@ -61,6 +64,14 @@ public class LlmModelProfileVersionEntity {
 
     public void setId(String id) {
         this.id = id;
+    }
+
+    public String getProviderId() {
+        return providerId;
+    }
+
+    public void setProviderId(String providerId) {
+        this.providerId = providerId;
     }
 
     public String getName() {
@@ -93,30 +104,6 @@ public class LlmModelProfileVersionEntity {
 
     public void setModel(String model) {
         this.model = model;
-    }
-
-    public byte[] getApiKeyCiphertext() {
-        return apiKeyCiphertext;
-    }
-
-    public void setApiKeyCiphertext(byte[] apiKeyCiphertext) {
-        this.apiKeyCiphertext = apiKeyCiphertext;
-    }
-
-    public byte[] getApiKeyNonce() {
-        return apiKeyNonce;
-    }
-
-    public void setApiKeyNonce(byte[] apiKeyNonce) {
-        this.apiKeyNonce = apiKeyNonce;
-    }
-
-    public Integer getApiKeyEncryptionKeyVersion() {
-        return apiKeyEncryptionKeyVersion;
-    }
-
-    public void setApiKeyEncryptionKeyVersion(Integer apiKeyEncryptionKeyVersion) {
-        this.apiKeyEncryptionKeyVersion = apiKeyEncryptionKeyVersion;
     }
 
     public Integer getContextWindowTokens() {
@@ -245,6 +232,30 @@ public class LlmModelProfileVersionEntity {
 
     public void setSupportsVision(Boolean supportsVision) {
         this.supportsVision = supportsVision;
+    }
+
+    public LlmSyncSource getSyncSource() {
+        return syncSource;
+    }
+
+    public void setSyncSource(LlmSyncSource syncSource) {
+        this.syncSource = syncSource;
+    }
+
+    public LlmSyncStatus getSyncStatus() {
+        return syncStatus;
+    }
+
+    public void setSyncStatus(LlmSyncStatus syncStatus) {
+        this.syncStatus = syncStatus;
+    }
+
+    public Instant getLastSyncedAt() {
+        return lastSyncedAt;
+    }
+
+    public void setLastSyncedAt(Instant lastSyncedAt) {
+        this.lastSyncedAt = lastSyncedAt;
     }
 
     public Instant getDeletedAt() {

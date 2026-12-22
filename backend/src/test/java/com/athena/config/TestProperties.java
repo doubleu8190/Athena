@@ -27,6 +27,7 @@ import com.athena.config.properties.ToolProperties;
 import com.athena.config.properties.WorkersProperties;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -559,6 +560,8 @@ public final class TestProperties {
         private long rateLimitLeaseMillis;
         private long rateLimitRenewIntervalMillis;
         private boolean promptCacheKeyEnabled;
+        private boolean allowPrivateEndpoints;
+        private List<String> allowedPrivateHosts;
 
         private LlmBuilder(LlmProperties base) {
             this.defaultTriggerTokens = base.defaultTriggerTokens();
@@ -580,6 +583,8 @@ public final class TestProperties {
             this.rateLimitLeaseMillis = base.rateLimitLeaseMillis();
             this.rateLimitRenewIntervalMillis = base.rateLimitRenewIntervalMillis();
             this.promptCacheKeyEnabled = base.promptCacheKeyEnabled();
+            this.allowPrivateEndpoints = base.allowPrivateEndpoints();
+            this.allowedPrivateHosts = base.allowedPrivateHosts();
         }
 
         public LlmBuilder defaultTriggerTokens(long defaultTriggerTokens) {
@@ -677,8 +682,18 @@ public final class TestProperties {
             return this;
         }
 
+        public LlmBuilder allowPrivateEndpoints(boolean allowPrivateEndpoints) {
+            this.allowPrivateEndpoints = allowPrivateEndpoints;
+            return this;
+        }
+
+        public LlmBuilder allowedPrivateHosts(List<String> allowedPrivateHosts) {
+            this.allowedPrivateHosts = allowedPrivateHosts;
+            return this;
+        }
+
         public LlmProperties build() {
-            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled);
+            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled, allowPrivateEndpoints, allowedPrivateHosts);
         }
     }
 

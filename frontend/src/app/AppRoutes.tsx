@@ -53,6 +53,11 @@ const PersonalSkillsPage = lazy(() =>
     default: m.PersonalSkillsPage,
   })),
 );
+const AdminProvidersPage = lazy(() =>
+  import("../features/admin/AdminProvidersPage").then((m) => ({
+    default: m.AdminProvidersPage,
+  })),
+);
 const AdminModelsPage = lazy(() =>
   import("../features/admin/AdminModelsPage").then((m) => ({
     default: m.AdminModelsPage,
@@ -165,6 +170,7 @@ export function AppRoutes() {
                   <Route element={<AdminSkillsPage />} path="skills" />
                 </Route>
                 <Route element={<SuperAdminRoute />}>
+                  <Route element={<AdminProvidersPage />} path="providers" />
                   <Route element={<AdminModelsPage />} path="models" />
                   <Route element={<AdminMcpPage />} path="mcp" />
                   <Route

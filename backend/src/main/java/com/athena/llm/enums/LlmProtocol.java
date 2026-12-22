@@ -9,7 +9,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * LLM 模型协议类型枚举。
  */
 public enum LlmProtocol implements CodedEnum {
-    CHAT_COMPLETIONS("chat_completions");
+    CHAT_COMPLETIONS("chat_completions"),
+    ANTHROPIC_MESSAGES("anthropic_messages");
 
     @EnumValue
     private final String value;

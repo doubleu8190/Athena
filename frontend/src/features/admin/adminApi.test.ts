@@ -60,9 +60,9 @@ describe("管理 API 契约", () => {
       .mockResolvedValueOnce(jsonResponse(profile));
     vi.stubGlobal("fetch", fetchMock);
     const input: ModelProfileCreateInput = {
-      base_url: profile.base_url,
+      provider_id: profile.provider_id,
+      protocol: profile.protocol,
       context_window_tokens: profile.context_window_tokens,
-      api_key: "test-key",
       execution_timeout_seconds: profile.execution_timeout_seconds,
       max_concurrency: profile.max_concurrency,
       max_output_tokens: profile.max_output_tokens,
@@ -121,8 +121,8 @@ describe("管理 API 契约", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const createInput: ModelProfileCreateInput = {
-      api_key: "test-key",
-      base_url: created.base_url,
+      provider_id: created.provider_id,
+      protocol: created.protocol,
       context_window_tokens: created.context_window_tokens,
       execution_timeout_seconds: created.execution_timeout_seconds,
       max_concurrency: created.max_concurrency,

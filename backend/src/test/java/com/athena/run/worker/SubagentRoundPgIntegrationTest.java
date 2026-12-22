@@ -10,10 +10,13 @@ import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
-import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
-import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
+import com.athena.llm.client.LlmFinishReason;
+import com.athena.llm.client.LlmStreamResult;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
@@ -178,10 +181,10 @@ class SubagentRoundPgIntegrationTest {
         withDatabase(fixture -> {
             RunEntity parent = fixture.runs().claimNextQueuedRun(
                     "worker_old", NOW, NOW.plusSeconds(20), NOW.plusSeconds(60));
-            var round = new StreamResult("", "", List.of(
-                    new MergedToolCall("regular", "memory_search", "{\"value\":19}"),
-                    new MergedToolCall("approval", "memory_delete", "{\"value\":20}")),
-                    "tool_calls", null);
+            var round = new LlmStreamResult("", "", List.of(
+                    new LlmToolCall("regular", "memory_search", "{\"value\":19}"),
+                    new LlmToolCall("approval", "memory_delete", "{\"value\":20}")),
+                    LlmFinishReason.TOOL_CALLS, null);
 
             assertThat(fixture.tools().executeRound(
                     parent, round, new ArrayList<>(), 0, ToolOptions.DEFAULT,
@@ -207,7 +210,8 @@ class SubagentRoundPgIntegrationTest {
         RunEntity parent = fixture.runs().claimNextQueuedRun(
                 "worker_old", NOW, NOW.plusSeconds(1), NOW.plusSeconds(60));
         ModelSnapshot snapshot = new ModelSnapshot(
-                "profile", "测试配置", "test-model", "测试", false, 1, 8192,
+                "profile", "provider", "openai_compatible", LlmProtocol.CHAT_COMPLETIONS,
+                "测试配置", "test-model", "测试", false, 1, 8192,
                 TokenizerEncoding.CL100K_BASE, true, true, false, 512, 10, 60, 1, 0.0);
         parent.setModelSnapshot(snapshot);
         String messageId = fixture.messages().writeParts(
@@ -271,14 +275,14 @@ class SubagentRoundPgIntegrationTest {
             var toolProperties = ToolProperties.defaults();
             var runStreamProperties = RunStreamProperties.defaults();
             var cipher = SecretCipher.fromEncodedKey(encryptionKey, 1);
-            seed(jdbc, transactions, cipher.seal("profile", SecretPurpose.LLM_API_KEY, Map.of("api_key", "test-key")));
+            seed(jdbc, transactions, cipher.seal("provider", SecretPurpose.LLM_PROVIDER_API_KEY, Map.of("api_key", "test-key")));
 
             var configuration = new MybatisConfiguration();
             configuration.setMapUnderscoreToCamelCase(true);
             List.of(
                     RunMapper.class, RunToolCallMapper.class, RunEventMapper.class,
                     RunInputRequestMapper.class, RunSnapshotMapper.class, ExecutionMessageMapper.class,
-                    SessionMapper.class, LlmModelProfileVersionMapper.class)
+                    SessionMapper.class, LlmModelProfileVersionMapper.class, LlmProviderMapper.class)
                     .forEach(configuration::addMapper);
             var factory = new MybatisSqlSessionFactoryBean();
             factory.setDataSource(dataSource);
@@ -302,8 +306,10 @@ class SubagentRoundPgIntegrationTest {
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
                     coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
-            var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
-                    null, null, null, null, mcpProperties, llmProperties, clock);
+            var modelProfiles = new ModelProfileService(
+                    sql.getMapper(LlmModelProfileVersionMapper.class),
+                    sql.getMapper(LlmProviderMapper.class),
+                    null, null, null, null, null, mcpProperties, llmProperties, clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, null, modelProfiles,
@@ -332,14 +338,19 @@ class SubagentRoundPgIntegrationTest {
             jdbc.update("INSERT INTO users(id,status,auth_provider,created_at,updated_at) VALUES('owner','active','mock',now(),now())");
             jdbc.update("INSERT INTO sessions(id,owner_id,created_at,updated_at) VALUES('session','owner',now(),now())");
             jdbc.update("""
+                    INSERT INTO llm_providers(
+                        id,name,driver_key,base_url,api_key_ciphertext,api_key_nonce,
+                        api_key_encryption_key_version,enabled,created_at,updated_at)
+                    VALUES('provider','测试供应商','openai_compatible','http://localhost',?,?,?,true,now(),now())
+                    """, secrets.ciphertext(), secrets.nonce(), secrets.keyVersion());
+            jdbc.update("""
                     INSERT INTO llm_model_profile_versions(
-                        id,name,protocol,base_url,model,api_key_ciphertext,api_key_nonce,
-                        api_key_encryption_key_version,context_window_tokens,tokenizer_encoding,
+                        id,provider_id,name,protocol,model,context_window_tokens,tokenizer_encoding,
                         max_output_tokens,request_timeout_seconds,execution_timeout_seconds,max_concurrency,
                         created_at,updated_at)
-                    VALUES('profile','测试','chat_completions','http://localhost','test-model',?,?,
-                           ?,8192,'cl100k_base',512,10,60,1,now(),now())
-                    """, secrets.ciphertext(), secrets.nonce(), secrets.keyVersion());
+                    VALUES('profile','provider','测试','chat_completions','test-model',
+                           8192,'cl100k_base',512,10,60,1,now(),now())
+                    """);
             jdbc.update("""
                     INSERT INTO runs(id,session_id,owner_id,status,trigger_message_id,context_cutoff_sequence,
                         model_profile_id,main_prompt_version_id,

@@ -4,12 +4,12 @@ import com.athena.common.Ids;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.service.SessionFileService;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
-import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmStreamResult;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
-import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.message.service.ExecutionMessageWriter.WrittenExecutionMessage;
 import com.athena.run.entity.RunEntity;
@@ -149,8 +149,8 @@ public class ToolRoundCoordinator {
 
     public ToolRoundOutcome executeRound(
             RunEntity run,
-            StreamResult result,
-            List<ChatMessage> messages,
+            LlmStreamResult result,
+            List<LlmMessage> messages,
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker) {
@@ -159,8 +159,8 @@ public class ToolRoundCoordinator {
 
     public ToolRoundOutcome executeRound(
             RunEntity run,
-            StreamResult result,
-            List<ChatMessage> messages,
+            LlmStreamResult result,
+            List<LlmMessage> messages,
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
@@ -249,13 +249,10 @@ public class ToolRoundCoordinator {
     }
 
     private WrittenExecutionMessage recordAssistantToolCallsMessage(
-            RunEntity run, StreamResult result, List<ChatMessage> messages, long epoch, Instant now) {
+            RunEntity run, LlmStreamResult result, List<LlmMessage> messages, long epoch, Instant now) {
         List<OpenAiToolCall> toolCallItems = new ArrayList<>(result.toolCalls().size());
-        List<Map<String, Object>> serializedToolCalls = new ArrayList<>(result.toolCalls().size());
-        for (MergedToolCall tc : result.toolCalls()) {
-            OpenAiToolCall item = OpenAiToolCall.function(tc.id(), tc.name(), tc.arguments());
-            toolCallItems.add(item);
-            serializedToolCalls.add(item.toMap());
+        for (LlmToolCall tc : result.toolCalls()) {
+            toolCallItems.add(OpenAiToolCall.function(tc.id(), tc.name(), tc.argumentsJson()));
         }
 
         WrittenExecutionMessage writtenCallMsg = transactionTemplate.execute(status -> {
@@ -267,20 +264,19 @@ public class ToolRoundCoordinator {
                     List.of(MessagePart.toolCalls(toolCallItems)), null, null, now);
         });
         if (writtenCallMsg != null) {
-            messages.add(new ChatMessage(
-                    "assistant", result.content() != null ? result.content() : "", null, serializedToolCalls));
+            messages.add(LlmMessage.ofAssistantToolCalls(result.content(), result.toolCalls()));
         }
         return writtenCallMsg;
     }
 
     private ToolRoundOutcome classifyRoundToolCalls(
             RunEntity run,
-            List<MergedToolCall> toolCalls,
+            List<LlmToolCall> toolCalls,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             RoundStaging staging) {
         for (int i = 0; i < toolCalls.size(); i++) {
-            MergedToolCall tc = toolCalls.get(i);
+            LlmToolCall tc = toolCalls.get(i);
             if (runMapper.isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(staging.pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
@@ -295,12 +291,12 @@ public class ToolRoundCoordinator {
 
     private ToolRoundOutcome classifySingleToolCall(
             RunEntity run,
-            MergedToolCall tc,
+            LlmToolCall tc,
             int slotIndex,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             RoundStaging staging) {
-        var tripped = circuitBreaker.checkTripped(tc.name(), tc.arguments());
+        var tripped = circuitBreaker.checkTripped(tc.name(), tc.argumentsJson());
         if (tripped.isPresent()) {
             return recordCircuitTrippedCall(run, tc, slotIndex, tripped.get().message(), staging);
         }
@@ -313,12 +309,13 @@ public class ToolRoundCoordinator {
                 staging.round, prepared.safeSkillProjection());
 
         if (isDispatchSubagentsCall(tc.name(), prepared.toolId())) {
-            return stageSubagentCallForSlot(run, entity, tc.arguments(), prepared, slotIndex, options, staging);
+            return stageSubagentCallForSlot(
+                    run, entity, tc.argumentsJson(), prepared, slotIndex, options, staging);
         }
         if (!prepared.isValid()) {
-            circuitBreaker.recordFailure(tc.name(), tc.arguments());
+            circuitBreaker.recordFailure(tc.name(), tc.argumentsJson());
             ToolExecutionResult failedRes = formatFailedResultForLlm(prepared.validationError());
-            List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+            List<LlmMessage> immediateMsgs = new ArrayList<>(1);
             if (!persistImmediateToolResult(run, entity, failedRes, true, immediateMsgs)) {
                 return interruptedRound(run);
             }
@@ -331,12 +328,13 @@ public class ToolRoundCoordinator {
             staging.pendingApprovals.add(entity);
             return null;
         }
-        staging.runnableTasks.add(new RunnableToolTask(slotIndex, entity, tc.name(), tc.arguments(), prepared, true));
+        staging.runnableTasks.add(
+                new RunnableToolTask(slotIndex, entity, tc.name(), tc.argumentsJson(), prepared, true));
         return null;
     }
 
     private ToolRoundOutcome recordCircuitTrippedCall(
-            RunEntity run, MergedToolCall tc, int slotIndex, String tripMessage, RoundStaging staging) {
+            RunEntity run, LlmToolCall tc, int slotIndex, String tripMessage, RoundStaging staging) {
         RunToolCallEntity trippedEntity = buildToolCallEntity(
                 run.getId(), run.getSessionId(), tc.id(), staging.nextOrdinal++,
                 null, "builtin", tc.name(), staging.epoch, staging.callMsgId, false, staging.round, null);
@@ -346,7 +344,7 @@ public class ToolRoundCoordinator {
                 Map.of("status", "error", "summary", tripMessage, "truncated", false), 1, false, true);
         ToolExecutionResult circuitFailure = new ToolExecutionResult(
                 false, llmMsg, "tool_retry_circuit_open", outcome, false);
-        List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+        List<LlmMessage> immediateMsgs = new ArrayList<>(1);
         if (!persistImmediateToolResult(run, trippedEntity, circuitFailure, true, immediateMsgs)) {
             return interruptedRound(run);
         }
@@ -355,10 +353,10 @@ public class ToolRoundCoordinator {
     }
 
     private PreparedToolCall prepareToolCallOrFallback(
-            RunEntity run, MergedToolCall tc, ToolOptions options) {
+            RunEntity run, LlmToolCall tc, ToolOptions options) {
         ToolExecutionContext toolCtx = new ToolExecutionContext(
                 run.getId(), run.getSessionId(), run.getOwnerId(),
-                tc.id(), tc.name(), tc.arguments(), null, options);
+                tc.id(), tc.name(), tc.argumentsJson(), null, options);
         PreparedToolCall rawPrepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), toolCtx);
         if (rawPrepared != null) {
             return rawPrepared;
@@ -376,7 +374,7 @@ public class ToolRoundCoordinator {
             int slotIndex,
             ToolOptions options,
             RoundStaging staging) {
-        List<ChatMessage> immediateMsgs = new ArrayList<>(1);
+        List<LlmMessage> immediateMsgs = new ArrayList<>(1);
         int beforeCount = staging.pendingSubagentDispatches.size();
         if (!stageSubagentDispatch(
                 run, entity, argumentsJson, prepared, true, immediateMsgs,
@@ -394,7 +392,7 @@ public class ToolRoundCoordinator {
     @SuppressWarnings("null")
     private ToolRoundOutcome dispatchAndExecuteRound(
             RunEntity run,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
@@ -445,7 +443,7 @@ public class ToolRoundCoordinator {
             }
         }
 
-        for (ChatMessage msg : staging.slotMessages) {
+        for (LlmMessage msg : staging.slotMessages) {
             if (msg != null) {
                 messages.add(msg);
             }
@@ -460,7 +458,7 @@ public class ToolRoundCoordinator {
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
             Map<String, String> rawToolOutputs,
-            ChatMessage[] slotMessages) {
+            LlmMessage[] slotMessages) {
         for (RunnableToolTask task : tasks) {
             ToolExecutionResult toolRes = batchResult.resultsBySlot().get(task.slotIndex());
             if (toolRes == null) {
@@ -477,7 +475,7 @@ public class ToolRoundCoordinator {
             if (rawToolOutputs != null && callId != null && toolRes.outputText() != null) {
                 rawToolOutputs.put(callId, toolRes.outputText());
             }
-            slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
+            slotMessages[task.slotIndex()] = LlmMessage.ofToolResult(
                     callId,
                     formatToolResultForContext(run, task.entity(), toolRes.outputText(), hasRecallTool));
         }
@@ -738,7 +736,7 @@ public class ToolRoundCoordinator {
             long epoch,
             long callMsgSeq,
             int executionPrefixEndIndex,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             MidRunCompressionState midRunState) {
         if (snapshotStore == null || callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
             return;
@@ -805,7 +803,7 @@ public class ToolRoundCoordinator {
             RunToolCallEntity entity,
             ToolExecutionResult result,
             boolean insert,
-            List<ChatMessage> messages) {
+            List<LlmMessage> messages) {
         long epoch = run.effectiveEpoch(1L);
         boolean persisted = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
             if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
@@ -816,7 +814,7 @@ public class ToolRoundCoordinator {
         }));
         if (persisted && messages != null) {
             messages.add(
-                    ChatMessage.ofToolResult(
+                    LlmMessage.ofToolResult(
                             entity.getProtocolToolCallId(),
                             formatToolResultForContext(run, entity, result.outputText(), true)));
         }
@@ -913,9 +911,9 @@ public class ToolRoundCoordinator {
             long epoch,
             long callMsgSeq,
             int executionPrefixEndIndex,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             PreDispatchOutcome preDispatch,
-            ChatMessage[] slotMessages,
+            LlmMessage[] slotMessages,
             Map<String, Integer> subagentSlotByToolCallId,
             MidRunCompressionState midRunState) {
         saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages, midRunState);
@@ -964,7 +962,7 @@ public class ToolRoundCoordinator {
             String argumentsJson,
             PreparedToolCall prepared,
             boolean isNewEntity,
-            List<ChatMessage> messages,
+            List<LlmMessage> messages,
             List<PendingSubagentDispatch> pendingDispatches,
             ToolOptions options) {
         if (prepared != null && !prepared.isValid()) {
@@ -1032,7 +1030,7 @@ public class ToolRoundCoordinator {
     }
 
     private static void fillSubagentSlotMessage(
-            ChatMessage[] slotMessages,
+            LlmMessage[] slotMessages,
             Map<String, Integer> subagentSlotByToolCallId,
             String toolCallId,
             String outputText) {
@@ -1041,7 +1039,7 @@ public class ToolRoundCoordinator {
         }
         Integer slotIndex = subagentSlotByToolCallId.get(toolCallId);
         if (slotIndex != null && slotIndex >= 0 && slotIndex < slotMessages.length) {
-            slotMessages[slotIndex] = ChatMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
+            slotMessages[slotIndex] = LlmMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
         }
     }
 
@@ -1150,7 +1148,7 @@ public class ToolRoundCoordinator {
         final List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
         final Map<String, Integer> subagentSlotByToolCallId = new LinkedHashMap<>();
         final List<RunnableToolTask> runnableTasks = new ArrayList<>();
-        final ChatMessage[] slotMessages;
+        final LlmMessage[] slotMessages;
         final String callMsgId;
         final long callMsgSeq;
         final long epoch;
@@ -1161,7 +1159,7 @@ public class ToolRoundCoordinator {
         RoundStaging(
                 int totalCalls, long nextOrdinal, String callMsgId, long callMsgSeq,
                 long epoch, int round, Instant now) {
-            this.slotMessages = new ChatMessage[totalCalls];
+            this.slotMessages = new LlmMessage[totalCalls];
             this.nextOrdinal = nextOrdinal;
             this.callMsgId = callMsgId;
             this.callMsgSeq = callMsgSeq;

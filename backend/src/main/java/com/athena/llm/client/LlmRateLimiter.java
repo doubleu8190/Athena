@@ -2,7 +2,6 @@ package com.athena.llm.client;
 
 import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.LocalLlmRateLimiterBackend.LocalRejectedException;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.RedisLlmRateLimiterBackend.RedisAcquireResult;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

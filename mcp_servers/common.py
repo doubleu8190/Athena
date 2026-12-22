@@ -164,6 +164,7 @@ def _build_input_schema(
         "type": "object",
         "properties": properties,
         "required": required,
+        "additionalProperties": False,
     }
 
 class MCPServer:

@@ -1484,6 +1484,211 @@ class McpTransportClientTest {
         assertEquals(0, client.sessionCount());
     }
 
+    @Test
+    void stdioPoolHandlesConcurrentToolCallsWithoutProtocolFailureOrRebuild() throws Exception {
+        Path statusFile = Files.createTempFile("athena-mcp-conc-", ".log");
+        String script =
+                "echo started >> \"$1\"; "
+                        + "while IFS= read -r line; do "
+                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
+                        + "idx=$(printf '%s' \"$line\" | sed -E -n 's/.*\"idx\":([0-9]+).*/\\1/p'); "
+                        + "case \"$line\" in "
+                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"conc-stdio\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
+                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$idx\" ;; "
+                        + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
+                        + "esac; "
+                        + "done";
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            StdioConfig config =
+                    new StdioConfig(
+                            "/bin/sh",
+                            List.of("-c", script, "conc-test", statusFile.toString()),
+                            "/tmp");
+            int threads = 8;
+            int rounds = 4;
+            int totalCalls = threads * rounds;
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<String>> futures = new ArrayList<>();
+            for (int i = 0; i < totalCalls; i++) {
+                int idx = i;
+                futures.add(
+                        pool.submit(
+                                () -> {
+                                    ready.countDown();
+                                    start.await(5, TimeUnit.SECONDS);
+                                    return client.callTool(
+                                                    "srv-conc-stdio",
+                                                    config,
+                                                    Map.of(),
+                                                    "echo",
+                                                    Map.of("idx", idx),
+                                                    Duration.ofSeconds(10),
+                                                    false)
+                                            .get("content")
+                                            .get(0)
+                                            .get("text")
+                                            .asText();
+                                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            for (int i = 0; i < totalCalls; i++) {
+                assertEquals("ok:" + i, futures.get(i).get(15, TimeUnit.SECONDS));
+            }
+            assertEquals(1, client.sessionCount());
+            assertEquals(0, client.closedSessionCount());
+            long startedLines = Files.readAllLines(statusFile).stream()
+                    .filter("started"::equals)
+                    .count();
+            assertEquals(1L, startedLines);
+        } finally {
+            pool.shutdownNow();
+            client.close();
+            Files.deleteIfExists(statusFile);
+        }
+    }
+
+    @Test
+    void concurrentHealthCheckSerializesPingBeforeCallsAndRebuildsAllWaitersOnFailure()
+            throws Exception {
+        AtomicInteger initializeCount = new AtomicInteger();
+        AtomicInteger pingCount = new AtomicInteger();
+        AtomicBoolean failPing = new AtomicBoolean(false);
+        AtomicBoolean pingCompleted = new AtomicBoolean(false);
+        List<String> violations = Collections.synchronizedList(new ArrayList<>());
+        activeHandler.set(
+                exchange -> {
+                    if ("GET".equalsIgnoreCase(exchange.getRequestMethod())
+                            || "DELETE".equalsIgnoreCase(exchange.getRequestMethod())) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    String body = readRequestBody(exchange);
+                    String method = extractJsonRpcMethod(body);
+                    String idJson = extractJsonRpcId(body);
+                    if ("initialize".equals(method)) {
+                        int n = initializeCount.incrementAndGet();
+                        exchange.getResponseHeaders().add("Mcp-Session-Id", "hc-" + n);
+                        sendResponse(
+                                exchange,
+                                200,
+                                "application/json",
+                                initializeResultJson(idJson, "2025-03-26"));
+                        return;
+                    }
+                    if ("notifications/initialized".equals(method)) {
+                        sendResponse(exchange, 202, "text/plain", "");
+                        return;
+                    }
+                    if ("ping".equals(method)) {
+                        pingCount.incrementAndGet();
+                        try {
+                            Thread.sleep(120);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        if (failPing.get()) {
+                            sendResponse(exchange, 404, "text/plain", "");
+                            return;
+                        }
+                        pingCompleted.set(true);
+                        sendResponse(exchange, 200, "application/json", pingResultJson(idJson));
+                        return;
+                    }
+                    if ("tools/call".equals(method)) {
+                        if (pingCount.get() > 0 && !pingCompleted.get()) {
+                            violations.add("tools/call arrived before ping completed");
+                        }
+                        sendResponse(exchange, 200, "application/json", toolResultJson(idJson, "ok"));
+                        return;
+                    }
+                    sendResponse(exchange, 404, "text/plain", "");
+                });
+
+        AtomicLong ticker = new AtomicLong();
+        McpTransportClient client =
+                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 5));
+        StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            client.callTool(
+                    "srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+            assertEquals(1, initializeCount.get());
+            assertEquals(0, pingCount.get());
+
+            ticker.set(Duration.ofSeconds(6).toNanos());
+            CountDownLatch startOk = new CountDownLatch(1);
+            List<Future<String>> okFutures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                okFutures.add(
+                        pool.submit(
+                                () -> {
+                                    startOk.await(5, TimeUnit.SECONDS);
+                                    return client.callTool(
+                                                    "srv-hc-conc",
+                                                    config,
+                                                    Map.of(),
+                                                    "echo",
+                                                    Map.of(),
+                                                    Duration.ofSeconds(5),
+                                                    false)
+                                            .get("content")
+                                            .get(0)
+                                            .get("text")
+                                            .asText();
+                                }));
+            }
+            startOk.countDown();
+            for (Future<String> f : okFutures) {
+                assertEquals("ok", f.get(10, TimeUnit.SECONDS));
+            }
+            assertEquals(1, pingCount.get());
+            assertEquals(1, initializeCount.get());
+            assertEquals(0, client.closedSessionCount());
+            assertTrue(violations.isEmpty(), String.valueOf(violations));
+
+            failPing.set(true);
+            pingCompleted.set(false);
+            ticker.addAndGet(Duration.ofSeconds(6).toNanos());
+            CountDownLatch startFail = new CountDownLatch(1);
+            List<Future<String>> failFutures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                failFutures.add(
+                        pool.submit(
+                                () -> {
+                                    startFail.await(5, TimeUnit.SECONDS);
+                                    return client.callTool(
+                                                    "srv-hc-conc",
+                                                    config,
+                                                    Map.of(),
+                                                    "echo",
+                                                    Map.of(),
+                                                    Duration.ofSeconds(5),
+                                                    false)
+                                            .get("content")
+                                            .get(0)
+                                            .get("text")
+                                            .asText();
+                                }));
+            }
+            startFail.countDown();
+            for (Future<String> f : failFutures) {
+                assertEquals("ok", f.get(10, TimeUnit.SECONDS));
+            }
+            assertEquals(2, pingCount.get());
+            assertEquals(2, initializeCount.get());
+            assertEquals(1, client.closedSessionCount());
+        } finally {
+            pool.shutdownNow();
+            client.close();
+        }
+    }
+
     private static String readRequestBody(HttpExchange exchange) throws IOException {
         try (InputStream in = exchange.getRequestBody()) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

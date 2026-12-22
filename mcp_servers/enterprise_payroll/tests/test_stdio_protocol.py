@@ -70,6 +70,7 @@ class StdioProtocolTest(unittest.TestCase):
                 self.assertEqual({t["name"] for t in tools}, set(TOOL_NAMES))
                 for t in tools:
                     self.assertEqual(t["inputSchema"]["type"], "object")
+                    self.assertIs(t["inputSchema"].get("additionalProperties"), False)
                     self.assertEqual(t["outputSchema"]["type"], "object")
 
                 ok_call = _rpc(
@@ -157,6 +158,8 @@ class StdioProtocolTest(unittest.TestCase):
                 tools = _rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
                 self.assertEqual(len(tools), 7)
                 self.assertEqual({t["name"] for t in tools}, set(COMP_TOOL_NAMES))
+                for t in tools:
+                    self.assertIs(t["inputSchema"].get("additionalProperties"), False)
 
                 ok_call = _rpc(
                     {

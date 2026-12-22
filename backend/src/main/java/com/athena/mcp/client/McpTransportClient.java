@@ -50,12 +50,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import jakarta.annotation.PreDestroy;
 import javax.net.ssl.SSLContext;
@@ -501,6 +504,16 @@ public class McpTransportClient {
         params.getEnv().putAll(stdioEnv);
         String cwd = stdioConfig.cwd();
         return new StdioClientTransport(params, MCP_JSON_MAPPER) {
+            private final Object outboundSendLock = new Object();
+
+            @Override
+            public Mono<Void> sendMessage(McpSchema.JSONRPCMessage message) {
+                // StdioClientTransport 底层 outboundSink 为 unicast Sinks.Many，并发 tryEmitNext 会返回 FAIL_NON_SERIALIZED
+                synchronized (outboundSendLock) {
+                    return super.sendMessage(message);
+                }
+            }
+
             @Override
             public List<String> protocolVersions() {
                 return List.of(
@@ -578,13 +591,15 @@ public class McpTransportClient {
             boolean discovery,
             boolean allowOperationRetry,
             ClientOperation<T> operation) {
+        AcquiredSession acquired = null;
         SessionHandle handle = null;
         boolean initialized = false;
         try {
-            handle = acquireSession(key, config, safeSecrets, ticker.getAsLong());
+            acquired = acquireSession(key, config, safeSecrets, ticker.getAsLong());
+            handle = acquired.handle();
             initializeSession(handle, deadlineNanos, discovery);
             initialized = true;
-            healthCheck(handle, deadlineNanos, discovery);
+            healthCheck(acquired, deadlineNanos, discovery);
             T result = operation.execute(handle.client, deadlineNanos);
             return new PooledAttempt<>(result, null, false);
         } catch (Error error) {
@@ -601,8 +616,9 @@ public class McpTransportClient {
                             allowOperationRetry);
             return new PooledAttempt<>(null, raw, retryable);
         } finally {
-            if (handle != null) {
-                releaseSession(handle);
+            if (acquired != null) {
+                completePendingHealthCheckIfAborted(acquired);
+                releaseSession(acquired.handle());
             }
         }
     }
@@ -654,34 +670,93 @@ public class McpTransportClient {
         handle.markInitialized();
     }
 
-    private void healthCheck(SessionHandle handle, long deadlineNanos, boolean discovery) {
-        long now = ticker.getAsLong();
-        if (!handle.shouldHealthCheck(now, healthCheckIntervalNanos)) {
+    private void completePendingHealthCheckIfAborted(AcquiredSession acquired) {
+        CompletableFuture<Void> future = acquired.healthCheckFuture();
+        if (acquired.healthCheckLeader() && future != null && !future.isDone()) {
+            acquired.handle().completeHealthCheck(
+                    future,
+                    0L,
+                    new SessionUnhealthyException(
+                            new IllegalStateException("MCP health check aborted")));
+        }
+    }
+
+    private void healthCheck(AcquiredSession acquired, long deadlineNanos, boolean discovery) {
+        CompletableFuture<Void> future = acquired.healthCheckFuture();
+        if (future == null) {
             return;
         }
+        if (!acquired.healthCheckLeader()) {
+            awaitHealthCheckFollower(future, deadlineNanos, discovery);
+            return;
+        }
+        SessionHandle handle = acquired.handle();
         long remaining = deadlineNanos - System.nanoTime();
         if (remaining <= 0L) {
+            SessionUnhealthyException unhealthy =
+                    new SessionUnhealthyException(timeoutException(discovery));
+            handle.completeHealthCheck(future, 0L, unhealthy);
             throw timeoutException(discovery);
         }
         long healthDeadline = System.nanoTime() + Math.min(remaining, HEALTH_CHECK_TIMEOUT.toNanos());
         try {
             awaitWithinDeadline(handle.client.ping(), healthDeadline, false);
+            handle.completeHealthCheck(future, ticker.getAsLong(), null);
         } catch (Exception e) {
-            if (isTimeoutFailure(e) && System.nanoTime() >= deadlineNanos) {
-                throw e instanceof DomainException de ? de : timeoutException(discovery);
-            }
-            if (isMcpMethodNotFound(e)) {
-                handle.markPingUnsupported();
-                return;
-            }
-            if (hasCause(e, McpError.class)) {
-                return;
-            }
-            throw new SessionUnhealthyException(e);
+            handleLeaderHealthCheckFailure(handle, future, e, deadlineNanos, discovery);
         }
     }
 
-    private SessionHandle acquireSession(
+    private void handleLeaderHealthCheckFailure(
+            SessionHandle handle,
+            CompletableFuture<Void> future,
+            Exception error,
+            long deadlineNanos,
+            boolean discovery) {
+        if (isTimeoutFailure(error) && System.nanoTime() >= deadlineNanos) {
+            handle.completeHealthCheck(future, 0L, new SessionUnhealthyException(error));
+            throw error instanceof DomainException de ? de : timeoutException(discovery);
+        }
+        if (isMcpMethodNotFound(error)) {
+            handle.markPingUnsupported();
+            handle.completeHealthCheck(future, ticker.getAsLong(), null);
+            return;
+        }
+        if (hasCause(error, McpError.class)) {
+            handle.completeHealthCheck(future, ticker.getAsLong(), null);
+            return;
+        }
+        SessionUnhealthyException unhealthy = new SessionUnhealthyException(error);
+        handle.completeHealthCheck(future, 0L, unhealthy);
+        throw unhealthy;
+    }
+
+    private static void awaitHealthCheckFollower(
+            CompletableFuture<Void> future, long deadlineNanos, boolean discovery) {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+            throw timeoutException(discovery);
+        }
+        try {
+            future.get(remaining, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw timeoutException(discovery);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SessionUnhealthyException(e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new SessionUnhealthyException(cause != null ? cause : e);
+        }
+    }
+
+    private AcquiredSession acquireSession(
             SessionKey key,
             McpServerConfig config,
             Map<String, String> secrets,
@@ -692,33 +767,42 @@ public class McpTransportClient {
         evictExpiredSessions(nowNanos);
         evictOtherServerConfigs(key);
         List<SessionHandle> toClose = new ArrayList<>();
-        SessionHandle acquired;
+        AtomicReference<AcquiredSession> acquiredRef = new AtomicReference<>();
         try {
-            acquired = sessions.compute(
+            sessions.compute(
                     key,
                     (ignored, existing) -> {
                         if (closed) {
                             throw new DomainException(
                                     HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
                         }
-                        if (existing != null
-                                && existing.tryAcquireIfUsable(
-                                        nowNanos, idleTimeoutNanos, ttlNanos)) {
-                            return existing;
-                        }
-                        if (existing != null && existing.retire()) {
-                            toClose.add(existing);
+                        if (existing != null) {
+                            AcquiredSession reused =
+                                    existing.tryAcquire(
+                                            nowNanos,
+                                            idleTimeoutNanos,
+                                            ttlNanos,
+                                            healthCheckIntervalNanos);
+                            if (reused != null) {
+                                acquiredRef.set(reused);
+                                return existing;
+                            }
+                            if (existing.retire()) {
+                                toClose.add(existing);
+                            }
                         }
                         BuiltClient built = buildClient(config, secrets, POOL_REQUEST_TIMEOUT);
                         // 池化管理会话失效与重建，禁用 SDK 在后台自动重初始化同一客户端
                         built.transport().setExceptionHandler(error -> {});
-                        return new SessionHandle(built, nowNanos);
+                        SessionHandle created = new SessionHandle(built, nowNanos);
+                        acquiredRef.set(new AcquiredSession(created, false, null));
+                        return created;
                     });
         } finally {
             closeHandles(toClose);
         }
         enforceMaxSessions(key);
-        return acquired;
+        return acquiredRef.get();
     }
 
     public void evictServerSessions(String serverId) {
@@ -1127,7 +1211,9 @@ public class McpTransportClient {
                 || lower.contains("client is closed")
                 || lower.contains("connection closed")
                 || lower.contains("connection reset")
-                || lower.contains("broken pipe");
+                || lower.contains("broken pipe")
+                || lower.contains("failed to enqueue message")
+                || lower.contains("session closed");
     }
 
     private static boolean isTimeoutFailure(Throwable raw) {
@@ -1199,6 +1285,12 @@ public class McpTransportClient {
     private record PooledAttempt<T>(T result, Throwable failure, boolean retryable) {
     }
 
+    private record AcquiredSession(
+            SessionHandle handle,
+            boolean healthCheckLeader,
+            CompletableFuture<Void> healthCheckFuture) {
+    }
+
     private record SessionKey(String serverId, String fingerprint) {
         @Override
         public String toString() {
@@ -1214,6 +1306,7 @@ public class McpTransportClient {
         private int activeUses;
         private volatile boolean initialized;
         private volatile boolean pingUnsupported;
+        private CompletableFuture<Void> pendingHealthCheck;
         private boolean retired;
         private boolean closed;
 
@@ -1225,18 +1318,50 @@ public class McpTransportClient {
             this.activeUses = 1;
         }
 
-        synchronized boolean tryAcquireIfUsable(long nowNanos, long idleNanos, long ttlNanos) {
+        synchronized AcquiredSession tryAcquire(
+                long nowNanos, long idleNanos, long ttlNanos, long healthIntervalNanos) {
             if (retired || closed) {
-                return false;
+                return null;
             }
             if (ttlNanos > 0 && nowNanos - createdAtNanos >= ttlNanos) {
-                return false;
+                return null;
             }
             if (activeUses == 0 && idleNanos > 0 && nowNanos - lastUsedNanos >= idleNanos) {
-                return false;
+                return null;
+            }
+            if (pendingHealthCheck != null) {
+                activeUses++;
+                return new AcquiredSession(this, false, pendingHealthCheck);
+            }
+            if (activeUses == 0
+                    && initialized
+                    && !pingUnsupported
+                    && healthIntervalNanos > 0
+                    && nowNanos - lastUsedNanos >= healthIntervalNanos) {
+                activeUses++;
+                CompletableFuture<Void> future = new CompletableFuture<>();
+                pendingHealthCheck = future;
+                return new AcquiredSession(this, true, future);
             }
             activeUses++;
-            return true;
+            return new AcquiredSession(this, false, null);
+        }
+
+        void completeHealthCheck(
+                CompletableFuture<Void> future, long nowNanos, Throwable failure) {
+            synchronized (this) {
+                if (failure == null && nowNanos > 0) {
+                    lastUsedNanos = nowNanos;
+                }
+                if (pendingHealthCheck == future) {
+                    pendingHealthCheck = null;
+                }
+            }
+            if (failure == null) {
+                future.complete(null);
+            } else {
+                future.completeExceptionally(failure);
+            }
         }
 
         void markInitialized() {
@@ -1249,16 +1374,6 @@ public class McpTransportClient {
 
         void markPingUnsupported() {
             pingUnsupported = true;
-        }
-
-        synchronized boolean shouldHealthCheck(long nowNanos, long intervalNanos) {
-            return !retired
-                    && !closed
-                    && intervalNanos > 0
-                    && initialized
-                    && !pingUnsupported
-                    && activeUses == 1
-                    && nowNanos - lastUsedNanos >= intervalNanos;
         }
 
         synchronized boolean isExpired(long nowNanos, long idleNanos, long ttlNanos) {

@@ -99,7 +99,8 @@ public class McpToolProvider implements ToolProvider {
             Map<String, Object> rawSchema = mcpTool.getInputSchema() != null
                     ? mcpTool.getInputSchema()
                     : Map.of("type", "object", "properties", Map.of());
-            Map<String, Object> schema = identityArgumentBinder.projectSchemaForModel(rawSchema);
+            Map<String, Object> schema = enforceNoAdditionalProperties(
+                    identityArgumentBinder.projectSchemaForModel(rawSchema));
             String baseDescription = mcpTool.getDescription() != null ? mcpTool.getDescription() : "";
             String descriptionWithOutput = appendOutputSchemaHint(baseDescription, mcpTool.getOutputSchema());
             descriptors.add(
@@ -175,7 +176,7 @@ public class McpToolProvider implements ToolProvider {
                     ToolExecutionResult.error(bindResult.errorCode(), bindResult.errorMessage()));
         }
         ValidationOutcome validation = argumentsValidator.parseAndValidate(
-                bindResult.effectiveArgumentsJson(), mcpSchema);
+                bindResult.effectiveArgumentsJson(), enforceNoAdditionalProperties(mcpSchema));
         if (!validation.valid()) {
             return PreparedToolCall.failed(
                     mcpToolId,
@@ -432,6 +433,18 @@ public class McpToolProvider implements ToolProvider {
             return null;
         }
         return accessPolicyService.canReadTarget(userId, server.toAccessTarget()) ? tool : null;
+    }
+
+    private static Map<String, Object> enforceNoAdditionalProperties(Map<String, Object> schema) {
+        if (schema == null) {
+            return Map.of("type", "object", "additionalProperties", false);
+        }
+        if (Boolean.FALSE.equals(schema.get("additionalProperties"))) {
+            return schema;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(schema);
+        copy.put("additionalProperties", false);
+        return copy;
     }
 
     private static String extractMcpTextOutput(JsonNode resultNode) {

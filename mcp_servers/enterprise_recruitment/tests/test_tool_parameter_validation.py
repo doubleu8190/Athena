@@ -74,6 +74,11 @@ class ToolParameterSchemaTest(unittest.TestCase):
                     self.assertIn("使用场景：", description, f"{tool['name']} 缺少使用场景")
                     self.assertIn("禁止使用场景：", description, f"{tool['name']} 缺少禁止使用场景")
                     schema = tool["inputSchema"]
+                    self.assertIs(
+                        schema.get("additionalProperties"),
+                        False,
+                        f"{tool['name']} inputSchema 缺少 additionalProperties=False",
+                    )
                     for name, prop in schema["properties"].items():
                         self.assertTrue(
                             isinstance(prop.get("description"), str) and prop["description"].strip(),

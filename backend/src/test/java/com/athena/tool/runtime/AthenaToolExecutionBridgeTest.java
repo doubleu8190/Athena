@@ -2304,4 +2304,84 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(subagentResult.success());
                 });
     }
+
+    @Test
+    void mcpToolsEnforceNoAdditionalPropertiesWhenSchemaOmitsIt() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "bridge_mcp_additional_props",
+                props -> props.security().identityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    seedStdioServer(
+                            env,
+                            "srv_strict",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"ok\":true}}"));
+                    McpToolEntity strictTool = seedMcpTool(
+                            env,
+                            "mt_strict",
+                            "srv_strict",
+                            "strict_op",
+                            "mcp__strict_op",
+                            "Strict Op",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of("keyword", Map.of("type", "string")),
+                                    "required",
+                                    List.of("keyword")),
+                            null);
+                    strictTool.setApprovalSummaryTemplate("调用 strict_op");
+                    strictTool.setResultSummaryTemplate("执行完成");
+                    env.mcpToolMapper().updateById(strictTool);
+
+                    ToolRunView subagentRun = new ToolRunView(
+                            "usr_1", "ses_1", 1, Set.of("mt_strict"), Set.of(), List.of(), null, null);
+                    Map<String, Object> listedTool = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
+                            .stream()
+                            .filter(def -> "mcp__strict_op"
+                                    .equals(String.valueOf(((Map<?, ?>) def.get("function")).get("name"))))
+                            .findFirst()
+                            .orElseThrow();
+                    Map<?, ?> fn = (Map<?, ?>) listedTool.get("function");
+                    Map<?, ?> params = (Map<?, ?>) fn.get("parameters");
+                    assertEquals(Boolean.FALSE, params.get("additionalProperties"));
+
+                    PreparedToolCall extraArgCall = env.bridge().prepareToolCall(
+                            subagentRun,
+                            new ToolExecutionContext(
+                                    "r_extra",
+                                    "ses_1",
+                                    "usr_1",
+                                    "c_extra",
+                                    "mcp__strict_op",
+                                    "{\"keyword\":\"ok\",\"undeclared_arg\":123}",
+                                    null,
+                                    ToolOptions.DEFAULT));
+                    assertFalse(extraArgCall.isValid());
+                    assertEquals("tool_arguments_invalid", extraArgCall.validationError().errorCode());
+                    assertTrue(extraArgCall.validationError().outputText().contains("undeclared_arg"));
+
+                    PreparedToolCall validCall = env.bridge().prepareToolCall(
+                            subagentRun,
+                            new ToolExecutionContext(
+                                    "r_valid",
+                                    "ses_1",
+                                    "usr_1",
+                                    "c_valid",
+                                    "mcp__strict_op",
+                                    "{\"keyword\":\"ok\"}",
+                                    null,
+                                    ToolOptions.DEFAULT));
+                    assertTrue(validCall.isValid());
+                });
+    }
 }

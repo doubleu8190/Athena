@@ -1,5 +1,6 @@
 package com.athena.run.mapper;
 
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -19,6 +20,15 @@ public interface RunReasoningMapper {
 
     @Select("SELECT round_no FROM run_reasoning_rounds WHERE run_id = #{runId} ORDER BY round_no ASC")
     List<Integer> listRoundNumbers(@Param("runId") String runId);
+
+    @Select("""
+            <script>
+            SELECT DISTINCT run_id FROM run_reasoning_rounds
+            WHERE run_id IN
+            <foreach collection='runIds' item='runId' open='(' separator=',' close=')'>#{runId}</foreach>
+            </script>
+            """)
+    List<String> listRunIdsWithReasoning(@Param("runIds") Collection<String> runIds);
 
     record RoundRow(int roundNo, String content, boolean hasMore) {}
 

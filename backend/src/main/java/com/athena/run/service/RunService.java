@@ -1031,6 +1031,7 @@ public class RunService {
         SubagentProjectionBundle subagentBundle = subagentProjectionService.projectForParentRun(run);
         List<RunInputInteractionResponse> inputInteractions = subagentProjectionService
                 .projectInputInteractions(run.getId());
+        String finalOutputText = subagentProjectionService.resolveSubagentFinalOutputText(run);
         return RunResponse.fromEntityProjected(
                 run,
                 pendingInput,
@@ -1039,7 +1040,8 @@ public class RunService {
                 subagentBundle.pendingSubagentInputs(),
                 subagentBundle.pendingSubagentApprovals(),
                 inputInteractions,
-                replayed);
+                replayed,
+                finalOutputText);
     }
 
     /**

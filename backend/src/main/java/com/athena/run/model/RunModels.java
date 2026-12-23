@@ -178,7 +178,12 @@ public final class RunModels {
             String errorCode,
             Instant createdAt,
             Instant firstStartedAt,
-            Instant finishedAt) {
+            Instant finishedAt,
+            int completedToolCount,
+            int totalToolCount,
+            String activeToolDisplayName,
+            int activeToolCount,
+            boolean hasReasoning) {
     }
 
     public record PendingSubagentInputResponse(
@@ -267,7 +272,8 @@ public final class RunModels {
             List<RunInputInteractionResponse> inputInteractions,
             boolean replayed,
             String retryWarning,
-            boolean hasReasoning) {
+            boolean hasReasoning,
+            String finalOutputText) {
 
         public static RunResponse fromEntityProjected(
                 RunEntity row,
@@ -278,6 +284,28 @@ public final class RunModels {
                 List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
                 List<RunInputInteractionResponse> inputInteractions,
                 boolean replayed) {
+            return fromEntityProjected(
+                    row,
+                    pendingInput,
+                    pendingApprovals,
+                    subagentTasks,
+                    pendingSubagentInputs,
+                    pendingSubagentApprovals,
+                    inputInteractions,
+                    replayed,
+                    null);
+        }
+
+        public static RunResponse fromEntityProjected(
+                RunEntity row,
+                RunInputRequestEntity pendingInput,
+                List<RunPendingToolApprovalResponse> pendingApprovals,
+                List<SubagentTaskResponse> subagentTasks,
+                List<PendingSubagentInputResponse> pendingSubagentInputs,
+                List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
+                List<RunInputInteractionResponse> inputInteractions,
+                boolean replayed,
+                String finalOutputText) {
             return new RunResponse(
                     row.getId(),
                     row.getSessionId(),
@@ -319,7 +347,8 @@ public final class RunModels {
                     inputInteractions != null ? inputInteractions : List.of(),
                     replayed,
                     null,
-                    row.getHasReasoning());
+                    row.getHasReasoning(),
+                    finalOutputText);
         }
     }
 

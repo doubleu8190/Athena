@@ -217,8 +217,9 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     renderApp("/chat/session-1");
 
     expect(
-      await screen.findByText("协作任务（2）"),
+      await screen.findByText("协作任务"),
     ).toBeInTheDocument();
+    expect(screen.getByText("1/2 已完成")).toBeInTheDocument();
     expect(screen.getByText("调研助手")).toBeInTheDocument();
     expect(screen.getByText("代码助手")).toBeInTheDocument();
     // 隐藏底层 slug / run_id / 裸错误码，向员工展示清晰中文原因
@@ -1117,5 +1118,603 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     await waitFor(() => {
       expect(subRunDetailCalls).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it("按轮次内联归组协作任务、隐藏重复委派行、展示实时动作与思考结果摘要，并支持前往补充联动", async () => {
+    const session = makeSession({
+      id: "session-1",
+      project_id: PROJECT_A.id,
+      title: "轮次归组与实时展示测试",
+    });
+    const parentRun = makeRun({
+      status: "waiting_for_subagents",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-done",
+          parent_protocol_tool_call_id: "call-disp-1",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "researcher",
+          subagent_name: "调研助手",
+          task_index: 1,
+          task_summary: "整理 2025 财报要点",
+          status: "completed",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: "2026-11-16T00:00:06Z",
+          completed_tool_count: 1,
+          total_tool_count: 1,
+          active_tool_display_name: null,
+          active_tool_count: 0,
+          has_reasoning: true,
+        },
+        {
+          sub_run_id: "sub-run-live",
+          parent_protocol_tool_call_id: "call-disp-2",
+          subagent_profile_id: "prof-2",
+          subagent_slug: "analyst",
+          subagent_name: "分析助手",
+          task_index: 2,
+          task_summary: "交叉核对利润率",
+          status: "running",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: null,
+          completed_tool_count: 1,
+          total_tool_count: 3,
+          active_tool_display_name: "查阅企业知识库",
+          active_tool_count: 2,
+          has_reasoning: false,
+        },
+        {
+          sub_run_id: "sub-run-wait",
+          parent_protocol_tool_call_id: "call-disp-3",
+          subagent_profile_id: "prof-3",
+          subagent_slug: "reviewer",
+          subagent_name: "复核助手",
+          task_index: 3,
+          task_summary: "确认口径",
+          status: "waiting_for_input",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: null,
+          completed_tool_count: 0,
+          total_tool_count: 1,
+          active_tool_display_name: null,
+          active_tool_count: 0,
+          has_reasoning: false,
+        },
+      ],
+      pending_subagent_inputs: [
+        {
+          sub_run_id: "sub-run-other",
+          subagent_slug: "other",
+          subagent_name: "其他助手",
+          task_index: 0,
+          task_summary: "其他任务",
+          input_request_id: "req-other",
+          question_message_id: "q-other",
+          question_text: "默认队首提问",
+          created_at: "2026-11-16T00:00:02Z",
+        },
+        {
+          sub_run_id: "sub-run-wait",
+          subagent_slug: "reviewer",
+          subagent_name: "复核助手",
+          task_index: 3,
+          task_summary: "确认口径",
+          input_request_id: "req-wait",
+          question_message_id: "q-wait",
+          question_text: "请确认是否含税？",
+          created_at: "2026-11-16T00:00:03Z",
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_USER);
+        }
+        if (url.pathname === "/api/v1/projects") {
+          return jsonResponse({ items: [PROJECT_A] });
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse(listResponse([session], 1, 20, 1));
+        }
+        if (url.pathname === "/api/v1/sessions/session-1") {
+          return jsonResponse(session);
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/messages") {
+          return jsonResponse({ items: [], next_before_sequence: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/files") {
+          return jsonResponse({ items: [], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/skills") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs") {
+          return jsonResponse({ items: [parentRun], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/run-parent-1") {
+          return jsonResponse(parentRun);
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/run-parent-1/tool-calls"
+        ) {
+          return jsonResponse({
+            items: [
+              {
+                id: "rtcall-1",
+                protocol_tool_call_id: "call-disp-1",
+                ordinal: 1,
+                round_no: 1,
+                tool_id: "builtin_dispatch_subagents",
+                tool_kind: "builtin",
+                function_name: "dispatch_subagents",
+                status: "completed",
+                started_at: "2026-11-16T00:00:01Z",
+                finished_at: "2026-11-16T00:00:06Z",
+                duration_ms: 5000,
+                error_code: null,
+                truncated: false,
+              },
+              {
+                id: "rtcall-2",
+                protocol_tool_call_id: "call-disp-2",
+                ordinal: 2,
+                round_no: 1,
+                tool_id: "builtin_dispatch_subagents",
+                tool_kind: "builtin",
+                function_name: "dispatch_subagents",
+                status: "executing",
+                started_at: "2026-11-16T00:00:01Z",
+                finished_at: null,
+                duration_ms: null,
+                error_code: null,
+                truncated: false,
+              },
+              {
+                id: "rtcall-3",
+                protocol_tool_call_id: "call-disp-3",
+                ordinal: 3,
+                round_no: 1,
+                tool_id: "builtin_dispatch_subagents",
+                tool_kind: "builtin",
+                function_name: "dispatch_subagents",
+                status: "executing",
+                started_at: "2026-11-16T00:00:01Z",
+                finished_at: null,
+                duration_ms: null,
+                error_code: null,
+                truncated: false,
+              },
+            ],
+            next_after_ordinal: null,
+          });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/sub-run-done") {
+          return jsonResponse(
+            makeRun({
+              id: "sub-run-done",
+              status: "completed",
+              has_reasoning: true,
+              final_output_text: "2025 财报营收同比增长 18%。",
+            }),
+          );
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/sub-run-done/tool-calls"
+        ) {
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/sub-run-done/reasoning"
+        ) {
+          return jsonResponse({
+            items: [{ round_no: 1, text: "先核对年报摘要章节" }],
+            next_after_round: null,
+          });
+        }
+        if (url.pathname.endsWith("/stream") && method === "GET") {
+          return createSseStreamResponse(url.pathname, init);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp("/chat/session-1");
+
+    const progress = await screen.findByRole("region", { name: "执行进度" });
+    // 已归组的 dispatch_subagents 不再重复渲染为普通工具行
+    expect(within(progress).queryByText("协调协作助手")).toBeNull();
+    expect(within(progress).getByText("1/3 已完成")).toBeInTheDocument();
+    expect(
+      within(progress).getByText(
+        "正在调用「查阅企业知识库」等 2 个工具 · 已完成 1/3 步",
+      ),
+    ).toBeInTheDocument();
+
+    // 展开已完成子任务，按需展示思考过程与最终执行结果摘要
+    const expandButtons = within(progress).getAllByRole("button", {
+      name: "查看详情",
+    });
+    await user.click(expandButtons[0]);
+    expect(
+      await within(progress).findByText("先核对年报摘要章节"),
+    ).toBeInTheDocument();
+    expect(
+      await within(progress).findByText("2025 财报营收同比增长 18%。"),
+    ).toBeInTheDocument();
+
+    // 点击「前往补充」自动切换底部补充输入目标至 #3 复核助手
+    await user.click(within(progress).getByRole("button", { name: "前往补充" }));
+    expect(
+      await screen.findByText("当前回复：#3「复核助手」"),
+    ).toBeInTheDocument();
+  });
+
+  it("终态折叠摘要去重已归组的 dispatch_subagents 步数", async () => {
+    const session = makeSession({
+      id: "session-1",
+      project_id: PROJECT_A.id,
+      title: "终态步数去重测试",
+    });
+    const parentRun = makeRun({
+      status: "completed",
+      finished_at: "2026-11-16T00:00:12Z",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-1",
+          parent_protocol_tool_call_id: "call-disp-1",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "researcher",
+          subagent_name: "调研助手",
+          task_index: 1,
+          task_summary: "检索行业报告",
+          status: "completed",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: "2026-11-16T00:00:06Z",
+        },
+        {
+          sub_run_id: "sub-run-2",
+          parent_protocol_tool_call_id: "call-disp-2",
+          subagent_profile_id: "prof-2",
+          subagent_slug: "analyst",
+          subagent_name: "分析助手",
+          task_index: 2,
+          task_summary: "核对利润率",
+          status: "completed",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: "2026-11-16T00:00:08Z",
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_USER);
+        }
+        if (url.pathname === "/api/v1/projects") {
+          return jsonResponse({ items: [PROJECT_A] });
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse(listResponse([session], 1, 20, 1));
+        }
+        if (url.pathname === "/api/v1/sessions/session-1") {
+          return jsonResponse(session);
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/messages") {
+          return jsonResponse({ items: [], next_before_sequence: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/files") {
+          return jsonResponse({ items: [], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/skills") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs") {
+          return jsonResponse({ items: [parentRun], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/run-parent-1") {
+          return jsonResponse(parentRun);
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/run-parent-1/tool-calls"
+        ) {
+          return jsonResponse({
+            items: [
+              {
+                id: "rtcall-kb",
+                protocol_tool_call_id: "call-kb-1",
+                ordinal: 1,
+                round_no: 1,
+                tool_id: "builtin_knowledge_search",
+                tool_kind: "builtin",
+                function_name: "knowledge_search",
+                status: "completed",
+                started_at: "2026-11-16T00:00:01Z",
+                finished_at: "2026-11-16T00:00:02Z",
+                duration_ms: 800,
+                error_code: null,
+                truncated: false,
+              },
+              {
+                id: "rtcall-disp-1",
+                protocol_tool_call_id: "call-disp-1",
+                ordinal: 2,
+                round_no: 2,
+                tool_id: "builtin_dispatch_subagents",
+                tool_kind: "builtin",
+                function_name: "dispatch_subagents",
+                status: "completed",
+                started_at: "2026-11-16T00:00:02Z",
+                finished_at: "2026-11-16T00:00:06Z",
+                duration_ms: 4000,
+                error_code: null,
+                truncated: false,
+              },
+              {
+                id: "rtcall-disp-2",
+                protocol_tool_call_id: "call-disp-2",
+                ordinal: 3,
+                round_no: 2,
+                tool_id: "builtin_dispatch_subagents",
+                tool_kind: "builtin",
+                function_name: "dispatch_subagents",
+                status: "completed",
+                started_at: "2026-11-16T00:00:02Z",
+                finished_at: "2026-11-16T00:00:08Z",
+                duration_ms: 6000,
+                error_code: null,
+                truncated: false,
+              },
+            ],
+            next_after_ordinal: null,
+          });
+        }
+        if (url.pathname.endsWith("/stream") && method === "GET") {
+          return createSseStreamResponse(url.pathname, init);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp("/chat/session-1");
+
+    const progress = await screen.findByRole("region", { name: "执行进度" });
+    // 1 个普通工具 + 2 个协作任务 = 3 个步骤，已归组的 2 个 dispatch_subagents 不重复计入
+    expect(
+      await within(progress).findByRole("button", {
+        name: /已完成 3 个步骤 · 查阅企业知识库、2 个协作任务/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("待确认卡片点击「前往确认」滚动至审批区，且收到 subagent_status_changed 仅刷新已展开子任务", async () => {
+    const session = makeSession({
+      id: "session-1",
+      project_id: PROJECT_A.id,
+      title: "审批跳转与精准刷新测试",
+    });
+    const parentRun = makeRun({
+      status: "waiting_for_subagents",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-approval",
+          parent_protocol_tool_call_id: "call-disp-a",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "researcher",
+          subagent_name: "调研助手",
+          task_index: 1,
+          task_summary: "写入汇总表",
+          status: "waiting_for_approval",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: null,
+        },
+        {
+          sub_run_id: "sub-run-live",
+          parent_protocol_tool_call_id: "call-disp-b",
+          subagent_profile_id: "prof-2",
+          subagent_slug: "analyst",
+          subagent_name: "分析助手",
+          task_index: 2,
+          task_summary: "检索补充材料",
+          status: "running",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:02Z",
+          finished_at: null,
+          completed_tool_count: 0,
+          total_tool_count: 1,
+          active_tool_display_name: "查阅企业知识库",
+          active_tool_count: 1,
+          has_reasoning: true,
+        },
+      ],
+      pending_subagent_approvals: [
+        {
+          sub_run_id: "sub-run-approval",
+          subagent_slug: "researcher",
+          subagent_name: "调研助手",
+          task_index: 1,
+          task_summary: "写入汇总表",
+          call_id: "call-a",
+          batch_message_id: "msg-a",
+          ordinal: 1,
+          function_name: "mcp_write_sheet",
+          display_name: "写入表格",
+          approval_summary: null,
+          formatted_arguments: [],
+          hidden_argument_count: 0,
+          tool_kind: "mcp",
+          approval_requested_at: "2026-11-16T00:00:03Z",
+          safe_skill_projection: null,
+        },
+      ],
+    });
+
+    let liveDetailFetches = 0;
+    let liveToolCallsFetches = 0;
+    let liveReasoningFetches = 0;
+    let unexpandedApprovalFetches = 0;
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_USER);
+        }
+        if (url.pathname === "/api/v1/projects") {
+          return jsonResponse({ items: [PROJECT_A] });
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse(listResponse([session], 1, 20, 1));
+        }
+        if (url.pathname === "/api/v1/sessions/session-1") {
+          return jsonResponse(session);
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/messages") {
+          return jsonResponse({ items: [], next_before_sequence: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/files") {
+          return jsonResponse({ items: [], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/skills") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs") {
+          return jsonResponse({ items: [parentRun], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/run-parent-1") {
+          return jsonResponse(parentRun);
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/run-parent-1/tool-calls"
+        ) {
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/sub-run-live") {
+          liveDetailFetches += 1;
+          return jsonResponse(
+            makeRun({
+              id: "sub-run-live",
+              status: "running",
+              has_reasoning: true,
+            }),
+          );
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/sub-run-live/tool-calls"
+        ) {
+          liveToolCallsFetches += 1;
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/sub-run-live/reasoning"
+        ) {
+          liveReasoningFetches += 1;
+          return jsonResponse({ items: [], next_after_round: null });
+        }
+        if (url.pathname.includes("/runs/sub-run-approval")) {
+          unexpandedApprovalFetches += 1;
+          return jsonResponse(makeRun({ id: "sub-run-approval" }));
+        }
+        if (url.pathname.endsWith("/stream") && method === "GET") {
+          return createSseStreamResponse(url.pathname, init);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      const user = userEvent.setup();
+      renderApp("/chat/session-1");
+
+      const progress = await screen.findByRole("region", { name: "执行进度" });
+      await screen.findByRole("region", { name: "协作任务操作审批（1）" });
+
+      // 1. 点击「前往确认」平滑滚动到审批区标题
+      await user.click(
+        within(progress).getByRole("button", { name: "前往确认" }),
+      );
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "center",
+      });
+
+      // 2. 仅展开第二个子任务（sub-run-live），收到 subagent_status_changed 后只刷新该子任务
+      const expandButtons = within(progress).getAllByRole("button", {
+        name: "查看详情",
+      });
+      await user.click(expandButtons[1]);
+      await waitFor(() => {
+        expect(liveDetailFetches).toBeGreaterThanOrEqual(1);
+        expect(liveToolCallsFetches).toBeGreaterThanOrEqual(1);
+        expect(liveReasoningFetches).toBeGreaterThanOrEqual(1);
+      });
+      const detailBefore = liveDetailFetches;
+      const toolCallsBefore = liveToolCallsFetches;
+      const reasoningBefore = liveReasoningFetches;
+
+      const stream = FakeSseStream.instances.at(-1);
+      expect(stream).toBeDefined();
+      stream?.emit("run_event", {
+        payload: {
+          event: {
+            id: "ev-sub-1",
+            run_id: "run-parent-1",
+            sequence: 10,
+            type: "subagent_status_changed",
+            payload: {
+              sub_run_id: "sub-run-live",
+              status: "running",
+            },
+            created_at: "2026-11-16T00:00:04Z",
+          },
+        },
+      });
+
+      await waitFor(
+        () => {
+          expect(liveDetailFetches).toBeGreaterThan(detailBefore);
+          expect(liveToolCallsFetches).toBeGreaterThan(toolCallsBefore);
+          expect(liveReasoningFetches).toBeGreaterThan(reasoningBefore);
+        },
+        { timeout: 2_500 },
+      );
+      expect(unexpandedApprovalFetches).toBe(0);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });

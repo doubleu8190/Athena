@@ -3699,6 +3699,8 @@ export interface components {
             event_sequence: number;
             /** Execution Epoch */
             execution_epoch: number;
+            /** Final Output Text */
+            final_output_text?: string | null;
             /** Finished At */
             finished_at: string | null;
             /** First Started At */
@@ -4625,6 +4627,12 @@ export interface components {
         };
         /** SubagentTaskResponse */
         SubagentTaskResponse: {
+            /** Active Tool Count */
+            active_tool_count?: number;
+            /** Active Tool Display Name */
+            active_tool_display_name?: string | null;
+            /** Completed Tool Count */
+            completed_tool_count?: number;
             /**
              * Created At
              * Format: date-time
@@ -4634,6 +4642,8 @@ export interface components {
             finished_at: string | null;
             /** First Started At */
             first_started_at: string | null;
+            /** Has Reasoning */
+            has_reasoning?: boolean;
             /** Parent Tool Call Id */
             parent_protocol_tool_call_id: string;
             /** Error Code */
@@ -4651,6 +4661,8 @@ export interface components {
             task_index: number;
             /** Task Summary */
             task_summary: string;
+            /** Total Tool Count */
+            total_tool_count?: number;
         };
         /**
          * SubagentUpdateRequest

@@ -628,9 +628,13 @@ describe("自包含终态快照解析与内联收敛", () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.subagent_tasks).toEqual([
       {
+        active_tool_count: 0,
+        active_tool_display_name: null,
+        completed_tool_count: 0,
         created_at: "2026-11-10T03:00:01Z",
         finished_at: null,
         first_started_at: null,
+        has_reasoning: false,
         parent_protocol_tool_call_id: "call-parent-1",
         error_code: null,
         status: "queued",
@@ -640,6 +644,7 @@ describe("自包含终态快照解析与内联收敛", () => {
         subagent_slug: "finance-analyst",
         task_index: 1,
         task_summary: "核对费用表",
+        total_tool_count: 0,
       },
     ]);
     expect(
@@ -2238,5 +2243,56 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     expect(state.events.map((e) => e.id)).toEqual(["ev_1"]);
     expect(state.savedReasoningRounds).toEqual([1]);
     expect(state.subagentTasks.map((t) => t.sub_run_id)).toEqual(["sub_1"]);
+  });
+
+  it("subagent_status_changed 提取 payload.sub_run_id 透传给 onReconcile，缺失时省略 subRunId", async () => {
+    const sseFetch = createFakeSseFetch();
+    const onReconcile = vi.fn();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        onReconcile,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "waiting_for_subagents",
+      }),
+    );
+    await waitFor(() => {
+      expect(result.current.state.connection).toBe("open");
+    });
+    const source = FakeSseStream.instances.at(-1)!;
+
+    act(() => {
+      source.emit("run_event", {
+        payload: {
+          event: event("subagent_status_changed", 1, {
+            status: "running",
+            sub_run_id: "sub-run-42",
+          }),
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(onReconcile).toHaveBeenCalledWith({
+        eventType: "subagent_status_changed",
+        subRunId: "sub-run-42",
+      });
+    });
+
+    act(() => {
+      source.emit("run_event", {
+        payload: {
+          event: event("subagent_status_changed", 2, {
+            status: "running",
+            sub_run_id: "   ",
+          }),
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(onReconcile).toHaveBeenLastCalledWith({
+        eventType: "subagent_status_changed",
+      });
+    });
   });
 });

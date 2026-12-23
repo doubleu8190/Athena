@@ -3,68 +3,46 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
-  Eye,
-  Layers,
   Loader2,
-  RefreshCw,
-  Wrench,
   XCircle,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApiSchemas } from "../../shared/api/client";
-import { formatBytes, formatDateTime } from "../../shared/lib/format";
 import {
-  Badge,
-  Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  InlineAlert,
-  Skeleton,
   cn,
 } from "../../shared/ui";
-import { MarkdownContent } from "../../shared/ui/MarkdownContent";
-import {
-  canInlinePreviewFile,
-  fileDisplayName,
-  type FilePreviewTarget,
-} from "../files/model";
-import { SessionFileDownloadButton } from "../files/SessionFileDownloadButton";
+import type { FilePreviewTarget } from "../files/model";
 import { listRunReasoning } from "./api";
-import { runFailureReason } from "./FailedRunCard";
-import { useRunDetails, useRunToolCalls, useToolCallDetail } from "./hooks";
-import { InterleavedRunTimeline } from "./InterleavedRunTimeline";
+import { useRunToolCalls } from "./hooks";
+import {
+  InterleavedRunTimeline,
+  isDispatchSubagentsCall,
+} from "./InterleavedRunTimeline";
 import {
   extractContextCompressionProgress,
   isActiveRunStatus,
-  isSkillTool,
   isTerminalRunStatus,
   resolveToolDisplayName,
-  type FormattedToolArgument,
   type ReasoningRound,
   type Run,
   type RunEvent,
   type RunStatus,
   type RunToolCallSummary,
   type SubagentTaskSummary,
-  type ToolOutcomeStatus,
 } from "./model";
 import { chatKeys } from "./queryKeys";
 import type { ReasoningDisclosure } from "./ReasoningAccordion";
-import { SafeSandboxCodePreview } from "./SafeSandboxCodePreview";
-import { SafeSkillProjection } from "./SafeSkillProjection";
+import {
+  formatDurationMs,
+  isTerminalToolStatus,
+  ToolStepRow,
+} from "./ToolStepRow";
 
-function formatDurationMs(durationMs: number | null): string | null {
-  if (durationMs === null || durationMs < 0 || Number.isNaN(durationMs)) {
-    return null;
-  }
-  if (durationMs < 1_000) {
-    return `${Math.round(durationMs)} ms`;
-  }
-  return `${(durationMs / 1_000).toFixed(1)}s`;
-}
+export { ToolStepRow };
 
 function computeRunDurationMs(
   run: Run,
@@ -86,598 +64,33 @@ function computeRunDurationMs(
   return durations.reduce((sum, value) => sum + value, 0);
 }
 
-function isTerminalToolStatus(status: string): boolean {
-  return (
-    status === "completed" ||
-    status === "succeeded" ||
-    status === "success" ||
-    status === "ok" ||
-    status === "failed" ||
-    status === "error" ||
-    status === "rejected" ||
-    status === "denied" ||
-    status === "cancelled" ||
-    status === "unknown"
-  );
-}
-
-function toolStatusBadge(status: string): {
-  label: string;
-  variant: "brand" | "danger" | "neutral" | "success" | "warning";
-} {
-  switch (status) {
-    case "completed":
-    case "succeeded":
-    case "success":
-    case "ok":
-      return { label: "已完成", variant: "success" };
-    case "rejected":
-    case "denied":
-      return { label: "已拒绝", variant: "warning" };
-    case "waiting_for_approval":
-    case "pending_approval":
-      return { label: "待确认", variant: "warning" };
-    case "failed":
-    case "error":
-    case "unknown":
-      return { label: "执行失败", variant: "danger" };
-    case "cancelled":
-      return { label: "已取消", variant: "neutral" };
-    default:
-      return { label: "进行中", variant: "brand" };
+function formatActiveSubagentSummary(
+  subagentTasks: readonly SubagentTaskSummary[],
+): string {
+  const total = subagentTasks.length;
+  if (total === 0) {
+    return "正在协调协作任务…";
   }
-}
-
-function subagentStatusBadge(status: RunStatus): {
-  label: string;
-  variant: "brand" | "danger" | "info" | "neutral" | "success" | "warning";
-} {
-  switch (status) {
-    case "completed":
-      return { label: "已完成", variant: "success" };
-    case "failed":
-      return { label: "执行失败", variant: "danger" };
-    case "cancelled":
-      return { label: "已取消", variant: "neutral" };
-    case "waiting_for_input":
-      return { label: "等待补充", variant: "info" };
-    case "waiting_for_approval":
-      return { label: "等待确认", variant: "warning" };
-    case "cancelling":
-      return { label: "正在停止", variant: "warning" };
-    case "queued":
-      return { label: "排队中", variant: "neutral" };
-    default:
-      return { label: "进行中", variant: "brand" };
+  let completed = 0;
+  let running = 0;
+  let failed = 0;
+  for (const task of subagentTasks) {
+    if (task.status === "completed") {
+      completed++;
+    } else if (task.status === "failed") {
+      failed++;
+    } else if (isActiveRunStatus(task.status)) {
+      running++;
+    }
   }
-}
-
-function interactionStatusLabel(status: string): string {
-  switch (status) {
-    case "pending":
-      return "待回答";
-    case "answered":
-      return "已回答";
-    case "cancelled":
-    case "closed":
-      return "已关闭";
-    default:
-      return status;
+  const details: string[] = [`已完成 ${completed}/${total}`];
+  if (running > 0) {
+    details.push(`${running} 个运行中`);
   }
-}
-
-function outcomeStatusBadge(status: ToolOutcomeStatus): {
-  label: string;
-  variant: "danger" | "neutral" | "success" | "warning";
-} {
-  switch (status) {
-    case "ok":
-      return { label: "执行成功", variant: "success" };
-    case "error":
-      return { label: "执行失败", variant: "danger" };
-    case "cancelled":
-      return { label: "已取消", variant: "neutral" };
-    case "unknown":
-      return { label: "结果未知", variant: "warning" };
+  if (failed > 0) {
+    details.push(`${failed} 个失败`);
   }
-}
-
-/** 渲染后端白名单格式化后的结构化键值项（入参与出参共用）。 */
-function FormattedKeyValueGrid({ items }: { items: FormattedToolArgument[] }) {
-  return (
-    <dl className="grid grid-cols-1 gap-x-5 gap-y-1.5 rounded-lg border border-border-subtle bg-canvas p-2.5 sm:grid-cols-2">
-      {items.map((item) => (
-        <div
-          className="grid min-w-0 grid-cols-[minmax(68px,auto)_1fr] items-baseline gap-2"
-          key={item.key}
-        >
-          <dt className="text-text-secondary">{item.label}</dt>
-          <dd className="min-w-0 break-words font-medium text-text-primary">
-            {item.value}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function StepArtifactList({
-  artifacts,
-  onPreviewFile,
-  sessionId,
-}: {
-  artifacts: NonNullable<
-    ReturnType<typeof useToolCallDetail>["data"]
-  >["artifacts"];
-  onPreviewFile?: (target: FilePreviewTarget) => void;
-  sessionId: string;
-}) {
-  if (!artifacts || artifacts.length === 0) {
-    return null;
-  }
-  return (
-    <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
-      <div className="text-[11px] font-semibold text-text-secondary">
-        交付文件
-      </div>
-      <ul className="space-y-1.5">
-        {artifacts.map((artifact) => {
-          const displayName = fileDisplayName(artifact);
-          const canPreview = Boolean(
-            onPreviewFile &&
-              canInlinePreviewFile(artifact.filename, artifact.mime_type),
-          );
-          return (
-            <li
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-subtle/60 px-2.5 py-1.5"
-              key={artifact.file_id}
-            >
-              <span className="min-w-0 flex-1">
-                <strong className="block truncate text-xs font-medium text-text-primary">
-                  {displayName}
-                </strong>
-                <small className="block truncate text-[11px] text-text-tertiary">
-                  {artifact.filename} · {formatBytes(artifact.size_bytes)}
-                </small>
-              </span>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {canPreview && onPreviewFile ? (
-                  <button
-                    aria-label={`预览文件：${displayName}`}
-                    className="inline-flex items-center gap-1 rounded-md border border-border-default bg-canvas px-2 py-0.5 text-xs font-medium text-text-primary transition-colors hover:border-brand-border hover:bg-brand-subtle hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
-                    data-compact-control="true"
-                    onClick={() =>
-                      onPreviewFile({
-                        fileId: artifact.file_id,
-                        filename: artifact.filename,
-                        label: artifact.label,
-                        mimeType: artifact.mime_type,
-                        sizeBytes: artifact.size_bytes,
-                      })
-                    }
-                    type="button"
-                  >
-                    <Eye aria-hidden="true" className="h-3 w-3" />
-                    <span>预览</span>
-                  </button>
-                ) : null}
-                <SessionFileDownloadButton
-                  compact
-                  fileId={artifact.file_id}
-                  filename={displayName}
-                  sessionId={sessionId}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-/** 单个工具步骤行：点击展开后才按需懒加载 useToolCallDetail，并坚守技能安全投影铁律。 */
-export function ToolStepRow({
-  approvalDisplayName,
-  call,
-  onPreviewFile,
-  runId,
-  sessionId,
-}: {
-  approvalDisplayName?: string | null;
-  call: RunToolCallSummary;
-  onPreviewFile?: (target: FilePreviewTarget) => void;
-  runId: string;
-  sessionId: string;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const details = useToolCallDetail(sessionId, runId, call.id, expanded);
-
-  // 安全铁律：凡属技能工具（按 tool_id / function_name 或后端返回 safe_skill_projection 任一命中的），
-  // 严格只渲染 SafeSkillProjection；缺失安全投影时展示安全阻断提示，绝不回退展示原始 arguments 或 outcome。
-  const skillCall =
-    isSkillTool(call.function_name, call.tool_id) ||
-    Boolean(details.data?.safe_skill_projection);
-  const skillProjection = details.data?.safe_skill_projection ?? null;
-  const artifacts = details.data?.artifacts ?? [];
-  const displayName = resolveToolDisplayName(call, approvalDisplayName);
-  const statusInfo = toolStatusBadge(call.status);
-  const durationLabel = formatDurationMs(call.duration_ms);
-  const businessSummary = details.data?.business_summary?.trim() || null;
-  const formattedArguments = details.data?.formatted_arguments ?? [];
-  const hiddenArgumentCount = details.data?.hidden_argument_count ?? 0;
-  const outcome = details.data?.outcome ?? null;
-  const outcomeStatusInfo = outcome
-    ? outcomeStatusBadge(outcome.status)
-    : null;
-  const outcomeSummary = outcome?.summary.trim() || null;
-  const formattedResults = outcome?.formatted_results ?? [];
-  const hiddenResultCount = outcome?.hidden_result_count ?? 0;
-
-  return (
-    <li className="rounded-lg border border-border-subtle bg-canvas">
-      <button
-        aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left transition-colors hover:bg-subtle/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
-        data-compact-control="true"
-        onClick={() => setExpanded((value) => !value)}
-        type="button"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Wrench
-            aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0 text-text-tertiary"
-          />
-          <span className="truncate text-xs font-medium text-text-primary">
-            {displayName}
-          </span>
-          <Badge className="shrink-0" variant={statusInfo.variant}>
-            {statusInfo.label}
-          </Badge>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 text-[11px] text-text-tertiary">
-          {durationLabel ? (
-            <span className="tabular-nums">{durationLabel}</span>
-          ) : null}
-          <ChevronRight
-            aria-hidden="true"
-            className={cn(
-              "h-3.5 w-3.5 transition-transform duration-150",
-              expanded && "rotate-90",
-            )}
-          />
-        </div>
-      </button>
-
-      {expanded ? (
-        <div className="space-y-3 border-t border-border-subtle bg-subtle/35 px-3.5 py-3 text-xs">
-          {details.isPending ? (
-            <div className="space-y-2" role="status">
-              <span className="sr-only">正在读取步骤详情…</span>
-              <Skeleton className="h-4 w-1/2" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          ) : details.isError ? (
-            <InlineAlert
-              action={
-                <Button
-                  onClick={() => void details.refetch()}
-                  size="xs"
-                  variant="outline"
-                >
-                  <RefreshCw aria-hidden="true" className="h-3 w-3" />
-                  重试
-                </Button>
-              }
-              description="步骤详情加载失败，请重试。"
-              variant="danger"
-            />
-          ) : details.data && skillCall ? (
-            <>
-              {skillProjection ? (
-                <SafeSkillProjection
-                  projection={skillProjection}
-                  sessionId={sessionId}
-                />
-              ) : (
-                <InlineAlert
-                  description="该技能调用缺少服务端安全投影。普通用户详情不会回退展示原始参数、输出或日志。"
-                  variant="warning"
-                />
-              )}
-              <StepArtifactList
-                artifacts={artifacts}
-                onPreviewFile={onPreviewFile}
-                sessionId={sessionId}
-              />
-            </>
-          ) : details.data ? (
-            <>
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-text-secondary">
-                  关键参数
-                </div>
-                {businessSummary ? (
-                  <div className="rounded-lg border border-border-subtle bg-canvas px-2.5 py-2 text-xs leading-relaxed text-text-primary [&_table]:text-xs [&_pre]:text-[11px] overflow-x-auto">
-                    <MarkdownContent text={businessSummary} />
-                  </div>
-                ) : null}
-                {formattedArguments.length > 0 ? (
-                  <FormattedKeyValueGrid items={formattedArguments} />
-                ) : null}
-                {!businessSummary &&
-                formattedArguments.length === 0 &&
-                hiddenArgumentCount > 0 ? (
-                  <p className="text-[11px] text-text-tertiary">
-                    另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
-                  </p>
-                ) : null}
-                {!businessSummary &&
-                formattedArguments.length === 0 &&
-                hiddenArgumentCount === 0 ? (
-                  <p className="text-text-tertiary">无额外可展示参数。</p>
-                ) : null}
-              </div>
-
-              {details.data.safe_sandbox_projection ? (
-                <SafeSandboxCodePreview
-                  projection={details.data.safe_sandbox_projection}
-                />
-              ) : null}
-
-              {outcome && outcomeStatusInfo ? (
-                <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-semibold text-text-secondary">
-                      执行结果
-                    </span>
-                    <Badge variant={outcomeStatusInfo.variant}>
-                      {outcomeStatusInfo.label}
-                    </Badge>
-                    {details.data.truncated || outcome.truncated ? (
-                      <span className="text-[11px] text-text-tertiary">
-                        部分结果已省略展示
-                      </span>
-                    ) : null}
-                  </div>
-                  {outcomeSummary ? (
-                    <div className="rounded-lg border border-border-subtle bg-canvas px-2.5 py-2 text-xs leading-relaxed text-text-primary [&_table]:text-xs [&_pre]:text-[11px] overflow-x-auto">
-                      <MarkdownContent text={outcomeSummary} />
-                    </div>
-                  ) : null}
-                  {formattedResults.length > 0 ? (
-                    <FormattedKeyValueGrid items={formattedResults} />
-                  ) : null}
-                  {hiddenResultCount > 0 ? (
-                    <p className="text-[11px] text-text-tertiary">
-                      另有 {hiddenResultCount} 个内部结果字段未向普通用户展示。
-                    </p>
-                  ) : null}
-                  {outcome.status === "ok" &&
-                  !outcomeSummary &&
-                  formattedResults.length === 0 &&
-                  hiddenResultCount === 0 ? (
-                    <p className="text-text-tertiary">无额外可展示结果。</p>
-                  ) : null}
-                </div>
-              ) : (
-                <p className="text-text-tertiary">该步骤尚未返回最终结果。</p>
-              )}
-
-              <StepArtifactList
-                artifacts={artifacts}
-                onPreviewFile={onPreviewFile}
-                sessionId={sessionId}
-              />
-            </>
-          ) : null}
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-/** 嵌套协作任务卡片（替代旧独立 SubagentExecutionPanel）：隐藏底层 slug/run_id，按需懒加载详情与工具步骤。 */
-function NestedSubagentTaskRow({
-  onPreviewFile,
-  sessionId,
-  task,
-}: {
-  onPreviewFile?: (target: FilePreviewTarget) => void;
-  sessionId: string;
-  task: SubagentTaskSummary;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  // 仅在用户主动展开协作任务详情时按需请求子任务详情与步骤列表。
-  const detailQuery = useRunDetails(sessionId, task.sub_run_id, expanded);
-  const toolCallsQuery = useRunToolCalls(sessionId, task.sub_run_id, expanded);
-  const toolCalls = (toolCallsQuery.data?.pages ?? []).flatMap(
-    (page) => page.items,
-  );
-  const inputInteractions = detailQuery.data?.input_interactions ?? [];
-  const badge = subagentStatusBadge(task.status);
-
-  const durationMs =
-    task.first_started_at && task.finished_at
-      ? Date.parse(task.finished_at) - Date.parse(task.first_started_at)
-      : null;
-  const durationLabel = formatDurationMs(
-    durationMs !== null && !Number.isNaN(durationMs) ? durationMs : null,
-  );
-
-  return (
-    <li className="rounded-lg border border-border-subtle bg-canvas">
-      <div className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-text-tertiary tabular-nums">
-              #{task.task_index}
-            </span>
-            <span className="text-xs font-semibold text-text-primary">
-              {task.subagent_name}
-            </span>
-            <Badge variant={badge.variant}>{badge.label}</Badge>
-            {durationLabel ? (
-              <span className="text-[11px] text-text-tertiary tabular-nums">
-                {durationLabel}
-              </span>
-            ) : null}
-          </div>
-          {task.task_summary ? (
-            <p className="text-xs leading-relaxed text-text-secondary">
-              {task.task_summary}
-            </p>
-          ) : null}
-          {task.error_code ? (
-            <p className="text-xs text-danger">
-              {runFailureReason(task.error_code)}
-            </p>
-          ) : null}
-        </div>
-
-        <button
-          aria-expanded={expanded}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
-          data-compact-control="true"
-          onClick={() => setExpanded((value) => !value)}
-          type="button"
-        >
-          <span>{expanded ? "收起详情" : "查看详情"}</span>
-          <ChevronDown
-            aria-hidden="true"
-            className={cn(
-              "h-3.5 w-3.5 transition-transform duration-150",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      </div>
-
-      {expanded ? (
-        <div className="space-y-3 border-t border-border-subtle bg-subtle/35 px-3.5 py-3 text-xs">
-          {detailQuery.isPending || toolCallsQuery.isPending ? (
-            <div className="space-y-2" role="status">
-              <span className="sr-only">正在加载协作任务详情…</span>
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-4 w-1/2" />
-            </div>
-          ) : detailQuery.isError ? (
-            <InlineAlert
-              action={
-                <Button
-                  onClick={() => void detailQuery.refetch()}
-                  size="xs"
-                  variant="outline"
-                >
-                  重试
-                </Button>
-              }
-              description="协作任务详情加载失败。"
-              variant="danger"
-            />
-          ) : toolCallsQuery.isError ? (
-            <InlineAlert
-              action={
-                <Button
-                  onClick={() => void toolCallsQuery.refetch()}
-                  size="xs"
-                  variant="outline"
-                >
-                  重试
-                </Button>
-              }
-              description="协作任务步骤加载失败。"
-              variant="danger"
-            />
-          ) : (
-            <>
-              {inputInteractions.length > 0 ? (
-                <div className="space-y-2">
-                  <h4 className="text-[11px] font-semibold text-text-secondary">
-                    补充问答记录
-                  </h4>
-                  <ol className="space-y-2">
-                    {inputInteractions.map((interaction) => (
-                      <li
-                        className="space-y-1.5 rounded-lg border border-border-subtle bg-canvas p-2.5"
-                        key={interaction.input_request_id}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Badge
-                            variant={
-                              interaction.status === "answered"
-                                ? "success"
-                                : interaction.status === "pending"
-                                  ? "info"
-                                  : "neutral"
-                            }
-                          >
-                            {interactionStatusLabel(interaction.status)}
-                          </Badge>
-                          <span className="text-[11px] text-text-tertiary">
-                            {formatDateTime(interaction.created_at)}
-                          </span>
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-medium text-text-tertiary">
-                            提问
-                          </div>
-                          <MarkdownContent
-                            className="text-xs"
-                            text={interaction.question_text}
-                          />
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-medium text-text-tertiary">
-                            回答
-                          </div>
-                          {interaction.answer_text ? (
-                            <MarkdownContent
-                              className="text-xs"
-                              text={interaction.answer_text}
-                            />
-                          ) : (
-                            <p className="text-text-tertiary">
-                              {interaction.status === "pending"
-                                ? "等待补充回答…"
-                                : "无回答内容"}
-                            </p>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ) : null}
-
-              {toolCalls.length === 0 && inputInteractions.length === 0 ? (
-                <p className="text-text-tertiary">
-                  该协作任务暂无执行步骤或问答记录。
-                </p>
-              ) : toolCalls.length > 0 ? (
-                <div className="space-y-1.5">
-                  <h4 className="text-[11px] font-semibold text-text-secondary">
-                    执行步骤
-                  </h4>
-                  <ol className="space-y-1.5">
-                    {toolCalls.map((call) => (
-                      <ToolStepRow
-                        call={call}
-                        key={call.id}
-                        onPreviewFile={onPreviewFile}
-                        runId={task.sub_run_id}
-                        sessionId={sessionId}
-                      />
-                    ))}
-                  </ol>
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-      ) : null}
-    </li>
-  );
+  return `正在协调协作任务（${details.join(" · ")}）`;
 }
 
 export interface ExecutionProgressAccordionProps {
@@ -685,6 +98,7 @@ export interface ExecutionProgressAccordionProps {
   hasAnswerText?: boolean;
   hasReasoning?: boolean;
   liveReasoningRounds?: readonly ReasoningRound[];
+  onJumpToSubagentInput?: (subRunId: string) => void;
   onPreviewFile?: (target: FilePreviewTarget) => void;
   run: Run | null;
   runEvents?: readonly RunEvent[];
@@ -697,8 +111,8 @@ const EMPTY_REASONING_ROUNDS: readonly ReasoningRound[] = [];
 const EMPTY_RUN_EVENTS: readonly RunEvent[] = [];
 
 /**
- * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与协作任务）：
- * - 运行态：品牌绿轻脉冲指示点 + 业务化当前步骤文案；
+ * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与按轮次内联归组的协作任务）：
+ * - 运行态：品牌绿轻脉冲指示点 + 业务化当前步骤/协作进度文案；
  * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开按轮次交错的时间线；
  * - 所有步骤详情、思考轮次与子智能体详情均按需懒加载，技能工具严格坚守 SafeSkillProjection 安全门禁。
  */
@@ -707,6 +121,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
   hasAnswerText = false,
   hasReasoning = false,
   liveReasoningRounds = EMPTY_REASONING_ROUNDS,
+  onJumpToSubagentInput,
   onPreviewFile,
   run,
   runEvents = EMPTY_RUN_EVENTS,
@@ -740,6 +155,28 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     }
     return map;
   }, [run?.pending_approvals]);
+
+  const matchedDispatchProtocolIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of subagentTasks) {
+      if (task.parent_protocol_tool_call_id) {
+        ids.add(task.parent_protocol_tool_call_id);
+      }
+    }
+    return ids;
+  }, [subagentTasks]);
+
+  const nonSubagentToolCalls = useMemo(
+    () =>
+      toolCalls.filter(
+        (call) =>
+          !(
+            isDispatchSubagentsCall(call) &&
+            matchedDispatchProtocolIds.has(call.protocol_tool_call_id)
+          ),
+      ),
+    [matchedDispatchProtocolIds, toolCalls],
+  );
 
   const hasSteps = toolCalls.length > 0 || subagentTasks.length > 0;
   const effectiveHasReasoning = Boolean(run?.has_reasoning || hasReasoning);
@@ -848,10 +285,12 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     return null;
   }
 
-  const stepNames = toolCalls.map((call) =>
+  const stepNames = nonSubagentToolCalls.map((call) =>
     resolveToolDisplayName(call, approvalDisplayNames.get(call.id)),
   );
-  const activeCalls = toolCalls.filter((call) => !isTerminalToolStatus(call.status));
+  const activeCalls = nonSubagentToolCalls.filter(
+    (call) => !isTerminalToolStatus(call.status),
+  );
 
   let summaryText: string;
   if (!hasSteps && hasAnyReasoning) {
@@ -876,8 +315,11 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
       (run.pending_subagent_inputs?.length ?? 0) > 0
     ) {
       summaryText = "等待补充信息…";
-    } else if (status === "waiting_for_subagents" || subagentTasks.length > 0) {
-      summaryText = `正在协调 ${Math.max(subagentTasks.length, 1)} 个协作任务…`;
+    } else if (
+      status === "waiting_for_subagents" ||
+      subagentTasks.some((task) => isActiveRunStatus(task.status))
+    ) {
+      summaryText = formatActiveSubagentSummary(subagentTasks);
     } else if (activeCalls.length === 1) {
       const singleActive = activeCalls[0];
       const activeName = resolveToolDisplayName(
@@ -910,13 +352,13 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
       summaryText = "任务排队中，即将开始处理…";
     } else if (compressionProgress?.status === "compressing") {
       summaryText = "正在整理上下文…";
-    } else if (toolCalls.length > 0) {
-      summaryText = `已执行 ${toolCalls.length} 个步骤，正在整理回复…`;
+    } else if (nonSubagentToolCalls.length > 0) {
+      summaryText = `已执行 ${nonSubagentToolCalls.length} 个步骤，正在整理回复…`;
     } else {
       summaryText = "正在思考与生成回复…";
     }
   } else {
-    const totalSteps = toolCalls.length + subagentTasks.length;
+    const totalSteps = nonSubagentToolCalls.length + subagentTasks.length;
     const previewNames: string[] = [];
     for (const name of stepNames) {
       if (previewNames.length < 3 && !previewNames.includes(name)) {
@@ -983,9 +425,11 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                   aria-hidden="true"
                   className={cn(
                     "h-2 w-2 shrink-0 rounded-full animate-pulse motion-reduce:animate-none",
-                    status === "waiting_for_approval"
+                    status === "waiting_for_approval" ||
+                      (run.pending_subagent_approvals?.length ?? 0) > 0
                       ? "bg-warning"
-                      : status === "waiting_for_input"
+                      : status === "waiting_for_input" ||
+                          (run.pending_subagent_inputs?.length ?? 0) > 0
                         ? "bg-info"
                         : "bg-brand-hover",
                   )}
@@ -1047,33 +491,16 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                 isToolCallsError={callsQuery.isError}
                 onFetchNextReasoningPage={() => void reasoningQuery.fetchNextPage()}
                 onFetchNextToolCallsPage={() => void callsQuery.fetchNextPage()}
+                onJumpToSubagentInput={onJumpToSubagentInput}
                 onPreviewFile={onPreviewFile}
                 onRefetchReasoning={() => void reasoningQuery.refetch()}
                 onRefetchToolCalls={() => void callsQuery.refetch()}
                 reasoningRounds={mergedReasoningRounds}
                 runId={run.id}
                 sessionId={sessionId}
+                subagentTasks={subagentTasks}
                 toolCalls={toolCalls}
               />
-
-              {subagentTasks.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-text-secondary">
-                    <Layers aria-hidden="true" className="h-3.5 w-3.5" />
-                    <span>协作任务（{subagentTasks.length}）</span>
-                  </div>
-                  <ul aria-label="协作任务列表" className="space-y-2">
-                    {subagentTasks.map((task) => (
-                      <NestedSubagentTaskRow
-                        key={task.sub_run_id}
-                        onPreviewFile={onPreviewFile}
-                        sessionId={sessionId}
-                        task={task}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
             </div>
           </CollapsibleContent>
         ) : null}

@@ -242,6 +242,20 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     [setSelectedSubagentInputKey],
   );
 
+  const pendingSubagentInputsRef = useRef(pendingSubagentInputs);
+  pendingSubagentInputsRef.current = pendingSubagentInputs;
+  const handleJumpToSubagentInput = useCallback(
+    (subRunId: string) => {
+      const matched = pendingSubagentInputsRef.current.find(
+        (item) => item.sub_run_id === subRunId,
+      );
+      if (matched) {
+        setSelectedSubagentInputKey(subagentInputKey(matched));
+      }
+    },
+    [setSelectedSubagentInputKey],
+  );
+
   // 仅当最新一轮失败，或已取消且当前消息分页包含触发提问文本时，助手消息才展示「重新执行」快捷操作。
   const canRetryFromAssistantMessage =
     isLatestRun &&
@@ -289,6 +303,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         disclosure={reasoningDisclosure}
         hasAnswerText={hasAnswerText}
         hasReasoning={run.has_reasoning}
+        onJumpToSubagentInput={handleJumpToSubagentInput}
         onPreviewFile={handlePreviewFile}
         run={run}
         runEvents={streamEvents}
@@ -298,6 +313,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       />
     );
   }, [
+    handleJumpToSubagentInput,
     handlePreviewFile,
     hasAnswerText,
     reasoningDisclosure,

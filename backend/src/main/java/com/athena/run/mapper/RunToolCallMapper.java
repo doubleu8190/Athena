@@ -62,6 +62,15 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectApprovedCalls(@Param("runId") String runId);
 
+        @Select("<script>"
+                        + "SELECT * FROM run_tool_calls "
+                        + "WHERE run_id IN "
+                        + "<foreach collection='runIds' item='runId' open='(' separator=',' close=')'>#{runId}</foreach> "
+                        + "ORDER BY ordinal ASC"
+                        + "</script>")
+        @ResultMap("mybatis-plus_RunToolCallEntity")
+        List<RunToolCallEntity> listByRunIds(@Param("runIds") Collection<String> runIds);
+
         @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
         long selectMaxOrdinal(@Param("runId") String runId);
 

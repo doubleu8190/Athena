@@ -72,12 +72,18 @@ class RunReasoningServiceTest {
                             .isFalse();
                     assertThat(
                                     ctx.reasoningService()
-                                            .saveRound("run_sub", "wrk_1", 2L, 1, "thinking"))
-                            .isFalse();
-                    assertThat(
-                                    ctx.reasoningService()
                                             .saveRound("run_exp", "wrk_1", 2L, 1, "thinking"))
                             .isFalse();
+
+                    // 子 Run 持有有效租约时也允许持久化并查询思考轮次
+                    assertThat(
+                                    ctx.reasoningService()
+                                            .saveRound("run_sub", "wrk_1", 2L, 1, "sub thinking"))
+                            .isTrue();
+                    ReasoningPage subPage =
+                            ctx.reasoningService().listRounds("sess_1", "usr_1", "run_sub", 0, 10);
+                    assertThat(subPage.items()).hasSize(1);
+                    assertThat(subPage.items().get(0).text()).isEqualTo("sub thinking");
 
                     assertThat(
                                     ctx.reasoningService()

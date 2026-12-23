@@ -17,6 +17,7 @@ import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,6 +56,48 @@ public class ToolCallProjectionHelper {
             return mcpToolMapper.selectById(call.getToolId());
         }
         return null;
+    }
+
+    /**
+     * 批量加载 MCP 工具元数据，供子任务活跃工具安全展示名投影复用，避免 N+1 查询。
+     */
+    public Map<String, McpToolEntity> loadMcpToolMetaBatch(Collection<String> toolIds) {
+        if (toolIds == null || toolIds.isEmpty()) {
+            return Map.of();
+        }
+        List<McpToolEntity> rows = mcpToolMapper.selectBatchIds(toolIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, McpToolEntity> result = new LinkedHashMap<>(rows.size());
+        for (McpToolEntity row : rows) {
+            if (row != null && row.getId() != null) {
+                result.put(row.getId(), row);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 轻量解析面向普通用户的安全工具展示名，绝不回退暴露底层 function_name（如 mcp__*）或内部 tool_id。
+     */
+    public String resolveSafeDisplayName(RunToolCallEntity call, McpToolEntity mcpTool) {
+        if (call == null) {
+            return null;
+        }
+        String metaDisplayName = mcpTool != null && mcpTool.getDisplayName() != null
+                && !mcpTool.getDisplayName().isBlank()
+                        ? mcpTool.getDisplayName().trim()
+                        : null;
+        String resolved = toolApprovalFormatter.resolveDisplayName(
+                call.getToolId(),
+                call.getToolKind() != null ? call.getToolKind().value() : null,
+                call.getFunctionName(),
+                metaDisplayName);
+        if (resolved != null && !resolved.isBlank()) {
+            return resolved.trim();
+        }
+        return call.getToolKind() == ToolKind.MCP ? "外部工具" : null;
     }
 
     private static final Map<String, String> SANDBOX_PARAMETER_LABELS = buildSandboxLabels();

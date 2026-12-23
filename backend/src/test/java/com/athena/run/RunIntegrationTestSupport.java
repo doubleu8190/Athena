@@ -922,14 +922,18 @@ public final class RunIntegrationTestSupport {
                 RunInputRequestMapper runInputRequestMapper,
                 ConversationMessageMapper conversationMessageMapper,
                 ToolCallProjectionHelper toolCallProjectionHelper,
-                RunSnapshotService runSnapshotService) {
+                RunSnapshotService runSnapshotService,
+                RunReasoningMapper runReasoningMapper,
+                ExecutionMessageMapper executionMessageMapper) {
             return new SubagentProjectionService(
                     runMapper,
                     runToolCallMapper,
                     runInputRequestMapper,
                     conversationMessageMapper,
                     toolCallProjectionHelper,
-                    runSnapshotService);
+                    runSnapshotService,
+                    runReasoningMapper,
+                    executionMessageMapper);
         }
 
         @Bean

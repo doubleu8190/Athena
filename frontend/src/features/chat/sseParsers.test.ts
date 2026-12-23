@@ -281,4 +281,62 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
       fallbackUsed: false,
     });
   });
+
+  it("parseSnapshotPayload 解析 subagent_tasks 进度字段并对缺省字段提供向后兼容默认值", () => {
+    const parsed = parseSnapshotPayload({
+      event_sequence: 12,
+      events: [],
+      events_complete: true,
+      messages: [],
+      messages_complete: true,
+      status: "waiting_for_subagents",
+      subagent_tasks: [
+        {
+          active_tool_count: 2,
+          active_tool_display_name: "查阅企业知识库",
+          completed_tool_count: 1,
+          created_at: "2026-12-23T00:00:00Z",
+          error_code: null,
+          finished_at: null,
+          first_started_at: "2026-12-23T00:00:01Z",
+          has_reasoning: true,
+          parent_protocol_tool_call_id: "call_disp_1",
+          status: "running",
+          sub_run_id: "sub_1",
+          subagent_name: "调研助手",
+          subagent_profile_id: "prof_1",
+          subagent_slug: "researcher",
+          task_index: 1,
+          task_summary: "检索行业报告",
+          total_tool_count: 3,
+        },
+        {
+          created_at: "2026-12-23T00:00:00Z",
+          parent_protocol_tool_call_id: "call_disp_2",
+          status: "queued",
+          sub_run_id: "sub_2",
+          subagent_name: "代码助手",
+          subagent_slug: "coder",
+        },
+      ],
+    });
+
+    expect(parsed?.subagent_tasks).toHaveLength(2);
+    expect(parsed?.subagent_tasks?.[0]).toMatchObject({
+      active_tool_count: 2,
+      active_tool_display_name: "查阅企业知识库",
+      completed_tool_count: 1,
+      has_reasoning: true,
+      sub_run_id: "sub_1",
+      total_tool_count: 3,
+    });
+    expect(parsed?.subagent_tasks?.[1]).toMatchObject({
+      active_tool_count: 0,
+      active_tool_display_name: null,
+      completed_tool_count: 0,
+      has_reasoning: false,
+      sub_run_id: "sub_2",
+      total_tool_count: 0,
+    });
+  });
 });

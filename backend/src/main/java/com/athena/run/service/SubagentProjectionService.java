@@ -1,23 +1,38 @@
 package com.athena.run.service;
 
+import com.athena.mcp.entity.McpToolEntity;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.enums.RunStatus;
 import com.athena.run.model.RunModels.PendingSubagentApprovalResponse;
 import com.athena.run.model.RunModels.PendingSubagentInputResponse;
 import com.athena.run.model.RunModels.RunInputInteractionResponse;
 import com.athena.run.model.RunModels.SubagentTaskResponse;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -44,6 +59,8 @@ public class SubagentProjectionService {
     private final ConversationMessageMapper conversationMessageMapper;
     private final ToolCallProjectionHelper toolCallProjectionHelper;
     private final RunSnapshotService runSnapshotService;
+    private final RunReasoningMapper runReasoningMapper;
+    private final ExecutionMessageMapper executionMessageMapper;
 
     public SubagentProjectionService(
             RunMapper runMapper,
@@ -52,12 +69,35 @@ public class SubagentProjectionService {
             ConversationMessageMapper conversationMessageMapper,
             ToolCallProjectionHelper toolCallProjectionHelper,
             RunSnapshotService runSnapshotService) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                conversationMessageMapper,
+                toolCallProjectionHelper,
+                runSnapshotService,
+                null,
+                null);
+    }
+
+    @Autowired
+    public SubagentProjectionService(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            RunSnapshotService runSnapshotService,
+            @Nullable RunReasoningMapper runReasoningMapper,
+            @Nullable ExecutionMessageMapper executionMessageMapper) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.toolCallProjectionHelper = toolCallProjectionHelper;
         this.runSnapshotService = runSnapshotService;
+        this.runReasoningMapper = runReasoningMapper;
+        this.executionMessageMapper = executionMessageMapper;
     }
 
     /**
@@ -73,6 +113,14 @@ public class SubagentProjectionService {
         }
         runSnapshotService.hydrateAll(children);
 
+        List<String> childIds = children.stream()
+                .map(RunEntity::getId)
+                .filter(id -> id != null && !id.isBlank())
+                .toList();
+        Map<String, List<RunToolCallEntity>> callsByRunId = loadToolCallsByRunId(childIds);
+        Set<String> runIdsWithReasoning = loadRunIdsWithReasoning(childIds);
+        Map<String, McpToolEntity> activeMcpMeta = loadActiveMcpMeta(callsByRunId);
+
         List<SubagentTaskResponse> tasks = new ArrayList<>(children.size());
         List<PendingSubagentInputResponse> pendingInputs = new ArrayList<>();
         List<PendingSubagentApprovalResponse> pendingApprovals = new ArrayList<>();
@@ -80,7 +128,9 @@ public class SubagentProjectionService {
         for (int i = 0; i < children.size(); i++) {
             RunEntity child = children.get(i);
             SubagentContext ctx = SubagentContext.from(child, i + 1);
-            tasks.add(buildTaskResponse(child, ctx));
+            List<RunToolCallEntity> childCalls = callsByRunId.getOrDefault(child.getId(), List.of());
+            boolean hasReasoning = runIdsWithReasoning.contains(child.getId());
+            tasks.add(buildTaskResponse(child, ctx, childCalls, activeMcpMeta, hasReasoning));
             if (child.getStatus() == RunStatus.WAITING_FOR_INPUT) {
                 collectPendingInput(child, ctx, pendingInputs);
             } else if (child.getStatus() == RunStatus.WAITING_FOR_APPROVAL) {
@@ -92,7 +142,108 @@ public class SubagentProjectionService {
                 List.copyOf(tasks), List.copyOf(pendingInputs), List.copyOf(pendingApprovals));
     }
 
-    private SubagentTaskResponse buildTaskResponse(RunEntity child, SubagentContext ctx) {
+    /**
+     * 按需提取已完成子 Run 的最终助手输出正文（来源为 execution_messages）。
+     * 主 Run 或非完成态固定返回 null，避免冗余查询与快照膨胀。
+     */
+    @SuppressWarnings("null")
+    public String resolveSubagentFinalOutputText(RunEntity run) {
+        if (run == null
+                || !run.isSubagent()
+                || run.getStatus() != RunStatus.COMPLETED
+                || run.getId() == null
+                || run.getId().isBlank()
+                || executionMessageMapper == null) {
+            return null;
+        }
+        ExecutionMessageEntity lastAssistant = executionMessageMapper.selectOne(
+                new LambdaQueryWrapper<ExecutionMessageEntity>()
+                        .eq(ExecutionMessageEntity::getRunId, run.getId())
+                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.ASSISTANT)
+                        .orderByDesc(ExecutionMessageEntity::getSequence)
+                        .last("LIMIT 1"));
+        if (lastAssistant == null) {
+            return null;
+        }
+        String text = MessageModels.extractText(lastAssistant.getParts());
+        return text != null && !text.isBlank() ? text : null;
+    }
+
+    private Map<String, List<RunToolCallEntity>> loadToolCallsByRunId(List<String> childIds) {
+        if (childIds.isEmpty() || runToolCallMapper == null) {
+            return Map.of();
+        }
+        List<RunToolCallEntity> rows = runToolCallMapper.listByRunIds(childIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<RunToolCallEntity>> grouped = new HashMap<>();
+        for (RunToolCallEntity row : rows) {
+            if (row != null && row.getRunId() != null) {
+                grouped.computeIfAbsent(row.getRunId(), k -> new ArrayList<>()).add(row);
+            }
+        }
+        return grouped;
+    }
+
+    private Set<String> loadRunIdsWithReasoning(List<String> childIds) {
+        if (childIds.isEmpty() || runReasoningMapper == null) {
+            return Set.of();
+        }
+        List<String> ids = runReasoningMapper.listRunIdsWithReasoning(childIds);
+        return ids != null && !ids.isEmpty() ? new HashSet<>(ids) : Set.of();
+    }
+
+    private Map<String, McpToolEntity> loadActiveMcpMeta(
+            Map<String, List<RunToolCallEntity>> callsByRunId) {
+        if (callsByRunId.isEmpty() || toolCallProjectionHelper == null) {
+            return Map.of();
+        }
+        Set<String> mcpToolIds = new LinkedHashSet<>();
+        for (List<RunToolCallEntity> calls : callsByRunId.values()) {
+            for (RunToolCallEntity call : calls) {
+                if (isActiveToolStatus(call.getStatus())
+                        && call.getToolKind() == ToolKind.MCP
+                        && call.getToolId() != null
+                        && !call.getToolId().isBlank()) {
+                    mcpToolIds.add(call.getToolId());
+                }
+            }
+        }
+        if (mcpToolIds.isEmpty()) {
+            return Map.of();
+        }
+        return toolCallProjectionHelper.loadMcpToolMetaBatch(mcpToolIds);
+    }
+
+    private SubagentTaskResponse buildTaskResponse(
+            RunEntity child,
+            SubagentContext ctx,
+            List<RunToolCallEntity> childCalls,
+            Map<String, McpToolEntity> activeMcpMeta,
+            boolean hasReasoning) {
+        int totalToolCount = childCalls.size();
+        int completedToolCount = 0;
+        int activeToolCount = 0;
+        RunToolCallEntity firstActiveCall = null;
+        for (RunToolCallEntity call : childCalls) {
+            RunToolCallStatus callStatus = call.getStatus();
+            if (isTerminalToolStatus(callStatus)) {
+                completedToolCount++;
+            } else if (isActiveToolStatus(callStatus)) {
+                activeToolCount++;
+                if (firstActiveCall == null) {
+                    firstActiveCall = call;
+                }
+            }
+        }
+        String activeToolDisplayName = null;
+        if (firstActiveCall != null && toolCallProjectionHelper != null) {
+            McpToolEntity mcpMeta = firstActiveCall.getToolId() != null
+                    ? activeMcpMeta.get(firstActiveCall.getToolId())
+                    : null;
+            activeToolDisplayName = toolCallProjectionHelper.resolveSafeDisplayName(firstActiveCall, mcpMeta);
+        }
         return new SubagentTaskResponse(
                 ctx.subRunId(),
                 nonNull(child.getParentProtocolToolCallId()),
@@ -105,7 +256,25 @@ public class SubagentProjectionService {
                 child.getErrorCode(),
                 ctx.createdAt(),
                 child.getFirstStartedAt(),
-                child.getFinishedAt());
+                child.getFinishedAt(),
+                completedToolCount,
+                totalToolCount,
+                activeToolDisplayName,
+                activeToolCount,
+                hasReasoning);
+    }
+
+    private static boolean isTerminalToolStatus(RunToolCallStatus status) {
+        return status == RunToolCallStatus.COMPLETED
+                || status == RunToolCallStatus.FAILED
+                || status == RunToolCallStatus.CANCELLED
+                || status == RunToolCallStatus.UNKNOWN;
+    }
+
+    private static boolean isActiveToolStatus(RunToolCallStatus status) {
+        return status == RunToolCallStatus.EXECUTING
+                || status == RunToolCallStatus.PENDING_APPROVAL
+                || status == RunToolCallStatus.APPROVED;
     }
 
     private void collectPendingInput(

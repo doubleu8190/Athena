@@ -744,13 +744,14 @@ public class ToolRoundCoordinator {
                 || isAbortedOrInterrupted(batchAborted)) {
             return null;
         }
+        notifyParentSubagentIfActive(run, batchAborted);
 
         ToolExecutionResult rawRes = invokeToolBridge(run, task, options, batchAborted);
         if (isAbortedOrInterrupted(batchAborted)) {
             return null;
         }
         ToolExecutionResult toolRes = rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
-        return transactionTemplate.execute(status -> {
+        ToolExecutionResult persisted = transactionTemplate.execute(status -> {
             if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
                 return null;
             }
@@ -759,9 +760,23 @@ public class ToolRoundCoordinator {
                     entity,
                     toolRes,
                     false,
-                    !run.isSubagent() && (batchAborted == null || !batchAborted.get()));
+                    !run.isSubagent() && isBatchActive(batchAborted));
             return toolRes;
         });
+        if (persisted != null) {
+            notifyParentSubagentIfActive(run, batchAborted);
+        }
+        return persisted;
+    }
+
+    private static boolean isBatchActive(AtomicBoolean batchAborted) {
+        return batchAborted == null || !batchAborted.get();
+    }
+
+    private void notifyParentSubagentIfActive(RunEntity run, AtomicBoolean batchAborted) {
+        if (run.isSubagent() && isBatchActive(batchAborted)) {
+            subagentRunCoordinator.notifyParentSubagentStatusChanged(run, run.getStatus());
+        }
     }
 
     private boolean markToolExecuting(
@@ -1051,11 +1066,16 @@ public class ToolRoundCoordinator {
             persistToolResult(run, entity, result, insert, false);
             return true;
         }));
-        if (persisted && messages != null) {
-            messages.add(
-                    LlmMessage.ofToolResult(
-                            entity.getProtocolToolCallId(),
-                            formatToolResultForContext(run, entity, result.outputText(), true)));
+        if (persisted) {
+            if (run.isSubagent()) {
+                subagentRunCoordinator.notifyParentSubagentStatusChanged(run, run.getStatus());
+            }
+            if (messages != null) {
+                messages.add(
+                        LlmMessage.ofToolResult(
+                                entity.getProtocolToolCallId(),
+                                formatToolResultForContext(run, entity, result.outputText(), true)));
+            }
         }
         return persisted;
     }

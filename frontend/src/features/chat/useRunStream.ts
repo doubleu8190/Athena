@@ -52,6 +52,7 @@ export type RunStreamConnector = (
 export interface RunStreamReconcileContext {
   eventType?: RunEvent["type"];
   forceMessages?: boolean;
+  subRunId?: string;
 }
 
 interface UseRunStreamOptions {
@@ -97,7 +98,12 @@ type WireEventOutcome =
   | { kind: "snapshot_waiting" }
   | { kind: "snapshot_terminal" }
   | { kind: "snapshot_live" }
-  | { eventRunId?: string; eventType?: RunEvent["type"]; kind: "run_event" }
+  | {
+      eventRunId?: string;
+      eventType?: RunEvent["type"];
+      kind: "run_event";
+      subRunId?: string;
+    }
   | { kind: "interrupted" }
   | null;
 
@@ -212,7 +218,18 @@ function dispatchWireEvent(
     if (event) {
       dispatch({ event, type: "run_event" });
     }
-    return { eventRunId: event?.run_id, eventType: event?.type, kind: "run_event" };
+    const subRunId =
+      event?.type === "subagent_status_changed" &&
+      typeof event.payload.sub_run_id === "string" &&
+      event.payload.sub_run_id
+        ? event.payload.sub_run_id
+        : undefined;
+    return {
+      eventRunId: event?.run_id,
+      eventType: event?.type,
+      kind: "run_event",
+      subRunId,
+    };
   }
   return null;
 }
@@ -737,7 +754,10 @@ export function useRunStream({
           clearPendingReasoning();
           clearLiveReasoning(sessionId, runId);
         }
-        reconcileRef.current?.({ eventType: outcome.eventType });
+        reconcileRef.current?.({
+          eventType: outcome.eventType,
+          subRunId: outcome.subRunId,
+        });
       }
       if (
         outcome.kind === "snapshot_terminal" ||

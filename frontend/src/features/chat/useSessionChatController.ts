@@ -248,6 +248,7 @@ export function useSessionChatController({
   const reconcileTimerRef = useRef<number | null>(null);
   // 同一节流窗口内若先收到纯进度事件、后收到需刷新消息的事件，合并保留消息失效意图不丢失。
   const pendingMessagesReconcileRef = useRef(false);
+  const pendingSubRunIdsRef = useRef(new Set<string>());
   const suppressNextScheduledReconcileRef = useRef(false);
   // 记录运行中 live snapshot 已处理过的新消息 ID，防止周期快照重复失效或重复合并。
   const requestedSnapshotMessageIdsRef = useRef(new Set<string>());
@@ -316,6 +317,7 @@ export function useSessionChatController({
       reconcileTimerRef.current = null;
     }
     pendingMessagesReconcileRef.current = false;
+    pendingSubRunIdsRef.current.clear();
   }, []);
 
   const clearAutoTitleTimer = useCallback(() => {
@@ -324,6 +326,29 @@ export function useSessionChatController({
       autoTitleTimerRef.current = null;
     }
   }, []);
+
+  const invalidateSubRunQueries = useCallback(
+    (subRunIds: Iterable<string>) => {
+      const uniqueIds = new Set<string>();
+      for (const id of subRunIds) {
+        if (id) {
+          uniqueIds.add(id);
+        }
+      }
+      for (const subRunId of uniqueIds) {
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.run(sessionId, subRunId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.toolCalls(sessionId, subRunId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.reasoning(sessionId, subRunId),
+        });
+      }
+    },
+    [queryClient, sessionId],
+  );
 
   const invalidateRunQueries = useCallback(
     (options?: { includeMessages?: boolean }) => {
@@ -348,13 +373,17 @@ export function useSessionChatController({
     [currentRunId, queryClient, sessionId],
   );
 
-  // 命令纠偏以及等待态/取消态快照需要零延迟全量刷新（含消息流），先清掉尚未触发的节流定时器避免重复请求。
+  // 命令纠偏以及等待态/取消态快照需要零延迟全量刷新（含消息流与积压的子任务缓存），先清掉尚未触发的节流定时器避免重复请求。
   const flushReconcile = useCallback(() => {
+    const pendingSubIds = Array.from(pendingSubRunIdsRef.current);
     clearReconcileTimer();
     invalidateRunQueries({ includeMessages: true });
-  }, [clearReconcileTimer, invalidateRunQueries]);
+    if (pendingSubIds.length > 0) {
+      invalidateSubRunQueries(pendingSubIds);
+    }
+  }, [clearReconcileTimer, invalidateRunQueries, invalidateSubRunQueries]);
 
-  // 高频连续 SSE run_event 在 500ms 窗口内合并，并按事件语义决定是否连带刷新历史消息流。
+  // 高频连续 SSE run_event 在 500ms 窗口内合并，并按事件语义决定是否连带刷新历史消息流与对应子任务缓存。
   const scheduleReconcile = useCallback(
     (context?: RunStreamReconcileContext) => {
       if (suppressNextScheduledReconcileRef.current) {
@@ -364,17 +393,25 @@ export function useSessionChatController({
       if (shouldReconcileMessages(context)) {
         pendingMessagesReconcileRef.current = true;
       }
+      if (context?.subRunId) {
+        pendingSubRunIdsRef.current.add(context.subRunId);
+      }
       if (reconcileTimerRef.current !== null) {
         return;
       }
       reconcileTimerRef.current = window.setTimeout(() => {
         reconcileTimerRef.current = null;
         const includeMessages = pendingMessagesReconcileRef.current;
+        const subRunIds = Array.from(pendingSubRunIdsRef.current);
         pendingMessagesReconcileRef.current = false;
+        pendingSubRunIdsRef.current.clear();
         invalidateRunQueries({ includeMessages });
+        if (subRunIds.length > 0) {
+          invalidateSubRunQueries(subRunIds);
+        }
       }, RECONCILE_THROTTLE_MS);
     },
-    [invalidateRunQueries],
+    [invalidateRunQueries, invalidateSubRunQueries],
   );
 
   useEffect(() => {
@@ -423,14 +460,20 @@ export function useSessionChatController({
           : existing,
       );
 
-      // 等待人工输入/审批或取消态快照随后会关闭 SSE，立即刷新完整对账并跳过重复节流回调。
+      // 等待人工输入/审批或取消态快照随后会关闭 SSE，立即刷新完整对账并同步失效已展开子任务缓存。
       if (
         snapshot.status === "waiting_for_input" ||
         snapshot.status === "waiting_for_approval" ||
         snapshot.status === "cancelled"
       ) {
         suppressNextScheduledReconcileRef.current = true;
+        const snapshotSubIds = (snapshot.subagent_tasks ?? []).map(
+          (task) => task.sub_run_id,
+        );
         flushReconcile();
+        if (snapshotSubIds.length > 0) {
+          invalidateSubRunQueries(snapshotSubIds);
+        }
         return;
       }
 
@@ -438,7 +481,14 @@ export function useSessionChatController({
       // 仅当目标消息因 >512KB 被裁剪未包含在快照内，或快照内存在无法解析的消息（如未知 part）时，交由终态 effect 执行单次有界 GET /messages 兜底。
       if (snapshot.status === "completed" || snapshot.status === "failed") {
         suppressNextScheduledReconcileRef.current = true;
+        const subIdsToRefresh = [
+          ...pendingSubRunIdsRef.current,
+          ...(snapshot.subagent_tasks ?? []).map((task) => task.sub_run_id),
+        ];
         clearReconcileTimer();
+        if (subIdsToRefresh.length > 0) {
+          invalidateSubRunQueries(subIdsToRefresh);
+        }
         const terminalKey = `${currentRunId}:${snapshot.status}`;
         if (snapshot.has_unparseable_messages) {
           unparseableTerminalRunsRef.current.add(terminalKey);
@@ -562,6 +612,7 @@ export function useSessionChatController({
       currentRunId,
       flushReconcile,
       invalidateRunQueries,
+      invalidateSubRunQueries,
       queryClient,
       sessionId,
     ],

@@ -37,9 +37,9 @@ public class RunReasoningService {
 
     @Transactional(rollbackFor = Exception.class)
     public boolean saveRound(String runId, String workerId, long epoch, int roundNo, String text) {
-        // 与取消、重新抢占共用 Run 行锁。只有仍持有租约的主 Run 可以提交一轮。
+        // 与取消、重新抢占共用 Run 行锁。只有仍持有租约的运行中 Run（含子 Run）可以提交一轮。
         RunEntity run = runMapper.selectByIdForUpdate(runId);
-        if (run == null || !Integer.valueOf(0).equals(run.getDepth())
+        if (run == null
                 || run.getStatus() != RunStatus.RUNNING
                 || !Objects.equals(workerId, run.getWorkerId())
                 || !Long.valueOf(epoch).equals(run.getExecutionEpoch())
@@ -61,7 +61,7 @@ public class RunReasoningService {
         }
         RunEntity run = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
         SessionEntity session = sessionMapper.selectById(sessionId);
-        if (run == null || !Integer.valueOf(0).equals(run.getDepth())
+        if (run == null
                 || session == null || session.getDeletedAt() != null || !ownerId.equals(session.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }

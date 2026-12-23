@@ -432,10 +432,13 @@ public class RunExecutor {
 
     private boolean saveReasoningIfPresent(
             RunEntity run, ExecutionState state, int round, String reasoningContent) {
-        if (state.subagentRun || reasoningContent == null || reasoningContent.isBlank()) {
+        if (reasoningContent == null || reasoningContent.isBlank()) {
             return true;
         }
         if (reasoningService.saveRound(state.runId, state.workerId, state.epoch, round + 1, reasoningContent)) {
+            if (state.subagentRun) {
+                subagentRunCoordinator.notifyParentSubagentStatusChanged(run, run.getStatus());
+            }
             return true;
         }
         if (runMapper.isRunOrParentCancelled(run)) {

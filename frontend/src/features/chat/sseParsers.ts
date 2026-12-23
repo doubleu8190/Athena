@@ -287,11 +287,16 @@ function parseSubagentTaskSummary(value: unknown): SubagentTaskSummary | null {
   return {
     ...base,
     ...fields,
+    active_tool_count: Math.max(0, Math.trunc(numOr(value, "active_tool_count", 0))),
+    active_tool_display_name: nonEmptyStr(value, "active_tool_display_name"),
+    completed_tool_count: Math.max(0, Math.trunc(numOr(value, "completed_tool_count", 0))),
     finished_at: str(value, "finished_at"),
     first_started_at: str(value, "first_started_at"),
+    has_reasoning: boolOr(value, "has_reasoning", false),
     error_code: str(value, "error_code"),
     status,
     subagent_profile_id: str(value, "subagent_profile_id"),
+    total_tool_count: Math.max(0, Math.trunc(numOr(value, "total_tool_count", 0))),
   };
 }
 

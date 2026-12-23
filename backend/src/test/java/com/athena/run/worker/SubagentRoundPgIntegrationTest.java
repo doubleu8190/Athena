@@ -206,6 +206,39 @@ class SubagentRoundPgIntegrationTest {
         });
     }
 
+    @Test
+    void subagentToolExecutionAndImmediateFailureNotifyParentRun() throws Exception {
+        withDatabase(fixture -> {
+            String childId = dispatch(fixture).subRunIds().getFirst();
+            RunEntity child = fixture.runs().claimNextQueuedRun(
+                    "worker_sub", NOW, NOW.plusSeconds(30), NOW.plusSeconds(60));
+            assertThat(child).isNotNull();
+            assertThat(child.getId()).isEqualTo(childId);
+            assertThat(child.isSubagent()).isTrue();
+
+            var round = new LlmStreamResult("", "", List.of(
+                    new LlmToolCall("sub_ok", "memory_search", "{\"value\":1}"),
+                    new LlmToolCall("sub_missing", "nonexistent_tool", "{}")),
+                    LlmFinishReason.TOOL_CALLS, null);
+
+            assertThat(fixture.tools().executeRound(
+                    child, round, new ArrayList<>(), 0, ToolOptions.DEFAULT,
+                    ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults())))
+                    .isEqualTo(ToolRoundOutcome.CONTINUE);
+
+            List<String> payloads = fixture.jdbc().queryForList(
+                    "SELECT payload::text FROM run_events"
+                            + " WHERE run_id = 'parent' AND type = 'subagent_status_changed'"
+                            + " ORDER BY sequence ASC",
+                    String.class);
+            long childNotifications = payloads.stream()
+                    .filter(payload -> payload != null && payload.contains(childId))
+                    .count();
+            // 1 次工具开始执行 + 1 次工具完成落盘 + 1 次不存在工具即时失败落盘
+            assertThat(childNotifications).isGreaterThanOrEqualTo(3);
+        });
+    }
+
     private static PreDispatchOutcome dispatch(Fixture fixture) {
         RunEntity parent = fixture.runs().claimNextQueuedRun(
                 "worker_old", NOW, NOW.plusSeconds(1), NOW.plusSeconds(60));

@@ -614,7 +614,9 @@ class McpModernProtocolClientTest {
                                 "--tls-cert",
                                 pemCertPath.toString(),
                                 "--tls-key",
-                                pemKeyPath.toString())
+                                pemKeyPath.toString(),
+                                "--identity-signing-secret",
+                                "test-modern-hmac-secret")
                         .directory(repoRoot.toFile())
                         .redirectError(ProcessBuilder.Redirect.DISCARD)
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -636,10 +638,12 @@ class McpModernProtocolClientTest {
                                             client.callTool(
                                                     "py-rec-http",
                                                     config,
-                                                    Map.of(),
+                                                    Map.of(McpIdentitySigner.SECRET_KEY_SIGNING_SECRET, "test-modern-hmac-secret"),
                                                     "rec_list_requisitions",
                                                     Map.of("operator_id", "QL0604", "status", "OPEN"),
-                                                    Duration.ofSeconds(15))));
+                                                    Duration.ofSeconds(15),
+                                                    false,
+                                                    "QL0604")));
                 }
                 for (Future<JsonNode> f : futures) {
                     JsonNode res = f.get(15, TimeUnit.SECONDS);

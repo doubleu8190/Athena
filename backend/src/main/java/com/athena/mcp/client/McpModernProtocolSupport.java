@@ -62,12 +62,18 @@ final class McpModernProtocolSupport {
             Map<String, String> stdioEnv,
             Duration timeout,
             int maxResponseBytes,
-            SSLContext customSslContext) {
+            SSLContext customSslContext,
+            String globalIdentitySigningSecret) {
         McpClientTransport transport = null;
         try {
             if (config instanceof StreamableHttpConfig httpConfig) {
                 transport = buildHttpTransport(
-                        httpConfig, secrets, timeout, maxResponseBytes, customSslContext);
+                        httpConfig,
+                        secrets,
+                        timeout,
+                        maxResponseBytes,
+                        customSslContext,
+                        globalIdentitySigningSecret);
             } else if (config instanceof StdioConfig stdioConfig) {
                 transport = buildStdioTransport(stdioConfig, stdioEnv);
             } else {
@@ -94,9 +100,11 @@ final class McpModernProtocolSupport {
             Map<String, String> secrets,
             Duration timeout,
             int maxResponseBytes,
-            SSLContext customSslContext) {
+            SSLContext customSslContext,
+            String globalIdentitySigningSecret) {
         URI uri = URI.create(httpConfig.url());
         Duration connectTimeout = timeout.compareTo(Duration.ofSeconds(10)) < 0 ? timeout : Duration.ofSeconds(10);
+        String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
         HttpClientMcpTransport.Builder builder = HttpClientMcpTransport.builder(uri)
                 .jsonMapper(MCP_JSON_MAPPER)
                 .maxResponseSize(maxResponseBytes)
@@ -109,13 +117,26 @@ final class McpModernProtocolSupport {
                                 b.sslContext(customSslContext);
                             }
                         });
-        if (!secrets.isEmpty()) {
-            builder.requestCustomizer(
-                    (req, headers, ctx) -> {
-                        secrets.forEach(headers::set);
-                        return Mono.empty();
+        builder.requestCustomizer(
+                (req, headers, ctx) -> Mono.deferContextual(reactorCtx -> {
+                    secrets.forEach((k, v) -> {
+                        if (!McpIdentitySigner.isInternalSecretHeader(k)) {
+                            headers.set(k, v);
+                        }
                     });
-        }
+                    String opId = reactorCtx.getOrDefault(
+                            McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY,
+                            McpIdentitySigner.currentOperatorId());
+                    if (opId != null && !opId.isBlank() && signingSecret != null) {
+                        String routePath = McpIdentitySigner.normalizeRoutePath(uri);
+                        McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
+                                signingSecret, opId, "POST", routePath, java.time.Instant.now());
+                        headers.set(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
+                        headers.set(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
+                        headers.set(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
+                    }
+                    return Mono.empty();
+                }));
         return builder.build();
     }
 
@@ -189,14 +210,17 @@ final class McpModernProtocolSupport {
             Map<String, Object> arguments,
             long deadlineNanos) {
         Duration remaining = remainingTimeout(deadlineNanos, false);
-        McpSchema.CallToolOutcome outcome = awaitWithinDeadline(
-                client.tool(remoteName)
-                        .arguments(arguments)
-                        .roundTimeout(remaining)
-                        .callTimeout(remaining)
-                        .callOnce(),
-                deadlineNanos,
-                false);
+        String operatorId = McpIdentitySigner.currentOperatorId();
+        Mono<McpSchema.CallToolOutcome> callMono = client.tool(remoteName)
+                .arguments(arguments)
+                .roundTimeout(remaining)
+                .callTimeout(remaining)
+                .callOnce();
+        if (operatorId != null && !operatorId.isBlank()) {
+            callMono = callMono.contextWrite(
+                    ctx -> ctx.put(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId));
+        }
+        McpSchema.CallToolOutcome outcome = awaitWithinDeadline(callMono, deadlineNanos, false);
         if (outcome instanceof McpSchema.CallToolResult result) {
             return JSON_MAPPER.valueToTree(result);
         }

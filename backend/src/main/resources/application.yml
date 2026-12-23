@@ -71,6 +71,7 @@ athena:
     secret-key: ${ATHENA_MCP_SECRET_KEY:ckgccszE8YW/Rlgghn+30a+WcbWRoEo6AVDsmq6nyHk=}
     secret-key-version: ${ATHENA_MCP_SECRET_KEY_VERSION:1}
     stdio-base-env-names: ${ATHENA_MCP_STDIO_BASE_ENV_NAMES:}
+    tls-ca-cert-path: ${ATHENA_MCP_TLS_CA_CERT_PATH:}
     session-pool:
       enabled: ${ATHENA_MCP_SESSION_POOL_ENABLED:true}
       idle-timeout-seconds: ${ATHENA_MCP_SESSION_POOL_IDLE_TIMEOUT_SECONDS:300}
@@ -188,6 +189,7 @@ athena:
     retry-on-connection-failure: ${ATHENA_HTTP_CLIENT_RETRY_ON_CONNECTION_FAILURE:true}
   security:
     identity-spoofing-policy: ${ATHENA_SECURITY_IDENTITY_SPOOFING_POLICY:override}
+    mcp-identity-signing-secret: ${ATHENA_SECURITY_MCP_IDENTITY_SIGNING_SECRET:}
     identity-bound-params:
       operator_id: employee_no
       operator_no: employee_no

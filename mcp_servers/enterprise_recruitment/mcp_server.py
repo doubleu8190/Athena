@@ -1570,7 +1570,7 @@ def build_server(
     offer_svc = OfferBgcService(db, bound_operator=bound_operator)
     vc_svc = VendorCampusService(db, bound_operator=bound_operator)
     ana_svc = AnalyticsService(db, bound_operator=bound_operator)
-    sim_svc = SimulationService(db)
+    sim_svc = SimulationService(db, bound_operator=bound_operator)
 
     if profile == "recruiter":
         _register_recruiter_tools(server, req_svc, cand_svc, iv_svc, offer_svc)
@@ -1629,6 +1629,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--auth-token",
         default=None,
         help="可选 Bearer 鉴权 Token（未传时读取环境变量 MCP_AUTH_TOKEN）",
+    )
+    parser.add_argument(
+        "--identity-signing-secret",
+        default=None,
+        help="streamable-http 必填：操作人 HMAC-SHA256 签名密钥（未传时读取环境变量 MCP_IDENTITY_SIGNING_SECRET）",
     )
     parser.add_argument(
         "--tls-cert",
@@ -1708,8 +1713,21 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("role_accounts_provisioned state_file=%s", db_path)
 
     if args.advance_hours is not None:
-        sim_svc = SimulationService(db)
-        adv_res = sim_svc.sim_advance_time(delta_hours=args.advance_hours)
+        from mcp_servers.enterprise_recruitment.clock import advance_virtual_clock
+
+        with db.write_transaction() as conn:
+            adv_res = advance_virtual_clock(conn, delta_hours=args.advance_hours)
+            db.append_audit_log(
+                conn,
+                profile="admin",
+                operator_id="CLI_ADMIN",
+                tool_name="advance_hours",
+                entity_type="clock",
+                entity_id="virtual_clock",
+                action="ADVANCE_TIME",
+                after_state=str(adv_res.get("virtual_clock", "")),
+                detail={"delta_hours": args.advance_hours},
+            )
         cli_output["advance_time"] = adv_res
         logger.info(
             "clock_advanced delta_hours=%s new_clock=%s",
@@ -1746,13 +1764,31 @@ def main(argv: list[str] | None = None) -> int:
         tls_key = (
             args.tls_key if args.tls_key is not None else os.environ.get("MCP_TLS_KEY", "")
         ).strip() or None
+        signing_secret = (
+            args.identity_signing_secret
+            if args.identity_signing_secret is not None
+            else os.environ.get("MCP_IDENTITY_SIGNING_SECRET", "")
+        ).strip() or None
+        if not signing_secret:
+            sys.stderr.write(
+                "error: streamable-http 模式必须提供 --identity-signing-secret 或环境变量 MCP_IDENTITY_SIGNING_SECRET。\n"
+            )
+            return 2
         if bool(tls_cert) != bool(tls_key):
             sys.stderr.write("error: --tls-cert 与 --tls-key 须同时提供。\n")
             return 2
         if args.profile == "all" and args.bound_operator:
             sys.stderr.write("error: --profile all 不能与 --bound-operator 同时使用。\n")
             return 2
-        return _serve_streamable_http(args, db, db_path, logger, tls_cert=tls_cert, tls_key=tls_key)
+        return _serve_streamable_http(
+            args,
+            db,
+            db_path,
+            logger,
+            tls_cert=tls_cert,
+            tls_key=tls_key,
+            signing_secret=signing_secret,
+        )
 
     if args.profile == "all":
         sys.stderr.write("error: stdio 模式不支持 --profile all。\n")
@@ -1777,6 +1813,7 @@ def _serve_streamable_http(
     *,
     tls_cert: str | None,
     tls_key: str | None,
+    signing_secret: str,
 ) -> int:
     base_path = normalize_route_path(args.path)
     if args.profile == "all":
@@ -1797,6 +1834,7 @@ def _serve_streamable_http(
         host=args.host,
         port=args.port,
         auth_token=auth_token,
+        identity_signing_secret=signing_secret,
         tls_cert=tls_cert,
         tls_key=tls_key,
         max_body_bytes=4 * 1024 * 1024,

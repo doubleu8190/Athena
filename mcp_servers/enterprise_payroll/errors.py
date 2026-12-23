@@ -46,9 +46,11 @@ class PayrollError(ValueError):
         message: str,
         details: dict[str, Any] | None = None,
     ) -> None:
+        from mcp_servers.auth_core import sanitize_sensitive_payload
+
         self.error_code = error_code
         self.message = message
-        self.details = details or {}
+        self.details = sanitize_sensitive_payload(details or {})
         super().__init__(self.to_json())
 
     def to_dict(self) -> dict[str, Any]:

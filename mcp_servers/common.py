@@ -296,8 +296,16 @@ class MCPServer:
                     "error": {"code": -32602, "message": f"Unknown tool: {tool_name!r}"},
                 }
             fn = entry["fn"]
+            call_args = dict(arguments) if isinstance(arguments, dict) else {}
+            from mcp_servers.auth_core import get_request_operator
+
+            req_op = get_request_operator()
+            if req_op and "operator_id" in (entry["inputSchema"].get("properties") or {}):
+                provided_op = call_args.get("operator_id")
+                if provided_op is None or (isinstance(provided_op, str) and not provided_op.strip()):
+                    call_args["operator_id"] = req_op
             try:
-                res = await fn(**arguments) if inspect.iscoroutinefunction(fn) else fn(**arguments)
+                res = await fn(**call_args) if inspect.iscoroutinefunction(fn) else fn(**call_args)
                 text = json.dumps(res, ensure_ascii=False)
                 result_payload: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
                 if isinstance(res, dict):
@@ -384,6 +392,8 @@ class MCPServer:
         port: int = 8000,
         path: str = "/mcp",
         auth_token: str | None = None,
+        identity_signing_secret: str,
+        identity_timestamp_window_seconds: int = 300,
         tls_cert: str | None = None,
         tls_key: str | None = None,
         max_body_bytes: int = 4 * 1024 * 1024,
@@ -397,6 +407,8 @@ class MCPServer:
             host=host,
             port=port,
             auth_token=auth_token,
+            identity_signing_secret=identity_signing_secret,
+            identity_timestamp_window_seconds=identity_timestamp_window_seconds,
             tls_cert=tls_cert,
             tls_key=tls_key,
             max_body_bytes=max_body_bytes,

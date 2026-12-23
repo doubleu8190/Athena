@@ -7,7 +7,21 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from mcp_servers.auth_core import (
+    expand_department_subtree,
+    sanitize_sensitive_payload,
+    verify_employee_row,
+)
 from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
+
+
+def sanitize_detail(value: Any) -> Any:
+    """递归脱敏审计日志或错误详情中的敏感字段（手机号/邮箱沿用局部掩码）。"""
+    return sanitize_sensitive_payload(
+        value,
+        phone_mask_fn=mask_phone,
+        email_mask_fn=mask_email,
+    )
 
 
 @dataclass(frozen=True)
@@ -33,52 +47,18 @@ def authenticate_operator(
     allowed_roles: set[str] | frozenset[str] | tuple[str, ...],
     bound_operator: str | None = None,
 ) -> OperatorContext:
-    """执行操作者硬绑定校验、在职校验与 RBAC 角色校验。"""
-    op_id = (operator_id or "").strip()
-    if not op_id:
-        raise RecruitmentError(
-            ErrorCode.INVALID_PARAMETER,
-            "operator_id 不能为空。",
-            {"field": "operator_id"},
-        )
+    """执行操作者硬绑定校验（优先请求级验签上下文）、在职校验与 RBAC 角色校验。"""
 
-    if bound_operator and op_id != bound_operator:
-        raise RecruitmentError(
-            ErrorCode.OPERATOR_MISMATCH,
-            f"当前 MCP 实例已绑定操作人 {bound_operator}，拒绝使用 {op_id} 调用。",
-            {"bound_operator": bound_operator, "provided_operator": op_id},
-        )
+    def _raise(code: str, message: str, details: dict[str, Any]) -> None:
+        raise RecruitmentError(code, message, details)
 
-    row = conn.execute(
-        "SELECT * FROM employees WHERE employee_id = ?",
-        (op_id,),
-    ).fetchone()
-    if row is None:
-        raise RecruitmentError(
-            ErrorCode.OPERATOR_NOT_FOUND,
-            f"员工工号 {op_id} 不存在。",
-            {"operator_id": op_id},
-        )
-    if row["employment_status"] != "ACTIVE":
-        raise RecruitmentError(
-            ErrorCode.OPERATOR_INACTIVE,
-            f"员工 {op_id} 当前状态为 {row['employment_status']}，无权操作。",
-            {"operator_id": op_id, "employment_status": row["employment_status"]},
-        )
-
-    roles = frozenset(json.loads(row["roles_json"]))
-    allowed_set = frozenset(allowed_roles)
-    if allowed_set and roles.isdisjoint(allowed_set):
-        raise RecruitmentError(
-            ErrorCode.PERMISSION_DENIED,
-            f"员工 {op_id}（角色 {sorted(roles)}）无权执行此操作，所需角色：{sorted(allowed_set)}。",
-            {
-                "operator_id": op_id,
-                "operator_roles": sorted(roles),
-                "required_roles": sorted(allowed_set),
-            },
-        )
-
+    row, roles = verify_employee_row(
+        conn,
+        operator_id=operator_id,
+        allowed_roles=allowed_roles,
+        bound_operator=bound_operator,
+        raise_error=_raise,
+    )
     managed = frozenset(json.loads(row["managed_department_ids_json"]))
     prior = frozenset(json.loads(row["prior_companies_json"]))
     return OperatorContext(
@@ -99,26 +79,7 @@ def get_subtree_department_ids(
     conn: sqlite3.Connection, root_dept_ids: frozenset[str]
 ) -> frozenset[str]:
     """展开部门树，获取给定部门集合及其全部下属二级部门 ID。"""
-    if not root_dept_ids:
-        return frozenset()
-    all_depts = conn.execute(
-        "SELECT department_id, parent_department_id FROM departments"
-    ).fetchall()
-    children_map: dict[str, list[str]] = {}
-    for row in all_depts:
-        parent = row["parent_department_id"]
-        if parent:
-            children_map.setdefault(parent, []).append(row["department_id"])
-
-    result = set(root_dept_ids)
-    queue = list(root_dept_ids)
-    while queue:
-        curr = queue.pop(0)
-        for child in children_map.get(curr, []):
-            if child not in result:
-                result.add(child)
-                queue.append(child)
-    return frozenset(result)
+    return expand_department_subtree(conn, root_dept_ids)
 
 
 def assert_department_scope(

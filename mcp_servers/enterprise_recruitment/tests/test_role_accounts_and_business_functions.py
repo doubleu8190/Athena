@@ -162,8 +162,10 @@ class MCPProfileClient:
         expect_error: str | None = None,
         **arguments: Any,
     ) -> dict[str, Any]:
-        if self._operator_id is not None and not name.startswith("sim_"):
+        if self._operator_id is not None:
             arguments["operator_id"] = self._operator_id
+        elif name.startswith("sim_"):
+            arguments.setdefault("operator_id", "QL0604")
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
         payload = json.loads(result["content"][0]["text"])
         is_error = bool(result.get("isError"))

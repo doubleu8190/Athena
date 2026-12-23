@@ -35,18 +35,36 @@ SIM_ADMIN_ALLOWED_ROLES = frozenset(
 class SimulationService:
     """仅供测试脚手架与 sim_admin Profile 调用的仿真事件驱动服务。"""
 
-    def __init__(self, db: RecruitmentDB) -> None:
+    def __init__(self, db: RecruitmentDB, *, bound_operator: str | None = None) -> None:
         self._db = db
-
-    def _authorize(self, conn: Any, operator_id: str | None) -> str:
-        if operator_id is None:
-            return "SIM_ADMIN"
-        ctx = authenticate_operator(
-            conn,
-            operator_id=operator_id,
-            allowed_roles=SIM_ADMIN_ALLOWED_ROLES,
+        self._bound_operator = (
+            bound_operator.strip() if bound_operator and bound_operator.strip() else None
         )
-        return ctx.employee_id
+
+    def _authorize(self, conn: Any, operator_id: str | None, *, tool_name: str = "sim") -> str:
+        try:
+            ctx = authenticate_operator(
+                conn,
+                operator_id=operator_id or "",
+                allowed_roles=SIM_ADMIN_ALLOWED_ROLES,
+                bound_operator=self._bound_operator,
+            )
+            return ctx.employee_id
+        except RecruitmentError as exc:
+            from mcp_servers.enterprise_recruitment.errors import DENIED_ERROR_CODES
+
+            self._db.record_failure_audit(
+                profile="sim_admin",
+                operator_id=(operator_id or "").strip() or "UNKNOWN",
+                tool_name=tool_name,
+                entity_type="simulation",
+                entity_id="sim_admin",
+                action="AUTHORIZE",
+                result_status="DENIED" if exc.error_code in DENIED_ERROR_CODES else "ERROR",
+                error_code=exc.error_code,
+                detail=exc.details,
+            )
+            raise
 
     def sim_get_clock(self, *, operator_id: str | None = None) -> dict[str, Any]:
         with self._db.read_connection() as conn:

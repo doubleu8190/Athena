@@ -197,11 +197,14 @@ public class McpToolProvider implements ToolProvider {
                 interceptTarget,
                 args,
                 null,
-                (execCtx, remainingTimeout) -> executeMcpTool(mcpTool, retryable, args));
+                (execCtx, remainingTimeout) -> executeMcpTool(mcpTool, retryable, args, execCtx));
     }
 
     private ToolExecutionResult executeMcpTool(
-            McpToolEntity tool, boolean allowRetry, Map<String, Object> args) {
+            McpToolEntity tool,
+            boolean allowRetry,
+            Map<String, Object> args,
+            ToolExecutionContext execCtx) {
         McpServerEntity server = mcpServerMapper.selectById(tool.getServerId());
         if (server == null
                 || !Boolean.TRUE.equals(server.getEnabled())
@@ -220,7 +223,21 @@ public class McpToolProvider implements ToolProvider {
             return ToolRetryExecutor.withRetryMetadata(
                     ToolExecutionResult.error("mcp_call_failed", "MCP 工具调用失败。"), 1, false);
         }
-        return invokeMcpWithRetry(tool, config, secrets, allowRetry, args);
+        String operatorId = resolveOperatorId(execCtx, args);
+        return invokeMcpWithRetry(tool, config, secrets, allowRetry, args, operatorId);
+    }
+
+    private static String resolveOperatorId(ToolExecutionContext execCtx, Map<String, Object> args) {
+        if (args != null) {
+            Object raw = args.get("operator_id");
+            if (raw instanceof String s && !s.isBlank()) {
+                return s.trim();
+            }
+        }
+        if (execCtx != null && execCtx.ownerId() != null && !execCtx.ownerId().isBlank()) {
+            return execCtx.ownerId().trim();
+        }
+        return null;
     }
 
     private ToolExecutionResult invokeMcpWithRetry(
@@ -228,7 +245,8 @@ public class McpToolProvider implements ToolProvider {
             McpServerConfig config,
             Map<String, String> secrets,
             boolean allowRetry,
-            Map<String, Object> args) {
+            Map<String, Object> args,
+            String operatorId) {
         Duration configuredTimeout = getCallTimeout();
         return retryExecutor.execute(
                 allowRetry,
@@ -246,7 +264,8 @@ public class McpToolProvider implements ToolProvider {
                             tool.getRemoteName(),
                             args,
                             callTimeout,
-                            allowRetry);
+                            allowRetry,
+                            operatorId);
                     return buildMcpExecutionResult(tool, resultNode);
                 });
     }

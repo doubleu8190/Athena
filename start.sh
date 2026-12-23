@@ -44,8 +44,8 @@ build_infra_images() {
 }
 
 build_app_images() {
-  info "构建后端和前端镜像"
-  "${APP_COMPOSE[@]}" build backend frontend
+  info "构建后端、MCP 服务和前端镜像"
+  "${APP_COMPOSE[@]}" build backend frontend mcp-recruitment mcp-payroll
 }
 
 wait_for_http() {
@@ -93,7 +93,34 @@ info "启动基础设施"
 info "等待基础设施健康"
 "${INFRA_COMPOSE[@]}" up -d --no-build --wait --wait-timeout 240 "${INFRA_WAIT_SERVICES[@]}"
 
-info "启动后端和前端"
+ensure_mcp_certs() {
+  local cert_dir="$ROOT_DIR/var/mcp-certs"
+  if [[ -f "$cert_dir/ca.crt" && -f "$cert_dir/server.crt" && -f "$cert_dir/server.key" ]]; then
+    return 0
+  fi
+  command -v openssl >/dev/null 2>&1 || fail "缺少 openssl，无法生成 MCP HTTPS 内部证书"
+  info "生成内网 MCP HTTPS CA 与服务端证书"
+  mkdir -p "$cert_dir"
+  openssl genrsa -out "$cert_dir/ca.key" 2048 >/dev/null 2>&1
+  openssl req -x509 -new -nodes -key "$cert_dir/ca.key" -sha256 -days 3650 \
+    -subj "/CN=Athena-Internal-MCP-CA" -out "$cert_dir/ca.crt" >/dev/null 2>&1
+  openssl genrsa -out "$cert_dir/server.key" 2048 >/dev/null 2>&1
+  openssl req -new -key "$cert_dir/server.key" \
+    -subj "/CN=mcp-recruitment" -out "$cert_dir/server.csr" >/dev/null 2>&1
+  cat > "$cert_dir/server.ext" <<'EXT'
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:mcp-recruitment,DNS:mcp-payroll,DNS:localhost,IP:127.0.0.1
+EXT
+  openssl x509 -req -in "$cert_dir/server.csr" -CA "$cert_dir/ca.crt" -CAkey "$cert_dir/ca.key" \
+    -CAcreateserial -out "$cert_dir/server.crt" -days 825 -sha256 \
+    -extfile "$cert_dir/server.ext" >/dev/null 2>&1
+  rm -f "$cert_dir/server.csr" "$cert_dir/server.ext"
+}
+
+info "启动后端、MCP 服务和前端"
+ensure_mcp_certs
 "${APP_COMPOSE[@]}" up -d --no-build
 
 BACKEND_PORT="$("${APP_COMPOSE[@]}" port backend 8000 | tail -n 1)"
@@ -107,14 +134,21 @@ if command -v curl >/dev/null 2>&1; then
 fi
 
 if grep -Eq "^ATHENA_AUTH_MOCK_ENABLED=['\"]?true['\"]?[[:space:]]*$" "$ROOT_DIR/.env"; then
-  info "初始化招聘系统状态并注册招聘 MCP"
-  "${APP_COMPOSE[@]}" exec -T backend /usr/bin/python3 \
+  info "初始化招聘系统状态并注册招聘与薪酬 MCP（Streamable HTTP + HMAC）"
+  "${APP_COMPOSE[@]}" exec -T mcp-recruitment python3 \
     -m mcp_servers.enterprise_recruitment.mcp_server \
-    --state-file /app/recruitment-state/role_accounts.db \
+    --state-file /data/role_accounts.db \
     --provision-role-accounts >/dev/null
   python3 "$ROOT_DIR/mcp_servers/enterprise_recruitment/athena_integration.py" \
     --athena-url "http://127.0.0.1:${BACKEND_PORT}" \
+    --transport streamable-http \
+    --mcp-base-url "https://mcp-recruitment:8443/mcp" \
     > "$ROOT_DIR/var/recruitment-mcp-registration.json"
+  python3 "$ROOT_DIR/mcp_servers/enterprise_payroll/athena_integration.py" \
+    --athena-url "http://127.0.0.1:${BACKEND_PORT}" \
+    --transport streamable-http \
+    --mcp-base-url "https://mcp-payroll:8443/mcp" \
+    > "$ROOT_DIR/var/payroll-mcp-registration.json"
 fi
 
 info "Athena 已启动"

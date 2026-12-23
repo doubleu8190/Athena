@@ -17,6 +17,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from mcp_servers.auth_core import (
+    HEADER_OPERATOR_ID,
+    HEADER_SIGNATURE,
+    HEADER_TIMESTAMP,
+    compute_operator_signature,
+)
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
 from mcp_servers.enterprise_recruitment.mcp_server import VALID_PROFILES, build_server
 from mcp_servers.enterprise_recruitment.tool_outputs import TOOL_OUTPUT_SCHEMAS
@@ -25,6 +31,7 @@ from mcp_servers.streamable_http import StreamableHttpMCPServer
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVER_MODULE = "mcp_servers.enterprise_recruitment.mcp_server"
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_TEST_SIGNING_SECRET = "test-recruitment-hmac-secret"
 
 
 def _find_free_port() -> int:
@@ -59,7 +66,12 @@ def _rpc_post(
     accept: str = "application/json, text/event-stream",
     token: str | None = None,
     content_type: str = "application/json",
+    operator_id: str | None = None,
+    signing_secret: str | None = _TEST_SIGNING_SECRET,
+    timestamp: int | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
+    from urllib.parse import urlsplit
+
     headers = {
         "Content-Type": content_type,
         "Accept": accept,
@@ -68,6 +80,18 @@ def _rpc_post(
         headers["Mcp-Session-Id"] = session_id
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if operator_id and signing_secret:
+        ts = int(time.time()) if timestamp is None else int(timestamp)
+        route_path = urlsplit(url).path or "/"
+        headers[HEADER_OPERATOR_ID] = operator_id
+        headers[HEADER_TIMESTAMP] = str(ts)
+        headers[HEADER_SIGNATURE] = compute_operator_signature(
+            signing_secret,
+            operator_id=operator_id,
+            timestamp=ts,
+            method="POST",
+            route_path=route_path,
+        )
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     return _http_request(url, method="POST", body=raw, headers=headers)
 
@@ -78,6 +102,7 @@ class _RunningHttpServer:
         routes: dict[str, Any],
         *,
         auth_token: str | None = None,
+        signing_secret: str = _TEST_SIGNING_SECRET,
         max_body_bytes: int = 4 * 1024 * 1024,
         max_workers: int = 8,
     ) -> None:
@@ -89,6 +114,7 @@ class _RunningHttpServer:
             host="127.0.0.1",
             port=0,
             auth_token=auth_token,
+            identity_signing_secret=signing_secret,
             tls_cert=None,
             tls_key=None,
             max_body_bytes=max_body_bytes,
@@ -159,6 +185,7 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                         "arguments": {"operator_id": "QL0604", "status": "OPEN"},
                     },
                 },
+                operator_id="QL0604",
             )
             self.assertEqual(status, 200)
             self.assertEqual(headers.get("mcp-protocol-version"), "2026-07-28")
@@ -230,6 +257,7 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                     },
                 },
                 session_id=session_id,
+                operator_id="QL0604",
             )
             self.assertEqual(status, 200)
             call_resp = json.loads(raw.decode("utf-8"))["result"]
@@ -345,6 +373,7 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                     "method": "tools/call",
                     "params": {"name": "sim_advance_time", "arguments": {"delta_hours": 25.0}},
                 },
+                operator_id="QL0604",
             )
             self.assertEqual(status, 200)
             sim_resp = json.loads(raw.decode("utf-8"))["result"]
@@ -362,6 +391,7 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                             "arguments": {"operator_id": "QL0604", "status": "OPEN"},
                         },
                     },
+                    operator_id="QL0604",
                 )
                 if st != 200:
                     raise AssertionError(f"并发请求失败 status={st} body={body!r}")
@@ -389,6 +419,8 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                 str(port),
                 "--state-file",
                 str(self.db_path),
+                "--identity-signing-secret",
+                _TEST_SIGNING_SECRET,
             ],
             cwd=str(REPO_ROOT),
             stdout=subprocess.PIPE,

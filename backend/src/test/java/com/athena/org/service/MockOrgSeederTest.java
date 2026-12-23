@@ -58,8 +58,8 @@ class MockOrgSeederTest {
                     seeder.run(new DefaultApplicationArguments());
 
                     assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
-                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(18L);
-                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(18L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(24L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(24L);
                     assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
                     assertThat(ctx.userMapper().selectList(null))
                             .extracting(UserEntity::getRole)
@@ -67,7 +67,8 @@ class MockOrgSeederTest {
                     assertThat(ctx.userMapper().selectList(null))
                             .extracting(UserEntity::getEmployeeNo)
                             .contains(
-                                    "U9002", "U9003", "U9009", "U9012",
+                                    "U9001", "U9002", "U9003", "U9004", "U9005",
+                                    "U9006", "U9009", "U9010", "U9011", "U9012",
                                     "P9001", "P9002", "P9003", "P9004",
                                     "P9005", "P9007", "P9008", "P9009");
                 });
@@ -98,8 +99,8 @@ class MockOrgSeederTest {
                     seeder.seed();
 
                     assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
-                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(18L);
-                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(18L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(24L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(24L);
                     assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
                     assertThat(ctx.userMapper().selectById("mock_super_admin").getDisplayName())
                             .isEqualTo("自定义超管");

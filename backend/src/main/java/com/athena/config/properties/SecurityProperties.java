@@ -4,13 +4,16 @@ import com.athena.common.enums.IdentitySpoofingPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties(prefix = "athena.security")
 public record SecurityProperties(
         Map<String, String> identityBoundParams,
-        @DefaultValue("override") IdentitySpoofingPolicy identitySpoofingPolicy) {
+        @DefaultValue("override") IdentitySpoofingPolicy identitySpoofingPolicy,
+        String mcpIdentitySigningSecret) {
 
+    @ConstructorBinding
     public SecurityProperties {
         identityBoundParams = identityBoundParams != null
                 ? new LinkedHashMap<>(identityBoundParams)
@@ -18,6 +21,15 @@ public record SecurityProperties(
         if (identitySpoofingPolicy == null) {
             identitySpoofingPolicy = IdentitySpoofingPolicy.OVERRIDE;
         }
+        mcpIdentitySigningSecret = (mcpIdentitySigningSecret != null && !mcpIdentitySigningSecret.isBlank())
+                ? mcpIdentitySigningSecret.trim()
+                : null;
+    }
+
+    public SecurityProperties(
+            Map<String, String> identityBoundParams,
+            IdentitySpoofingPolicy identitySpoofingPolicy) {
+        this(identityBoundParams, identitySpoofingPolicy, null);
     }
 
     public static Map<String, String> defaultIdentityBoundParams() {
@@ -31,6 +43,6 @@ public record SecurityProperties(
     }
 
     public static SecurityProperties defaults() {
-        return new SecurityProperties(defaultIdentityBoundParams(), IdentitySpoofingPolicy.OVERRIDE);
+        return new SecurityProperties(defaultIdentityBoundParams(), IdentitySpoofingPolicy.OVERRIDE, null);
     }
 }

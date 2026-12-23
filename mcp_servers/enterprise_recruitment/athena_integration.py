@@ -35,15 +35,75 @@ PROFILE_SPECS: tuple[ProfileSpec, ...] = (
 SERVER_PREFIX = "招聘系统-"
 DEFAULT_ATHENA_URL = "http://127.0.0.1:8000"
 DEFAULT_CONTAINER_STATE_FILE = "/app/recruitment-state/role_accounts.db"
+DEFAULT_MCP_BASE_URL = "https://mcp-recruitment:8443/mcp"
 
 ANALYTICS_SUBAGENT_SLUG = "recruitment-analytics-auditor"
 ANALYTICS_SUBAGENT_NAME = "招聘效能与合规审计助手"
-ANALYTICS_ALLOWED_USER_IDS: tuple[str, ...] = (
-    "mock_recruit_hr_lead",
-    "mock_recruit_hrd",
-    "mock_recruit_cfo",
-    "mock_recruit_analyst",
-)
+PROFILE_ALLOWED_USER_IDS: dict[str, tuple[str, ...]] = {
+    "recruiter": (
+        "mock_recruit_recruiter",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+        "mock_recruit_campus_ops",
+        "mock_recruit_vendor_ops",
+    ),
+    "hiring_manager": (
+        "mock_recruit_hm",
+        "mock_recruit_dept_vp",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+    ),
+    "interviewer": (
+        "mock_recruit_interviewer",
+        "mock_recruit_hm",
+        "mock_recruit_dept_vp",
+    ),
+    "approver": (
+        "mock_recruit_dept_vp",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+        "mock_recruit_cfo",
+    ),
+    "vendor_ops": (
+        "mock_recruit_vendor_ops",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+    ),
+    "campus_ops": (
+        "mock_recruit_campus_ops",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+    ),
+    "analytics": (
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+        "mock_recruit_cfo",
+        "mock_recruit_analyst",
+    ),
+    "sim_admin": (
+        "mock_super_admin",
+        "mock_recruit_hr_lead",
+        "mock_recruit_hrd",
+    ),
+}
+ANALYTICS_ALLOWED_USER_IDS: tuple[str, ...] = PROFILE_ALLOWED_USER_IDS["analytics"]
+
+
+def _allowed_users_for_profile(profile: str) -> tuple[str, ...]:
+    return PROFILE_ALLOWED_USER_IDS[profile]
+
+
+def _build_http_secrets(
+    *,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
+) -> dict[str, str]:
+    secrets: dict[str, str] = {}
+    if auth_token and auth_token.strip():
+        secrets["Authorization"] = f"Bearer {auth_token.strip()}"
+    if signing_secret and signing_secret.strip():
+        secrets["X-Athena-Signing-Secret"] = signing_secret.strip()
+    return secrets
 
 
 def _user_grants(user_ids: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -196,7 +256,29 @@ def _server_payload(
     *,
     state_file: str,
     bind_operator: bool,
+    transport: str = "streamable-http",
+    mcp_base_url: str = DEFAULT_MCP_BASE_URL,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
 ) -> dict[str, Any]:
+    allowed_users = _allowed_users_for_profile(spec.profile)
+    base: dict[str, Any] = {
+        "name": f"{SERVER_PREFIX}{spec.profile}",
+        "visibility_scope": "restricted",
+        "owner_department_id": None,
+        "visibility_grants": _user_grants(allowed_users),
+    }
+    if transport == "streamable-http":
+        url = f"{mcp_base_url.rstrip('/')}/{spec.profile}"
+        return {
+            **base,
+            "transport": "streamable_http",
+            "url": url,
+            "secrets": _build_http_secrets(
+                auth_token=auth_token,
+                signing_secret=signing_secret,
+            ),
+        }
     args = [
         "-m",
         "mcp_servers.enterprise_recruitment.mcp_server",
@@ -209,30 +291,13 @@ def _server_payload(
         operator_id = _operator_for_profile(spec.profile)
         if operator_id:
             args.extend(["--bound-operator", operator_id])
-    is_sim_admin = spec.profile == "sim_admin"
-    is_analytics = spec.profile == "analytics"
-    if is_analytics:
-        visibility_scope = "restricted"
-        owner_department_id = None
-        visibility_grants = _user_grants(ANALYTICS_ALLOWED_USER_IDS)
-    elif is_sim_admin:
-        visibility_scope = "department"
-        owner_department_id = "dept_mock_hr"
-        visibility_grants = None
-    else:
-        visibility_scope = "company"
-        owner_department_id = None
-        visibility_grants = None
     return {
-        "name": f"{SERVER_PREFIX}{spec.profile}",
+        **base,
         "transport": "stdio",
         "command": "/usr/bin/python3",
         "args": args,
         "cwd": "/app",
         "secrets": {},
-        "visibility_scope": visibility_scope,
-        "owner_department_id": owner_department_id,
-        "visibility_grants": visibility_grants,
     }
 
 
@@ -307,6 +372,10 @@ def register_profiles(
     state_file: str,
     bind_operator: bool,
     rediscover: bool = False,
+    transport: str = "streamable-http",
+    mcp_base_url: str = DEFAULT_MCP_BASE_URL,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
 ) -> dict[str, Any]:
     existing = {item["name"]: item for item in client.list_servers()}
     created: list[str] = []
@@ -316,42 +385,69 @@ def register_profiles(
     templates_updated = 0
     for spec in PROFILE_SPECS:
         name = f"{SERVER_PREFIX}{spec.profile}"
+        desired = _server_payload(
+            spec,
+            state_file=state_file,
+            bind_operator=bind_operator,
+            transport=transport,
+            mcp_base_url=mcp_base_url,
+            auth_token=auth_token,
+            signing_secret=signing_secret,
+        )
         server = existing.get(name)
         if server is None:
             server = client.request(
                 "POST",
                 "/api/v1/admin/mcp/servers",
-                _server_payload(
-                    spec,
-                    state_file=state_file,
-                    bind_operator=bind_operator,
-                ),
+                desired,
             )
             created.append(name)
             tools = client.list_tools(server["id"])
         else:
             skipped.append(name)
-            if spec.profile == "analytics" and "config_version" in server:
-                expected_grants = _user_grants(ANALYTICS_ALLOWED_USER_IDS)
+            if "config_version" in server:
+                allowed_users = _allowed_users_for_profile(spec.profile)
                 current_grant_ids = sorted(
                     g.get("target_id")
                     for g in (server.get("visibility_grants") or [])
                     if g.get("target_type") == "user"
                 )
-                if (
-                    server.get("visibility_scope") != "restricted"
-                    or current_grant_ids != sorted(ANALYTICS_ALLOWED_USER_IDS)
-                ):
+                need_recreate = server.get("transport") != desired["transport"]
+                if need_recreate:
                     client.request(
-                        "PATCH",
+                        "DELETE",
                         f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
-                        {
+                    )
+                    server = client.request(
+                        "POST",
+                        "/api/v1/admin/mcp/servers",
+                        desired,
+                    )
+                else:
+                    need_visibility_patch = (
+                        server.get("visibility_scope") != "restricted"
+                        or current_grant_ids != sorted(allowed_users)
+                    )
+                    need_url_patch = (
+                        desired["transport"] == "streamable_http"
+                        and (server.get("url") or "").rstrip("/") != desired["url"].rstrip("/")
+                    )
+                    if need_visibility_patch or need_url_patch:
+                        patch_body: dict[str, Any] = {
                             "expected_config_version": int(server["config_version"]),
                             "visibility_scope": "restricted",
                             "owner_department_id": None,
-                            "visibility_grants": expected_grants,
-                        },
-                    )
+                            "visibility_grants": desired["visibility_grants"],
+                        }
+                        if desired["transport"] == "streamable_http":
+                            patch_body["url"] = desired["url"]
+                            if desired["secrets"]:
+                                patch_body["secrets"] = desired["secrets"]
+                        client.request(
+                            "PATCH",
+                            f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
+                            patch_body,
+                        )
             tools = client.list_tools(server["id"])
             if rediscover or len(tools) != spec.tool_count:
                 client.rediscover_server(server["id"])
@@ -442,6 +538,27 @@ def main() -> int:
         default=os.environ.get("ATHENA_BASE_URL", DEFAULT_ATHENA_URL),
     )
     parser.add_argument(
+        "--transport",
+        choices=("streamable-http", "stdio"),
+        default="streamable-http",
+        help="注册传输模式，默认 streamable-http",
+    )
+    parser.add_argument(
+        "--mcp-base-url",
+        default=os.environ.get("MCP_RECRUITMENT_BASE_URL", DEFAULT_MCP_BASE_URL),
+        help="streamable-http 模式的 MCP 根 URL（默认 https://mcp-recruitment:8443/mcp）",
+    )
+    parser.add_argument(
+        "--auth-token",
+        default=os.environ.get("MCP_AUTH_TOKEN"),
+        help="可选：streamable-http 模式的 Bearer Token",
+    )
+    parser.add_argument(
+        "--signing-secret",
+        default=os.environ.get("MCP_IDENTITY_SIGNING_SECRET"),
+        help="可选：streamable-http 模式写入 Server secrets 的 HMAC 签名密钥",
+    )
+    parser.add_argument(
         "--state-file",
         default=DEFAULT_CONTAINER_STATE_FILE,
         help="Athena 后端容器中招聘 MCP 使用的状态库绝对路径",
@@ -481,6 +598,10 @@ def main() -> int:
             state_file=args.state_file,
             bind_operator=args.bind_operator,
             rediscover=args.rediscover,
+            transport=args.transport,
+            mcp_base_url=args.mcp_base_url,
+            auth_token=args.auth_token,
+            signing_secret=args.signing_secret,
         )
         if not args.skip_subagent:
             analytics_profile = next(

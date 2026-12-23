@@ -99,6 +99,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             valid_hours=72.0,
         )
         cb = self.sim.sim_assessment_callback(
+            operator_id="QL0604",
             assessment_id=asmt["assessment"]["assessment_id"],
             score=88.5,
             cheating_flagged=False,
@@ -125,7 +126,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
                 mode="VIDEO",
             )
             iv_id = sch["interview"]["interview_id"]
-            self.sim.sim_candidate_interview_reply(interview_id=iv_id, reply="CONFIRM")
+            self.sim.sim_candidate_interview_reply(interview_id=iv_id, reply="CONFIRM", operator_id="QL0604")
             fb = self.iv.iv_submit_feedback(
                 operator_id=iv_ids[0],
                 interview_id=iv_id,
@@ -184,7 +185,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             offer_id=offer_id,
         )
         self.assertEqual(ext["offer"]["status"], "EXTENDED")
-        acc = self.sim.sim_candidate_offer_reply(offer_id=offer_id, reply="ACCEPT", note="期待加入")
+        acc = self.sim.sim_candidate_offer_reply(offer_id=offer_id, reply="ACCEPT", note="期待加入", operator_id="QL0604")
         self.assertEqual(acc["offer"]["status"], "ACCEPTED")
 
         # 9. 未背调前直接创建入职交接单应被阻断
@@ -206,6 +207,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             package_level="STANDARD",
         )
         self.sim.sim_bgc_callback(
+            operator_id="QL0604",
             bgc_id=bgc["background_check"]["bgc_id"],
             result="GREEN",
             items_json={"identity": "PASS", "education": "PASS", "employment": "PASS"},
@@ -228,11 +230,13 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             documents_verified=True,
         )
         self.sim.sim_onboarding_and_state_control(
+            operator_id="QL0604",
             action="SUBMIT_MEDICAL",
             handoff_id=handoff_id,
             medical_passed=True,
         )
         onb = self.sim.sim_onboarding_and_state_control(
+            operator_id="QL0604",
             action="REPORT_ONBOARDED",
             handoff_id=handoff_id,
         )
@@ -323,7 +327,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
         )
 
         # 3. 推进虚拟时钟 30 天（越过 2026-12-22）后，CAND-2026-036 冷却期满可重新投递
-        self.sim.sim_advance_time(delta_days=30.0)
+        self.sim.sim_advance_time(delta_days=30.0, operator_id="QL0604")
         ok_sub = self.cand.rec_submit_application(
             operator_id="QL0604",
             req_id="REQ-2026-001",
@@ -450,6 +454,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             offer_id="OFR-2026-001",
         )
         counter = self.sim.sim_candidate_offer_reply(
+            operator_id="QL0604",
             offer_id="OFR-2026-001",
             reply="COUNTER_OFFER",
             counter_salary_cny=58000.0,
@@ -577,7 +582,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
         )
 
         # 2. 推进虚拟时钟 6 天（到 2026-11-30），STL-2026-001 自动转为 ELIGIBLE
-        adv = self.sim.sim_advance_time(delta_days=6.0)
+        adv = self.sim.sim_advance_time(delta_days=6.0, operator_id="QL0604")
         self.assertIn("STL-2026-001", adv["jobs_triggered"]["eligible_settlements"])
 
         # 3. 确认结算付款 -> 状态转为 PAID
@@ -591,6 +596,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
 
         # 4. 模拟 ONB-2026-006 试用期离职 -> 关联猎头结算单 STL-2026-004 自动 VOIDED
         ex = self.sim.sim_onboarding_and_state_control(
+            operator_id="QL0604",
             action="PROBATION_EXIT",
             handoff_id="ONB-2026-006",
             exit_date="2026-12-01",
@@ -612,7 +618,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
         )
 
         # 2. REF-2026-001 (eligible_date=2026-11-26) 推进 3 天后达标 -> 发放成功
-        adv = self.sim.sim_advance_time(delta_days=3.0)
+        adv = self.sim.sim_advance_time(delta_days=3.0, operator_id="QL0604")
         self.assertIn("REF-2026-001", adv["jobs_triggered"]["eligible_referrals"])
         paid = self.vc.vop_manage_referral_bonus(
             operator_id="QL0606",
@@ -676,6 +682,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             ErrorCode.CLOCK_REWIND_FORBIDDEN,
             self.sim.sim_advance_time,
             target_iso="2026-11-23T09:00:00+08:00",
+            operator_id="QL0604",
         )
 
         # 2. REQ-2026-006 基线 hc_reserved=1 (OFR-2026-005 expires 2026-11-25T09:00:00+08:00)
@@ -684,7 +691,7 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
         self.assertEqual(before_hc, 1)
 
         # 推进 25 小时 -> OFR-2026-005 自动 EXPIRED 且 hc_reserved 归零
-        adv = self.sim.sim_advance_time(delta_hours=25.0)
+        adv = self.sim.sim_advance_time(delta_hours=25.0, operator_id="QL0604")
         expired_ids = [o["offer_id"] for o in adv["jobs_triggered"]["expired_offers"]]
         self.assertIn("OFR-2026-005", expired_ids)
         with self.db.read_connection() as conn:

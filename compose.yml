@@ -38,6 +38,8 @@ services:
       ATHENA_MCP_SESSION_POOL_TTL_SECONDS: ${ATHENA_MCP_SESSION_POOL_TTL_SECONDS:-1800}
       ATHENA_MCP_SESSION_POOL_MAX_SESSIONS: ${ATHENA_MCP_SESSION_POOL_MAX_SESSIONS:-64}
       ATHENA_MCP_SESSION_POOL_HEALTH_CHECK_INTERVAL_SECONDS: ${ATHENA_MCP_SESSION_POOL_HEALTH_CHECK_INTERVAL_SECONDS:-30}
+      ATHENA_MCP_TLS_CA_CERT_PATH: /app/mcp-certs/ca.crt
+      ATHENA_SECURITY_MCP_IDENTITY_SIGNING_SECRET: ${MCP_IDENTITY_SIGNING_SECRET:-dev-athena-mcp-identity-secret}
       ATHENA_SANDBOX_MODE: ${ATHENA_SANDBOX_MODE:-local}
       ATHENA_SANDBOX_ENDPOINT: ${ATHENA_SANDBOX_ENDPOINT:-http://host.docker.internal:8090}
       ATHENA_SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN}
@@ -52,12 +54,101 @@ services:
       - athena-var:/app/var
       - ./mcp_servers:/app/mcp_servers:ro
       - athena-recruitment-state:/app/recruitment-state
+      - ./var/mcp-certs:/app/mcp-certs:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 30s
+    restart: unless-stopped
+    networks:
+      - athena-infra
+
+  mcp-recruitment:
+    build:
+      context: ./mcp_servers
+      dockerfile: Dockerfile
+    image: athena-mcp-servers:latest
+    container_name: athena-mcp-recruitment
+    command:
+      - mcp_servers.enterprise_recruitment.mcp_server
+      - --transport
+      - streamable-http
+      - --profile
+      - all
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8443"
+      - --path
+      - /mcp
+      - --state-file
+      - /data/role_accounts.db
+      - --max-workers
+      - ${MCP_MAX_WORKERS:-16}
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_IDENTITY_SIGNING_SECRET: ${MCP_IDENTITY_SIGNING_SECRET:-dev-athena-mcp-identity-secret}
+      MCP_TLS_CERT: /certs/server.crt
+      MCP_TLS_KEY: /certs/server.key
+    volumes:
+      - athena-recruitment-state:/data
+      - ./var/mcp-certs:/certs:ro
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import ssl, urllib.request; ctx = ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:8443/healthz', timeout=3, context=ctx).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - athena-infra
+
+  mcp-payroll:
+    build:
+      context: ./mcp_servers
+      dockerfile: Dockerfile
+    image: athena-mcp-servers:latest
+    container_name: athena-mcp-payroll
+    command:
+      - mcp_servers.enterprise_payroll.mcp_server
+      - --transport
+      - streamable-http
+      - --profile
+      - all
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8443"
+      - --path
+      - /mcp
+      - --state-file
+      - /data/payroll.db
+      - --max-workers
+      - ${MCP_MAX_WORKERS:-16}
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_IDENTITY_SIGNING_SECRET: ${MCP_IDENTITY_SIGNING_SECRET:-dev-athena-mcp-identity-secret}
+      MCP_TLS_CERT: /certs/server.crt
+      MCP_TLS_KEY: /certs/server.key
+    volumes:
+      - athena-payroll-state:/data
+      - ./var/mcp-certs:/certs:ro
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import ssl, urllib.request; ctx = ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:8443/healthz', timeout=3, context=ctx).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     restart: unless-stopped
     networks:
       - athena-infra
@@ -89,3 +180,5 @@ volumes:
     name: athena-var
   athena-recruitment-state:
     name: athena-recruitment-state
+  athena-payroll-state:
+    name: athena-payroll-state

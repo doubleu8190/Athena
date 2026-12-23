@@ -16,6 +16,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from mcp_servers.auth_core import (
+    HEADER_OPERATOR_ID,
+    HEADER_SIGNATURE,
+    HEADER_TIMESTAMP,
+    compute_operator_signature,
+)
 from mcp_servers.enterprise_payroll.db import PayrollDB
 from mcp_servers.enterprise_payroll.mcp_server import VALID_PROFILES, build_server
 from mcp_servers.enterprise_payroll.vocab import COMP_TOOL_NAMES, TOOL_NAMES
@@ -24,6 +30,7 @@ from mcp_servers.streamable_http import StreamableHttpMCPServer
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVER_MODULE = "mcp_servers.enterprise_payroll.mcp_server"
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_TEST_SIGNING_SECRET = "test-payroll-hmac-secret"
 
 
 def _find_free_port() -> int:
@@ -55,19 +62,36 @@ def _rpc_post(
     payload: Any,
     *,
     session_id: str | None = None,
+    operator_id: str | None = None,
+    signing_secret: str | None = _TEST_SIGNING_SECRET,
+    timestamp: int | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
+    from urllib.parse import urlsplit
+
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
     if session_id:
         headers["Mcp-Session-Id"] = session_id
+    if operator_id and signing_secret:
+        ts = int(time.time()) if timestamp is None else int(timestamp)
+        route_path = urlsplit(url).path or "/"
+        headers[HEADER_OPERATOR_ID] = operator_id
+        headers[HEADER_TIMESTAMP] = str(ts)
+        headers[HEADER_SIGNATURE] = compute_operator_signature(
+            signing_secret,
+            operator_id=operator_id,
+            timestamp=ts,
+            method="POST",
+            route_path=route_path,
+        )
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     return _http_request(url, method="POST", body=raw, headers=headers)
 
 
 class _RunningHttpServer:
-    def __init__(self, routes: dict[str, Any]) -> None:
+    def __init__(self, routes: dict[str, Any], *, signing_secret: str = _TEST_SIGNING_SECRET) -> None:
         logger = logging.getLogger("athena.mcp.test.payroll_http")
         logger.handlers.clear()
         logger.addHandler(logging.NullHandler())
@@ -76,6 +100,7 @@ class _RunningHttpServer:
             host="127.0.0.1",
             port=0,
             auth_token=None,
+            identity_signing_secret=signing_secret,
             tls_cert=None,
             tls_key=None,
             max_body_bytes=4 * 1024 * 1024,
@@ -126,6 +151,59 @@ class PayrollStreamableHttpTest(unittest.TestCase):
             tools = json.loads(raw.decode("utf-8"))["result"]["tools"]
             self.assertEqual({t["name"] for t in tools}, set(TOOL_NAMES))
 
+            # 缺签名头返回 401
+            status_no_sig, _, _ = _rpc_post(
+                endpoint,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 20,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "pay_list_variance_alerts",
+                        "arguments": {"operator_id": "P9001", "run_id": "RUN-2026-12-HQ"},
+                    },
+                },
+                session_id=session_id,
+            )
+            self.assertEqual(status_no_sig, 401)
+
+            # 过期时间戳返回 401
+            status_expired, _, _ = _rpc_post(
+                endpoint,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 21,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "pay_list_variance_alerts",
+                        "arguments": {"operator_id": "P9001", "run_id": "RUN-2026-12-HQ"},
+                    },
+                },
+                session_id=session_id,
+                operator_id="P9001",
+                timestamp=int(time.time()) - 600,
+            )
+            self.assertEqual(status_expired, 401)
+
+            # 错误密钥签名返回 401
+            status_bad_sig, _, _ = _rpc_post(
+                endpoint,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 22,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "pay_list_variance_alerts",
+                        "arguments": {"operator_id": "P9001", "run_id": "RUN-2026-12-HQ"},
+                    },
+                },
+                session_id=session_id,
+                operator_id="P9001",
+                signing_secret="wrong-secret",
+            )
+            self.assertEqual(status_bad_sig, 401)
+
+            # 合法签名头自动补齐缺省 operator_id
             status, _, raw = _rpc_post(
                 endpoint,
                 {
@@ -135,19 +213,20 @@ class PayrollStreamableHttpTest(unittest.TestCase):
                     "params": {
                         "name": "pay_list_variance_alerts",
                         "arguments": {
-                            "operator_id": "P9001",
                             "run_id": "RUN-2026-12-HQ",
                             "severity": "HIGH",
                         },
                     },
                 },
                 session_id=session_id,
+                operator_id="P9001",
             )
             self.assertEqual(status, 200)
             result = json.loads(raw.decode("utf-8"))["result"]
             self.assertFalse(result.get("isError", False))
             self.assertEqual(result["structuredContent"]["total"], 6)
 
+            # 伪造与签名身份不一致的 operator_id 触发 OPERATOR_MISMATCH
             status, _, raw = _rpc_post(
                 endpoint,
                 {
@@ -160,6 +239,7 @@ class PayrollStreamableHttpTest(unittest.TestCase):
                     },
                 },
                 session_id=session_id,
+                operator_id="P9001",
             )
             self.assertEqual(status, 200)
             err_res = json.loads(raw.decode("utf-8"))["result"]
@@ -194,6 +274,7 @@ class PayrollStreamableHttpTest(unittest.TestCase):
                         },
                     },
                 },
+                operator_id="P9008",
             )
             self.assertEqual(status, 200)
             payload = json.loads(raw.decode("utf-8"))["result"]["structuredContent"]
@@ -216,6 +297,8 @@ class PayrollStreamableHttpTest(unittest.TestCase):
                 str(port),
                 "--state-file",
                 str(self.db_path),
+                "--identity-signing-secret",
+                _TEST_SIGNING_SECRET,
             ],
             cwd=str(REPO_ROOT),
             stdout=subprocess.PIPE,

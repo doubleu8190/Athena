@@ -55,11 +55,15 @@ class PermissionsAndDesensitizationTest(unittest.TestCase):
         self.assertGreaterEqual(denied, 2)
 
     def test_finance_reviewer_aggregate_only(self) -> None:
-        summary = self.svc.pay_get_run_variance_summary(
-            operator_id="P9003", run_id="RUN-2026-12-EXEC", group_by="DEPARTMENT"
+        overview = self.svc.pay_get_run_variance_summary(
+            operator_id="P9003", run_id="RUN-2026-12-EXEC", group_by="NONE"
         )
-        self.assertEqual(summary["breakdown"][0]["group_key"], "CONFIDENTIAL_POOL")
-        self.assertEqual(summary["breakdown"][0]["group_name"], "保密人员汇总池")
+        self.assertIn("summary", overview)
+        with self.assertRaises(PayrollError) as ctx_drill:
+            self.svc.pay_get_run_variance_summary(
+                operator_id="P9003", run_id="RUN-2026-12-EXEC", group_by="DEPARTMENT"
+            )
+        self.assertEqual(ctx_drill.exception.error_code, ErrorCode.CONFIDENTIAL_SCOPE_DENIED)
 
         for fn in (
             lambda: self.svc.pay_get_employee_variance_ranking(

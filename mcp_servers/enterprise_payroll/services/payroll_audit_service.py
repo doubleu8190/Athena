@@ -306,6 +306,12 @@ class PayrollAuditService:
         def _execute(conn: sqlite3.Connection, ctx: OperatorContext) -> dict[str, Any]:
             curr_run = self._load_run(conn, run_id)
             has_conf_detail = assert_run_access(conn, ctx, curr_run)
+            if not has_conf_detail and (gb != "NONE" or dept_filter is not None):
+                raise PayrollError(
+                    ErrorCode.CONFIDENTIAL_SCOPE_DENIED,
+                    f"操作人 {ctx.employee_id} 对保密薪资组 {curr_run['pay_group_id']} 仅可查看批次总览，禁止按部门或薪资项下钻。",
+                    {"pay_group_id": curr_run["pay_group_id"], "run_id": curr_run["run_id"]},
+                )
             prev_id = compare_run_id.strip() if compare_run_id and compare_run_id.strip() else curr_run["prev_run_id"]
             prev_run = self._load_run(conn, prev_id) if prev_id else None
             if prev_run is not None:
@@ -1121,13 +1127,20 @@ class PayrollAuditService:
                     if r["pay_group_id"] in accessible
                 ]
                 if not run_ids:
-                    return {"total": 0, "limit": lim, "offset": off, "items": []}
-                placeholders = ",".join("?" for _ in run_ids)
-                clauses.append(
-                    f"(operator_id = ? OR entity_id IN ({placeholders}))"
-                )
+                    clauses.append("operator_id = ?")
+                    params.append(ctx.employee_id)
+                else:
+                    placeholders = ",".join("?" for _ in run_ids)
+                    clauses.append(
+                        f"(operator_id = ? OR entity_id IN ({placeholders}))"
+                    )
+                    params.append(ctx.employee_id)
+                    params.extend(run_ids)
+            elif "FINANCE_REVIEWER" in ctx.roles and ctx.roles.isdisjoint(
+                {"PAYROLL_AUDITOR", "INTERNAL_AUDITOR", "PAYROLL_SPECIALIST"}
+            ):
+                clauses.append("operator_id = ?")
                 params.append(ctx.employee_id)
-                params.extend(run_ids)
 
             where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
             rows = conn.execute(

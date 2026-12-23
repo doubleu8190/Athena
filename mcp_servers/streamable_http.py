@@ -15,6 +15,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from mcp_servers.auth_core import (
+    DEFAULT_TIMESTAMP_WINDOW_SECONDS,
+    HEADER_OPERATOR_ID,
+    HEADER_SIGNATURE,
+    HEADER_TIMESTAMP,
+    SignatureVerificationError,
+    reset_request_operator,
+    set_request_operator,
+    verify_operator_signature,
+)
+
 if TYPE_CHECKING:
     from mcp_servers.common import MCPServer
 
@@ -126,6 +137,8 @@ class StreamableHttpMCPServer:
         host: str,
         port: int,
         auth_token: str | None,
+        identity_signing_secret: str,
+        identity_timestamp_window_seconds: int = DEFAULT_TIMESTAMP_WINDOW_SECONDS,
         tls_cert: str | None,
         tls_key: str | None,
         max_body_bytes: int,
@@ -138,6 +151,10 @@ class StreamableHttpMCPServer:
             raise ValueError("max_body_bytes 须大于 0")
         if max_workers <= 0:
             raise ValueError("max_workers 须大于 0")
+        if not identity_signing_secret or not identity_signing_secret.strip():
+            raise ValueError("identity_signing_secret 不能为空")
+        if identity_timestamp_window_seconds <= 0:
+            raise ValueError("identity_timestamp_window_seconds 须大于 0")
         if bool(tls_cert) != bool(tls_key):
             raise ValueError("tls_cert 与 tls_key 须同时提供")
 
@@ -150,6 +167,8 @@ class StreamableHttpMCPServer:
 
         self._routes = normalized_routes
         self._auth_token = auth_token if auth_token else None
+        self._identity_signing_secret = identity_signing_secret.strip()
+        self._identity_timestamp_window_seconds = identity_timestamp_window_seconds
         self._max_body_bytes = max_body_bytes
         self._logger = logger
         self._sessions_lock = threading.Lock()
@@ -396,6 +415,7 @@ class StreamableHttpMCPServer:
                     return isinstance(meta, dict) and meta.get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
 
                 has_initialize = any(msg.get("method") == "initialize" for msg in messages)
+                has_tool_call = any(msg.get("method") == "tools/call" for msg in messages)
                 is_modern = any(_is_modern_message(msg) for msg in messages)
                 incoming_session_id = (self.headers.get("Mcp-Session-Id") or "").strip()
                 active_session: _SessionState | None = None
@@ -405,6 +425,31 @@ class StreamableHttpMCPServer:
                         self._send_json(404, {"error": "session_not_found"})
                         return
 
+                verified_operator: str | None = None
+                if has_tool_call:
+                    try:
+                        verified_operator = verify_operator_signature(
+                            owner._identity_signing_secret,
+                            operator_id=self.headers.get(HEADER_OPERATOR_ID),
+                            timestamp_raw=self.headers.get(HEADER_TIMESTAMP),
+                            signature=self.headers.get(HEADER_SIGNATURE),
+                            method="POST",
+                            route_path=route_path,
+                            window_seconds=owner._identity_timestamp_window_seconds,
+                        )
+                    except SignatureVerificationError as exc:
+                        owner._logger.warning(
+                            "operator_signature_rejected path=%s client=%s reason=%s",
+                            route_path,
+                            self.address_string(),
+                            exc,
+                        )
+                        self._send_json(
+                            401,
+                            {"error": "invalid_operator_signature", "detail": str(exc)},
+                        )
+                        return
+
                 responses: list[dict[str, Any]] = []
                 new_session_id: str | None = None
                 protocol_version: str | None = (
@@ -412,20 +457,25 @@ class StreamableHttpMCPServer:
                     else (active_session.protocol_version if active_session is not None else None)
                 )
 
-                for msg in messages:
-                    resp = _dispatch_message(server, msg)
-                    if resp is None:
-                        continue
-                    responses.append(resp)
-                    if (
-                        msg.get("method") == "initialize"
-                        and isinstance(resp.get("result"), dict)
-                        and "error" not in resp
-                    ):
-                        negotiated = resp["result"].get("protocolVersion")
-                        if isinstance(negotiated, str) and negotiated:
-                            protocol_version = negotiated
-                            new_session_id = owner._create_session(route_path, negotiated)
+                op_token = set_request_operator(verified_operator) if verified_operator is not None else None
+                try:
+                    for msg in messages:
+                        resp = _dispatch_message(server, msg)
+                        if resp is None:
+                            continue
+                        responses.append(resp)
+                        if (
+                            msg.get("method") == "initialize"
+                            and isinstance(resp.get("result"), dict)
+                            and "error" not in resp
+                        ):
+                            negotiated = resp["result"].get("protocolVersion")
+                            if isinstance(negotiated, str) and negotiated:
+                                protocol_version = negotiated
+                                new_session_id = owner._create_session(route_path, negotiated)
+                finally:
+                    if op_token is not None:
+                        reset_request_operator(op_token)
 
                 extra_headers: dict[str, str] = {}
                 if new_session_id is not None:

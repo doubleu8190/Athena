@@ -1137,6 +1137,19 @@ class CompAnalyticsService:
                 clauses.append("entity_type = ?")
                 params.append(et)
 
+            if is_hrbp_only(ctx):
+                allowed_depts = resolve_allowed_department_ids(conn, ctx, None) or frozenset()
+                if allowed_depts:
+                    dept_placeholders = ",".join("?" for _ in allowed_depts)
+                    clauses.append(
+                        f"(operator_id = ? OR entity_id IN ({dept_placeholders}))"
+                    )
+                    params.append(ctx.employee_id)
+                    params.extend(sorted(allowed_depts))
+                else:
+                    clauses.append("operator_id = ?")
+                    params.append(ctx.employee_id)
+
             where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
             rows = conn.execute(
                 f"SELECT * FROM payroll_audit_logs {where_sql} ORDER BY occurred_at DESC, log_id DESC",

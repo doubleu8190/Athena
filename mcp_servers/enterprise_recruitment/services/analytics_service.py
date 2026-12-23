@@ -11,6 +11,7 @@ from mcp_servers.enterprise_recruitment.auth import (
     get_subtree_department_ids,
     mask_email,
     mask_phone,
+    sanitize_detail,
 )
 from mcp_servers.enterprise_recruitment.clock import parse_iso_datetime
 from mcp_servers.enterprise_recruitment.db import RecruitmentDB
@@ -910,7 +911,7 @@ class AnalyticsService:
             for r in rows:
                 d = dict(r)
                 raw_detail = json.loads(d.pop("detail_json") or "{}")
-                d["detail"] = _sanitize_audit_detail(raw_detail)
+                d["detail"] = sanitize_detail(_sanitize_audit_detail(raw_detail))
                 items.append(d)
             return {
                 "items": items,

@@ -92,6 +92,7 @@ public class McpTransportClient {
     private final Set<String> allowedStdioBaseEnvNames;
     private final Map<String, String> stdioBaseEnvironment;
     private final SSLContext customSslContext;
+    private final String globalIdentitySigningSecret;
     private final Duration deadline;
     // 仅作用于 Streamable HTTP 响应体上限；Stdio 子进程传输不适用该限制
     private final int maxResponseBytes;
@@ -100,6 +101,11 @@ public class McpTransportClient {
     private final long idleTimeoutNanos;
     private final long ttlNanos;
     private final long healthCheckIntervalNanos;
+    private static final class SessionHandle extends McpSessionHandle<ClientAdapter> {
+        SessionHandle(long nowNanos) {
+            super(nowNanos);
+        }
+    }
     private final ConcurrentHashMap<SessionKey, SessionHandle> sessions = new ConcurrentHashMap<>();
     private final AtomicLong closedSessionCounter = new AtomicLong();
     private final ScheduledExecutorService evictionExecutor;
@@ -109,7 +115,8 @@ public class McpTransportClient {
     public McpTransportClient(
             McpProperties mcpProperties,
             OkHttpClient okHttpClient,
-            McpSessionPoolProperties poolProperties) {
+            McpSessionPoolProperties poolProperties,
+            com.athena.config.properties.SecurityProperties securityProperties) {
         this(
                 parseAllowedEnvNames(
                         mcpProperties != null ? mcpProperties.stdioBaseEnvNames() : null),
@@ -118,7 +125,20 @@ public class McpTransportClient {
                 resolveDeadline(mcpProperties),
                 resolveMaxResponseBytes(mcpProperties),
                 poolProperties != null ? poolProperties : McpSessionPoolProperties.defaults(),
-                System::nanoTime);
+                System::nanoTime,
+                resolveCustomSslContext(okHttpClient, mcpProperties),
+                securityProperties != null ? securityProperties.mcpIdentitySigningSecret() : null);
+    }
+
+    public McpTransportClient(
+            McpProperties mcpProperties,
+            OkHttpClient okHttpClient,
+            McpSessionPoolProperties poolProperties) {
+        this(
+                mcpProperties,
+                okHttpClient,
+                poolProperties,
+                com.athena.config.properties.SecurityProperties.defaults());
     }
 
     public McpTransportClient(McpProperties mcpProperties, OkHttpClient okHttpClient) {
@@ -138,7 +158,9 @@ public class McpTransportClient {
                 deadline,
                 maxResponseBytes,
                 McpSessionPoolProperties.defaults(),
-                System::nanoTime);
+                System::nanoTime,
+                extractSslContext(okHttpClient),
+                null);
     }
 
     McpTransportClient(
@@ -149,9 +171,35 @@ public class McpTransportClient {
             int maxResponseBytes,
             McpSessionPoolProperties poolProperties,
             LongSupplier ticker) {
+        this(
+                allowedStdioBaseEnvNames,
+                hostEnvironment,
+                okHttpClient,
+                deadline,
+                maxResponseBytes,
+                poolProperties,
+                ticker,
+                extractSslContext(okHttpClient),
+                null);
+    }
+
+    McpTransportClient(
+            Set<String> allowedStdioBaseEnvNames,
+            Map<String, String> hostEnvironment,
+            OkHttpClient okHttpClient,
+            Duration deadline,
+            int maxResponseBytes,
+            McpSessionPoolProperties poolProperties,
+            LongSupplier ticker,
+            SSLContext customSslContext,
+            String globalIdentitySigningSecret) {
         this.allowedStdioBaseEnvNames = Set.copyOf(allowedStdioBaseEnvNames);
         this.stdioBaseEnvironment = filterBaseEnvironment(this.allowedStdioBaseEnvNames, hostEnvironment);
-        this.customSslContext = extractSslContext(okHttpClient);
+        this.customSslContext = customSslContext;
+        this.globalIdentitySigningSecret =
+                (globalIdentitySigningSecret != null && !globalIdentitySigningSecret.isBlank())
+                        ? globalIdentitySigningSecret.trim()
+                        : null;
         this.deadline = Objects.requireNonNull(deadline, "deadline must not be null");
         if (maxResponseBytes <= 0) {
             throw new IllegalArgumentException("maxResponseBytes must be positive");
@@ -228,6 +276,17 @@ public class McpTransportClient {
             throw new IllegalArgumentException("mcp.maxResponseBytes must be positive");
         }
         return maxBytes;
+    }
+
+    private static SSLContext resolveCustomSslContext(OkHttpClient okHttpClient, McpProperties mcpProperties) {
+        String caPath = mcpProperties != null ? mcpProperties.tlsCaCertPath() : null;
+        if (caPath != null && !caPath.isBlank()) {
+            SSLContext fromCa = McpTlsSupport.loadSslContextWithExtraCa(caPath.trim());
+            if (fromCa != null) {
+                return fromCa;
+            }
+        }
+        return extractSslContext(okHttpClient);
     }
 
     private static SSLContext extractSslContext(OkHttpClient okHttpClient) {
@@ -370,16 +429,30 @@ public class McpTransportClient {
             Map<String, Object> arguments,
             Duration timeout,
             boolean allowOperationRetry) {
+        return callTool(serverId, config, secrets, remoteName, arguments, timeout, allowOperationRetry, null);
+    }
+
+    public JsonNode callTool(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            String remoteName,
+            Map<String, Object> arguments,
+            Duration timeout,
+            boolean allowOperationRetry,
+            String operatorId) {
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        return withPooledClient(
-                serverId,
-                config,
-                secrets,
-                effectiveTimeout,
-                false,
-                allowOperationRetry,
-                (client, deadlineNanos) -> client.callTool(remoteName, safeArgs, deadlineNanos));
+        try (McpIdentitySigner.ScopedOperator ignored = McpIdentitySigner.bindOperator(operatorId)) {
+            return withPooledClient(
+                    serverId,
+                    config,
+                    secrets,
+                    effectiveTimeout,
+                    false,
+                    allowOperationRetry,
+                    (client, deadlineNanos) -> client.callTool(remoteName, safeArgs, deadlineNanos));
+        }
     }
 
     @FunctionalInterface
@@ -440,7 +513,13 @@ public class McpTransportClient {
             boolean discovery) {
         Map<String, String> stdioEnv = config instanceof StdioConfig ? buildStdioEnvironment(secrets) : Map.of();
         McpModernProtocolSupport.ModernBuiltClient modern = McpModernProtocolSupport.buildClient(
-                config, secrets, stdioEnv, timeout, maxResponseBytes, customSslContext);
+                config,
+                secrets,
+                stdioEnv,
+                timeout,
+                maxResponseBytes,
+                customSslContext,
+                globalIdentitySigningSecret);
         try {
             io.modelcontextprotocol.modern.McpSchema.DiscoverResult discoverResult = awaitWithinDeadline(
                     modern.client().discover(), deadlineNanos, discovery);
@@ -520,10 +599,27 @@ public class McpTransportClient {
                                 b.sslContext(customSslContext);
                             }
                         });
-        if (!secrets.isEmpty()) {
-            builder.addHttpRequestCustomizer(
-                    (req, method, endpointUri, body, ctx) -> secrets.forEach(req::header));
-        }
+        String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
+        builder.addHttpRequestCustomizer(
+                (req, method, endpointUri, body, ctx) -> {
+                    secrets.forEach((k, v) -> {
+                        if (!McpIdentitySigner.isInternalSecretHeader(k)) {
+                            req.setHeader(k, v);
+                        }
+                    });
+                    Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
+                    String opId = (ctxOp instanceof String s && !s.isBlank())
+                            ? s.trim()
+                            : McpIdentitySigner.currentOperatorId();
+                    if (opId != null && signingSecret != null) {
+                        String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
+                        McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
+                                signingSecret, opId, method, routePath, java.time.Instant.now());
+                        req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
+                        req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
+                        req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
+                    }
+                });
         return builder.build();
     }
 
@@ -704,7 +800,7 @@ public class McpTransportClient {
         if (handle.isInitialized()) {
             return;
         }
-        synchronized (handle.initLock) {
+        synchronized (handle.initLock()) {
             if (handle.isInitialized()) {
                 return;
             }
@@ -820,11 +916,17 @@ public class McpTransportClient {
                                     HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
                         }
                         if (existing != null) {
-                            AcquiredSession reused = existing.tryAcquire(
+                            McpSessionHandle.Acquired<ClientAdapter> raw = existing.tryAcquire(
                                     nowNanos,
                                     idleTimeoutNanos,
                                     ttlNanos,
                                     healthCheckIntervalNanos);
+                            AcquiredSession reused = raw != null
+                                    ? new AcquiredSession(
+                                            (SessionHandle) raw.handle(),
+                                            raw.healthCheckLeader(),
+                                            raw.healthCheckFuture())
+                                    : null;
                             if (reused != null) {
                                 acquiredRef.set(reused);
                                 return existing;
@@ -1363,10 +1465,16 @@ public class McpTransportClient {
             McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(remoteName)
                     .arguments(arguments)
                     .build();
-            McpSchema.CallToolResult result = awaitWithinDeadline(
-                    built.client().callTool(request),
-                    deadlineNanos,
-                    false);
+            String operatorId = McpIdentitySigner.currentOperatorId();
+            reactor.core.publisher.Mono<McpSchema.CallToolResult> callMono = built.client().callTool(request);
+            if (operatorId != null && !operatorId.isBlank()) {
+                callMono = callMono.contextWrite(
+                        ctx -> ctx.put(
+                                io.modelcontextprotocol.common.McpTransportContext.KEY,
+                                io.modelcontextprotocol.common.McpTransportContext.create(
+                                        Map.of(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId))));
+            }
+            McpSchema.CallToolResult result = awaitWithinDeadline(callMono, deadlineNanos, false);
             if (result == null) {
                 throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_tool_protocol_failed");
             }
@@ -1428,150 +1536,6 @@ public class McpTransportClient {
         @Override
         public String toString() {
             return "SessionKey[serverId=" + serverId + ", fingerprint=<redacted>]";
-        }
-    }
-
-    private static final class SessionHandle {
-        private final Object initLock = new Object();
-        private final long createdAtNanos;
-        private volatile ClientAdapter adapter;
-        private long lastUsedNanos;
-        private int activeUses;
-        private volatile boolean initialized;
-        private volatile boolean pingUnsupported;
-        private CompletableFuture<Void> pendingHealthCheck;
-        private boolean retired;
-        private boolean closed;
-
-        SessionHandle(long nowNanos) {
-            this.createdAtNanos = nowNanos;
-            this.lastUsedNanos = nowNanos;
-            this.activeUses = 1;
-        }
-
-        ClientAdapter adapter() {
-            return adapter;
-        }
-
-        void attachAdapter(ClientAdapter newAdapter) {
-            this.adapter = newAdapter;
-            this.initialized = true;
-        }
-
-        synchronized ClientAdapter detachAdapter() {
-            ClientAdapter current = this.adapter;
-            this.adapter = null;
-            return current;
-        }
-
-        synchronized AcquiredSession tryAcquire(
-                long nowNanos, long idleNanos, long ttlNanos, long healthIntervalNanos) {
-            if (retired || closed) {
-                return null;
-            }
-            if (ttlNanos > 0 && nowNanos - createdAtNanos >= ttlNanos) {
-                return null;
-            }
-            if (activeUses == 0 && idleNanos > 0 && nowNanos - lastUsedNanos >= idleNanos) {
-                return null;
-            }
-            if (pendingHealthCheck != null) {
-                activeUses++;
-                return new AcquiredSession(this, false, pendingHealthCheck);
-            }
-            if (activeUses == 0
-                    && initialized
-                    && !pingUnsupported
-                    && healthIntervalNanos > 0
-                    && nowNanos - lastUsedNanos >= healthIntervalNanos) {
-                activeUses++;
-                CompletableFuture<Void> future = new CompletableFuture<>();
-                pendingHealthCheck = future;
-                return new AcquiredSession(this, true, future);
-            }
-            activeUses++;
-            return new AcquiredSession(this, false, null);
-        }
-
-        void completeHealthCheck(
-                CompletableFuture<Void> future, long nowNanos, Throwable failure) {
-            synchronized (this) {
-                if (failure == null && nowNanos > 0) {
-                    lastUsedNanos = nowNanos;
-                }
-                if (pendingHealthCheck == future) {
-                    pendingHealthCheck = null;
-                }
-            }
-            if (failure == null) {
-                future.complete(null);
-            } else {
-                future.completeExceptionally(failure);
-            }
-        }
-
-        boolean isInitialized() {
-            return initialized;
-        }
-
-        void markPingUnsupported() {
-            pingUnsupported = true;
-        }
-
-        synchronized boolean isExpired(long nowNanos, long idleNanos, long ttlNanos) {
-            if (closed) {
-                return true;
-            }
-            if (ttlNanos > 0 && nowNanos - createdAtNanos >= ttlNanos) {
-                return true;
-            }
-            return idleNanos > 0 && activeUses == 0 && nowNanos - lastUsedNanos >= idleNanos;
-        }
-
-        synchronized long lastUsedNanos() {
-            return lastUsedNanos;
-        }
-
-        synchronized boolean retire() {
-            if (closed) {
-                return false;
-            }
-            retired = true;
-            if (activeUses == 0) {
-                closed = true;
-                return true;
-            }
-            return false;
-        }
-
-        synchronized boolean retireIfIdle() {
-            if (closed || activeUses > 0) {
-                return false;
-            }
-            retired = true;
-            closed = true;
-            return true;
-        }
-
-        synchronized boolean releaseAndCheckClose(long nowNanos) {
-            lastUsedNanos = nowNanos;
-            if (activeUses > 0) {
-                activeUses--;
-            }
-            if (retired && activeUses == 0 && !closed) {
-                closed = true;
-                return true;
-            }
-            return false;
-        }
-
-        synchronized boolean closeNow() {
-            retired = true;
-            if (closed) {
-                return false;
-            }
-            closed = true;
-            return true;
         }
     }
 

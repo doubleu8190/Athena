@@ -454,6 +454,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="可选 Bearer 鉴权 Token（未传时读取环境变量 MCP_AUTH_TOKEN）",
     )
     parser.add_argument(
+        "--identity-signing-secret",
+        default=None,
+        help="streamable-http 必填：操作人 HMAC-SHA256 签名密钥（未传时读取环境变量 MCP_IDENTITY_SIGNING_SECRET）",
+    )
+    parser.add_argument(
         "--tls-cert",
         default=None,
         help="可选 TLS 证书文件路径（需与 --tls-key 同时提供）",
@@ -535,13 +540,31 @@ def main(argv: list[str] | None = None) -> int:
         tls_key = (
             args.tls_key if args.tls_key is not None else os.environ.get("MCP_TLS_KEY", "")
         ).strip() or None
+        signing_secret = (
+            args.identity_signing_secret
+            if args.identity_signing_secret is not None
+            else os.environ.get("MCP_IDENTITY_SIGNING_SECRET", "")
+        ).strip() or None
+        if not signing_secret:
+            sys.stderr.write(
+                "error: streamable-http 模式必须提供 --identity-signing-secret 或环境变量 MCP_IDENTITY_SIGNING_SECRET。\n"
+            )
+            return 2
         if bool(tls_cert) != bool(tls_key):
             sys.stderr.write("error: --tls-cert 与 --tls-key 须同时提供。\n")
             return 2
         if args.profile == "all" and args.bound_operator:
             sys.stderr.write("error: --profile all 不能与 --bound-operator 同时使用。\n")
             return 2
-        return _serve_streamable_http(args, db, db_path, logger, tls_cert=tls_cert, tls_key=tls_key)
+        return _serve_streamable_http(
+            args,
+            db,
+            db_path,
+            logger,
+            tls_cert=tls_cert,
+            tls_key=tls_key,
+            signing_secret=signing_secret,
+        )
 
     if args.profile == "all":
         sys.stderr.write("error: stdio 模式不支持 --profile all。\n")
@@ -566,6 +589,7 @@ def _serve_streamable_http(
     *,
     tls_cert: str | None,
     tls_key: str | None,
+    signing_secret: str,
 ) -> int:
     base_path = normalize_route_path(args.path)
     if args.profile == "all":
@@ -586,6 +610,7 @@ def _serve_streamable_http(
         host=args.host,
         port=args.port,
         auth_token=auth_token,
+        identity_signing_secret=signing_secret,
         tls_cert=tls_cert,
         tls_key=tls_key,
         max_body_bytes=4 * 1024 * 1024,

@@ -8,24 +8,12 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from mcp_servers.enterprise_payroll.errors import ErrorCode, PayrollError
-
-_SENSITIVE_KEY_EXACT = frozenset(
-    {
-        "bank_account",
-        "bank_account_number",
-        "bank_account_hash",
-        "bank_card",
-        "id_card",
-        "id_card_number",
-        "phone",
-        "mobile",
-        "email",
-        "address",
-        "home_address",
-    }
+from mcp_servers.auth_core import (
+    expand_department_subtree,
+    sanitize_sensitive_payload,
+    verify_employee_row,
 )
-_ALLOWED_KEY_EXACT = frozenset({"bank_account_last4", "bank_account_changed_flag"})
+from mcp_servers.enterprise_payroll.errors import ErrorCode, PayrollError
 
 
 @dataclass(frozen=True)
@@ -70,36 +58,13 @@ def project_employee_identity(
 
 def sanitize_detail(value: Any, ctx: OperatorContext | None = None) -> Any:
     """递归脱敏字典/列表中的敏感字段；内审角色同步假名化 employee_id。"""
-    if isinstance(value, dict):
-        sanitized: dict[str, Any] = {}
-        for k, v in value.items():
-            key_lower = k.lower()
-            if key_lower in _ALLOWED_KEY_EXACT:
-                sanitized[k] = v
-                continue
-            if key_lower in _SENSITIVE_KEY_EXACT or (
-                "bank" in key_lower and "last4" not in key_lower and "changed" not in key_lower
-            ):
-                sanitized[k] = "***REDACTED***"
-                continue
-            if ctx is not None and is_internal_auditor_only(ctx):
-                if key_lower == "employee_id" and isinstance(v, str):
-                    sanitized[k] = mask_employee_id(v)
-                    continue
-                if key_lower == "employee_ids" and isinstance(v, list):
-                    sanitized[k] = [
-                        mask_employee_id(item) if isinstance(item, str) else item
-                        for item in v
-                    ]
-                    continue
-                if key_lower in ("employee_name", "name") and isinstance(v, str):
-                    sanitized[k] = None
-                    continue
-            sanitized[k] = sanitize_detail(v, ctx)
-        return sanitized
-    if isinstance(value, list):
-        return [sanitize_detail(item, ctx) for item in value]
-    return value
+    pseudo = ctx is not None and is_internal_auditor_only(ctx)
+    return sanitize_sensitive_payload(
+        value,
+        pseudonymize_employee_id=pseudo,
+        mask_employee_id_fn=mask_employee_id if pseudo else None,
+        redact_employee_name=pseudo,
+    )
 
 
 def authenticate_operator(
@@ -109,52 +74,18 @@ def authenticate_operator(
     allowed_roles: set[str] | frozenset[str] | tuple[str, ...],
     bound_operator: str | None = None,
 ) -> OperatorContext:
-    """校验操作人工号硬绑定、在职状态与 RBAC 角色交集。"""
-    op_id = (operator_id or "").strip()
-    if not op_id:
-        raise PayrollError(
-            ErrorCode.INVALID_PARAMETER,
-            "operator_id 不能为空。",
-            {"field": "operator_id"},
-        )
+    """校验操作人工号硬绑定（优先请求级验签上下文）、在职状态与 RBAC 角色交集。"""
 
-    if bound_operator and op_id != bound_operator:
-        raise PayrollError(
-            ErrorCode.OPERATOR_MISMATCH,
-            f"当前 MCP 实例已绑定操作人 {bound_operator}，拒绝使用 {op_id} 调用。",
-            {"bound_operator": bound_operator, "provided_operator": op_id},
-        )
+    def _raise(code: str, message: str, details: dict[str, Any]) -> None:
+        raise PayrollError(code, message, details)
 
-    row = conn.execute(
-        "SELECT * FROM employees WHERE employee_id = ?",
-        (op_id,),
-    ).fetchone()
-    if row is None:
-        raise PayrollError(
-            ErrorCode.OPERATOR_NOT_FOUND,
-            f"员工工号 {op_id} 不存在。",
-            {"operator_id": op_id},
-        )
-    if row["employment_status"] != "ACTIVE":
-        raise PayrollError(
-            ErrorCode.OPERATOR_INACTIVE,
-            f"员工 {op_id} 当前状态为 {row['employment_status']}，无权操作。",
-            {"operator_id": op_id, "employment_status": row["employment_status"]},
-        )
-
-    roles = frozenset(json.loads(row["roles_json"]))
-    allowed_set = frozenset(allowed_roles)
-    if allowed_set and roles.isdisjoint(allowed_set):
-        raise PayrollError(
-            ErrorCode.PERMISSION_DENIED,
-            f"员工 {op_id}（角色 {sorted(roles)}）无权执行此操作，所需角色：{sorted(allowed_set)}。",
-            {
-                "operator_id": op_id,
-                "operator_roles": sorted(roles),
-                "required_roles": sorted(allowed_set),
-            },
-        )
-
+    row, roles = verify_employee_row(
+        conn,
+        operator_id=operator_id,
+        allowed_roles=allowed_roles,
+        bound_operator=bound_operator,
+        raise_error=_raise,
+    )
     return OperatorContext(
         employee_id=row["employee_id"],
         name=row["name"],
@@ -281,29 +212,16 @@ def resolve_allowed_department_ids(
 def get_subtree_department_ids(
     conn: sqlite3.Connection, root_dept_id: str
 ) -> frozenset[str]:
-    rows = conn.execute(
-        "SELECT department_id, parent_department_id FROM departments"
-    ).fetchall()
-    children: dict[str, list[str]] = {}
-    exists = False
-    for row in rows:
-        if row["department_id"] == root_dept_id:
-            exists = True
-        parent = row["parent_department_id"]
-        if parent:
-            children.setdefault(parent, []).append(row["department_id"])
-    if not exists:
+    def _raise_missing(missing_id: str) -> None:
         raise PayrollError(
             ErrorCode.NOT_FOUND,
-            f"部门 {root_dept_id} 不存在。",
-            {"department_id": root_dept_id},
+            f"部门 {missing_id} 不存在。",
+            {"department_id": missing_id},
         )
-    result = {root_dept_id}
-    queue = [root_dept_id]
-    while queue:
-        curr = queue.pop(0)
-        for child in children.get(curr, []):
-            if child not in result:
-                result.add(child)
-                queue.append(child)
-    return frozenset(result)
+
+    return expand_department_subtree(
+        conn,
+        frozenset({root_dept_id}),
+        require_exists=True,
+        on_missing=_raise_missing,
+    )

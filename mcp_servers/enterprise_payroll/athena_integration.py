@@ -29,6 +29,7 @@ PROFILE_SPECS: tuple[ProfileSpec, ...] = (
 SERVER_PREFIX = "薪酬系统-"
 DEFAULT_ATHENA_URL = "http://127.0.0.1:8000"
 DEFAULT_CONTAINER_STATE_FILE = "/app/var/payroll-state/payroll.db"
+DEFAULT_MCP_BASE_URL = "https://mcp-payroll:8443/mcp"
 
 PAYROLL_SUBAGENT_SLUG = "payroll-variance-auditor"
 PAYROLL_SUBAGENT_NAME = "算薪前异常核查与差异归因助手"
@@ -199,12 +200,45 @@ class AthenaClient:
         )
 
 
+def _build_http_secrets(
+    *,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
+) -> dict[str, str]:
+    secrets: dict[str, str] = {}
+    if auth_token and auth_token.strip():
+        secrets["Authorization"] = f"Bearer {auth_token.strip()}"
+    if signing_secret and signing_secret.strip():
+        secrets["X-Athena-Signing-Secret"] = signing_secret.strip()
+    return secrets
+
+
 def _server_payload(
     *,
     state_file: str,
     bound_operator: str | None = None,
     spec: ProfileSpec = PROFILE_SPEC,
+    transport: str = "streamable-http",
+    mcp_base_url: str = DEFAULT_MCP_BASE_URL,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
 ) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "name": f"{SERVER_PREFIX}{spec.profile}",
+        "visibility_scope": "restricted",
+        "owner_department_id": None,
+        "visibility_grants": _user_grants(_allowed_users_for_profile(spec.profile)),
+    }
+    if transport == "streamable-http":
+        return {
+            **base,
+            "transport": "streamable_http",
+            "url": f"{mcp_base_url.rstrip('/')}/{spec.profile}",
+            "secrets": _build_http_secrets(
+                auth_token=auth_token,
+                signing_secret=signing_secret,
+            ),
+        }
     args = [
         "-m",
         "mcp_servers.enterprise_payroll.mcp_server",
@@ -216,15 +250,12 @@ def _server_payload(
     if bound_operator:
         args.extend(["--bound-operator", bound_operator])
     return {
-        "name": f"{SERVER_PREFIX}{spec.profile}",
+        **base,
         "transport": "stdio",
         "command": "/usr/bin/python3",
         "args": args,
         "cwd": "/app",
         "secrets": {},
-        "visibility_scope": "restricted",
-        "owner_department_id": None,
-        "visibility_grants": _user_grants(_allowed_users_for_profile(spec.profile)),
     }
 
 
@@ -289,22 +320,29 @@ def register_profiles(
     bound_operator: str | None = None,
     rediscover: bool = False,
     specs: tuple[ProfileSpec, ...] | None = None,
+    transport: str = "streamable-http",
+    mcp_base_url: str = DEFAULT_MCP_BASE_URL,
+    auth_token: str | None = None,
+    signing_secret: str | None = None,
 ) -> list[dict[str, Any]]:
     target_specs = specs if specs is not None else (PROFILE_SPEC,)
     existing_by_name = {srv["name"]: srv for srv in client.list_servers()}
     results: list[dict[str, Any]] = []
     for spec in target_specs:
         target_name = f"{SERVER_PREFIX}{spec.profile}"
+        desired = _server_payload(
+            state_file=state_file,
+            bound_operator=bound_operator,
+            spec=spec,
+            transport=transport,
+            mcp_base_url=mcp_base_url,
+            auth_token=auth_token,
+            signing_secret=signing_secret,
+        )
         server = existing_by_name.get(target_name)
         created = False
         if server is None:
-            server = client.create_server(
-                _server_payload(
-                    state_file=state_file,
-                    bound_operator=bound_operator,
-                    spec=spec,
-                )
-            )
+            server = client.create_server(desired)
             created = True
         elif "config_version" in server:
             allowed_users = _allowed_users_for_profile(spec.profile)
@@ -313,20 +351,39 @@ def register_profiles(
                 for g in (server.get("visibility_grants") or [])
                 if g.get("target_type") == "user"
             )
-            if (
-                server.get("visibility_scope") != "restricted"
-                or current_grant_ids != sorted(allowed_users)
-            ):
+            need_recreate = server.get("transport") != desired["transport"]
+            if need_recreate:
                 client.request(
-                    "PATCH",
+                    "DELETE",
                     f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
-                    {
+                )
+                server = client.create_server(desired)
+                created = True
+            else:
+                need_visibility_patch = (
+                    server.get("visibility_scope") != "restricted"
+                    or current_grant_ids != sorted(allowed_users)
+                )
+                need_url_patch = (
+                    desired["transport"] == "streamable_http"
+                    and (server.get("url") or "").rstrip("/") != desired["url"].rstrip("/")
+                )
+                if need_visibility_patch or need_url_patch:
+                    patch_body: dict[str, Any] = {
                         "expected_config_version": int(server["config_version"]),
                         "visibility_scope": "restricted",
                         "owner_department_id": None,
                         "visibility_grants": _user_grants(allowed_users),
-                    },
-                )
+                    }
+                    if desired["transport"] == "streamable_http":
+                        patch_body["url"] = desired["url"]
+                        if desired["secrets"]:
+                            patch_body["secrets"] = desired["secrets"]
+                    client.request(
+                        "PATCH",
+                        f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
+                        patch_body,
+                    )
         server_id = server["id"]
         tools = client.list_tools(server_id)
         rediscovered = False
@@ -427,6 +484,24 @@ def main(argv: list[str] | None = None) -> int:
         "--athena-url",
         default=os.environ.get("ATHENA_URL", DEFAULT_ATHENA_URL),
     )
+    parser.add_argument(
+        "--transport",
+        choices=("streamable-http", "stdio"),
+        default="streamable-http",
+        help="注册传输模式，默认 streamable-http",
+    )
+    parser.add_argument(
+        "--mcp-base-url",
+        default=os.environ.get("MCP_PAYROLL_BASE_URL", DEFAULT_MCP_BASE_URL),
+    )
+    parser.add_argument(
+        "--auth-token",
+        default=os.environ.get("MCP_AUTH_TOKEN"),
+    )
+    parser.add_argument(
+        "--signing-secret",
+        default=os.environ.get("MCP_IDENTITY_SIGNING_SECRET"),
+    )
     parser.add_argument("--state-file", default=DEFAULT_CONTAINER_STATE_FILE)
     parser.add_argument("--bind-operator", default=None)
     parser.add_argument("--rediscover", action="store_true")
@@ -452,6 +527,10 @@ def main(argv: list[str] | None = None) -> int:
         bound_operator=args.bind_operator,
         rediscover=args.rediscover,
         specs=specs,
+        transport=args.transport,
+        mcp_base_url=args.mcp_base_url,
+        auth_token=args.auth_token,
+        signing_secret=args.signing_secret,
     )
     result: dict[str, Any] = {"servers": servers}
     if not args.skip_subagent:

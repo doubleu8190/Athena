@@ -495,7 +495,9 @@ public final class McpModels {
         if (scope == null) {
             return VisibilityScope.COMPANY;
         }
-        if (scope == VisibilityScope.COMPANY || scope == VisibilityScope.DEPARTMENT) {
+        if (scope == VisibilityScope.COMPANY
+                || scope == VisibilityScope.DEPARTMENT
+                || scope == VisibilityScope.RESTRICTED) {
             return scope;
         }
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
@@ -510,6 +512,9 @@ public final class McpModels {
         }
         if ("department".equals(raw)) {
             return VisibilityScope.DEPARTMENT;
+        }
+        if ("restricted".equals(raw)) {
+            return VisibilityScope.RESTRICTED;
         }
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
     }

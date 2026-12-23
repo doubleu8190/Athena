@@ -32,11 +32,42 @@ DEFAULT_CONTAINER_STATE_FILE = "/app/var/payroll-state/payroll.db"
 
 PAYROLL_SUBAGENT_SLUG = "payroll-variance-auditor"
 PAYROLL_SUBAGENT_NAME = "算薪前异常核查与差异归因助手"
+PAYROLL_AUDIT_ALLOWED_USER_IDS: tuple[str, ...] = (
+    "mock_payroll_auditor",
+    "mock_payroll_specialist_ec",
+    "mock_payroll_finance_reviewer",
+    "mock_payroll_internal_auditor",
+    "mock_payroll_specialist_hq",
+)
 PAYROLL_SUBAGENT_DESCRIPTION = (
     "基于薪酬系统只读核查与审计工具，执行算薪前异常预警扫描、月度差异归因、手工调整合规及审计日志问答。"
 )
 COMP_SUBAGENT_SLUG = "comp-analytics-auditor"
 COMP_SUBAGENT_NAME = "人力成本分析与薪酬合规审计助手"
+COMP_ANALYTICS_ALLOWED_USER_IDS: tuple[str, ...] = (
+    "mock_payroll_auditor",
+    "mock_payroll_internal_auditor",
+    "mock_payroll_hrbp",
+    "mock_payroll_cfo",
+    "mock_payroll_hrd",
+)
+
+
+def _allowed_users_for_profile(profile: str) -> tuple[str, ...]:
+    if profile == "comp_analytics":
+        return COMP_ANALYTICS_ALLOWED_USER_IDS
+    return PAYROLL_AUDIT_ALLOWED_USER_IDS
+
+
+def _user_grants(user_ids: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "target_type": "user",
+            "target_id": uid,
+            "include_subdepartments": False,
+        }
+        for uid in user_ids
+    ]
 COMP_SUBAGENT_DESCRIPTION = (
     "基于薪酬系统只读分析工具，执行多周期人力成本与预算对比、薪档合规核查、特批与手工调整审计及合规日志追溯。"
 )
@@ -191,9 +222,9 @@ def _server_payload(
         "args": args,
         "cwd": "/app",
         "secrets": {},
-        "visibility_scope": "company",
+        "visibility_scope": "restricted",
         "owner_department_id": None,
-        "visibility_grants": None,
+        "visibility_grants": _user_grants(_allowed_users_for_profile(spec.profile)),
     }
 
 
@@ -275,6 +306,27 @@ def register_profiles(
                 )
             )
             created = True
+        elif "config_version" in server:
+            allowed_users = _allowed_users_for_profile(spec.profile)
+            current_grant_ids = sorted(
+                g.get("target_id")
+                for g in (server.get("visibility_grants") or [])
+                if g.get("target_type") == "user"
+            )
+            if (
+                server.get("visibility_scope") != "restricted"
+                or current_grant_ids != sorted(allowed_users)
+            ):
+                client.request(
+                    "PATCH",
+                    f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
+                    {
+                        "expected_config_version": int(server["config_version"]),
+                        "visibility_scope": "restricted",
+                        "owner_department_id": None,
+                        "visibility_grants": _user_grants(allowed_users),
+                    },
+                )
         server_id = server["id"]
         tools = client.list_tools(server_id)
         rediscovered = False
@@ -317,7 +369,9 @@ def ensure_comp_analytics_subagent(
         "allowed_tool_ids": tool_ids,
         "max_llm_requests": 8,
         "timeout_seconds": 120,
-        "visibility_scope": "company",
+        "visibility_scope": "restricted",
+        "owner_department_id": None,
+        "visibility_grants": _user_grants(COMP_ANALYTICS_ALLOWED_USER_IDS),
         "enabled": True,
     }
     if model_profile_id:
@@ -350,7 +404,9 @@ def ensure_payroll_audit_subagent(
         "allowed_tool_ids": tool_ids,
         "max_llm_requests": 8,
         "timeout_seconds": 120,
-        "visibility_scope": "company",
+        "visibility_scope": "restricted",
+        "owner_department_id": None,
+        "visibility_grants": _user_grants(PAYROLL_AUDIT_ALLOWED_USER_IDS),
         "enabled": True,
     }
     if model_profile_id:

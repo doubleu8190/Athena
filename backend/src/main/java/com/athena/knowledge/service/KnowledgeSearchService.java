@@ -373,12 +373,14 @@ public class KnowledgeSearchService {
                                 KnowledgeBaseEntity::getVisibilityScope,
                                 List.of(
                                         VisibilityScope.DEPARTMENT.value(),
+                                        VisibilityScope.RESTRICTED.value(),
                                         VisibilityScope.COMPANY.value()))
                         .orderByDesc(KnowledgeBaseEntity::getUpdatedAt));
         List<KnowledgeBaseEntity> readableShared = knowledgeService.filterReadableBases(owner, sharedCandidates);
-        // 部门库优先于公司库
+        // 部门库与指定范围库优先于公司库
         for (KnowledgeBaseEntity kb : readableShared) {
-            if (kb.getVisibilityScope() == VisibilityScope.DEPARTMENT) {
+            if (kb.getVisibilityScope() == VisibilityScope.DEPARTMENT
+                    || kb.getVisibilityScope() == VisibilityScope.RESTRICTED) {
                 ordered.add(kb.getId());
             }
         }

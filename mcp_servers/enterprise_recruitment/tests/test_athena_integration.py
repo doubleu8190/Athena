@@ -206,7 +206,19 @@ class AthenaIntegrationTest(unittest.TestCase):
             stored = next(iter(state.subagents.values()))
             self.assertEqual(stored["allowed_tool_ids"], sorted(analytics["tool_ids"]))
             self.assertEqual(stored["model_profile_id"], "mp_test")
-            self.assertEqual(stored["visibility_scope"], "company")
+            self.assertEqual(stored["visibility_scope"], "restricted")
+            self.assertIsNone(stored["owner_department_id"])
+            self.assertEqual(
+                sorted(g["target_id"] for g in stored["visibility_grants"]),
+                sorted(
+                    [
+                        "mock_recruit_hr_lead",
+                        "mock_recruit_hrd",
+                        "mock_recruit_cfo",
+                        "mock_recruit_analyst",
+                    ]
+                ),
+            )
         finally:
             httpd.shutdown()
             httpd.server_close()

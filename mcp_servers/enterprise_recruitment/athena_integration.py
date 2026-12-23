@@ -38,6 +38,23 @@ DEFAULT_CONTAINER_STATE_FILE = "/app/recruitment-state/role_accounts.db"
 
 ANALYTICS_SUBAGENT_SLUG = "recruitment-analytics-auditor"
 ANALYTICS_SUBAGENT_NAME = "招聘效能与合规审计助手"
+ANALYTICS_ALLOWED_USER_IDS: tuple[str, ...] = (
+    "mock_recruit_hr_lead",
+    "mock_recruit_hrd",
+    "mock_recruit_cfo",
+    "mock_recruit_analyst",
+)
+
+
+def _user_grants(user_ids: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "target_type": "user",
+            "target_id": uid,
+            "include_subdepartments": False,
+        }
+        for uid in user_ids
+    ]
 ANALYTICS_SUBAGENT_DESCRIPTION = (
     "基于招聘系统只读分析与审计工具，执行招聘漏斗、HC/TTF、渠道 ROI、面试官 SLA、流失归因及合规审计问答。"
 )
@@ -193,6 +210,19 @@ def _server_payload(
         if operator_id:
             args.extend(["--bound-operator", operator_id])
     is_sim_admin = spec.profile == "sim_admin"
+    is_analytics = spec.profile == "analytics"
+    if is_analytics:
+        visibility_scope = "restricted"
+        owner_department_id = None
+        visibility_grants = _user_grants(ANALYTICS_ALLOWED_USER_IDS)
+    elif is_sim_admin:
+        visibility_scope = "department"
+        owner_department_id = "dept_mock_hr"
+        visibility_grants = None
+    else:
+        visibility_scope = "company"
+        owner_department_id = None
+        visibility_grants = None
     return {
         "name": f"{SERVER_PREFIX}{spec.profile}",
         "transport": "stdio",
@@ -200,9 +230,9 @@ def _server_payload(
         "args": args,
         "cwd": "/app",
         "secrets": {},
-        "visibility_scope": "department" if is_sim_admin else "company",
-        "owner_department_id": "dept_mock_hr" if is_sim_admin else None,
-        "visibility_grants": None,
+        "visibility_scope": visibility_scope,
+        "owner_department_id": owner_department_id,
+        "visibility_grants": visibility_grants,
     }
 
 
@@ -301,6 +331,27 @@ def register_profiles(
             tools = client.list_tools(server["id"])
         else:
             skipped.append(name)
+            if spec.profile == "analytics" and "config_version" in server:
+                expected_grants = _user_grants(ANALYTICS_ALLOWED_USER_IDS)
+                current_grant_ids = sorted(
+                    g.get("target_id")
+                    for g in (server.get("visibility_grants") or [])
+                    if g.get("target_type") == "user"
+                )
+                if (
+                    server.get("visibility_scope") != "restricted"
+                    or current_grant_ids != sorted(ANALYTICS_ALLOWED_USER_IDS)
+                ):
+                    client.request(
+                        "PATCH",
+                        f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",
+                        {
+                            "expected_config_version": int(server["config_version"]),
+                            "visibility_scope": "restricted",
+                            "owner_department_id": None,
+                            "visibility_grants": expected_grants,
+                        },
+                    )
             tools = client.list_tools(server["id"])
             if rediscover or len(tools) != spec.tool_count:
                 client.rediscover_server(server["id"])
@@ -352,7 +403,9 @@ def ensure_analytics_subagent(
         "allowed_tool_ids": tool_ids,
         "max_llm_requests": max_llm_requests,
         "timeout_seconds": timeout_seconds,
-        "visibility_scope": "company",
+        "visibility_scope": "restricted",
+        "owner_department_id": None,
+        "visibility_grants": _user_grants(ANALYTICS_ALLOWED_USER_IDS),
     }
     if model_profile_id:
         payload["model_profile_id"] = model_profile_id

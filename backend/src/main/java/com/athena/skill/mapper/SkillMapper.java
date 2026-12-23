@@ -48,6 +48,7 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
                         AND g.resource_id = skills.id
                         AND (
                           (g.target_type = 'role' AND g.target_id = #{criteria.role})
+                          OR (g.target_type = 'user' AND g.target_id = #{criteria.userId})
                           <if test="!criteria.ancestorDepartmentIds.isEmpty()">
                             OR (
                               g.target_type = 'department'
@@ -82,6 +83,49 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
                     )
                   )
                 )
+                OR (
+                  visibility_scope = 'restricted'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM resource_visibility_grants g
+                    WHERE g.resource_type = 'skill'
+                      AND g.resource_id = skills.id
+                      AND (
+                        (g.target_type = 'role' AND g.target_id = #{criteria.role})
+                        OR (g.target_type = 'user' AND g.target_id = #{criteria.userId})
+                        <if test="!criteria.ancestorDepartmentIds.isEmpty()">
+                          OR (
+                            g.target_type = 'department'
+                            AND g.include_subdepartments = true
+                            AND g.target_id IN
+                            <foreach collection="criteria.ancestorDepartmentIds" item="ancestorDeptId"
+                                     open="(" separator="," close=")">
+                              #{ancestorDeptId}
+                            </foreach>
+                            AND EXISTS (
+                              SELECT 1 FROM departments d
+                              WHERE d.id = g.target_id AND d.status = 'active'
+                            )
+                          )
+                        </if>
+                        <if test="!criteria.directDepartmentIds.isEmpty()">
+                          OR (
+                            g.target_type = 'department'
+                            AND g.include_subdepartments = false
+                            AND g.target_id IN
+                            <foreach collection="criteria.directDepartmentIds" item="directDeptId"
+                                     open="(" separator="," close=")">
+                              #{directDeptId}
+                            </foreach>
+                            AND EXISTS (
+                              SELECT 1 FROM departments d
+                              WHERE d.id = g.target_id AND d.status = 'active'
+                            )
+                          )
+                        </if>
+                      )
+                  )
+                )
               )
             ORDER BY slug ASC, id ASC
             </script>
@@ -99,7 +143,7 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
               AND (
                 <choose>
                   <when test="criteria.superAdmin">
-                    visibility_scope IN ('company', 'department')
+                    visibility_scope IN ('company', 'department', 'restricted')
                   </when>
                   <otherwise>
                     visibility_scope = 'department'
@@ -129,7 +173,7 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
               AND (
                 <choose>
                   <when test="criteria.superAdmin">
-                    visibility_scope IN ('company', 'department')
+                    visibility_scope IN ('company', 'department', 'restricted')
                   </when>
                   <otherwise>
                     visibility_scope = 'department'
@@ -158,7 +202,7 @@ public interface SkillMapper extends BaseMapper<SkillEntity> {
               AND (
                 <choose>
                   <when test="criteria.superAdmin">
-                    visibility_scope IN ('company', 'department')
+                    visibility_scope IN ('company', 'department', 'restricted')
                   </when>
                   <otherwise>
                     visibility_scope = 'department'

@@ -22,7 +22,7 @@ import {
 
 function allowedScopesForUser(user: User | null): VisibilityScope[] {
   if (isSuperAdmin(user)) {
-    return ["personal", "department", "company"];
+    return ["personal", "department", "restricted", "company"];
   }
   if (isDeptAdmin(user)) {
     return ["personal", "department"];
@@ -36,6 +36,8 @@ function scopeOptionLabel(scope: VisibilityScope): string {
       return "全公司";
     case "department":
       return "部门共享";
+    case "restricted":
+      return "指定范围（白名单）";
     case "personal":
       return "个人";
   }

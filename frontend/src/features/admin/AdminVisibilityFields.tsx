@@ -17,7 +17,10 @@ import type { VisibilityGrantInput } from "../knowledge/model";
 import { useAdminOrgDepartments } from "./hooks";
 import type { OrgDepartment } from "./model";
 
-export type AdminResourceVisibilityScope = "company" | "department";
+export type AdminResourceVisibilityScope =
+  | "company"
+  | "department"
+  | "restricted";
 
 /** 优先从活跃企业部门目录解析部门中文名称，缺失时回退用户部门或原始 ID。 */
 export function resolveAdminDepartmentName(
@@ -76,9 +79,11 @@ export function AdminVisibilityFields({
   const deptSelectId = `${formId}-owner-department`;
   const deptErrorId = `${formId}-owner-department-error`;
 
-  // 仅当弹窗打开且选择了部门共享时按需加载活跃部门目录，避免公司级资源产生多余请求。
+  // 仅当弹窗打开且需要部门列表（department 或 restricted 模式）时按需加载活跃部门目录。
   const orgDepartmentsQuery = useAdminOrgDepartments(
-    open && superAdmin && visibilityScope === "department",
+    open &&
+      superAdmin &&
+      (visibilityScope === "department" || visibilityScope === "restricted"),
     false,
   );
   const activeDepartments = useMemo(
@@ -111,14 +116,35 @@ export function AdminVisibilityFields({
           <SelectContent>
             <SelectItem value="company">全公司</SelectItem>
             <SelectItem value="department">部门共享</SelectItem>
+            <SelectItem value="restricted">指定范围（白名单）</SelectItem>
           </SelectContent>
         </Select>
         <small>
           {visibilityScope === "company"
             ? `全公司活跃员工均可在可用范围中使用该${resourceLabel}。`
-            : `仅归属部门及附加授权范围成员可使用该${resourceLabel}。`}
+            : visibilityScope === "restricted"
+              ? `仅授权白名单中的账号、部门或角色在运行时可使用该${resourceLabel}（未在名单内的超级管理员运行时亦不可见）。`
+              : `仅归属部门及附加授权范围成员可使用该${resourceLabel}。`}
         </small>
       </div>
+
+      {visibilityScope === "restricted" ? (
+        <div className="flex flex-col gap-1.5">
+          <VisibilityGrantsEditor
+            departments={activeDepartments}
+            departmentsError={orgDepartmentsQuery.isError}
+            departmentsLoading={orgDepartmentsQuery.isPending}
+            disabled={disabled}
+            enabled={open}
+            key={`restricted-${grantsEditorResetKey}`}
+            mode="restricted"
+            onChange={onGrantsChange}
+            resourceLabel={resourceLabel}
+            value={visibilityGrants}
+          />
+          <FieldError error={ownerDepartmentError} id={deptErrorId} />
+        </div>
+      ) : null}
 
       {visibilityScope === "department" ? (
         <>

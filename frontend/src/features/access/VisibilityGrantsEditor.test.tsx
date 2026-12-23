@@ -281,9 +281,16 @@ describe("VisibilityGrantsEditor", () => {
     });
     await waitFor(() => expect(ownerCheckbox).not.toBeChecked());
 
+    // dept_admin 可选择指定部门或指定用户，但绝不包含指定角色。
+    await user.click(
+      within(editor).getByRole("combobox", { name: "附加授权类型" }),
+    );
+    expect(screen.getByRole("option", { name: "指定部门" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "指定用户" })).toBeInTheDocument();
     expect(
-      within(editor).queryByLabelText("附加授权类型"),
+      screen.queryByRole("option", { name: "指定角色" }),
     ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "指定部门" }));
     expect(
       within(editor).queryByLabelText("选择附加共享角色"),
     ).not.toBeInTheDocument();
@@ -368,5 +375,70 @@ describe("VisibilityGrantsEditor", () => {
         target_type: "role",
       },
     ]);
+  });
+
+  it("restricted 模式：无归属部门锁定行、默认选中 user、支持搜索添加并展示姓名与工号及空列表提示", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/admin/access/grantable-users")) {
+        return jsonResponse({
+          items: [
+            {
+              department_names: ["研发部"],
+              display_name: "E2E测试员",
+              email: "e2e@test.local",
+              employee_no: "T9001",
+              id: "usr-e2e-1",
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse(TEST_ADMIN);
+      }
+      return jsonResponse({ detail: "not_found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    function RestrictedHarness() {
+      const [grants, setGrants] = useState<VisibilityGrantInput[]>([]);
+      return (
+        <>
+          <VisibilityGrantsEditor
+            departments={ACTIVE_DEPARTMENTS}
+            mode="restricted"
+            onChange={setGrants}
+            resourceLabel="子智能体"
+            value={grants}
+          />
+          <output data-testid="grants-json">{JSON.stringify(grants)}</output>
+        </>
+      );
+    }
+
+    renderWithAuth(<RestrictedHarness />);
+    const editor = await screen.findByTestId("visibility-grants-editor");
+    expect(editor.querySelector("[data-grant-owner='true']")).toBeNull();
+    expect(
+      within(editor).getByText("尚未添加任何授权对象，请至少添加 1 个用户、部门或角色。"),
+    ).toBeInTheDocument();
+
+    await user.type(within(editor).getByLabelText("搜索可授权用户"), "T9001");
+    await user.click(
+      within(editor).getByRole("combobox", { name: "选择授权用户" }),
+    );
+    await user.click(await screen.findByRole("option", { name: /E2E测试员/ }));
+    await user.click(within(editor).getByRole("button", { name: "添加授权" }));
+
+    expect(within(editor).getByText("E2E测试员")).toBeInTheDocument();
+    expect(within(editor).getByText("T9001")).toBeInTheDocument();
+
+    await user.click(
+      within(editor).getByRole("button", { name: "移除授权：E2E测试员" }),
+    );
+    expect(
+      within(editor).getByText("尚未添加任何授权对象，请至少添加 1 个用户、部门或角色。"),
+    ).toBeInTheDocument();
   });
 });

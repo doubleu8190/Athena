@@ -20,8 +20,10 @@ const KNOWLEDGE_ERROR_COPY: Record<string, string> = {
   owner_department_required: "部门共享知识库必须指定归属部门。",
   owner_department_not_allowed: "当前可见范围不允许指定归属部门。",
   owner_department_not_found: "所选归属部门不存在或已归档。",
-  visibility_grants_invalid: "可见性授权配置无效，请检查部门或角色设置。",
+  visibility_grants_invalid: "可见性授权配置无效，请检查部门、角色或用户设置。",
   visibility_grants_not_allowed: "当前可见范围不支持额外共享授权。",
+  visibility_grants_required: "指定范围资源至少需要配置 1 条有效授权记录。",
+  visibility_grant_user_not_found: "授权的目标用户不存在或已停用。",
   visibility_grant_forbidden:
     "当前账号没有权限配置所选部门或角色共享（部门管理员仅可授权自身管辖内的部门，不可按角色共享；未拥有目标部门子树管辖权时不可开启「包含下级子部门」）。",
   visibility_grant_invalid: "可见性授权项格式无效，请检查部门或角色配置后重试。",

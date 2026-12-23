@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useSubmitLock } from "../../shared/lib/useSubmitLock";
 import { toast } from "../../shared/ui";
+import { normalizeRestrictedGrants } from "../access/visibilityGrants";
 import {
   normalizeVisibilityGrants,
   visibilityGrantsEqual,
@@ -45,6 +46,7 @@ function formFromSkill(
   defaultIncludeSubdepartments: boolean,
 ): SkillFormState {
   const ownerDeptId = skill.owner_department_id?.trim() ?? "";
+  const currentScope = skillScope(skill);
   return {
     currentVersionId: skill.current_version_id ?? "",
     enabled: skill.enabled,
@@ -52,13 +54,15 @@ function formFromSkill(
     scriptRequiresApproval: skill.script_requires_approval,
     starterPrompt: skill.starter_prompt ?? "",
     visibilityGrants:
-      skillScope(skill) === "department" && ownerDeptId
+      currentScope === "department" && ownerDeptId
         ? normalizeVisibilityGrants(
             ownerDeptId,
             skill.visibility_grants,
             defaultIncludeSubdepartments,
           )
-        : [],
+        : currentScope === "restricted"
+          ? normalizeRestrictedGrants(skill.visibility_grants)
+          : [],
   };
 }
 

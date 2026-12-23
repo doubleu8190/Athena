@@ -51,7 +51,7 @@ export interface AdminSkillMarkdownMetaFieldsProps {
   onDescriptionChange: (value: string) => void;
   onNameChange: (value: string) => void;
   onOwnerDepartmentChange: (deptId: string, trimForGrant?: boolean) => void;
-  onScopeChange: (scope: "company" | "department") => void;
+  onScopeChange: (scope: "company" | "department" | "restricted") => void;
   onSlugChange: (value: string) => void;
   onVersionLabelChange: (value: string) => void;
   onVisibilityGrantsChange: (grants: VisibilityGrantInput[]) => void;
@@ -59,7 +59,7 @@ export interface AdminSkillMarkdownMetaFieldsProps {
   orgDepartmentsPending: boolean;
   ownerDepartmentId: string;
   ownerDepartmentName: string | null;
-  scope: "company" | "department";
+  scope: "company" | "department" | "restricted";
   slug: string;
   superAdmin: boolean;
   versionLabel: string;
@@ -315,7 +315,9 @@ export function AdminSkillMarkdownMetaFields({
                   <Select
                     disabled={busy}
                     onValueChange={(value) =>
-                      onScopeChange(value as "company" | "department")
+                      onScopeChange(
+                        value as "company" | "department" | "restricted",
+                      )
                     }
                     value={scope}
                   >
@@ -325,6 +327,9 @@ export function AdminSkillMarkdownMetaFields({
                     <SelectContent>
                       <SelectItem value="company">全公司</SelectItem>
                       <SelectItem value="department">部门共享</SelectItem>
+                      <SelectItem value="restricted">
+                        指定范围（白名单）
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </>
@@ -423,7 +428,30 @@ export function AdminSkillMarkdownMetaFields({
             ) : null}
           </div>
 
-          {scope === "department" && ownerDepartmentId.trim() ? (
+          {scope === "restricted" ? (
+            <div className="space-y-2">
+              <VisibilityGrantsEditor
+                departments={superAdmin ? activeOrgDepartments : undefined}
+                departmentsError={superAdmin ? orgDepartmentsError : false}
+                departmentsLoading={superAdmin ? orgDepartmentsPending : false}
+                disabled={busy}
+                enabled={isDialogOpen}
+                mode="restricted"
+                onChange={onVisibilityGrantsChange}
+                resourceLabel="技能"
+                value={visibilityGrants}
+              />
+              {fieldErrors.ownerDepartmentId ? (
+                <p
+                  className="text-xs font-medium text-danger"
+                  id={departmentErrorId}
+                  role="alert"
+                >
+                  {fieldErrors.ownerDepartmentId}
+                </p>
+              ) : null}
+            </div>
+          ) : scope === "department" && ownerDepartmentId.trim() ? (
             <VisibilityGrantsEditor
               defaultIncludeSubdepartments={defaultOwnerIncludeSub}
               departments={superAdmin ? activeOrgDepartments : undefined}

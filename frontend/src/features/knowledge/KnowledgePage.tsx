@@ -26,7 +26,7 @@ import {
 } from "../../shared/ui";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useAuth } from "../auth/AuthProvider";
-import { resolveUserDepartmentName } from "../auth/model";
+import { isSuperAdmin, resolveUserDepartmentName } from "../auth/model";
 import {
   DeleteKnowledgeBaseDialog,
   EditKnowledgeBaseDialog,
@@ -51,13 +51,19 @@ const SCOPE_FILTER_OPTIONS: ReadonlyArray<{
   { label: "全部", value: "all" },
   { label: "全公司", value: "company" },
   { label: "部门共享", value: "department" },
+  { label: "指定范围", value: "restricted" },
   { label: "个人", value: "personal" },
 ];
 
-/** 解析知识库目录页的三层可见性筛选参数 ?scope=。 */
+/** 解析知识库目录页的可见性筛选参数 ?scope=。 */
 function parseScopeFilter(searchParams: URLSearchParams): ScopeFilterValue {
   const raw = searchParams.get("scope");
-  if (raw === "company" || raw === "department" || raw === "personal") {
+  if (
+    raw === "company" ||
+    raw === "department" ||
+    raw === "personal" ||
+    raw === "restricted"
+  ) {
     return raw;
   }
   return "all";
@@ -85,6 +91,7 @@ export function KnowledgePage() {
   const bases = useKnowledgeList({
     page,
     pageSize: PAGE_SIZE,
+    ...(isSuperAdmin(user) ? { includeManageable: true } : {}),
     ...(scopeFilter !== "all" ? { visibilityScope: scopeFilter } : {}),
   });
   const [newBaseOpen, setNewBaseOpen] = useState(false);

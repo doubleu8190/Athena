@@ -105,6 +105,7 @@ export const KnowledgeScopePopover = memo(function KnowledgeScopePopover({
     const groups: Record<VisibilityScope, KnowledgeBase[]> = {
       company: [],
       department: [],
+      restricted: [],
       personal: [],
     };
     for (const base of filteredBases) {

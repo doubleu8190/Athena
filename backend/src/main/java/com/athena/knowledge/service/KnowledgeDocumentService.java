@@ -366,7 +366,7 @@ public class KnowledgeDocumentService {
         public KnowledgeDocumentListResponse listDocuments(
                         String ownerId, String baseId, int page, int pageSize) {
                 String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                knowledgeService.requireReadableBase(owner, baseId);
+                knowledgeService.requireViewableBase(owner, baseId);
                 if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
                 }
@@ -491,7 +491,7 @@ public class KnowledgeDocumentService {
         private KnowledgeDocumentEntity requireVisibleDocument(
                         String ownerId, String baseId, String documentId, String notFoundCode) {
                 String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                knowledgeService.requireReadableBase(owner, baseId);
+                knowledgeService.requireViewableBase(owner, baseId);
                 KnowledgeDocumentEntity doc = documentMapper.findVisibleDocument(owner, baseId, documentId);
                 if (doc == null) {
                         throw new DomainException(HttpStatus.NOT_FOUND, notFoundCode);

@@ -479,6 +479,24 @@ export function AdminSkillDetailDialog({
                 resourceLabel="技能"
                 value={form.visibilityGrants}
               />
+            ) : detail.data.visibility_scope === "restricted" ? (
+              <VisibilityGrantsEditor
+                className="mt-4"
+                disabled={pending}
+                enabled={open}
+                mode="restricted"
+                onChange={(nextGrants) => {
+                  setForm((current) =>
+                    current
+                      ? { ...current, visibilityGrants: nextGrants }
+                      : current,
+                  );
+                  setRequestError(null);
+                  setNotice(null);
+                }}
+                resourceLabel="技能"
+                value={form.visibilityGrants}
+              />
             ) : null}
             {!canEnable ? (
               <p className={cn(NOTICE_WARNING_CLASS, "mt-3 font-semibold")}>

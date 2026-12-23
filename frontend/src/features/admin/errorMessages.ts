@@ -73,8 +73,10 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   owner_department_id_required: "部门共享资源必须指定归属部门。",
   owner_department_required: "部门共享资源必须指定归属部门。",
   owner_department_not_allowed: "全公司可见资源不允许指定归属部门。",
-  visibility_grants_invalid: "可见性授权配置无效，请检查部门或角色设置。",
+  visibility_grants_invalid: "可见性授权配置无效，请检查部门、角色或用户设置。",
   visibility_grants_not_allowed: "全公司可见资源不允许配置附加授权。",
+  visibility_grants_required: "指定范围资源至少需要配置 1 条有效授权记录。",
+  visibility_grant_user_not_found: "授权的目标用户不存在或已停用。",
   mcp_discovery_failed:
     "服务端连接 MCP Server 或发现工具失败，配置未保存。",
   mcp_discovery_output_schema_invalid:

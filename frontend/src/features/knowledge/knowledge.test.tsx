@@ -878,10 +878,16 @@ describe("知识库目录", () => {
     const grantsEditor1 = within(createDialog1).getByTestId(
       "visibility-grants-editor",
     );
-    // 部门管理员不展示角色授权入口，且归属部门与新增项「含子部门」均默认 false。
+    // 部门管理员不展示指定角色授权选项，且归属部门与新增项「含子部门」均默认 false。
+    await user.click(
+      within(grantsEditor1).getByRole("combobox", { name: "附加授权类型" }),
+    );
+    expect(screen.getByRole("option", { name: "指定部门" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "指定用户" })).toBeInTheDocument();
     expect(
-      within(grantsEditor1).queryByLabelText("附加授权类型"),
+      screen.queryByRole("option", { name: "指定角色" }),
     ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "指定部门" }));
     expect(
       within(grantsEditor1).getByLabelText("包含下级子部门"),
     ).not.toBeChecked();

@@ -130,6 +130,16 @@ public class KnowledgeService {
             int pageSize,
             String visibilityScope,
             String ownerDepartmentId) {
+        return listBases(ownerId, page, pageSize, visibilityScope, ownerDepartmentId, false);
+    }
+
+    public KnowledgeBaseListResponse listBases(
+            String ownerId,
+            int page,
+            int pageSize,
+            String visibilityScope,
+            String ownerDepartmentId,
+            boolean includeManageable) {
         String owner = requireText(ownerId, "owner_id_required");
         if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
@@ -148,7 +158,7 @@ public class KnowledgeService {
         }
         long offset = (long) (page - 1) * pageSize;
         List<KnowledgeBaseEntity> paged = baseMapper.selectReadablePage(
-                criteria, scopeFilter, departmentFilter, pageSize, offset);
+                criteria, scopeFilter, departmentFilter, includeManageable, pageSize, offset);
         List<String> ids = paged.stream().map(KnowledgeBaseEntity::getId).toList();
         Map<String, List<VisibilityGrant>> grantsMap = ids.isEmpty()
                 ? Map.of()
@@ -166,7 +176,7 @@ public class KnowledgeService {
      * 读取单个可读知识库详情（不可读一律抛 404 防探测）。
      */
     public KnowledgeBaseResponse getBase(String ownerId, String baseId) {
-        KnowledgeBaseEntity base = requireReadableBase(ownerId, baseId);
+        KnowledgeBaseEntity base = requireViewableBase(ownerId, baseId);
         List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, base.getId());
         return KnowledgeBaseResponse.fromEntity(base, grants);
     }
@@ -350,6 +360,27 @@ public class KnowledgeService {
         accessPolicyService.requireReadableOrNotFound(
                 owner, base != null ? toAccessTarget(base) : null, "knowledge_base_not_found");
         return base;
+    }
+
+    /**
+     * 管理/详情视图校验：允许拥有管理权限的管理员查看 restricted 资产，但运行时检索仍严格走 requireReadableBase。
+     */
+    @SuppressWarnings("null")
+    KnowledgeBaseEntity requireViewableBase(String ownerId, String baseId) {
+        String owner = requireText(ownerId, "owner_id_required");
+        KnowledgeBaseEntity base = baseMapper.selectOne(
+                new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                        .eq(KnowledgeBaseEntity::getId, baseId)
+                        .isNull(KnowledgeBaseEntity::getDeletedAt));
+        ResourceAccessTarget target = base != null ? toAccessTarget(base) : null;
+        if (target == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
+        }
+        if (accessPolicyService.canReadTarget(owner, target)
+                || accessPolicyService.canManageResource(owner, target)) {
+            return base;
+        }
+        throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
     }
 
     @SuppressWarnings("null")

@@ -12,6 +12,10 @@ import { newRequestId } from "../../shared/lib/requestId";
 import { useSubmitLock } from "../../shared/lib/useSubmitLock";
 import { toast } from "../../shared/ui";
 import {
+  normalizeRestrictedGrants,
+  stripGrantLabels,
+} from "../access/visibilityGrants";
+import {
   defaultOwnerGrant,
   isDefaultVisibilityGrants,
   normalizeVisibilityGrants,
@@ -110,7 +114,7 @@ export function useAdminSkillMarkdownForm(
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
   const [guide, setGuide] = useState("");
-  const [scope, setScope] = useState<"company" | "department">(
+  const [scope, setScope] = useState<"company" | "department" | "restricted">(
     deptAdmin ? "department" : "company",
   );
   const [ownerDepartmentId, setOwnerDepartmentId] = useState("");
@@ -347,6 +351,11 @@ export function useAdminSkillMarkdownForm(
       }
       if (scope === "department" && !ownerDepartmentId.trim()) {
         nextErrors.ownerDepartmentId = "请选择或填写部门技能的归属部门。";
+      } else if (
+        scope === "restricted" &&
+        normalizeRestrictedGrants(visibilityGrants).length === 0
+      ) {
+        nextErrors.ownerDepartmentId = "请至少添加 1 条授权白名单记录。";
       }
     } else {
       const labelErr = validateVersionLabel(versionLabel);
@@ -379,17 +388,20 @@ export function useAdminSkillMarkdownForm(
                   visibilityGrants,
                   defaultOwnerIncludeSub,
                 )
-              : [];
+              : scope === "restricted"
+                ? stripGrantLabels(normalizeRestrictedGrants(visibilityGrants))
+                : [];
           // 用户未改动可见性配置时省略 visibility_grants，交由后端按实时管辖子树派生准确默认授权；
           // 追加部门/角色或手动切换开关后，提交规范化去重后的完整数组。
           const shouldSendVisibilityGrants =
-            scope === "department" &&
-            (visibilityGrantsTouched ||
-              !isDefaultVisibilityGrants(
-                trimmedOwnerDept,
-                normalizedGrants,
-                defaultOwnerIncludeSub,
-              ));
+            scope === "restricted" ||
+            (scope === "department" &&
+              (visibilityGrantsTouched ||
+                !isDefaultVisibilityGrants(
+                  trimmedOwnerDept,
+                  normalizedGrants,
+                  defaultOwnerIncludeSub,
+                )));
 
           // 严格遵循契约 3.5 extra="forbid"：仅在需要时携带可选字段，不发送冗余键。
           const payload: AdminSkillMarkdownCreateInput = {
@@ -406,7 +418,9 @@ export function useAdminSkillMarkdownForm(
                     ? { visibility_grants: normalizedGrants }
                     : {}),
                 }
-              : {}),
+              : scope === "restricted"
+                ? { visibility_grants: normalizedGrants }
+                : {}),
             ...(normalizedSlug ? { slug: normalizedSlug } : {}),
             ...(normalizedPrompt !== null
               ? { starter_prompt: normalizedPrompt }
@@ -552,7 +566,9 @@ export function useAdminSkillMarkdownForm(
     rotateIdempotencyKey();
   };
 
-  const handleScopeChange = (nextScope: "company" | "department") => {
+  const handleScopeChange = (
+    nextScope: "company" | "department" | "restricted",
+  ) => {
     setScope(nextScope);
     setVisibilityGrantsTouched(false);
     clearFieldError("ownerDepartmentId");

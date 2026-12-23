@@ -170,6 +170,7 @@ export const SkillCatalogPicker = memo(function SkillCatalogPicker({
     const groups: Record<SkillScope, Skill[]> = {
       company: [],
       department: [],
+      restricted: [],
       personal: [],
     };
     for (const skill of filteredCatalog) {

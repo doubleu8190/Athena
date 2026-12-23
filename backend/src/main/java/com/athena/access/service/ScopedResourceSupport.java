@@ -114,7 +114,8 @@ public final class ScopedResourceSupport {
             ResourceType resourceType,
             String resourceId,
             ResolvedVisibilityConfig resolved) {
-        if (resolved.visibilityScope() != VisibilityScope.DEPARTMENT) {
+        if (resolved.visibilityScope() != VisibilityScope.DEPARTMENT
+                && resolved.visibilityScope() != VisibilityScope.RESTRICTED) {
             accessPolicyService.deleteResourceGrants(resourceType, resourceId);
             return List.of();
         }

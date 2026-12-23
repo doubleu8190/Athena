@@ -37,7 +37,20 @@ public final class AccessModels {
                         GrantTargetType targetType,
                         String targetId,
                         boolean includeSubdepartments,
-                        Instant createdAt) {
+                        Instant createdAt,
+                        String targetLabel,
+                        String targetSublabel) {
+
+                public VisibilityGrant(
+                                String id,
+                                ResourceType resourceType,
+                                String resourceId,
+                                GrantTargetType targetType,
+                                String targetId,
+                                boolean includeSubdepartments,
+                                Instant createdAt) {
+                        this(id, resourceType, resourceId, targetType, targetId, includeSubdepartments, createdAt, null, null);
+                }
         }
 
         /**
@@ -48,7 +61,9 @@ public final class AccessModels {
                         GrantTargetType targetType,
                         String targetId,
                         boolean includeSubdepartments,
-                        Instant createdAt) {
+                        Instant createdAt,
+                        String targetLabel,
+                        String targetSublabel) {
 
                 public static VisibilityGrantDto fromDomain(VisibilityGrant grant) {
                         return new VisibilityGrantDto(
@@ -56,7 +71,9 @@ public final class AccessModels {
                                         grant.targetType(),
                                         grant.targetId(),
                                         grant.includeSubdepartments(),
-                                        grant.createdAt());
+                                        grant.createdAt(),
+                                        grant.targetLabel(),
+                                        grant.targetSublabel());
                 }
         }
 

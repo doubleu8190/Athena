@@ -96,10 +96,11 @@ public class KnowledgeController {
                         @RequestParam(name = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
                         @RequestParam(name = "visibility_scope", required = false) String visibilityScope,
                         @RequestParam(name = "owner_department_id", required = false) @Size(min = 1, max = 64) String ownerDepartmentId,
+                        @RequestParam(name = "include_manageable", defaultValue = "false") boolean includeManageable,
                         HttpServletRequest request) {
                 AuthContext auth = AuthPrecheckFilter.requireAuth(request);
                 return knowledgeService.listBases(
-                                auth.user().id(), page, pageSize, visibilityScope, ownerDepartmentId);
+                                auth.user().id(), page, pageSize, visibilityScope, ownerDepartmentId, includeManageable);
         }
 
         /**

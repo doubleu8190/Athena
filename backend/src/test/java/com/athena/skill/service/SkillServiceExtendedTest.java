@@ -646,4 +646,67 @@ class SkillServiceExtendedTest {
                             .isNotNull();
                 });
     }
+
+    @Test
+    void restrictedSkillSqlPushdownAndSlugReuseWorkProperly(@TempDir Path tempDir) throws Exception {
+        SkillIntegrationTestSupport.withIsolatedPgAndMinio(
+                "skill_restricted_sql",
+                props -> props.tempRoot(tempDir.toString()),
+                ctx -> {
+                    Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
+                    AuthContext superActor =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_super", UserRole.SUPER_ADMIN, now);
+                    AuthContext e2eActor =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_e2e", UserRole.MEMBER, now);
+                    AuthContext otherActor =
+                            SkillIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "u_other", UserRole.MEMBER, now);
+
+                    List<VisibilityGrantRequestDto> e2eGrant =
+                            List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_e2e", false));
+
+                    AdminSkillMarkdownCreateRequest req =
+                            new AdminSkillMarkdownCreateRequest(
+                                    "E2E Restricted Skill",
+                                    "Only for e2e user",
+                                    "# Guide\nDo work",
+                                    VisibilityScope.RESTRICTED,
+                                    null,
+                                    e2eGrant,
+                                    "e2e-restricted-skill",
+                                    true,
+                                    false,
+                                    null);
+                    SkillAdminDetailsResponse created =
+                            ctx.skillService().createAdminMarkdown(superActor, req, "key_res_1");
+                    assertThat(created.visibilityScope()).isEqualTo(VisibilityScope.RESTRICTED);
+                    assertThat(created.ownerDepartmentId()).isNull();
+
+                    // T-25: selectEnabledReadable 运行时隔离超管与未授权用户
+                    assertThat(ctx.skillService().listEnabledSkillsForUser("u_e2e"))
+                            .extracting(s -> s.getSlug())
+                            .containsExactly("e2e-restricted-skill");
+                    assertThat(ctx.skillService().listEnabledSkillsForUser("u_other")).isEmpty();
+                    assertThat(ctx.skillService().listEnabledSkillsForUser("u_super")).isEmpty();
+                    assertThat(ctx.skillService().userDirectory(e2eActor).items()).hasSize(1);
+                    assertThat(ctx.skillService().userDirectory(otherActor).items()).isEmpty();
+                    assertThat(ctx.skillService().userDirectory(superActor).items()).isEmpty();
+
+                    // T-26: 管理端列表包含 restricted，同 slug 冲突，软删除后允许重建
+                    assertThat(ctx.skillService().listAdmin(superActor).items())
+                            .extracting(s -> s.slug())
+                            .contains("e2e-restricted-skill");
+                    assertThatThrownBy(
+                                    () -> ctx.skillService().createAdminMarkdown(superActor, req, "key_res_2"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("skill_slug_conflict");
+
+                    ctx.skillService().deleteAdminSkill(superActor, created.id(), created.version());
+                    SkillAdminDetailsResponse recreated =
+                            ctx.skillService().createAdminMarkdown(superActor, req, "key_res_3");
+                    assertThat(recreated.slug()).isEqualTo("e2e-restricted-skill");
+                });
+    }
 }

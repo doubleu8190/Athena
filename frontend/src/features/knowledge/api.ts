@@ -44,8 +44,9 @@ export function listKnowledgeBases(
   const queryParams: {
     page?: number;
     page_size?: number;
-    visibility_scope?: "company" | "department" | "personal";
+    visibility_scope?: "company" | "department" | "personal" | "restricted";
     owner_department_id?: string;
+    include_manageable?: boolean;
   } = {};
   if (query.page !== undefined) {
     queryParams.page = query.page;
@@ -58,6 +59,9 @@ export function listKnowledgeBases(
   }
   if (query.ownerDepartmentId !== undefined && query.ownerDepartmentId.trim()) {
     queryParams.owner_department_id = query.ownerDepartmentId.trim();
+  }
+  if (query.includeManageable !== undefined) {
+    queryParams.include_manageable = query.includeManageable;
   }
   return apiGet("/api/v1/knowledge-bases", {
     params: { query: queryParams },

@@ -328,7 +328,11 @@ public class AccessPolicyService {
             return false;
         }
         if (target.visibilityScope() != VisibilityScope.DEPARTMENT
-                || snapshot.role() == UserRole.SUPER_ADMIN) {
+                && target.visibilityScope() != VisibilityScope.RESTRICTED) {
+            return evaluateCanRead(snapshot, target, List.of(), Set.of());
+        }
+        if (target.visibilityScope() == VisibilityScope.DEPARTMENT
+                && snapshot.role() == UserRole.SUPER_ADMIN) {
             return evaluateCanRead(snapshot, target, List.of(), Set.of());
         }
         List<VisibilityGrant> grants = listGrants(target.resourceType(), target.resourceId());
@@ -350,15 +354,16 @@ public class AccessPolicyService {
         if (snapshot == null || !snapshot.isActive()) {
             return List.of();
         }
-        List<String> deptResourceIds = new ArrayList<>();
+        List<String> grantResourceIds = new ArrayList<>();
         for (ResourceAccessTarget target : candidates) {
-            if (target.visibilityScope() == VisibilityScope.DEPARTMENT) {
-                deptResourceIds.add(target.resourceId());
+            if (target.visibilityScope() == VisibilityScope.DEPARTMENT
+                    || target.visibilityScope() == VisibilityScope.RESTRICTED) {
+                grantResourceIds.add(target.resourceId());
             }
         }
-        Map<String, List<VisibilityGrant>> grantsMap = deptResourceIds.isEmpty()
+        Map<String, List<VisibilityGrant>> grantsMap = grantResourceIds.isEmpty()
                 ? Map.of()
-                : listGrantsForResources(resourceType, deptResourceIds);
+                : listGrantsForResources(resourceType, grantResourceIds);
         List<VisibilityGrant> allGrants = new ArrayList<>();
         for (List<VisibilityGrant> list : grantsMap.values()) {
             allGrants.addAll(list);
@@ -417,18 +422,22 @@ public class AccessPolicyService {
             String userId,
             ResourceAccessTarget target,
             String notFoundCode) {
-        UserAccessSnapshot snapshot = getUserSnapshot(userId);
-        if (target == null || !canReadTarget(snapshot, target)) {
+        if (target == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, notFoundCode);
         }
-        if (!evaluateCanManage(
+        UserAccessSnapshot snapshot = getUserSnapshot(userId);
+        if (evaluateCanManage(
                 snapshot,
                 target.resourceType(),
                 target.visibilityScope(),
                 target.ownerId(),
                 target.ownerDepartmentId())) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
+            return;
         }
+        if (!canReadTarget(snapshot, target)) {
+            throw new DomainException(HttpStatus.NOT_FOUND, notFoundCode);
+        }
+        throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
     }
 
     /**
@@ -453,6 +462,10 @@ public class AccessPolicyService {
         requireManagePermission(
                 snapshot, resourceType, visibilityScope, userId, normalizedDept, forCreate, existingTarget);
 
+        if (visibilityScope == VisibilityScope.RESTRICTED) {
+            return resolveRestrictedVisibility(
+                    snapshot, visibilityGrants, forCreate, existingTarget, preserveExistingGrantsWhenNone);
+        }
         if (visibilityScope != VisibilityScope.DEPARTMENT) {
             return new ResolvedVisibilityConfig(visibilityScope, null, List.of());
         }
@@ -465,6 +478,7 @@ public class AccessPolicyService {
         }
         ValidatedExplicitGrants validated = validateExplicitGrants(snapshot, visibilityGrants);
         ensureAllDepartmentsActive(validated.departmentIdsToVerify());
+        ensureUsersActiveAndAuthorized(snapshot, validated.userIdsToVerify());
         return new ResolvedVisibilityConfig(
                 visibilityScope, normalizedDept, validated.normalized());
     }
@@ -499,7 +513,7 @@ public class AccessPolicyService {
             int end = Math.min(start + GRANT_WRITE_BATCH_SIZE, entities.size());
             grantMapper.insertBatch(entities.subList(start, end));
         }
-        return saved;
+        return enrichGrantUserLabels(saved);
     }
 
     @SuppressWarnings("null")
@@ -527,9 +541,10 @@ public class AccessPolicyService {
                 new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
                         .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType)
                         .in(ResourceVisibilityGrantEntity::getResourceId, resourceIds));
+        List<VisibilityGrant> models = enrichGrantUserLabels(rows.stream().map(AccessPolicyService::toModel).toList());
         Map<String, List<VisibilityGrant>> result = new LinkedHashMap<>();
-        for (ResourceVisibilityGrantEntity row : rows) {
-            result.computeIfAbsent(row.getResourceId(), k -> new ArrayList<>()).add(toModel(row));
+        for (VisibilityGrant grant : models) {
+            result.computeIfAbsent(grant.resourceId(), k -> new ArrayList<>()).add(grant);
         }
         return result;
     }
@@ -574,6 +589,9 @@ public class AccessPolicyService {
         if (target.visibilityScope() == VisibilityScope.COMPANY) {
             return true;
         }
+        if (target.visibilityScope() == VisibilityScope.RESTRICTED) {
+            return matchesAnyGrant(snapshot, grants, activeGrantDepartmentIds);
+        }
         if (snapshot.role() == UserRole.SUPER_ADMIN) {
             return true;
         }
@@ -603,7 +621,8 @@ public class AccessPolicyService {
             }
             return ownerId != null && ownerId.equals(snapshot.userId());
         }
-        if (visibilityScope == VisibilityScope.COMPANY) {
+        if (visibilityScope == VisibilityScope.COMPANY
+                || visibilityScope == VisibilityScope.RESTRICTED) {
             return snapshot.role() == UserRole.SUPER_ADMIN;
         }
         if (snapshot.role() == UserRole.SUPER_ADMIN) {
@@ -642,6 +661,9 @@ public class AccessPolicyService {
         if (grant.targetType() == GrantTargetType.ROLE) {
             return grant.targetId().equals(snapshot.role().value());
         }
+        if (grant.targetType() == GrantTargetType.USER) {
+            return grant.targetId().equals(snapshot.userId());
+        }
         return false;
     }
 
@@ -675,6 +697,9 @@ public class AccessPolicyService {
         }
         if (normalizedDept != null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "owner_department_not_allowed");
+        }
+        if (visibilityScope == VisibilityScope.RESTRICTED) {
+            return;
         }
         if (visibilityGrants != null && !visibilityGrants.isEmpty()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_grants_not_allowed");
@@ -731,12 +756,38 @@ public class AccessPolicyService {
                 VisibilityScope.DEPARTMENT, normalizedDept, List.of(defaultGrant));
     }
 
+    private ResolvedVisibilityConfig resolveRestrictedVisibility(
+            UserAccessSnapshot snapshot,
+            List<VisibilityGrantInput> visibilityGrants,
+            boolean forCreate,
+            ResourceAccessTarget existingTarget,
+            boolean preserveExistingGrantsWhenNone) {
+        if (visibilityGrants == null) {
+            if (!forCreate
+                    && preserveExistingGrantsWhenNone
+                    && existingTarget != null
+                    && existingTarget.visibilityScope() == VisibilityScope.RESTRICTED) {
+                return new ResolvedVisibilityConfig(VisibilityScope.RESTRICTED, null, null);
+            }
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_grants_required");
+        }
+        if (visibilityGrants.isEmpty()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_grants_required");
+        }
+        ValidatedExplicitGrants validated = validateExplicitGrants(snapshot, visibilityGrants);
+        ensureAllDepartmentsActive(validated.departmentIdsToVerify());
+        ensureUsersActiveAndAuthorized(snapshot, validated.userIdsToVerify());
+        return new ResolvedVisibilityConfig(
+                VisibilityScope.RESTRICTED, null, validated.normalized());
+    }
+
     private static ValidatedExplicitGrants validateExplicitGrants(
             UserAccessSnapshot snapshot,
             List<VisibilityGrantInput> grants) {
         Set<String> seen = new HashSet<>();
         List<VisibilityGrantInput> normalized = new ArrayList<>();
         List<String> deptIdsToCheck = new ArrayList<>();
+        List<String> userIdsToCheck = new ArrayList<>();
 
         for (VisibilityGrantInput grant : grants) {
             if (grant == null || grant.targetType() == null) {
@@ -752,9 +803,12 @@ public class AccessPolicyService {
             } else if (grant.targetType() == GrantTargetType.DEPARTMENT) {
                 deptIdsToCheck.add(targetId);
                 normalized.add(validateDepartmentGrant(snapshot, targetId, grant.includeSubdepartments()));
+            } else if (grant.targetType() == GrantTargetType.USER) {
+                userIdsToCheck.add(targetId);
+                normalized.add(new VisibilityGrantInput(GrantTargetType.USER, targetId, false));
             }
         }
-        return new ValidatedExplicitGrants(normalized, deptIdsToCheck);
+        return new ValidatedExplicitGrants(normalized, deptIdsToCheck, userIdsToCheck);
     }
 
     private static String normalizeGrantTargetId(String rawTargetId) {
@@ -972,6 +1026,156 @@ public class AccessPolicyService {
         return active;
     }
 
+    @SuppressWarnings("null")
+    private List<VisibilityGrant> enrichGrantUserLabels(List<VisibilityGrant> grants) {
+        if (grants == null || grants.isEmpty()) {
+            return List.of();
+        }
+        Set<String> userIds = new LinkedHashSet<>();
+        for (VisibilityGrant grant : grants) {
+            if (grant.targetType() == GrantTargetType.USER && grant.targetId() != null) {
+                userIds.add(grant.targetId());
+            }
+        }
+        if (userIds.isEmpty()) {
+            return grants;
+        }
+        List<UserEntity> users = userMapper.selectList(
+                new LambdaQueryWrapper<UserEntity>()
+                        .in(UserEntity::getId, userIds));
+        Map<String, UserEntity> byId = new HashMap<>(users.size());
+        for (UserEntity user : users) {
+            byId.put(user.getId(), user);
+        }
+        List<VisibilityGrant> enriched = new ArrayList<>(grants.size());
+        for (VisibilityGrant grant : grants) {
+            if (grant.targetType() != GrantTargetType.USER) {
+                enriched.add(grant);
+                continue;
+            }
+            UserEntity user = byId.get(grant.targetId());
+            if (user == null) {
+                enriched.add(grant);
+                continue;
+            }
+            String label = user.getDisplayName() != null && !user.getDisplayName().isBlank()
+                    ? user.getDisplayName()
+                    : user.getEmail();
+            String sublabel = user.getEmployeeNo() != null && !user.getEmployeeNo().isBlank()
+                    ? user.getEmployeeNo()
+                    : user.getEmail();
+            enriched.add(new VisibilityGrant(
+                    grant.id(),
+                    grant.resourceType(),
+                    grant.resourceId(),
+                    grant.targetType(),
+                    grant.targetId(),
+                    grant.includeSubdepartments(),
+                    grant.createdAt(),
+                    label,
+                    sublabel));
+        }
+        return enriched;
+    }
+
+    /**
+     * 按关键词检索当前管理员可授权的活跃用户列表（超级管理员可搜全员，部门管理员限于管辖部门内）。
+     */
+    @SuppressWarnings("null")
+    public List<GrantableUserDto> searchGrantableUsers(String actorUserId, String query, int limit) {
+        UserAccessSnapshot snapshot = getUserSnapshot(actorUserId);
+        if (snapshot == null || !snapshot.isActive()
+                || (snapshot.role() != UserRole.SUPER_ADMIN && snapshot.role() != UserRole.DEPT_ADMIN)) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
+        }
+        Set<String> allowedUserIds = resolveDeptAdminAllowedUserIds(snapshot);
+        if (allowedUserIds != null && allowedUserIds.isEmpty()) {
+            return List.of();
+        }
+        int safeLimit = Math.min(50, Math.max(1, limit));
+        LambdaQueryWrapper<UserEntity> qw = new LambdaQueryWrapper<UserEntity>()
+                .isNull(UserEntity::getDeletedAt)
+                .eq(UserEntity::getStatus, UserStatus.ACTIVE);
+        if (allowedUserIds != null) {
+            qw.in(UserEntity::getId, allowedUserIds);
+        }
+        String keyword = query != null ? query.trim() : "";
+        if (!keyword.isEmpty()) {
+            qw.and(w -> w.like(UserEntity::getDisplayName, keyword)
+                    .or()
+                    .like(UserEntity::getEmail, keyword)
+                    .or()
+                    .like(UserEntity::getEmployeeNo, keyword)
+                    .or()
+                    .like(UserEntity::getId, keyword));
+        }
+        qw.orderByAsc(UserEntity::getDisplayName)
+                .orderByAsc(UserEntity::getId)
+                .last("LIMIT " + safeLimit);
+        List<UserEntity> users = userMapper.selectList(qw);
+        return users.isEmpty() ? List.of() : toGrantableUserDtos(users);
+    }
+
+    @SuppressWarnings("null")
+    private Set<String> resolveDeptAdminAllowedUserIds(UserAccessSnapshot snapshot) {
+        if (snapshot.role() != UserRole.DEPT_ADMIN) {
+            return null;
+        }
+        Set<String> activeManagedDeptIds = listActiveDepartmentIds(snapshot.managedDepartmentIds());
+        if (activeManagedDeptIds.isEmpty()) {
+            return Set.of();
+        }
+        List<UserDepartmentEntity> memberships = userDepartmentMapper.selectList(
+                new LambdaQueryWrapper<UserDepartmentEntity>()
+                        .in(UserDepartmentEntity::getDepartmentId, activeManagedDeptIds));
+        Set<String> userIds = new LinkedHashSet<>(memberships.size());
+        for (UserDepartmentEntity membership : memberships) {
+            userIds.add(membership.getUserId());
+        }
+        return userIds;
+    }
+
+    @SuppressWarnings("null")
+    private List<GrantableUserDto> toGrantableUserDtos(List<UserEntity> users) {
+        List<String> matchedUserIds = users.stream().map(UserEntity::getId).toList();
+        List<UserDepartmentEntity> userDepts = userDepartmentMapper.selectList(
+                new LambdaQueryWrapper<UserDepartmentEntity>()
+                        .in(UserDepartmentEntity::getUserId, matchedUserIds));
+        Set<String> deptIds = new LinkedHashSet<>();
+        for (UserDepartmentEntity ud : userDepts) {
+            deptIds.add(ud.getDepartmentId());
+        }
+        Map<String, String> deptNameById = new HashMap<>();
+        for (DepartmentEntity dept : listActiveDepartments(deptIds)) {
+            deptNameById.put(dept.getId(), dept.getName());
+        }
+        Map<String, List<String>> deptNamesByUserId = new HashMap<>();
+        for (UserDepartmentEntity ud : userDepts) {
+            String name = deptNameById.get(ud.getDepartmentId());
+            if (name != null) {
+                deptNamesByUserId.computeIfAbsent(ud.getUserId(), k -> new ArrayList<>()).add(name);
+            }
+        }
+        List<GrantableUserDto> result = new ArrayList<>(users.size());
+        for (UserEntity user : users) {
+            result.add(new GrantableUserDto(
+                    user.getId(),
+                    user.getDisplayName(),
+                    user.getEmail(),
+                    user.getEmployeeNo(),
+                    deptNamesByUserId.getOrDefault(user.getId(), List.of())));
+        }
+        return result;
+    }
+
+    public record GrantableUserDto(
+            String id,
+            String displayName,
+            String email,
+            String employeeNo,
+            List<String> departmentNames) {
+    }
+
     private static VisibilityGrant toModel(ResourceVisibilityGrantEntity entity) {
         return new VisibilityGrant(
                 entity.getId(),
@@ -983,9 +1187,57 @@ public class AccessPolicyService {
                 entity.getCreatedAt());
     }
 
+    @SuppressWarnings("null")
+    private void ensureUsersActiveAndAuthorized(
+            UserAccessSnapshot snapshot, List<String> userIdsToCheck) {
+        if (userIdsToCheck.isEmpty()) {
+            return;
+        }
+        List<UserEntity> users = userMapper.selectList(
+                new LambdaQueryWrapper<UserEntity>()
+                        .in(UserEntity::getId, userIdsToCheck)
+                        .isNull(UserEntity::getDeletedAt)
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE));
+        Set<String> activeUserIds = new HashSet<>(users.size());
+        for (UserEntity user : users) {
+            activeUserIds.add(user.getId());
+        }
+        for (String userId : userIdsToCheck) {
+            if (!activeUserIds.contains(userId)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "visibility_grant_user_not_found");
+            }
+        }
+        if (snapshot.role() == UserRole.SUPER_ADMIN) {
+            return;
+        }
+        Set<String> managedDeptIds = snapshot.managedDepartmentIds();
+        if (managedDeptIds.isEmpty()) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "visibility_grant_forbidden");
+        }
+        Set<String> activeManagedDeptIds = listActiveDepartmentIds(managedDeptIds);
+        if (activeManagedDeptIds.isEmpty()) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "visibility_grant_forbidden");
+        }
+        List<UserDepartmentEntity> memberships = userDepartmentMapper.selectList(
+                new LambdaQueryWrapper<UserDepartmentEntity>()
+                        .in(UserDepartmentEntity::getUserId, userIdsToCheck)
+                        .in(UserDepartmentEntity::getDepartmentId, activeManagedDeptIds));
+        Set<String> usersInManagedDepts = new HashSet<>(memberships.size());
+        for (UserDepartmentEntity membership : memberships) {
+            usersInManagedDepts.add(membership.getUserId());
+        }
+        for (String userId : userIdsToCheck) {
+            if (!usersInManagedDepts.contains(userId)) {
+                throw new DomainException(HttpStatus.FORBIDDEN, "visibility_grant_forbidden");
+            }
+        }
+    }
+
     private record ValidatedExplicitGrants(
             List<VisibilityGrantInput> normalized,
-            List<String> departmentIdsToVerify) {
+            List<String> departmentIdsToVerify,
+            List<String> userIdsToVerify) {
     }
 
     private record DepartmentMembership(Set<String> directIds, Set<String> ancestorIds) {

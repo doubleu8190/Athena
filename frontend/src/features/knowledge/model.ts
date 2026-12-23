@@ -9,7 +9,10 @@ export type VisibilityGrant = ApiSchemas["VisibilityGrantResponse"];
 export type VisibilityGrantTargetType = VisibilityGrant["target_type"];
 export type VisibilityGrantInput = Required<
   ApiSchemas["VisibilityGrantRequest"]
->;
+> & {
+  target_label?: string | null;
+  target_sublabel?: string | null;
+};
 export type KnowledgeBase = ApiSchemas["KnowledgeBaseResponse"];
 export type KnowledgeBaseListResponse = ApiSchemas["KnowledgeBaseListResponse"];
 export type KnowledgeBaseInput = ApiSchemas["KnowledgeBaseRequest"];
@@ -121,6 +124,7 @@ export function countExtraVisibilityGrants(
 }
 
 export interface KnowledgeListQuery {
+  includeManageable?: boolean;
   ownerDepartmentId?: string;
   page?: number;
   pageSize?: number;

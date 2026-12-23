@@ -1,6 +1,8 @@
 import type { ApiSchemas } from "../../shared/api/client";
 import {
+  normalizeRestrictedGrants,
   normalizeVisibilityGrants,
+  stripGrantLabels,
   visibilityGrantsEqual,
 } from "../access/visibilityGrants";
 import type { VisibilityGrantInput } from "../knowledge/model";
@@ -180,6 +182,12 @@ function validateBasicMcpFields(
   if (values.visibility_scope === "department" && !trimmedOwnerDeptId) {
     errors.owner_department_id = "请选择部门共享 MCP Server 的归属部门。";
   }
+  if (
+    values.visibility_scope === "restricted" &&
+    normalizeRestrictedGrants(values.visibility_grants).length === 0
+  ) {
+    errors.owner_department_id = "请至少添加 1 条授权白名单记录。";
+  }
 
   const trimmedUrl = values.url.trim();
   const command = values.command.trim();
@@ -295,11 +303,19 @@ export function validateMcpServerForm(values: McpServerFormValues): {
             true,
           ),
         }
-      : {
-          visibility_scope: "company" as const,
-          owner_department_id: null,
-          visibility_grants: [] as VisibilityGrantInput[],
-        };
+      : values.visibility_scope === "restricted"
+        ? {
+            visibility_scope: "restricted" as const,
+            owner_department_id: null,
+            visibility_grants: stripGrantLabels(
+              normalizeRestrictedGrants(values.visibility_grants),
+            ),
+          }
+        : {
+            visibility_scope: "company" as const,
+            owner_department_id: null,
+            visibility_grants: [] as VisibilityGrantInput[],
+          };
 
   if (values.transport === "streamable_http") {
     return {
@@ -470,7 +486,9 @@ export function validateMcpServerPatchForm(
           server.visibility_grants,
           true,
         )
-      : [];
+      : server.visibility_scope === "restricted"
+        ? normalizeRestrictedGrants(server.visibility_grants)
+        : [];
   const nextGrants =
     values.visibility_scope === "department"
       ? normalizeVisibilityGrants(
@@ -478,12 +496,16 @@ export function validateMcpServerPatchForm(
           values.visibility_grants,
           true,
         )
-      : [];
+      : values.visibility_scope === "restricted"
+        ? normalizeRestrictedGrants(values.visibility_grants)
+        : [];
   const visibilityChanged =
     values.visibility_scope !== server.visibility_scope ||
     (values.visibility_scope === "department" &&
       (trimmedOwnerDeptId !== (server.owner_department_id ?? "") ||
-        !visibilityGrantsEqual(nextGrants, initialGrants)));
+        !visibilityGrantsEqual(nextGrants, initialGrants))) ||
+    (values.visibility_scope === "restricted" &&
+      !visibilityGrantsEqual(nextGrants, initialGrants));
 
   if (visibilityChanged) {
     hasChanges = true;
@@ -491,6 +513,10 @@ export function validateMcpServerPatchForm(
       patch.visibility_scope = "company";
       patch.owner_department_id = null;
       patch.visibility_grants = [];
+    } else if (values.visibility_scope === "restricted") {
+      patch.visibility_scope = "restricted";
+      patch.owner_department_id = null;
+      patch.visibility_grants = stripGrantLabels(nextGrants);
     } else {
       patch.visibility_scope = "department";
       patch.owner_department_id = trimmedOwnerDeptId;
@@ -557,7 +583,9 @@ export function mcpServerForm(server?: McpServer): McpServerFormValues {
     visibility_grants:
       server.visibility_scope === "department" && ownerDeptId
         ? normalizeVisibilityGrants(ownerDeptId, server.visibility_grants, true)
-        : [],
+        : server.visibility_scope === "restricted"
+          ? normalizeRestrictedGrants(server.visibility_grants)
+          : [],
     rediscover: false,
   };
 }

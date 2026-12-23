@@ -523,7 +523,7 @@ public class SubagentService {
                 : entity.getVisibilityScope();
         String targetDeptId = req.ownerDepartmentId() != null
                 ? req.ownerDepartmentId()
-                : (targetScope == VisibilityScope.COMPANY ? null : entity.getOwnerDepartmentId());
+                : (targetScope == VisibilityScope.DEPARTMENT ? entity.getOwnerDepartmentId() : null);
         return ScopedResourceSupport.resolveUpdatedVisibility(
                 accessPolicyService,
                 userId,

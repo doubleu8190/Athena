@@ -821,4 +821,67 @@ class McpServiceTest {
                     }
                 });
     }
+
+    @Test
+    void restrictedMcpServerIsolatesRuntimeFromSuperAdminWhileRemainingManageable() throws Exception {
+        McpPostgresTestSupport.withIsolatedSchema(
+                "mcp_restricted",
+                ctx -> {
+                    AuthContext admin =
+                            McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
+                    java.sql.Timestamp nowTs = java.sql.Timestamp.from(java.time.Instant.now());
+                    ctx.jdbc().update(
+                            "INSERT INTO users (id, email, password_hash, display_name, status, role,"
+                                    + " auth_provider, created_at, updated_at) "
+                                    + "VALUES (?, ?, ?, ?, 'active', 'member', 'local', ?, ?)",
+                            "usr_e2e", "e2e@test.local", "placeholder", "E2E测试员", nowTs, nowTs);
+                    ctx.jdbc().update(
+                            "INSERT INTO users (id, email, password_hash, display_name, status, role,"
+                                    + " auth_provider, created_at, updated_at) "
+                                    + "VALUES (?, ?, ?, ?, 'active', 'member', 'local', ?, ?)",
+                            "usr_other", "other@test.local", "placeholder", "普通成员", nowTs, nowTs);
+
+                    List<String> args =
+                            McpPostgresTestSupport.stdioMcpScriptArgs(
+                                    "[{\"name\":\"ping\",\"description\":\"Ping\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
+                    McpServerResponse created =
+                            ctx.mcpService()
+                                    .registerMcp(
+                                            admin,
+                                            new McpServerCreateRequest(
+                                                    "Restricted E2E MCP",
+                                                    McpTransport.STDIO,
+                                                    null,
+                                                    "/bin/sh",
+                                                    args,
+                                                    "/tmp",
+                                                    Map.of(),
+                                                    VisibilityScope.RESTRICTED,
+                                                    null,
+                                                    List.of(
+                                                            new com.athena.mcp.model.McpModels
+                                                                    .VisibilityGrantRequest(
+                                                                    com.athena.access.enums
+                                                                            .GrantTargetType.USER,
+                                                                    "usr_e2e",
+                                                                    false))));
+                    assertEquals(VisibilityScope.RESTRICTED, created.visibilityScope());
+                    assertNull(created.ownerDepartmentId());
+
+                    var target =
+                            new com.athena.access.model.AccessModels.ResourceAccessTarget(
+                                    com.athena.access.enums.ResourceType.MCP_SERVER,
+                                    created.id(),
+                                    VisibilityScope.RESTRICTED,
+                                    "usr_sa",
+                                    null);
+                    assertTrue(ctx.accessPolicyService().canReadTarget("usr_e2e", target));
+                    assertFalse(ctx.accessPolicyService().canReadTarget("usr_other", target));
+                    assertFalse(ctx.accessPolicyService().canReadTarget("usr_sa", target));
+
+                    assertEquals(1, ctx.mcpService().listMcpServers(admin, 1, 20).total());
+                    assertEquals(created.id(), ctx.mcpService().getMcpServer(admin, created.id()).id());
+                    ctx.mcpService().unregisterMcp(admin, created.id());
+                });
+    }
 }

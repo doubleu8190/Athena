@@ -21,7 +21,11 @@ import {
 } from "../../shared/ui";
 import { FieldError } from "../../shared/ui/FieldError";
 import { Modal } from "../../shared/ui/Modal";
-import { defaultOwnerGrant, normalizeVisibilityGrants } from "../access/visibilityGrants";
+import {
+  defaultOwnerGrant,
+  normalizeRestrictedGrants,
+  normalizeVisibilityGrants,
+} from "../access/visibilityGrants";
 import { useAuth } from "../auth/AuthProvider";
 import { isSuperAdmin } from "../auth/model";
 import { AdminVisibilityFields } from "./AdminVisibilityFields";
@@ -183,13 +187,28 @@ export function McpServerDialog({
     setRequestError(null);
   };
 
-  const handleScopeChange = (nextScope: "company" | "department") => {
+  const handleScopeChange = (
+    nextScope: "company" | "department" | "restricted",
+  ) => {
     setValues((current) => {
       if (nextScope === "company") {
         return {
           ...current,
           visibility_scope: "company",
           visibility_grants: [],
+        };
+      }
+      if (nextScope === "restricted") {
+        const baseServer = detail.data;
+        const grants =
+          editing && baseServer?.visibility_scope === "restricted"
+            ? normalizeRestrictedGrants(baseServer.visibility_grants)
+            : [];
+        return {
+          ...current,
+          visibility_scope: "restricted",
+          owner_department_id: "",
+          visibility_grants: grants,
         };
       }
       const trimmedDept = current.owner_department_id.trim();

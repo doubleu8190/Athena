@@ -11,7 +11,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
 public enum VisibilityScope implements CodedEnum {
     COMPANY("company"),
     DEPARTMENT("department"),
-    PERSONAL("personal");
+    PERSONAL("personal"),
+    RESTRICTED("restricted");
 
     @EnumValue
     private final String value;

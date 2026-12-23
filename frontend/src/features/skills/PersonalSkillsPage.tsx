@@ -85,6 +85,8 @@ function skillSourceCopy(scope: SkillScope): string {
       return "全公司发布";
     case "department":
       return "部门发布";
+    case "restricted":
+      return "指定范围授权";
     case "personal":
       return "本人创建";
   }

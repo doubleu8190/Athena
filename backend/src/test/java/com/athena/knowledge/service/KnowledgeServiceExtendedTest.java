@@ -480,6 +480,74 @@ class KnowledgeServiceExtendedTest {
                 });
     }
 
+    @Test
+    void restrictedKnowledgeBaseSeparatesRuntimeAndManageableViews() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_restricted_views",
+                ctx -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(),
+                            "u_super",
+                            UserRole.SUPER_ADMIN,
+                            KnowledgeIntegrationTestSupport.DEFAULT_NOW);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(),
+                            "u_e2e",
+                            UserRole.MEMBER,
+                            KnowledgeIntegrationTestSupport.DEFAULT_NOW);
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            ctx.jdbc(),
+                            "u_other",
+                            UserRole.MEMBER,
+                            KnowledgeIntegrationTestSupport.DEFAULT_NOW);
+
+                    KnowledgeBaseResponse restricted =
+                            createBase(
+                                    ctx,
+                                    "u_super",
+                                    "restricted_e2e_kb",
+                                    VisibilityScope.RESTRICTED,
+                                    null,
+                                    List.of(
+                                            new VisibilityGrantRequest(
+                                                    GrantTargetType.USER, "u_e2e", false)));
+                    assertThat(restricted.visibilityScope()).isEqualTo(VisibilityScope.RESTRICTED);
+                    assertThat(restricted.ownerDepartmentId()).isNull();
+
+                    // T-27: include_manageable=false（运行视图）严格隔离未授权超管
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_e2e", 1, 20, null, null, false)
+                                            .items())
+                            .extracting(KnowledgeBaseResponse::id)
+                            .containsExactly(restricted.id());
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_super", 1, 20, null, null, false)
+                                            .items())
+                            .isEmpty();
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_super", 1, 20, null, null, true)
+                                            .items())
+                            .extracting(KnowledgeBaseResponse::id)
+                            .containsExactly(restricted.id());
+                    assertThat(
+                                    ctx.knowledgeService()
+                                            .listBases("u_other", 1, 20, null, null, true)
+                                            .items())
+                            .isEmpty();
+
+                    // T-29: getBase 对管理端超管放行，对未授权普通成员返回 404
+                    assertThat(ctx.knowledgeService().getBase("u_super", restricted.id()).id())
+                            .isEqualTo(restricted.id());
+                    assertThatThrownBy(
+                                    () -> ctx.knowledgeService().getBase("u_other", restricted.id()))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("knowledge_base_not_found");
+                });
+    }
+
     private static KnowledgeBaseResponse createBase(
             KnowledgeIntegrationTestSupport.KnowledgeContext ctx,
             String ownerId,

@@ -28,6 +28,7 @@ import { FieldError } from "../../shared/ui/FieldError";
 import { Modal } from "../../shared/ui/Modal";
 import {
   defaultOwnerGrant,
+  normalizeRestrictedGrants,
   normalizeVisibilityGrants,
 } from "../access/visibilityGrants";
 import { useAuth } from "../auth/AuthProvider";
@@ -129,13 +130,28 @@ export function SubagentDialog({
     }
   }, [detail.data, editing, loadedVersionKey, open]);
 
-  const handleScopeChange = (nextScope: "company" | "department") => {
+  const handleScopeChange = (
+    nextScope: "company" | "department" | "restricted",
+  ) => {
     setValues((current) => {
       if (nextScope === "company") {
         return {
           ...current,
           visibility_scope: "company",
           visibility_grants: [],
+        };
+      }
+      if (nextScope === "restricted") {
+        const baseProfile = detail.data;
+        const grants =
+          editing && baseProfile?.visibility_scope === "restricted"
+            ? normalizeRestrictedGrants(baseProfile.visibility_grants)
+            : [];
+        return {
+          ...current,
+          visibility_scope: "restricted",
+          owner_department_id: "",
+          visibility_grants: grants,
         };
       }
       const trimmedDept = current.owner_department_id.trim();

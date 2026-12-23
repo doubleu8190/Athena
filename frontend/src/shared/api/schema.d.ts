@@ -2093,7 +2093,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
             /** Slug */
             slug?: string | null;
             /** Starter Prompt */
@@ -2262,7 +2262,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
             /** Visibility Grants */
             visibility_grants?: string | null;
         };
@@ -2593,7 +2593,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
         };
         /**
          * HttpServerUpdateRequest
@@ -2624,7 +2624,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2657,7 +2657,7 @@ export interface components {
             /** Visibility Grants */
             visibility_grants?: components["schemas"]["VisibilityGrantRequest"][] | null;
             /** Visibility Scope */
-            visibility_scope?: ("company" | "department" | "personal") | null;
+            visibility_scope?: ("company" | "department" | "personal" | "restricted") | null;
         };
         /** KnowledgeBaseRequest */
         KnowledgeBaseRequest: {
@@ -2674,7 +2674,7 @@ export interface components {
              * @default personal
              * @enum {string}
              */
-            visibility_scope?: "company" | "department" | "personal";
+            visibility_scope?: "company" | "department" | "personal" | "restricted";
         };
         /** KnowledgeBaseResponse */
         KnowledgeBaseResponse: {
@@ -2696,7 +2696,7 @@ export interface components {
              * Visibility Scope
              * @enum {string}
              */
-            visibility_scope: "company" | "department" | "personal";
+            visibility_scope: "company" | "department" | "personal" | "restricted";
         };
         /** KnowledgeDocumentListResponse */
         KnowledgeDocumentListResponse: {
@@ -2909,7 +2909,7 @@ export interface components {
              * Visibility Scope
              * @enum {string}
              */
-            visibility_scope: "company" | "department";
+            visibility_scope: "company" | "department" | "restricted";
         };
         /**
          * McpStdioConfigResponse
@@ -3786,7 +3786,7 @@ export interface components {
              * Scope
              * @enum {string}
              */
-            scope: "company" | "department" | "personal";
+            scope: "company" | "department" | "personal" | "restricted";
             /** Skill Id */
             skill_id: string;
             /** Slug */
@@ -4154,7 +4154,7 @@ export interface components {
              * Visibility Scope
              * @enum {string}
              */
-            visibility_scope: "company" | "department" | "personal";
+            visibility_scope: "company" | "department" | "personal" | "restricted";
             /** Script Requires Approval */
             script_requires_approval: boolean;
             /** Slug */
@@ -4380,7 +4380,7 @@ export interface components {
              * Visibility Scope
              * @enum {string}
              */
-            visibility_scope: "company" | "department" | "personal";
+            visibility_scope: "company" | "department" | "personal" | "restricted";
             /** Script Requires Approval */
             script_requires_approval: boolean;
             /** Slug */
@@ -4470,7 +4470,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
         };
         /**
          * StdioServerUpdateRequest
@@ -4505,7 +4505,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
         };
         /**
          * SubagentAvailableToolsResponse
@@ -4550,7 +4550,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            visibility_scope?: "company" | "department";
+            visibility_scope?: "company" | "department" | "restricted";
         };
         /**
          * SubagentEnabledRequest
@@ -4621,7 +4621,7 @@ export interface components {
              * Visibility Scope
              * @enum {string}
              */
-            visibility_scope: "company" | "department";
+            visibility_scope: "company" | "department" | "restricted";
         };
         /** SubagentTaskResponse */
         SubagentTaskResponse: {
@@ -4680,7 +4680,7 @@ export interface components {
             /** Visibility Grants */
             visibility_grants?: components["schemas"]["VisibilityGrantRequest"][] | null;
             /** Visibility Scope */
-            visibility_scope?: ("company" | "department") | null;
+            visibility_scope?: ("company" | "department" | "restricted") | null;
         };
         /**
          * SystemPromptCurrentResponse
@@ -5112,7 +5112,7 @@ export interface components {
              * Target Type
              * @enum {string}
              */
-            target_type: "department" | "role";
+            target_type: "department" | "role" | "user";
         };
         /**
          * VisibilityGrantResponse
@@ -5128,13 +5128,15 @@ export interface components {
             id: string;
             /** Include Subdepartments */
             include_subdepartments: boolean;
+            target_label?: string | null;
+            target_sublabel?: string | null;
             /** Target Id */
             target_id: string;
             /**
              * Target Type
              * @enum {string}
              */
-            target_type: "department" | "role";
+            target_type: "department" | "role" | "user";
         };
     };
     responses: never;
@@ -5733,7 +5735,7 @@ export interface operations {
                     /** Visibility Grants */
                     visibility_grants?: components["schemas"]["VisibilityGrantRequest"][] | null;
                     /** Visibility Scope */
-                    visibility_scope?: ("company" | "department") | null;
+                    visibility_scope?: ("company" | "department" | "restricted") | null;
                 };
             };
         };
@@ -7331,7 +7333,8 @@ export interface operations {
                 owner_department_id?: string | null;
                 page?: number;
                 page_size?: number;
-                visibility_scope?: ("company" | "department" | "personal") | null;
+                include_manageable?: boolean;
+                visibility_scope?: ("company" | "department" | "personal" | "restricted") | null;
             };
             header?: never;
             path?: never;

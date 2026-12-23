@@ -1,13 +1,17 @@
-import { Building2, User, Users } from "lucide-react";
+import { Building2, ShieldAlert, User, Users } from "lucide-react";
 import * as React from "react";
 
 import { cn } from "./utils";
 
-export type VisibilityScope = "company" | "department" | "personal";
+export type VisibilityScope =
+  | "company"
+  | "department"
+  | "personal"
+  | "restricted";
 
 export interface VisibilityBadgeProps
   extends React.HTMLAttributes<HTMLSpanElement> {
-  /** 三层可见性范围：全公司 / 部门共享 / 个人。 */
+  /** 可见性范围：全公司 / 部门共享 / 指定范围 / 个人。 */
   scope: VisibilityScope;
   /** 当 scope 为 department 时可选展示具体部门名称；为空时回退展示“部门共享”。 */
   departmentName?: string | null;
@@ -20,10 +24,12 @@ const scopeStyles: Record<VisibilityScope, string> = {
     "border-scope-department-border bg-scope-department-bg text-scope-department-fg",
   personal:
     "border-scope-personal-border bg-scope-personal-bg text-scope-personal-fg",
+  restricted:
+    "border-warning-border bg-warning-bg text-warning",
 };
 
 /**
- * 统一全站三层可见性标签（知识库、技能目录、项目管理共享同一套语义图标与色彩）。
+ * 统一全站可见性标签（知识库、技能目录、项目管理、Subagent、MCP 共用）。
  */
 export function VisibilityBadge({
   className,
@@ -37,10 +43,18 @@ export function VisibilityBadge({
       ? "全公司"
       : scope === "department"
         ? trimmedDepartment || "部门共享"
-        : "个人";
+        : scope === "restricted"
+          ? "指定范围"
+          : "个人";
 
   const IconComponent =
-    scope === "company" ? Building2 : scope === "department" ? Users : User;
+    scope === "company"
+      ? Building2
+      : scope === "department"
+        ? Users
+        : scope === "restricted"
+          ? ShieldAlert
+          : User;
 
   return (
     <span

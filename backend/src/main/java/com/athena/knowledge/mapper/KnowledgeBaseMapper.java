@@ -43,6 +43,9 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
               AND (
                 visibility_scope = 'company'
                 OR (visibility_scope = 'personal' AND owner_id = #{criteria.userId})
+                <if test="includeManageable and criteria.superAdmin">
+                  OR visibility_scope = 'restricted'
+                </if>
                 OR (
                   visibility_scope = 'department'
                   AND (
@@ -62,6 +65,7 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
                         AND g.resource_id = knowledge_bases.id
                         AND (
                           (g.target_type = 'role' AND g.target_id = #{criteria.role})
+                          OR (g.target_type = 'user' AND g.target_id = #{criteria.userId})
                           <if test="!criteria.ancestorDepartmentIds.isEmpty()">
                             OR (
                               g.target_type = 'department'
@@ -96,6 +100,49 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
                     )
                   )
                 )
+                OR (
+                  visibility_scope = 'restricted'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM resource_visibility_grants g
+                    WHERE g.resource_type = 'knowledge_base'
+                      AND g.resource_id = knowledge_bases.id
+                      AND (
+                        (g.target_type = 'role' AND g.target_id = #{criteria.role})
+                        OR (g.target_type = 'user' AND g.target_id = #{criteria.userId})
+                        <if test="!criteria.ancestorDepartmentIds.isEmpty()">
+                          OR (
+                            g.target_type = 'department'
+                            AND g.include_subdepartments = true
+                            AND g.target_id IN
+                            <foreach collection="criteria.ancestorDepartmentIds" item="ancestorDeptId"
+                                     open="(" separator="," close=")">
+                              #{ancestorDeptId}
+                            </foreach>
+                            AND EXISTS (
+                              SELECT 1 FROM departments d
+                              WHERE d.id = g.target_id AND d.status = 'active'
+                            )
+                          )
+                        </if>
+                        <if test="!criteria.directDepartmentIds.isEmpty()">
+                          OR (
+                            g.target_type = 'department'
+                            AND g.include_subdepartments = false
+                            AND g.target_id IN
+                            <foreach collection="criteria.directDepartmentIds" item="directDeptId"
+                                     open="(" separator="," close=")">
+                              #{directDeptId}
+                            </foreach>
+                            AND EXISTS (
+                              SELECT 1 FROM departments d
+                              WHERE d.id = g.target_id AND d.status = 'active'
+                            )
+                          )
+                        </if>
+                      )
+                  )
+                )
               )
             ORDER BY updated_at DESC, id DESC
             LIMIT #{limit} OFFSET #{offset}
@@ -105,6 +152,7 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
             @Param("criteria") ReadableResourceCriteria criteria,
             @Param("visibilityScope") String visibilityScope,
             @Param("ownerDepartmentId") String ownerDepartmentId,
+            @Param("includeManageable") boolean includeManageable,
             @Param("limit") int limit,
             @Param("offset") long offset);
 }

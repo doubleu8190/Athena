@@ -1,5 +1,9 @@
 import type { ApiSchemas } from "../../shared/api/client";
-import { normalizeVisibilityGrants } from "../access/visibilityGrants";
+import {
+  normalizeRestrictedGrants,
+  normalizeVisibilityGrants,
+  stripGrantLabels,
+} from "../access/visibilityGrants";
 import type { VisibilityGrantInput } from "../knowledge/model";
 import { parseInteger, unicodeLength, type FieldErrors } from "./modelShared";
 
@@ -117,7 +121,9 @@ export function subagentForm(profile?: SubagentProfile): SubagentFormValues {
     visibility_grants:
       profile.visibility_scope === "department" && ownerDeptId
         ? normalizeVisibilityGrants(ownerDeptId, profile.visibility_grants, true)
-        : [],
+        : profile.visibility_scope === "restricted"
+          ? normalizeRestrictedGrants(profile.visibility_grants)
+          : [],
   };
 }
 
@@ -207,6 +213,13 @@ export function validateSubagentForm(values: SubagentFormValues): {
   if (values.visibility_scope === "department" && !trimmedOwnerDeptId) {
     errors.owner_department_id = "请选择部门共享子智能体的归属部门。";
   }
+  const restrictedGrants = normalizeRestrictedGrants(values.visibility_grants);
+  if (
+    values.visibility_scope === "restricted" &&
+    restrictedGrants.length === 0
+  ) {
+    errors.owner_department_id = "请至少添加 1 条授权白名单记录。";
+  }
 
   if (Object.keys(errors).length > 0) {
     return { errors, createInput: null };
@@ -223,11 +236,17 @@ export function validateSubagentForm(values: SubagentFormValues): {
             true,
           ),
         }
-      : {
-          visibility_scope: "company" as const,
-          owner_department_id: null,
-          visibility_grants: [] as VisibilityGrantInput[],
-        };
+      : values.visibility_scope === "restricted"
+        ? {
+            visibility_scope: "restricted" as const,
+            owner_department_id: null,
+            visibility_grants: stripGrantLabels(restrictedGrants),
+          }
+        : {
+            visibility_scope: "company" as const,
+            owner_department_id: null,
+            visibility_grants: [] as VisibilityGrantInput[],
+          };
 
   return {
     errors,

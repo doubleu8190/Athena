@@ -16,6 +16,10 @@ import {
   normalizeVisibilityGrants,
   visibilityGrantsEqual,
 } from "../access/VisibilityGrantsEditor";
+import {
+  normalizeRestrictedGrants,
+  stripGrantLabels,
+} from "../access/visibilityGrants";
 import { useAdminOrgDepartments } from "../admin/hooks";
 import { useAuth } from "../auth/AuthProvider";
 import { isDeptAdmin, isSuperAdmin } from "../auth/model";
@@ -92,7 +96,9 @@ export function EditKnowledgeBaseDialog({
   const pending = mutation.isPending || submitLock.isLocked;
 
   const orgDepartmentsQuery = useAdminOrgDepartments(
-    open && superAdmin && visibilityScope === "department",
+    open &&
+      superAdmin &&
+      (visibilityScope === "department" || visibilityScope === "restricted"),
     false,
   );
   const activeOrgDepartments = useMemo(
@@ -218,7 +224,10 @@ export function EditKnowledgeBaseDialog({
     const nextDepartmentError =
       visibilityScope === "department" && !trimmedDeptId
         ? "请选择或填写部门共享知识库的归属部门。"
-        : null;
+        : visibilityScope === "restricted" &&
+            normalizeRestrictedGrants(visibilityGrants).length === 0
+          ? "请至少添加 1 条授权白名单记录。"
+          : null;
     setNameError(nextNameError);
     setDescriptionError(nextDescriptionError);
     setDepartmentError(nextDepartmentError);
@@ -233,6 +242,8 @@ export function EditKnowledgeBaseDialog({
       initialScope === "department" &&
       visibilityScope === "department" &&
       trimmedDeptId === initialOwnerDeptId;
+    const stayingRestricted =
+      initialScope === "restricted" && visibilityScope === "restricted";
     const normalizedGrants =
       visibilityScope === "department" && trimmedDeptId
         ? normalizeVisibilityGrants(
@@ -240,9 +251,11 @@ export function EditKnowledgeBaseDialog({
             visibilityGrants,
             superAdmin,
           )
-        : [];
+        : visibilityScope === "restricted"
+          ? stripGrantLabels(normalizeRestrictedGrants(visibilityGrants))
+          : [];
     const grantsChangedInSameDepartment =
-      stayingSameDepartment &&
+      (stayingSameDepartment || stayingRestricted) &&
       !visibilityGrantsEqual(normalizedGrants, initialGrants);
 
     const patch: KnowledgeBasePatch = {};
@@ -260,10 +273,11 @@ export function EditKnowledgeBaseDialog({
       // 仅切换/修改为 department 时透传归属部门；切换至 company/personal 时严禁携带 owner_department_id 或 visibility_grants。
       if (visibilityScope === "department") {
         patch.owner_department_id = trimmedDeptId;
-        // 切入部门范围或更换归属部门后，仅用户显式调整授权区时才携带 visibility_grants；未改动时省略交由后端重建归属默认授权。
         if (visibilityGrantsTouched) {
           patch.visibility_grants = normalizedGrants;
         }
+      } else if (visibilityScope === "restricted") {
+        patch.visibility_grants = normalizedGrants;
       }
     } else if (grantsChangedInSameDepartment) {
       // 名称、说明、范围及归属部门均未变化但附加授权实际变化时，单独携带 visibility_grants 发起 PATCH。
@@ -393,7 +407,34 @@ export function EditKnowledgeBaseDialog({
           scope={visibilityScope}
         />
 
-        {visibilityScope === "department" && ownerDepartmentId.trim() ? (
+        {visibilityScope === "restricted" ? (
+          <div className="flex flex-col gap-1.5">
+            <VisibilityGrantsEditor
+              departments={superAdmin ? activeOrgDepartments : undefined}
+              departmentsError={superAdmin ? orgDepartmentsQuery.isError : false}
+              departmentsLoading={
+                superAdmin ? orgDepartmentsQuery.isPending : false
+              }
+              disabled={pending}
+              enabled={open}
+              key={`${base.id}-restricted-${grantsEditorResetKey}`}
+              mode="restricted"
+              onChange={(nextGrants) => {
+                setVisibilityGrants(nextGrants);
+                setVisibilityGrantsTouched(true);
+                setDepartmentError(null);
+                setRequestError(null);
+              }}
+              resourceLabel="知识库"
+              value={visibilityGrants}
+            />
+            {departmentError ? (
+              <p className="text-xs font-medium text-danger" role="alert">
+                {departmentError}
+              </p>
+            ) : null}
+          </div>
+        ) : visibilityScope === "department" && ownerDepartmentId.trim() ? (
           <VisibilityGrantsEditor
             defaultIncludeSubdepartments={superAdmin}
             departments={superAdmin ? activeOrgDepartments : undefined}

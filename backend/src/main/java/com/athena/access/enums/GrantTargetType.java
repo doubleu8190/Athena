@@ -10,7 +10,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
  */
 public enum GrantTargetType implements CodedEnum {
     DEPARTMENT("department"),
-    ROLE("role");
+    ROLE("role"),
+    USER("user");
 
     @EnumValue
     private final String value;

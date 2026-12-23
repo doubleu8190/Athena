@@ -117,7 +117,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {/* 加载态隐藏原内容视觉但保留占位宽度，避免按钮宽度突然坍缩导致布局抖动。 */}
         <span
           className={cn(
-            "inline-flex items-center justify-center gap-2",
+            "inline-flex min-w-0 max-w-full items-center justify-center gap-2",
             loading && "invisible",
           )}
         >

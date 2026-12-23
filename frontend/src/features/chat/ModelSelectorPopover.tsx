@@ -80,13 +80,13 @@ export const ModelSelectorPopover = memo(function ModelSelectorPopover({
     : null;
 
   return (
-    <div className="inline-flex items-center gap-1">
+    <div className="inline-flex min-w-0 items-center gap-1">
       <Popover onOpenChange={setOpen} open={open}>
         <PopoverTrigger asChild>
           <button
             aria-label={`选择模型：${triggerLabel}`}
             className={cn(
-              "inline-flex h-8 max-w-[180px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+              "inline-flex h-8 min-w-0 max-w-[160px] items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
               "disabled:cursor-not-allowed disabled:opacity-50",
               isSelectedModelUnavailable
@@ -97,6 +97,7 @@ export const ModelSelectorPopover = memo(function ModelSelectorPopover({
             )}
             data-compact-control="true"
             disabled={disabled}
+            title={triggerLabel}
             type="button"
           >
             <Cpu aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

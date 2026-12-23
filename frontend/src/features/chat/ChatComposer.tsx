@@ -507,8 +507,8 @@ export const ChatComposer = memo(function ChatComposer({
           value={draft}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-3 sm:flex-nowrap">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap">
             {attachmentControl}
             <ModelSelectorPopover
               disabled={capabilityControlsDisabled}
@@ -530,7 +530,7 @@ export const ChatComposer = memo(function ChatComposer({
             />
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {showCancelButton && onCancel ? (
               <Button
                 disabled={cancelButtonDisabled}
@@ -538,26 +538,28 @@ export const ChatComposer = memo(function ChatComposer({
                 size="sm"
                 variant="danger-outline"
               >
-                <Square aria-hidden="true" className="h-3.5 w-3.5" />
+                <Square aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 {cancelButtonLabel}
               </Button>
             ) : null}
             <Button
               aria-busy={submitLoading || undefined}
+              className="max-w-[210px]"
               disabled={!canSubmit || submitLoading}
               onClick={() => void onSubmit()}
               size="sm"
+              title={submitButtonLabel}
               variant="primary"
             >
               {submitLoading ? (
                 <Loader2
                   aria-hidden="true"
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                  className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
                 />
               ) : (
-                <ArrowUp aria-hidden="true" className="h-4 w-4" />
+                <ArrowUp aria-hidden="true" className="h-4 w-4 shrink-0" />
               )}
-              {submitButtonLabel}
+              <span className="truncate">{submitButtonLabel}</span>
             </Button>
           </div>
         </div>

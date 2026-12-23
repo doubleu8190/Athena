@@ -149,7 +149,7 @@ export const KnowledgeScopePopover = memo(function KnowledgeScopePopover({
         <button
           aria-label={`知识库范围：${triggerLabel}`}
           className={cn(
-            "inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+            "inline-flex h-8 min-w-0 max-w-[200px] items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
             "disabled:cursor-not-allowed disabled:opacity-50",
             isOff
@@ -159,6 +159,11 @@ export const KnowledgeScopePopover = memo(function KnowledgeScopePopover({
           data-compact-control="true"
           data-knowledge-mode={isOff ? "off" : isExplicit ? "explicit" : "default"}
           disabled={disabled}
+          title={
+            !isOff && !isExplicit && hasProjectContext
+              ? `${triggerLabel} · 含项目库`
+              : triggerLabel
+          }
           type="button"
         >
           <BookOpen aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

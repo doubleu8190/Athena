@@ -296,7 +296,7 @@ export const SessionComposer = memo(
                 <button
                   aria-label="添加附件"
                   className={cn(
-                    "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-default bg-canvas text-text-secondary transition-colors",
+                    "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border-default bg-canvas text-text-secondary transition-colors",
                     "hover:border-border-strong hover:bg-subtle hover:text-text-primary",
                     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
                     "disabled:cursor-not-allowed disabled:opacity-50",

@@ -204,7 +204,7 @@ export const SkillCatalogPicker = memo(function SkillCatalogPicker({
       aria-expanded={open}
       aria-haspopup="dialog"
       className={cn(
-        "inline-flex h-8 max-w-[260px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+        "inline-flex h-8 min-w-0 max-w-[220px] items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus",
         "disabled:cursor-not-allowed disabled:opacity-50",
         unavailableSelectedIds.length > 0
@@ -216,30 +216,37 @@ export const SkillCatalogPicker = memo(function SkillCatalogPicker({
       data-compact-control="true"
       disabled={disabled}
       ref={triggerRef}
+      title={selectedSkillIds.length === 0 ? "本次技能 · 自动选择" : undefined}
       type="button"
     >
       <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      <span className="shrink-0">本次技能</span>
       {selectedSkillIds.length === 0 ? (
-        <span className="hidden shrink-0 text-text-tertiary sm:inline">
-          · 自动选择
+        <span className="truncate">
+          本次技能
+          <span className="hidden text-text-tertiary sm:inline">
+            {" "}
+            · 自动选择
+          </span>
         </span>
       ) : (
-        <span className="inline-flex min-w-0 items-center gap-1">
-          {visibleSelectedSkills.map((skill) => (
-            <span
-              className="max-w-[92px] truncate rounded bg-canvas/80 px-1.5 py-0.5 text-[11px] font-medium text-brand"
-              key={skill.id}
-            >
-              {skill.name}
-            </span>
-          ))}
-          {hiddenSelectedCount > 0 ? (
-            <Badge className="px-1.5 py-0 text-[11px]" variant="brand">
-              +{hiddenSelectedCount}
-            </Badge>
-          ) : null}
-        </span>
+        <>
+          <span className="shrink-0">本次技能</span>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {visibleSelectedSkills.map((skill) => (
+              <span
+                className="max-w-[92px] truncate rounded bg-canvas/80 px-1.5 py-0.5 text-[11px] font-medium text-brand"
+                key={skill.id}
+              >
+                {skill.name}
+              </span>
+            ))}
+            {hiddenSelectedCount > 0 ? (
+              <Badge className="px-1.5 py-0 text-[11px]" variant="brand">
+                +{hiddenSelectedCount}
+              </Badge>
+            ) : null}
+          </span>
+        </>
       )}
       {unavailableSelectedIds.length > 0 ? (
         <span className="shrink-0 rounded bg-danger/10 px-1.5 py-0.5 text-[11px] font-medium text-danger">
@@ -255,7 +262,7 @@ export const SkillCatalogPicker = memo(function SkillCatalogPicker({
 
   return (
     <div
-      className="inline-flex items-center"
+      className="inline-flex min-w-0 items-center"
       title={disabled && disabledNote ? disabledNote : undefined}
     >
       <Popover

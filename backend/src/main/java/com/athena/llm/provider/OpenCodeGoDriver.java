@@ -150,8 +150,8 @@ public class OpenCodeGoDriver implements LlmProviderDriver {
         String rawCatalog = provider != null
                 && provider.getCatalogBaseUrl() != null
                 && !provider.getCatalogBaseUrl().isBlank()
-                ? provider.getCatalogBaseUrl()
-                : DEFAULT_CATALOG_BASE_URL;
+                        ? provider.getCatalogBaseUrl()
+                        : DEFAULT_CATALOG_BASE_URL;
         String cleanBase = catalogHttpSupport.validateAdminBaseUrl(
                 rawCatalog, allowedHosts, allowedPathPrefixes);
         if (cleanBase.endsWith("/models")) {

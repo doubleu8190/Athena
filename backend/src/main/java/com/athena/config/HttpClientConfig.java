@@ -53,22 +53,21 @@ public class HttpClientConfig {
         dispatcher.setMaxRequests(httpProps.maxRequests());
         dispatcher.setMaxRequestsPerHost(httpProps.maxRequestsPerHost());
 
-        this.sharedClient =
-                new OkHttpClient.Builder()
-                        .dispatcher(dispatcher)
-                        .connectionPool(
-                                new ConnectionPool(
-                                        httpProps.maxIdleConnections(),
-                                        httpProps.keepAliveDurationMinutes(),
-                                        TimeUnit.MINUTES))
-                        // 禁止自动跟随 3xx 重定向与 HTTPS->HTTP 降级，防止凭据泄露或 SSRF 绕过
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .connectTimeout(Duration.ofSeconds(httpProps.connectTimeoutSeconds()))
-                        .writeTimeout(Duration.ofSeconds(httpProps.writeTimeoutSeconds()))
-                        .readTimeout(Duration.ofSeconds(httpProps.readTimeoutSeconds()))
-                        .retryOnConnectionFailure(httpProps.retryOnConnectionFailure())
-                        .build();
+        this.sharedClient = new OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(
+                        new ConnectionPool(
+                                httpProps.maxIdleConnections(),
+                                httpProps.keepAliveDurationMinutes(),
+                                TimeUnit.MINUTES))
+                // 禁止自动跟随 3xx 重定向与 HTTPS->HTTP 降级，防止凭据泄露或 SSRF 绕过
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(Duration.ofSeconds(httpProps.connectTimeoutSeconds()))
+                .writeTimeout(Duration.ofSeconds(httpProps.writeTimeoutSeconds()))
+                .readTimeout(Duration.ofSeconds(httpProps.readTimeoutSeconds()))
+                .retryOnConnectionFailure(httpProps.retryOnConnectionFailure())
+                .build();
         return this.sharedClient;
     }
 

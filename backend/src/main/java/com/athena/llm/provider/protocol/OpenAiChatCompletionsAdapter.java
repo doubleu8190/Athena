@@ -179,8 +179,8 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             AtomicBoolean totalTimedOut,
             AtomicReference<AutoCloseable> activeStreamRef) {
         StreamAccumulator accumulator = new StreamAccumulator(listener);
-        try (StreamResponse<ChatCompletionChunk> streamResponse =
-                sdkClient.chat().completions().createStreaming(params)) {
+        try (StreamResponse<ChatCompletionChunk> streamResponse = sdkClient.chat().completions()
+                .createStreaming(params)) {
             activeStreamRef.set(streamResponse);
             checkAbortState(cancelled, totalTimedOut);
             Iterator<ChatCompletionChunk> it = streamResponse.stream().iterator();
@@ -275,8 +275,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
 
     public static ChatCompletionCreateParams buildParams(
             RuntimeModelProfile runtime, LlmRequest req, boolean stream) {
-        ChatCompletionCreateParams.Builder b =
-                ChatCompletionCreateParams.builder().model(runtime.model());
+        ChatCompletionCreateParams.Builder b = ChatCompletionCreateParams.builder().model(runtime.model());
         applySamplingOptions(b, runtime, req);
         applyStreamAndToolOptions(b, req, stream);
         for (LlmMessage msg : req.messages()) {
@@ -381,8 +380,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
     }
 
     private static ChatCompletionMessageParam buildAssistantMessage(LlmMessage msg) {
-        ChatCompletionAssistantMessageParam.Builder ab =
-                ChatCompletionAssistantMessageParam.builder();
+        ChatCompletionAssistantMessageParam.Builder ab = ChatCompletionAssistantMessageParam.builder();
         String text = msg.plainText();
         if (!text.isEmpty() || msg.toolCalls().isEmpty()) {
             ab.content(text);
@@ -629,8 +627,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             if (idx < 0 || idx >= MAX_TOOL_CALLS) {
                 throw new LlmClientException("llm_protocol_error", "Tool call index out of bounds");
             }
-            ToolCallAccumulator acc =
-                    toolAccumulators.computeIfAbsent(idx, k -> new ToolCallAccumulator());
+            ToolCallAccumulator acc = toolAccumulators.computeIfAbsent(idx, k -> new ToolCallAccumulator());
             String idDelta = tc.id().orElse("");
             if (!idDelta.isEmpty()) {
                 acc.id.append(idDelta);

@@ -16,23 +16,23 @@ import java.util.function.BooleanSupplier;
  */
 public interface LlmProtocolAdapter {
 
-    LlmProtocol protocol();
+        LlmProtocol protocol();
 
-    LlmCompleteResult complete(
-            RuntimeModelProfile runtime,
-            LlmRequest request,
-            ProviderAuthScheme authScheme,
-            Map<String, String> extraHeaders,
-            int timeoutSeconds);
+        LlmCompleteResult complete(
+                        RuntimeModelProfile runtime,
+                        LlmRequest request,
+                        ProviderAuthScheme authScheme,
+                        Map<String, String> extraHeaders,
+                        int timeoutSeconds);
 
-    LlmStreamResult stream(
-            RuntimeModelProfile runtime,
-            LlmRequest request,
-            LlmStreamListener listener,
-            ProviderAuthScheme authScheme,
-            Map<String, String> extraHeaders,
-            int readTimeoutSeconds,
-            int totalTimeoutSeconds,
-            BooleanSupplier cancellationCheck,
-            Duration cancelPollInterval);
+        LlmStreamResult stream(
+                        RuntimeModelProfile runtime,
+                        LlmRequest request,
+                        LlmStreamListener listener,
+                        ProviderAuthScheme authScheme,
+                        Map<String, String> extraHeaders,
+                        int readTimeoutSeconds,
+                        int totalTimeoutSeconds,
+                        BooleanSupplier cancellationCheck,
+                        Duration cancelPollInterval);
 }

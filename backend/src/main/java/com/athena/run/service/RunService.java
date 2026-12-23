@@ -1,5 +1,6 @@
 package com.athena.run.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
@@ -410,7 +411,7 @@ public class RunService {
                 RunEventType.RUN_QUEUED,
                 Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
         if (isSubagent && run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
-            RunEventPublisher.afterCommit(
+            CommonUtils.runAfterCommit(
                     () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(run, RunStatus.QUEUED));
         }
 
@@ -536,7 +537,7 @@ public class RunService {
             RunStatus nextChildStatus = remaining.isEmpty()
                     ? RunStatus.QUEUED
                     : RunStatus.WAITING_FOR_APPROVAL;
-            RunEventPublisher.afterCommit(
+            CommonUtils.runAfterCommit(
                     () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(run, nextChildStatus));
         }
 
@@ -756,12 +757,12 @@ public class RunService {
                 RunEventType.RUN_CANCELLED,
                 Map.of("run_id", runId, "status", RunStatus.CANCELLED.value()));
         if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
-            RunEventPublisher.afterCommit(
+            CommonUtils.runAfterCommit(
                     () -> subagentRunCoordinator.onSubRunTerminal(
                             run, RunStatus.CANCELLED, null, "run_cancelled"));
         }
         if (snapshotStore != null) {
-            RunEventPublisher.afterCommit(() -> snapshotStore.delete(runId));
+            CommonUtils.runAfterCommit(() -> snapshotStore.delete(runId));
         }
     }
 

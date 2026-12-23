@@ -4,6 +4,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.BuiltinToolIds;
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
@@ -754,7 +755,7 @@ public class SubagentRunCoordinator {
                 RunEventType.RUN_CANCELLED,
                 Map.of("run_id", child.getId(), "status", RunStatus.CANCELLED.value()));
         if (snapshotStore != null) {
-            RunEventPublisher.afterCommit(() -> snapshotStore.delete(child.getId()));
+            CommonUtils.runAfterCommit(() -> snapshotStore.delete(child.getId()));
         }
     }
 

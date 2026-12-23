@@ -12,7 +12,7 @@ class RunStreamProtocolTest {
     void keysUseRunIdHashTagForClusterSlotLocality() {
         assertThat(RunStreamProtocol.streamKey("run_123")).isEqualTo("athena:run:{run_123}:stream");
         assertThat(RunStreamProtocol.metaKey("run_123")).isEqualTo("athena:run:{run_123}:stream-meta");
-        assertThat(RunStreamProtocol.epochKey("run_123")).isEqualTo("athena:run:{run_123}:stream-epoch");
+        assertThat(RunStreamProtocol.NOTIFY_CHANNEL).isEqualTo("athena:run:stream-notify");
     }
 
     @Test

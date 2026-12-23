@@ -39,7 +39,11 @@ class RunStreamEpochRegistryTest {
                             now);
 
                     assertTrue(ctx.epochRegistry().register(runId, "worker_1", 9L));
-                    assertEquals("9", ctx.redis().opsForValue().get(RunStreamProtocol.epochKey(runId)));
+                    assertEquals(
+                            "9",
+                            ctx.redis()
+                                    .opsForHash()
+                                    .get(RunStreamProtocol.metaKey(runId), "execution_epoch"));
                     assertEquals(
                             "complete",
                             ctx.redis()
@@ -74,7 +78,7 @@ class RunStreamEpochRegistryTest {
 
                     // 陈旧 owner / 旧代次被拒绝
                     assertFalse(ctx.epochRegistry().register(runId, "worker_1", 9L));
-                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.epochKey(runId))));
+                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.metaKey(runId))));
 
                     // 租约恰好到期（<= now）被拒绝
                     ctx.jdbc()
@@ -84,7 +88,7 @@ class RunStreamEpochRegistryTest {
                                     java.sql.Timestamp.from(now),
                                     runId);
                     assertFalse(ctx.epochRegistry().register(runId, "worker_1", 10L));
-                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.epochKey(runId))));
+                    assertFalse(Boolean.TRUE.equals(ctx.redis().hasKey(RunStreamProtocol.metaKey(runId))));
 
                     // 无 Redis 实例时安全返回 false
                     RunStreamEpochRegistry noRedis =

@@ -6,7 +6,6 @@ import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -17,51 +16,49 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Registers the current execution epoch and initializes the Redis Stream epoch
- * boundary
- * before its worker is allowed to publish stream deltas.
+ * boundary before its worker is allowed to publish stream deltas.
  */
 @Service
 public class RunStreamEpochRegistry {
 
     /**
-     * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
-     * ARGV: [1]=candidateEpoch, [2]=epochRetentionMs, [3]=newInstanceId, [4]=runId,
-     * [5]=maxPayloadBytes, [6]=notifyChannel
+     * KEYS: [1]=metaKey, [2]=streamKey
+     * ARGV: [1]=candidateEpoch, [2]=newInstanceId, [3]=runId, [4]=maxPayloadBytes
      */
     private static final DefaultRedisScript<Long> REGISTER_SCRIPT = new DefaultRedisScript<>(
-            "local current = redis.call('GET', KEYS[1]) "
-                    + "local candidate = ARGV[1] "
+            "local candidate = ARGV[1] "
                     + "if not string.match(candidate, '^[0-9]+$') then return 0 end "
+                    + "local metaExists = redis.call('EXISTS', KEYS[1]) "
+                    + "local current = metaExists == 1 and redis.call('HGET', KEYS[1], 'execution_epoch') or false "
                     + "if current then "
                     + "  if not string.match(current, '^[0-9]+$') then return 0 end "
                     + "  if string.len(current) > string.len(candidate) then return 0 end "
                     + "  if string.len(current) == string.len(candidate) and current > candidate then return 0 end "
                     + "end "
-                    + "local metaExists = redis.call('EXISTS', KEYS[2]) "
-                    + "local completeness = redis.call('HGET', KEYS[2], 'completeness') "
-                    + "local curBytes = tonumber(redis.call('HGET', KEYS[2], 'payload_bytes') or '0') or 0 "
-                    + "local maxBytes = tonumber(ARGV[5]) or 16777216 "
-                    + "local instanceId = ARGV[3] "
+                    + "local completeness = redis.call('HGET', KEYS[1], 'completeness') "
+                    + "local curBytes = tonumber(redis.call('HGET', KEYS[1], 'payload_bytes') or '0') or 0 "
+                    + "local maxBytes = tonumber(ARGV[4]) or 16777216 "
+                    + "local instanceId = ARGV[2] "
                     + "local payloadBytes = '0' "
                     + "if metaExists == 0 or completeness ~= 'complete' or curBytes >= maxBytes then "
-                    + "  redis.call('DEL', KEYS[3], KEYS[2]) "
+                    + "  redis.call('DEL', KEYS[2], KEYS[1]) "
                     + "else "
-                    + "  local existingInst = redis.call('HGET', KEYS[2], 'stream_instance_id') "
+                    + "  local existingInst = redis.call('HGET', KEYS[1], 'stream_instance_id') "
                     + "  if not existingInst or existingInst == '' then "
-                    + "    redis.call('DEL', KEYS[3], KEYS[2]) "
+                    + "    redis.call('DEL', KEYS[2], KEYS[1]) "
                     + "  else "
                     + "    instanceId = existingInst "
                     + "    payloadBytes = tostring(curBytes) "
-                    + "    redis.call('PERSIST', KEYS[3]) "
                     + "    redis.call('PERSIST', KEYS[2]) "
+                    + "    redis.call('PERSIST', KEYS[1]) "
                     + "  end "
                     + "end "
-                    + "local startId = redis.call('XADD', KEYS[3], '*', "
+                    + "local startId = redis.call('XADD', KEYS[2], '*', "
                     + "  'kind', 'epoch_started', "
-                    + "  'run_id', ARGV[4], "
+                    + "  'run_id', ARGV[3], "
                     + "  'execution_epoch', candidate, "
                     + "  'stream_instance_id', instanceId) "
-                    + "redis.call('HSET', KEYS[2], "
+                    + "redis.call('HSET', KEYS[1], "
                     + "  'stream_instance_id', instanceId, "
                     + "  'execution_epoch', candidate, "
                     + "  'epoch_start_id', startId, "
@@ -70,17 +67,14 @@ public class RunStreamEpochRegistry {
                     + "  'payload_bytes', payloadBytes, "
                     + "  'last_delta_seq', '0', "
                     + "  'last_delta_stream_id', '') "
-                    + "redis.call('SET', KEYS[1], candidate, 'PX', ARGV[2]) "
-                    + "redis.call('PUBLISH', ARGV[6], ARGV[4]) "
+                    + "redis.call('PUBLISH', '" + RunStreamProtocol.NOTIFY_CHANNEL + "', ARGV[3]) "
                     + "return 1",
             Long.class);
 
     private final RunMapper runMapper;
     private final StringRedisTemplate redisTemplate;
     private final Clock clock;
-    private final Duration epochRetention;
     private final long maxPayloadBytes;
-    private final int notifyPubSubConnections;
 
     RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
         this(runMapper, redisTemplate, clock, RunStreamProperties.defaults());
@@ -96,9 +90,7 @@ public class RunStreamEpochRegistry {
         this.redisTemplate = redisTemplate;
         this.clock = clock;
         RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
-        this.epochRetention = Duration.ofDays(Math.max(1, effective.epochRetentionDays()));
         this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
-        this.notifyPubSubConnections = Math.max(1, effective.notifyPubSubConnections());
     }
 
     public long getMaxPayloadBytes() {
@@ -107,9 +99,8 @@ public class RunStreamEpochRegistry {
 
     /**
      * Holds a short database row lock across validation and Redis registration. A
-     * stale owner cannot
-     * register after a newer claim has changed the row; the caller must never retry
-     * this registration.
+     * stale owner cannot register after a newer claim has changed the row; the
+     * caller must never retry this registration.
      */
     @Transactional(timeout = 3, rollbackFor = Exception.class)
     public boolean register(String runId, String workerId, long executionEpoch) {
@@ -129,15 +120,12 @@ public class RunStreamEpochRegistry {
         Long registered = redisTemplate.execute(
                 REGISTER_SCRIPT,
                 List.of(
-                        RunStreamProtocol.epochKey(runId),
                         RunStreamProtocol.metaKey(runId),
                         RunStreamProtocol.streamKey(runId)),
                 Long.toString(executionEpoch),
-                Long.toString(epochRetention.toMillis()),
                 Ids.newId("strminst"),
                 runId,
-                Long.toString(maxPayloadBytes),
-                RunStreamProtocol.notifyChannel(runId, notifyPubSubConnections));
+                Long.toString(maxPayloadBytes));
         return Long.valueOf(1L).equals(registered);
     }
 }

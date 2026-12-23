@@ -515,7 +515,7 @@ class RunWorkerSchedulerTest {
                             Boolean.TRUE.equals(
                                     ctx.redis()
                                             .hasKey(
-                                                    RunStreamProtocol.epochKey(
+                                                    RunStreamProtocol.metaKey(
                                                             "run_main_stream"))));
 
                     for (int i = 0; i < 20 && subDone.getCount() > 0; i++) {
@@ -529,7 +529,7 @@ class RunWorkerSchedulerTest {
                     assertFalse(
                             Boolean.TRUE.equals(
                                     ctx.redis()
-                                            .hasKey(RunStreamProtocol.epochKey("sub_no_stream"))));
+                                            .hasKey(RunStreamProtocol.metaKey("sub_no_stream"))));
                 });
     }
 

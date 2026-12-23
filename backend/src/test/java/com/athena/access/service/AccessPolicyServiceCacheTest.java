@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.service.AccessPolicyService.SnapshotCacheStats;
-import com.athena.config.RedisStreamConfig.AccessSnapshotPubSubRegistrar;
+import com.athena.config.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.security.enums.UserRole;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -188,12 +188,12 @@ class AccessPolicyServiceCacheTest {
     void pubSubRegistrarHandlesSingleAndAllEvictionMessages() {
         MutableClock clock = new MutableClock(1_000_000L);
         RecordingAccessPolicyService service = new RecordingAccessPolicyService(clock);
-        AccessSnapshotPubSubRegistrar registrar = new AccessSnapshotPubSubRegistrar(null, service);
+        RedisPubSubRegistrar registrar = new RedisPubSubRegistrar(null, null, service);
 
-        registrar.handleMessage("u42".getBytes(StandardCharsets.UTF_8));
-        registrar.handleMessage(AccessPolicyService.EVICT_ALL_TOKEN.getBytes(StandardCharsets.UTF_8));
-        registrar.handleMessage(new byte[0]);
-        registrar.handleMessage(null);
+        registrar.handleAccessEvict("u42".getBytes(StandardCharsets.UTF_8));
+        registrar.handleAccessEvict(AccessPolicyService.EVICT_ALL_TOKEN.getBytes(StandardCharsets.UTF_8));
+        registrar.handleAccessEvict(new byte[0]);
+        registrar.handleAccessEvict(null);
 
         assertEquals(List.of("u42"), service.localEvictedUsers);
         assertEquals(1, service.localEvictAllCount);

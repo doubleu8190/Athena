@@ -12,7 +12,7 @@ import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
-import com.athena.config.RedisStreamConfig.RunStreamPubSubRegistrar;
+import com.athena.config.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
@@ -667,7 +667,6 @@ public final class RunIntegrationTestSupport {
         }
 
         public void trackRunRedisKeys(String runId) {
-            trackedRedisKeys.add(RunStreamProtocol.epochKey(runId));
             trackedRedisKeys.add(RunStreamProtocol.metaKey(runId));
             trackedRedisKeys.add(RunStreamProtocol.streamKey(runId));
             trackedRedisKeys.add(RunContextSnapshotStore.snapshotKey(runId));
@@ -1263,7 +1262,7 @@ public final class RunIntegrationTestSupport {
         LettuceConnectionFactory redisFactory = null;
         StringRedisTemplate redisTemplate = null;
         RunStreamNotificationHub notificationHub = null;
-        RunStreamPubSubRegistrar pubSubRegistrar = null;
+        RedisPubSubRegistrar pubSubRegistrar = null;
         if (enableRedis) {
             redisFactory = connectRedisOrSkip(envInfo.redisUrl());
             if (redisFactory == null) {
@@ -1332,13 +1331,11 @@ public final class RunIntegrationTestSupport {
                 if (redisTemplate != null) {
                     StringRedisTemplate rt = redisTemplate;
                     RunStreamNotificationHub hub = notificationHub;
-                    pubSubRegistrar =
-                            new RunStreamPubSubRegistrar(
-                                    redisFactory, hub, runStreamProperties.notifyPubSubConnections());
-                    RunStreamPubSubRegistrar reg = pubSubRegistrar;
+                    pubSubRegistrar = new RedisPubSubRegistrar(redisFactory, hub, null);
+                    RedisPubSubRegistrar reg = pubSubRegistrar;
                     appCtx.registerBean(StringRedisTemplate.class, () -> rt);
                     appCtx.registerBean(RunStreamNotificationHub.class, () -> hub);
-                    appCtx.registerBean(RunStreamPubSubRegistrar.class, () -> reg);
+                    appCtx.registerBean(RedisPubSubRegistrar.class, () -> reg);
                 }
                 registerMappers(appCtx, sqlSession);
                 appCtx.register(RunSpringConfig.class);

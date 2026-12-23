@@ -153,16 +153,16 @@ class RunStreamEpochRedisIntegrationTest {
                                             .publishEphemeral(
                                                     id, 1L, 1, 1L, "text_delta", "missing"))
                             .isFalse();
-                    assertThat(ctx.redis().hasKey(RunStreamProtocol.epochKey(id))).isFalse();
+                    assertThat(ctx.redis().hasKey(RunStreamProtocol.metaKey(id))).isFalse();
                     assertThat(ctx.epochRegistry().register(id, "worker-a", 1L)).isTrue();
                     ctx.jdbc()
                             .update(
                                     "UPDATE runs SET worker_id = 'worker-b', execution_epoch = 2"
                                             + " WHERE id = ?",
                                     id);
-                    ctx.redis().delete(RunStreamProtocol.epochKey(id));
+                    ctx.redis().delete(RunStreamProtocol.metaKey(id));
                     assertThat(ctx.epochRegistry().register(id, "worker-a", 1L)).isFalse();
-                    assertThat(ctx.redis().hasKey(RunStreamProtocol.epochKey(id))).isFalse();
+                    assertThat(ctx.redis().hasKey(RunStreamProtocol.metaKey(id))).isFalse();
                     assertThat(ctx.epochRegistry().register(id, "worker-b", 2L)).isTrue();
                 });
     }
@@ -203,7 +203,7 @@ class RunStreamEpochRedisIntegrationTest {
                             assertThat(delayed.get(3, TimeUnit.SECONDS)).isFalse();
                         }
                     }
-                    assertThat(ctx.redis().hasKey(RunStreamProtocol.epochKey(id))).isFalse();
+                    assertThat(ctx.redis().hasKey(RunStreamProtocol.metaKey(id))).isFalse();
                     assertThat(ctx.epochRegistry().register(id, "worker-b", 2L)).isTrue();
                 });
     }
@@ -215,17 +215,17 @@ class RunStreamEpochRedisIntegrationTest {
                 ctx -> {
                     long high = 9_007_199_254_740_993L;
                     String id = seedRunningRun(ctx, high);
-                    String key = RunStreamProtocol.epochKey(id);
+                    String key = RunStreamProtocol.metaKey(id);
                     assertThat(ctx.epochRegistry().register(id, "worker-a", high)).isTrue();
                     ctx.jdbc().update("UPDATE runs SET execution_epoch = ? WHERE id = ?", high - 1, id);
                     assertThat(ctx.epochRegistry().register(id, "worker-a", high - 1)).isFalse();
-                    assertThat(ctx.redis().opsForValue().get(key)).isEqualTo(Long.toString(high));
+                    assertThat(ctx.redis().opsForHash().get(key, "execution_epoch"))
+                            .isEqualTo(Long.toString(high));
                     assertThat(
                                     ctx.eventPublisher()
                                             .publishEphemeral(
                                                     id, high - 1, 1, 1L, "text_delta", "old"))
                             .isFalse();
-                    assertThat(ctx.redis().getExpire(key, TimeUnit.SECONDS)).isPositive();
                 });
     }
 
@@ -302,7 +302,7 @@ class RunStreamEpochRedisIntegrationTest {
                                     Timestamp.from(now.plusSeconds(300)),
                                     id);
                     assertThat(ctx.epochRegistry().register(id, "worker-a", 1L)).isFalse();
-                    assertThat(ctx.redis().hasKey(RunStreamProtocol.epochKey(id))).isFalse();
+                    assertThat(ctx.redis().hasKey(RunStreamProtocol.metaKey(id))).isFalse();
                 });
     }
 }

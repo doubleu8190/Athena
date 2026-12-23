@@ -57,11 +57,9 @@ athena:
     read-count: ${ATHENA_RUN_STREAM_READ_COUNT:100}
     max-payload-bytes-per-run: ${ATHENA_RUN_STREAM_MAX_PAYLOAD_BYTES_PER_RUN:16777216}
     max-batch-bytes: ${ATHENA_RUN_STREAM_MAX_BATCH_BYTES:1048576}
-    epoch-retention-days: ${ATHENA_RUN_STREAM_EPOCH_RETENTION_DAYS:7}
     max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:1800000}
     max-connections: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS:500}
     max-connections-per-user: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS_PER_USER:10}
-    notify-pub-sub-connections: ${ATHENA_RUN_STREAM_NOTIFY_PUB_SUB_CONNECTIONS:1}
   feishu:
     enabled: ${ATHENA_FEISHU_ENABLED:false}
     app-id: ${ATHENA_FEISHU_APP_ID:}

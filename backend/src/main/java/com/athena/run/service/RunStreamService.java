@@ -137,8 +137,7 @@ public class RunStreamService implements DisposableBean {
     private final int maxConnectionsPerUser;
 
     private final AtomicInteger activeConnections = new AtomicInteger(0);
-    private final ConcurrentHashMap<String, Integer> activeConnectionsByOwner =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> activeConnectionsByOwner = new ConcurrentHashMap<>();
     private final Set<ActiveSseHandle> activeHandles = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
@@ -166,8 +165,7 @@ public class RunStreamService implements DisposableBean {
         this.clock = clock;
         this.subagentProjectionService = subagentProjectionService;
         this.runSnapshotService = runSnapshotService;
-        RunStreamProperties props =
-                streamProperties != null ? streamProperties : RunStreamProperties.defaults();
+        RunStreamProperties props = streamProperties != null ? streamProperties : RunStreamProperties.defaults();
         this.reconcileIntervalMs = Math.max(50L, props.reconcileIntervalMs());
         this.heartbeatIntervalMs = Math.max(50L, props.heartbeatIntervalMs());
         this.readBlockMs = Math.max(100L, props.readBlockMs());
@@ -215,8 +213,7 @@ public class RunStreamService implements DisposableBean {
         }
 
         SseEmitter emitter = createEmitter(maxConnectionDurationMs);
-        AtomicBoolean closed = new AtomicBoolean(false);
-        ActiveSseHandle handle = new ActiveSseHandle(emitter, closed);
+        ActiveSseHandle handle = new ActiveSseHandle(emitter);
         activeHandles.add(handle);
 
         Runnable terminate = () -> {
@@ -238,7 +235,7 @@ public class RunStreamService implements DisposableBean {
         Thread.ofVirtual()
                 .name("athena-sse-", 0)
                 .start(() -> pumpSseEvents(
-                        emitter, handle, closed, terminate, sessionId, ownerId, runId, resumeCursor));
+                        emitter, handle, terminate, sessionId, ownerId, runId, resumeCursor));
         return emitter;
     }
 
@@ -273,7 +270,7 @@ public class RunStreamService implements DisposableBean {
             throw new DomainException(
                     HttpStatus.SERVICE_UNAVAILABLE, "sse_connection_limit_exceeded");
         }
-        boolean[] userLimitExceeded = {false};
+        boolean[] userLimitExceeded = { false };
         activeConnectionsByOwner.compute(ownerId, (key, current) -> {
             int count = current != null ? current : 0;
             if (count >= maxConnectionsPerUser) {
@@ -410,7 +407,6 @@ public class RunStreamService implements DisposableBean {
     private void pumpSseEvents(
             SseEmitter emitter,
             ActiveSseHandle handle,
-            AtomicBoolean closed,
             Runnable terminate,
             String sessionId,
             String ownerId,
@@ -419,10 +415,9 @@ public class RunStreamService implements DisposableBean {
         SseSession session = new SseSession(emitter, runId, sessionId, ownerId, 0L, 0L);
         PumpState state = new PumpState(System.currentTimeMillis() + maxConnectionDurationMs);
 
-        try (Subscription subscription =
-                notificationHub != null ? notificationHub.register(runId) : null) {
+        try (Subscription subscription = notificationHub != null ? notificationHub.register(runId) : null) {
             handle.bind(subscription);
-            if (closed.get() || shuttingDown.get()) {
+            if (handle.isClosed() || shuttingDown.get()) {
                 emitter.complete();
                 return;
             }
@@ -432,15 +427,15 @@ public class RunStreamService implements DisposableBean {
             if (completeIfTerminal(session)) {
                 return;
             }
-            runEventLoop(session, closed, state, subscription, handle);
+            runEventLoop(session, state, subscription, handle);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             emitter.complete();
         } catch (IOException e) {
-            closed.set(true);
+            handle.close();
             emitter.complete();
         } catch (Exception e) {
-            if (closed.get() || shuttingDown.get()) {
+            if (handle.isClosed() || shuttingDown.get()) {
                 return;
             }
             log.debug("sse_stream_ended run_id={} err={}", runId, e.getMessage());
@@ -468,23 +463,25 @@ public class RunStreamService implements DisposableBean {
 
     private void runEventLoop(
             SseSession session,
-            AtomicBoolean closed,
             PumpState state,
             @Nullable Subscription subscription,
             ActiveSseHandle handle)
             throws IOException, InterruptedException {
-        while (!closed.get() && !shuttingDown.get()) {
+        while (!handle.isClosed() && !shuttingDown.get()) {
             if (isDeadlineReached(session, state, handle)) {
                 return;
             }
-            LoopAction redisAction = pollRedisStep(session, closed, state, subscription);
+            LoopAction redisAction = pollRedisStep(session, state, subscription, handle);
             if (redisAction == LoopAction.STOP) {
                 return;
+            }
+            if (subscription != null && subscription.consumeEventPending()) {
+                replayPersistedEvents(session, session.sessionId);
             }
             if (redisAction == LoopAction.CONTINUE_IMMEDIATELY) {
                 continue;
             }
-            if (closed.get() || shuttingDown.get() || isDeadlineReached(session, state, handle)) {
+            if (handle.isClosed() || shuttingDown.get() || isDeadlineReached(session, state, handle)) {
                 return;
             }
             if (!runPeriodicReconcile(session, state)) {
@@ -508,9 +505,9 @@ public class RunStreamService implements DisposableBean {
 
     private LoopAction pollRedisStep(
             SseSession session,
-            AtomicBoolean closed,
             PumpState state,
-            @Nullable Subscription subscription)
+            @Nullable Subscription subscription,
+            ActiveSseHandle handle)
             throws IOException, InterruptedException {
         if (redisTemplate == null) {
             notifyRedisUnavailableAndBackoff(session, state, subscription);
@@ -518,16 +515,15 @@ public class RunStreamService implements DisposableBean {
         }
         try {
             String streamKey = RunStreamProtocol.streamKey(session.runId);
-            Range<String> range =
-                    session.lastRedisId != null && !"0-0".equals(session.lastRedisId)
-                            ? Range.rightUnbounded(Range.Bound.exclusive(session.lastRedisId))
-                            : Range.unbounded();
+            Range<String> range = session.lastRedisId != null && !"0-0".equals(session.lastRedisId)
+                    ? Range.rightUnbounded(Range.Bound.exclusive(session.lastRedisId))
+                    : Range.unbounded();
             List<MapRecord<String, Object, Object>> records = redisTemplate
                     .opsForStream()
                     .range(streamKey, range, Limit.limit().count(readCount));
             state.redisUnavailableNotified = false;
             if (records == null || records.isEmpty()) {
-                awaitNextNotification(closed, state, subscription);
+                awaitNextNotification(handle, state, subscription);
                 return LoopAction.PROCEED;
             }
             BatchResult result = processStreamBatch(session, records);
@@ -552,9 +548,9 @@ public class RunStreamService implements DisposableBean {
     }
 
     private void awaitNextNotification(
-            AtomicBoolean closed, PumpState state, @Nullable Subscription subscription)
+            ActiveSseHandle handle, PumpState state, @Nullable Subscription subscription)
             throws InterruptedException {
-        if (closed.get() || shuttingDown.get()) {
+        if (handle.isClosed() || shuttingDown.get()) {
             return;
         }
         long remainingMs = state.deadlineMs - System.currentTimeMillis();
@@ -853,13 +849,6 @@ public class RunStreamService implements DisposableBean {
         if (RunStreamProtocol.KIND_EPOCH_STARTED.equals(kind)) {
             return liveMode && parseLongOr(fields.get("execution_epoch"), -1L) > session.executionEpoch;
         }
-        if (RunStreamProtocol.KIND_RUN_EVENT.equals(kind)) {
-            long seq = parseLongOr(fields.get("sequence"), 0L);
-            if ((liveMode && seq == 0L) || seq > session.cursor) {
-                replayPersistedEvents(session, session.sessionId);
-            }
-            return false;
-        }
         long entryEpoch = parseLongOr(fields.get("execution_epoch"), -1L);
         if (liveMode && entryEpoch > session.executionEpoch) {
             return true;
@@ -1157,13 +1146,16 @@ public class RunStreamService implements DisposableBean {
 
     private static final class ActiveSseHandle {
         final SseEmitter emitter;
-        final AtomicBoolean closed;
-        final AtomicBoolean timeoutLogged = new AtomicBoolean(false);
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final AtomicBoolean timeoutLogged = new AtomicBoolean(false);
         volatile Subscription subscription;
 
-        ActiveSseHandle(SseEmitter emitter, AtomicBoolean closed) {
+        ActiveSseHandle(SseEmitter emitter) {
             this.emitter = emitter;
-            this.closed = closed;
+        }
+
+        boolean isClosed() {
+            return closed.get();
         }
 
         boolean markTimeoutLogged() {

@@ -12,11 +12,9 @@ public record RunStreamProperties(
         @DefaultValue("100") int readCount,
         @DefaultValue("16777216") long maxPayloadBytesPerRun,
         @DefaultValue("1048576") long maxBatchBytes,
-        @DefaultValue("7") int epochRetentionDays,
         @DefaultValue("1800000") long maxConnectionDurationMs,
         @DefaultValue("500") int maxConnections,
-        @DefaultValue("10") int maxConnectionsPerUser,
-        @DefaultValue("1") int notifyPubSubConnections) {
+        @DefaultValue("10") int maxConnectionsPerUser) {
 
     public static RunStreamProperties defaults() {
         return new RunStreamProperties(
@@ -27,10 +25,8 @@ public record RunStreamProperties(
                 100,
                 16L * 1024L * 1024L,
                 1024L * 1024L,
-                7,
                 1_800_000L,
                 500,
-                10,
-                1);
+                10);
     }
 }

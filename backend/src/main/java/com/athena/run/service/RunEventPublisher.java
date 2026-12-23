@@ -22,7 +22,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Run 事件持久化发布器：序列单调递增写入 run_events 表，并通过 Redis Streams 实时追加增量与业务通知。
+ * Run 事件持久化发布器：序列单调递增写入 run_events 表，通过 Redis Streams 实时追加流式增量，
+ * 业务事件仅在事务提交后通过 Pub/Sub 发送唤醒通知。
  */
 @Component
 public class RunEventPublisher {
@@ -49,81 +50,61 @@ public class RunEventPublisher {
         return depth != null && depth > 0;
     }
 
-    /**
-     * 若当前处于活跃事务中则注册事务提交后回调，否则立即执行。
-     */
-    public static void afterCommit(Runnable action) {
-        CommonUtils.runAfterCommit(action);
-    }
 
     /**
-     * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
+     * KEYS: [1]=metaKey, [2]=streamKey
      * ARGV: [1]=epoch, [2]=deltaSeq, [3]=roundNo, [4]=kind, [5]=text,
-     * [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId, [9]=notifyChannel
+     * [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId
      */
     private static final DefaultRedisScript<String> APPEND_DELTA_SCRIPT = new DefaultRedisScript<>(
-            "local current = redis.call('GET', KEYS[1]) "
+            "if redis.call('EXISTS', KEYS[1]) == 0 then return 'INCOMPLETE' end "
+                    + "local current = redis.call('HGET', KEYS[1], 'execution_epoch') "
                     + "if not current or current ~= ARGV[1] then return 'REJECTED' end "
-                    + "if redis.call('EXISTS', KEYS[2]) == 0 then return 'INCOMPLETE' end "
-                    + "local completeness = redis.call('HGET', KEYS[2], 'completeness') "
+                    + "local completeness = redis.call('HGET', KEYS[1], 'completeness') "
                     + "if completeness ~= 'complete' then return 'INCOMPLETE' end "
-                    + "local lastSeqStr = redis.call('HGET', KEYS[2], 'last_delta_seq') or '0' "
+                    + "local lastSeqStr = redis.call('HGET', KEYS[1], 'last_delta_seq') or '0' "
                     + "local lastSeq = tonumber(lastSeqStr) or 0 "
                     + "local deltaSeq = tonumber(ARGV[2]) "
                     + "if not deltaSeq then return 'GAP' end "
                     + "if deltaSeq == lastSeq then "
-                    + "  local prevId = redis.call('HGET', KEYS[2], 'last_delta_stream_id') or '' "
+                    + "  local prevId = redis.call('HGET', KEYS[1], 'last_delta_stream_id') or '' "
                     + "  return 'DUP|' .. prevId "
                     + "end "
                     + "if deltaSeq ~= lastSeq + 1 then "
-                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'sequence_gap') "
+                    + "  redis.call('HSET', KEYS[1], 'completeness', 'incomplete', 'incomplete_reason', 'sequence_gap') "
                     + "  return 'GAP' "
                     + "end "
-                    + "local curBytes = tonumber(redis.call('HGET', KEYS[2], 'payload_bytes') or '0') or 0 "
+                    + "local curBytes = tonumber(redis.call('HGET', KEYS[1], 'payload_bytes') or '0') or 0 "
                     + "local addBytes = tonumber(ARGV[6]) or 0 "
                     + "local maxBytes = tonumber(ARGV[7]) or 16777216 "
                     + "if curBytes + addBytes > maxBytes then "
-                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'capacity_exceeded') "
+                    + "  redis.call('HSET', KEYS[1], 'completeness', 'incomplete', 'incomplete_reason', 'capacity_exceeded') "
                     + "  return 'CAPACITY' "
                     + "end "
-                    + "local streamId = redis.call('XADD', KEYS[3], '*', "
+                    + "local streamId = redis.call('XADD', KEYS[2], '*', "
                     + "  'kind', ARGV[4], "
                     + "  'run_id', ARGV[8], "
                     + "  'execution_epoch', ARGV[1], "
                     + "  'round_no', ARGV[3], "
                     + "  'delta_sequence', ARGV[2], "
                     + "  'text', ARGV[5]) "
-                    + "redis.call('HSET', KEYS[2], "
+                    + "redis.call('HSET', KEYS[1], "
                     + "  'payload_bytes', tostring(curBytes + addBytes), "
                     + "  'last_delta_seq', ARGV[2], "
                     + "  'last_delta_stream_id', streamId) "
-                    + "redis.call('PUBLISH', ARGV[9], ARGV[8]) "
+                    + "redis.call('PUBLISH', '" + RunStreamProtocol.NOTIFY_CHANNEL + "', ARGV[8]) "
                     + "return 'OK|' .. streamId",
             String.class);
 
     /**
-     * KEYS: [1]=streamKey
-     * ARGV: [1]=runId, [2]=sequence, [3]=notifyChannel
-     */
-    private static final DefaultRedisScript<Long> APPEND_RUN_EVENT_SCRIPT = new DefaultRedisScript<>(
-            "redis.call('XADD', KEYS[1], '*', "
-                    + "  'kind', 'run_event', "
-                    + "  'run_id', ARGV[1], "
-                    + "  'sequence', ARGV[2]) "
-                    + "redis.call('PUBLISH', ARGV[3], ARGV[1]) "
-                    + "return 1",
-            Long.class);
-
-    /**
-     * KEYS: [1]=metaKey, [2]=streamKey, [3]=epochKey
+     * KEYS: [1]=metaKey, [2]=streamKey
      * ARGV: [1]=ttlSeconds, [2]=reclaimedEpoch
      */
     private static final DefaultRedisScript<Long> APPLY_TTL_SCRIPT = new DefaultRedisScript<>(
             "local ttl = tonumber(ARGV[1]) or 86400 "
                     + "if ARGV[2] ~= '' then "
-                    + "  local current = redis.call('GET', KEYS[3]) "
+                    + "  local current = redis.call('HGET', KEYS[1], 'execution_epoch') "
                     + "  if current and current ~= ARGV[2] then return 0 end "
-                    + "  if current then redis.call('DEL', KEYS[3]) end "
                     + "end "
                     + "for i = 1, 2 do "
                     + "  if redis.call('EXISTS', KEYS[i]) == 1 and redis.call('TTL', KEYS[i]) == -1 then "
@@ -134,13 +115,13 @@ public class RunEventPublisher {
             Long.class);
 
     /**
-     * KEYS: [1]=epochKey, [2]=metaKey
+     * KEYS: [1]=metaKey
      * ARGV: [1]=executionEpoch, [2]=reason
      */
     private static final DefaultRedisScript<Long> MARK_INCOMPLETE_SCRIPT = new DefaultRedisScript<>(
-            "local current = redis.call('GET', KEYS[1]) "
-                    + "if current and current == ARGV[1] and redis.call('EXISTS', KEYS[2]) == 1 then "
-                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', ARGV[2]) "
+            "local current = redis.call('HGET', KEYS[1], 'execution_epoch') "
+                    + "if current and current == ARGV[1] then "
+                    + "  redis.call('HSET', KEYS[1], 'completeness', 'incomplete', 'incomplete_reason', ARGV[2]) "
                     + "  return 1 "
                     + "end "
                     + "return 0",
@@ -152,7 +133,6 @@ public class RunEventPublisher {
     private final Clock clock;
     private final long maxPayloadBytes;
     private final long terminalRetentionSeconds;
-    private final int notifyPubSubConnections;
 
     RunEventPublisher(
             RunMapper runMapper,
@@ -176,7 +156,6 @@ public class RunEventPublisher {
         RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
         this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
         this.terminalRetentionSeconds = Math.max(60L, (long) effective.terminalRetentionHours() * 3600L);
-        this.notifyPubSubConnections = Math.max(1, effective.notifyPubSubConnections());
     }
 
     public long getMaxPayloadBytes() {
@@ -184,7 +163,7 @@ public class RunEventPublisher {
     }
 
     /**
-     * 原子递增事件序号并持久化写入 run_events，随后在事务提交后尽力追加到 Redis Stream（无 Redis 时安全降级）。
+     * 原子递增事件序号并持久化写入 run_events，随后在事务提交后尽力通过 Pub/Sub 唤醒 SSE 订阅者（无 Redis 时安全降级）。
      */
     @Transactional(rollbackFor = Exception.class)
     public RunEventEntity publish(
@@ -193,7 +172,7 @@ public class RunEventPublisher {
     }
 
     /**
-     * 原子递增事件序号并持久化写入 run_events；仅当允许实时广播时才追加到 Redis Stream。
+     * 原子递增事件序号并持久化写入 run_events；仅当允许实时广播时才发送 Pub/Sub 唤醒通知。
      */
     @Transactional(rollbackFor = Exception.class)
     public RunEventEntity publish(
@@ -218,8 +197,8 @@ public class RunEventPublisher {
 
         boolean shouldBroadcast = realtimeBroadcast && !isRealtimeSuppressed();
         if (shouldBroadcast) {
-            // 若处于活跃事务中，延迟至事务提交后再追加 Redis Stream，防止订阅端在事务提交前查库读不到事件
-            afterCommit(() -> publishRealtimeNotification(event));
+            // 延迟至事务提交后再发通知，防止订阅端在事务提交前查库读不到事件
+            CommonUtils.runAfterCommit(() -> publishRealtimeNotification(event));
         }
         return event;
     }
@@ -246,7 +225,6 @@ public class RunEventPublisher {
         }
         long payloadBytes = text.getBytes(StandardCharsets.UTF_8).length + DELTA_FRAME_OVERHEAD_BYTES;
         List<String> keys = List.of(
-                RunStreamProtocol.epochKey(runId),
                 RunStreamProtocol.metaKey(runId),
                 RunStreamProtocol.streamKey(runId));
         String epochArg = Long.toString(executionEpoch);
@@ -267,8 +245,7 @@ public class RunEventPublisher {
                         text,
                         bytesArg,
                         maxBytesArg,
-                        runId,
-                        RunStreamProtocol.notifyChannel(runId, notifyPubSubConnections));
+                        runId);
                 return result != null && (result.startsWith("OK|") || result.startsWith("DUP|"));
             } catch (Exception e) {
                 if (attempt == 0) {
@@ -304,8 +281,7 @@ public class RunEventPublisher {
         try {
             redisTemplate.execute(
                     APPLY_TTL_SCRIPT,
-                    List.of(RunStreamProtocol.metaKey(runId), RunStreamProtocol.streamKey(runId),
-                            RunStreamProtocol.epochKey(runId)),
+                    List.of(RunStreamProtocol.metaKey(runId), RunStreamProtocol.streamKey(runId)),
                     Long.toString(terminalRetentionSeconds),
                     reclaimedEpoch == null ? "" : reclaimedEpoch.toString());
         } catch (Exception e) {
@@ -320,7 +296,7 @@ public class RunEventPublisher {
         try {
             redisTemplate.execute(
                     MARK_INCOMPLETE_SCRIPT,
-                    List.of(RunStreamProtocol.epochKey(runId), RunStreamProtocol.metaKey(runId)),
+                    List.of(RunStreamProtocol.metaKey(runId)),
                     Long.toString(executionEpoch),
                     reason != null ? reason : "unknown");
         } catch (Exception ignored) {
@@ -333,15 +309,12 @@ public class RunEventPublisher {
             return;
         }
         try {
-            redisTemplate.execute(
-                    APPEND_RUN_EVENT_SCRIPT,
-                    List.of(RunStreamProtocol.streamKey(event.getRunId())),
-                    event.getRunId(),
-                    Long.toString(event.getSequence()),
-                    RunStreamProtocol.notifyChannel(event.getRunId(), notifyPubSubConnections));
+            redisTemplate.convertAndSend(
+                    RunStreamProtocol.NOTIFY_CHANNEL,
+                    RunStreamProtocol.formatEventNotifyPayload(event.getRunId()));
         } catch (Exception e) {
             // Redis 异常不影响已提交的数据库事件，SSE 会通过周期对账从 PostgreSQL 补齐
-            log.warn("run_event_redis_append_failed run_id={} err={}", event.getRunId(), e.getMessage());
+            log.warn("run_event_redis_notify_failed run_id={} err={}", event.getRunId(), e.getMessage());
         }
     }
 }

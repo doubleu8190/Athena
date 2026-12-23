@@ -33,6 +33,14 @@ public class RunStreamNotificationHub {
     }
 
     public void notifyRun(String runId) {
+        notifyInternal(runId, false);
+    }
+
+    public void notifyRunEvent(String runId) {
+        notifyInternal(runId, true);
+    }
+
+    private void notifyInternal(String runId, boolean hasEvent) {
         if (runId == null || runId.isBlank()) {
             return;
         }
@@ -41,14 +49,14 @@ public class RunStreamNotificationHub {
             return;
         }
         for (RunWakeupSignal signal : set) {
-            signal.wake();
+            signal.wake(hasEvent);
         }
     }
 
     public void wakeAll() {
         for (Set<RunWakeupSignal> set : subscribersByRunId.values()) {
             for (RunWakeupSignal signal : set) {
-                signal.wake();
+                signal.wake(false);
             }
         }
     }
@@ -74,14 +82,29 @@ public class RunStreamNotificationHub {
         private final ReentrantLock lock = new ReentrantLock();
         private final Condition condition = lock.newCondition();
         private boolean signaled;
+        private boolean eventPending;
 
-        void wake() {
+        void wake(boolean hasEvent) {
             lock.lock();
             try {
+                if (hasEvent) {
+                    eventPending = true;
+                }
                 if (!signaled) {
                     signaled = true;
                     condition.signalAll();
                 }
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        boolean consumeEventPending() {
+            lock.lock();
+            try {
+                boolean pending = eventPending;
+                eventPending = false;
+                return pending;
             } finally {
                 lock.unlock();
             }
@@ -129,8 +152,12 @@ public class RunStreamNotificationHub {
             return signal.await(timeoutMs);
         }
 
+        public boolean consumeEventPending() {
+            return signal.consumeEventPending();
+        }
+
         public void wake() {
-            signal.wake();
+            signal.wake(false);
         }
 
         @Override

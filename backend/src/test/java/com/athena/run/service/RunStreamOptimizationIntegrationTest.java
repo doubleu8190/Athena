@@ -89,73 +89,192 @@ class RunStreamOptimizationIntegrationTest {
     }
 
     @Test
-    void multiShardPubSubRoutesDistinctRunIdsToConfiguredContainers() throws Exception {
+    void pubSubEventNotifyTriggersPersistedEventReplayWithoutStreamWrite() throws Exception {
         Clock clock = Clock.fixed(RunIntegrationTestSupport.DEFAULT_NOW, ZoneOffset.UTC);
         RunIntegrationTestSupport.withIsolatedPgAndRedis(
-                "run_sse_opt_shards",
+                "run_sse_opt_evnotify",
                 clock,
                 props -> props.runStream
-                        .notifyPubSubConnections(2)
                         .readBlockMs(5_000L)
                         .reconcileIntervalMs(60_000L)
                         .heartbeatIntervalMs(60_000L),
                 ctx -> {
                     Instant now = ctx.clock().instant();
-                    String shard0Run = findRunIdForShard(0, 2);
-                    String shard1Run = findRunIdForShard(1, 2);
-                    ctx.trackRunRedisKeys(shard0Run);
-                    ctx.trackRunRedisKeys(shard1Run);
-
+                    String runId = "run_evn_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
                     RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
                     RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
-                    for (String runId : new String[] {shard0Run, shard1Run}) {
-                        RunIntegrationTestSupport.seedRun(
-                                ctx.transactionTemplate(),
-                                ctx.jdbc(),
-                                runId,
-                                "ses_1",
-                                "usr_1",
-                                RunStatus.RUNNING,
-                                0,
-                                null,
-                                "worker_1",
-                                1L,
-                                now.plusSeconds(60),
-                                now);
-                        assertThat(ctx.epochRegistry().register(runId, "worker_1", 1L)).isTrue();
-                    }
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_1",
+                            1L,
+                            now.plusSeconds(60),
+                            now);
+                    assertThat(ctx.epochRegistry().register(runId, "worker_1", 1L)).isTrue();
 
                     List<String> frames = new CopyOnWriteArrayList<>();
                     RunStreamService service = capturingService(ctx, ctx.notificationHub(), frames);
                     try {
-                        service.streamRun("ses_1", "usr_1", shard0Run, null);
-                        service.streamRun("ses_1", "usr_1", shard1Run, null);
+                        service.streamRun("ses_1", "usr_1", runId, null);
                         awaitCondition(
-                                () -> frames.stream().anyMatch(
-                                        f -> f.contains("event:bootstrap_complete")
-                                                && f.contains(shard0Run))
-                                        && frames.stream().anyMatch(
-                                                f -> f.contains("event:bootstrap_complete")
-                                                        && f.contains(shard1Run)),
+                                () -> frames.stream().anyMatch(f -> f.contains("event:bootstrap_complete")),
                                 2_000L);
 
-                        assertThat(ctx.eventPublisher().publishEphemeral(
-                                shard0Run, 1L, 1, 1L, RunStreamProtocol.KIND_TEXT_DELTA, "s0"))
-                                .isTrue();
-                        assertThat(ctx.eventPublisher().publishEphemeral(
-                                shard1Run, 1L, 1, 1L, RunStreamProtocol.KIND_TEXT_DELTA, "s1"))
-                                .isTrue();
+                        long streamSizeBefore = ctx.redis().opsForStream().size(RunStreamProtocol.streamKey(runId));
+                        ctx.eventPublisher().publish(
+                                runId,
+                                "ses_1",
+                                com.athena.run.enums.RunEventType.RUN_STARTED,
+                                java.util.Map.of("run_id", runId));
 
+                        awaitCondition(
+                                () -> frames.stream().anyMatch(f -> f.contains("event:run_event")),
+                                1_000L);
+                        // run_event 不再写入 Redis Stream
+                        assertThat(ctx.redis().opsForStream().size(RunStreamProtocol.streamKey(runId)))
+                                .isEqualTo(streamSizeBefore);
+                    } finally {
+                        service.destroy();
+                        awaitCondition(() -> service.activeConnectionCount() == 0, 2_000L);
+                    }
+                });
+    }
+
+    @Test
+    void tokenWakeupsDoNotQueryRunEventsTable() throws Exception {
+        Clock clock = Clock.fixed(RunIntegrationTestSupport.DEFAULT_NOW, ZoneOffset.UTC);
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_sse_opt_tok_nodb",
+                clock,
+                props -> props.runStream
+                        .readBlockMs(5_000L)
+                        .reconcileIntervalMs(60_000L)
+                        .heartbeatIntervalMs(60_000L),
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_tok_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_1",
+                            1L,
+                            now.plusSeconds(60),
+                            now);
+                    assertThat(ctx.epochRegistry().register(runId, "worker_1", 1L)).isTrue();
+
+                    List<String> frames = new CopyOnWriteArrayList<>();
+                    RunStreamService service = capturingService(ctx, ctx.notificationHub(), frames);
+                    try {
+                        service.streamRun("ses_1", "usr_1", runId, null);
+                        awaitCondition(
+                                () -> frames.stream().anyMatch(f -> f.contains("event:bootstrap_complete")),
+                                2_000L);
+
+                        ctx.resetQueryCounts();
+                        for (int i = 1; i <= 10; i++) {
+                            assertThat(ctx.eventPublisher().publishEphemeral(
+                                    runId, 1L, 1, i, RunStreamProtocol.KIND_TEXT_DELTA, "chunk-" + i))
+                                    .isTrue();
+                        }
                         awaitCondition(
                                 () -> frames.stream().anyMatch(
                                         f -> f.contains("event:text_delta")
-                                                && f.contains(shard0Run)
-                                                && f.contains("\"text\":\"s0\""))
-                                        && frames.stream().anyMatch(
-                                                f -> f.contains("event:text_delta")
-                                                        && f.contains(shard1Run)
-                                                        && f.contains("\"text\":\"s1\"")),
-                                1_000L);
+                                                && f.contains("\"text\":\"chunk-10\"")),
+                                2_000L);
+
+                        assertThat(ctx.queryCount(
+                                "com.athena.run.mapper.RunEventMapper.listAfterSequence"))
+                                .isZero();
+                    } finally {
+                        service.destroy();
+                        awaitCondition(() -> service.activeConnectionCount() == 0, 2_000L);
+                    }
+                });
+    }
+
+    @Test
+    void multipleRapidRunEventsAreReplayedInAscendingSequenceOrderWithoutDuplicates()
+            throws Exception {
+        Clock clock = Clock.fixed(RunIntegrationTestSupport.DEFAULT_NOW, ZoneOffset.UTC);
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_sse_opt_ev_order",
+                clock,
+                props -> props.runStream
+                        .readBlockMs(5_000L)
+                        .reconcileIntervalMs(60_000L)
+                        .heartbeatIntervalMs(60_000L),
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    String runId = "run_evo_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            runId,
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "worker_1",
+                            1L,
+                            now.plusSeconds(60),
+                            now);
+                    assertThat(ctx.epochRegistry().register(runId, "worker_1", 1L)).isTrue();
+
+                    List<String> frames = new CopyOnWriteArrayList<>();
+                    RunStreamService service = capturingService(ctx, ctx.notificationHub(), frames);
+                    try {
+                        service.streamRun("ses_1", "usr_1", runId, null);
+                        awaitCondition(
+                                () -> frames.stream().anyMatch(f -> f.contains("event:bootstrap_complete")),
+                                2_000L);
+
+                        ctx.eventPublisher().publish(
+                                runId,
+                                "ses_1",
+                                com.athena.run.enums.RunEventType.RUN_STARTED,
+                                java.util.Map.of("marker", "ev1"));
+                        ctx.eventPublisher().publish(
+                                runId,
+                                "ses_1",
+                                com.athena.run.enums.RunEventType.CONTEXT_COMPRESSION_STARTED,
+                                java.util.Map.of("marker", "ev2"));
+                        ctx.eventPublisher().publish(
+                                runId,
+                                "ses_1",
+                                com.athena.run.enums.RunEventType.CONTEXT_COMPRESSION_COMPLETED,
+                                java.util.Map.of("marker", "ev3"));
+
+                        awaitCondition(
+                                () -> frames.stream()
+                                        .filter(f -> f.contains("event:run_event"))
+                                        .count() == 3L,
+                                2_000L);
+
+                        List<String> markers = frames.stream()
+                                .filter(f -> f.contains("event:run_event"))
+                                .map(f -> f.contains("ev1") ? "ev1" : f.contains("ev2") ? "ev2" : "ev3")
+                                .toList();
+                        assertThat(markers).containsExactly("ev1", "ev2", "ev3");
                     } finally {
                         service.destroy();
                         awaitCondition(() -> service.activeConnectionCount() == 0, 2_000L);
@@ -609,16 +728,6 @@ class RunStreamOptimizationIntegrationTest {
         void triggerCompletion() {
             for (Runnable callback : completionCallbacks) {
                 callback.run();
-            }
-        }
-    }
-
-    private static String findRunIdForShard(int targetShard, int shardCount) {
-        AtomicInteger i = new AtomicInteger(0);
-        while (true) {
-            String candidate = "run_shard_" + i.incrementAndGet() + "_" + UUID.randomUUID();
-            if (Math.floorMod(candidate.hashCode(), shardCount) == targetShard) {
-                return candidate;
             }
         }
     }

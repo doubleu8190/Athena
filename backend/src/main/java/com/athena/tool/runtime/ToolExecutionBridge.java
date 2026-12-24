@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.execution.ExecutionControl;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,33 @@ public interface ToolExecutionBridge {
             String toolName,
             String argumentsJson,
             String toolCallRecordId,
-            ToolOptions options) {
+            ToolOptions options,
+            ExecutionControl control) {
+
+        public ToolExecutionContext {
+            control = control != null ? control : ExecutionControl.NONE;
+        }
+
+        public ToolExecutionContext(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String protocolToolCallId,
+                String toolName,
+                String argumentsJson,
+                String toolCallRecordId,
+                ToolOptions options) {
+            this(
+                    runId,
+                    sessionId,
+                    ownerId,
+                    protocolToolCallId,
+                    toolName,
+                    argumentsJson,
+                    toolCallRecordId,
+                    options,
+                    ExecutionControl.NONE);
+        }
     }
 
     record ToolInterceptTarget(boolean externalMcp, String sideEffectLevel) {

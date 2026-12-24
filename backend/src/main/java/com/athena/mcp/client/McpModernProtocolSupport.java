@@ -477,6 +477,12 @@ final class McpModernProtocolSupport {
     private static <T> T awaitWithinDeadline(
             Mono<T> operation, long deadlineNanos, boolean discovery) {
         Duration remaining = remainingTimeout(deadlineNanos, discovery);
+        com.athena.common.execution.ExecutionControl control = discovery
+                ? com.athena.common.execution.ExecutionControl.NONE
+                : McpAwaitSupport.currentControl();
+        if (control != com.athena.common.execution.ExecutionControl.NONE) {
+            return McpAwaitSupport.awaitWithControl(operation, remaining, control, discovery);
+        }
         try {
             return operation.block(remaining);
         } catch (IllegalStateException e) {

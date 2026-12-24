@@ -25,6 +25,7 @@ import (
 var (
 	ErrInvalidRequest = errors.New("sandbox_request_invalid")
 	ErrBusy           = errors.New("sandbox_busy")
+	ErrCancelled      = errors.New("sandbox_cancelled")
 )
 
 const (
@@ -85,6 +86,22 @@ func (r ExecuteResponse) outcomeLabel() string {
 	}
 }
 
+type activeExecution struct {
+	mu          sync.Mutex
+	cancel      context.CancelFunc
+	containerID string
+	cancelled   bool
+}
+
+func (a *activeExecution) isCancelled() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cancelled
+}
+
 type SandboxExecutor struct {
 	cfg                Config
 	docker             DockerClient
@@ -92,6 +109,9 @@ type SandboxExecutor struct {
 	metrics            *GatewayMetrics
 	admission          *AdmissionController
 	removeRetryBackoff time.Duration
+
+	activeMu    sync.Mutex
+	activeExecs map[string]*activeExecution
 
 	pendingMu      sync.Mutex
 	pendingRemoves map[string]struct{}
@@ -111,6 +131,7 @@ func NewSandboxExecutor(cfg Config, docker DockerClient) *SandboxExecutor {
 		metrics:            metrics,
 		admission:          NewAdmissionController(cfg.MaxInflightRequests, cfg.MaxInflightBytes, metrics),
 		removeRetryBackoff: 200 * time.Millisecond,
+		activeExecs:        make(map[string]*activeExecution),
 		pendingRemoves:     make(map[string]struct{}),
 	}
 }
@@ -223,12 +244,27 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	execCtx, cancelExec := context.WithDeadline(ctx, time.Now().Add(plan.timeout+e.cfg.LifecycleOverhead))
 	defer cancelExec()
 
+	active := &activeExecution{cancel: cancelExec}
+	e.activeMu.Lock()
+	e.activeExecs[plan.executionID] = active
+	e.activeMu.Unlock()
+	defer func() {
+		e.activeMu.Lock()
+		if e.activeExecs[plan.executionID] == active {
+			delete(e.activeExecs, plan.executionID)
+		}
+		e.activeMu.Unlock()
+	}()
+
 	// Acquire a concurrency slot before decoding payloads and building the staging archive.
 	releaseSlot, queueMs, err := e.acquireSlot(ctx, execCtx)
 	timings.queueMs = queueMs
 	if err != nil {
 		if errors.Is(err, ErrBusy) {
 			outcome = "busy"
+		} else if active.isCancelled() || errors.Is(execCtx.Err(), context.Canceled) {
+			outcome = "cancelled"
+			return ExecuteResponse{}, ErrCancelled
 		}
 		return ExecuteResponse{}, err
 	}
@@ -260,8 +296,16 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	cancelCreate()
 	timings.createMs = time.Since(createStart).Milliseconds()
 	if err != nil {
+		if active.isCancelled() || errors.Is(execCtx.Err(), context.Canceled) {
+			outcome = "cancelled"
+			return ExecuteResponse{}, ErrCancelled
+		}
 		return ExecuteResponse{}, err
 	}
+	active.mu.Lock()
+	active.containerID = containerID
+	alreadyCancelled := active.cancelled
+	active.mu.Unlock()
 	defer func() {
 		rmStart := time.Now()
 		rmCtx, cancelRm := context.WithTimeout(context.Background(), 5*time.Second)
@@ -277,6 +321,11 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 		}
 		timings.removeMs = time.Since(rmStart).Milliseconds()
 	}()
+	if alreadyCancelled {
+		e.killContainerIndependent(containerID)
+		outcome = "cancelled"
+		return ExecuteResponse{}, ErrCancelled
+	}
 
 	putStart := time.Now()
 	putCtx, cancelPut := stageCtx(execCtx, 30*time.Second)
@@ -337,13 +386,17 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 
 	timedOut := false
 	if waitErr != nil {
-		if errors.Is(waitErr, context.DeadlineExceeded) && ctx.Err() == nil {
+		if errors.Is(waitErr, context.DeadlineExceeded) && ctx.Err() == nil && !active.isCancelled() {
 			timedOut = true
 			statusCode = -1
 			e.killContainerIndependent(containerID)
 		} else {
 			e.killContainerIndependent(containerID)
 			abortAttach()
+			if active.isCancelled() || errors.Is(execCtx.Err(), context.Canceled) {
+				outcome = "cancelled"
+				return ExecuteResponse{}, ErrCancelled
+			}
 			return ExecuteResponse{}, waitErr
 		}
 	}
@@ -435,6 +488,50 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	}
 	outcome = resp.outcomeLabel()
 	return resp, nil
+}
+
+func (e *SandboxExecutor) Cancel(ctx context.Context, executionID string) (bool, error) {
+	execID := strings.TrimSpace(executionID)
+	if !isSafeIdentifier(execID) {
+		return false, fmt.Errorf("%w: invalid execution_id", ErrInvalidRequest)
+	}
+
+	e.activeMu.Lock()
+	active := e.activeExecs[execID]
+	e.activeMu.Unlock()
+	if active != nil {
+		active.mu.Lock()
+		active.cancelled = true
+		cancelFn := active.cancel
+		containerID := active.containerID
+		active.mu.Unlock()
+		if cancelFn != nil {
+			cancelFn()
+		}
+		if containerID != "" {
+			e.killContainerIndependent(containerID)
+		}
+		return true, nil
+	}
+
+	listCtx, cancelList := context.WithTimeout(ctx, 5*time.Second)
+	containers, err := e.docker.ListSandboxContainers(listCtx)
+	cancelList()
+	if err != nil {
+		return false, err
+	}
+	killed := false
+	for _, c := range containers {
+		if c.Labels["athena.execution_id"] != execID {
+			continue
+		}
+		if c.State == "exited" || c.State == "dead" {
+			continue
+		}
+		e.killContainerIndependent(c.ID)
+		killed = true
+	}
+	return killed, nil
 }
 
 func (e *SandboxExecutor) killContainerIndependent(containerID string) {

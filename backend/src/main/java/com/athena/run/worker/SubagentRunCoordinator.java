@@ -732,6 +732,7 @@ public class SubagentRunCoordinator {
                     child.getSessionId(),
                     RunEventType.RUN_CANCELLING,
                     Map.of("run_id", child.getId(), "status", RunStatus.CANCELLING.value()));
+            eventPublisher.publishCancelNotification(child.getId());
             return;
         }
         runMapper.update(

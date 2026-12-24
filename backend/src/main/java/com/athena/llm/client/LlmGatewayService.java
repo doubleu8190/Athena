@@ -1,5 +1,6 @@
 package com.athena.llm.client;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.LlmProperties;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -86,8 +87,11 @@ public class LlmGatewayService implements LlmClient {
             RuntimeModelProfile runtime,
             LlmRequest request,
             LlmStreamListener listener,
-            BooleanSupplier cancellationCheck,
-            Duration requestedCancelPollInterval) {
+            ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        if (effectiveControl.isCancelled()) {
+            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
+        }
         validateStreamPreconditions(runtime);
         LlmProtocol protocol = resolveProtocol(runtime);
         LlmProviderDriver driver = resolveDriver(runtime);
@@ -97,11 +101,9 @@ public class LlmGatewayService implements LlmClient {
 
         int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(runtime, request);
         int readTimeoutSec = resolveStreamReadTimeoutSeconds(runtime, request, totalTimeoutSec);
-        Duration effectivePoll =
-                requestedCancelPollInterval != null ? requestedCancelPollInterval : cancelPollInterval;
 
         try (LlmRateLimiter.Permit ignored =
-                rateLimiter.acquire(buildAcquireRequest(runtime, false, cancellationCheck))) {
+                rateLimiter.acquire(buildAcquireRequest(runtime, false, effectiveControl::isCancelled))) {
             return adapter.stream(
                     runtime,
                     request,
@@ -110,8 +112,7 @@ public class LlmGatewayService implements LlmClient {
                     extraHeaders,
                     readTimeoutSec,
                     totalTimeoutSec,
-                    cancellationCheck,
-                    effectivePoll);
+                    effectiveControl);
         } catch (LlmClientException ex) {
             logGatewayError("stream", runtime, protocol, ex);
             throw ex;

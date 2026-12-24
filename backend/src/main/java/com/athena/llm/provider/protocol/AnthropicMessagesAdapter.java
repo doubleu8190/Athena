@@ -32,6 +32,7 @@ import com.anthropic.models.messages.ToolChoiceAuto;
 import com.anthropic.models.messages.ToolUseBlock;
 import com.anthropic.models.messages.Usage;
 import com.athena.config.HttpClientConfig;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.llm.client.LlmClientException;
 import com.athena.llm.client.LlmCompleteResult;
 import com.athena.llm.client.LlmFinishReason;
@@ -65,7 +66,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BooleanSupplier;
 import okhttp3.Call;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -154,8 +154,11 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
             Map<String, String> extraHeaders,
             int readTimeoutSeconds,
             int totalTimeoutSeconds,
-            BooleanSupplier cancellationCheck,
-            Duration cancelPollInterval) {
+            ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        if (effectiveControl.isCancelled()) {
+            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
+        }
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicBoolean totalTimedOut = new AtomicBoolean(false);
         AtomicReference<Call> activeCallRef = new AtomicReference<>();
@@ -172,16 +175,12 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                 totalTimedOut);
         MessageCreateParams params = buildParams(runtime, request);
 
-        ScheduledFuture<?> cancelFuture = watchdog.scheduleCancellationWatch(
-                cancellationCheck,
-                cancelPollInterval,
-                cancelPollInterval,
-                cancelled,
-                activeCallRef,
-                activeStreamRef);
         ScheduledFuture<?> totalTimeoutFuture = watchdog.scheduleTotalTimeout(
                 totalTimeoutSeconds, totalTimedOut, activeCallRef, activeStreamRef);
-        try {
+        try (AutoCloseable cancelGuard = effectiveControl.bind(() -> {
+            cancelled.set(true);
+            watchdog.abortActiveStream(activeCallRef, activeStreamRef);
+        })) {
             return consumeStream(
                     sdkClient, params, listener, cancelled, totalTimedOut, activeStreamRef);
         } catch (LlmClientException e) {
@@ -189,7 +188,6 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         } catch (Exception e) {
             throw mapSdkException(e, cancelled.get(), totalTimedOut.get());
         } finally {
-            watchdog.cancelFutureSafely(cancelFuture);
             watchdog.cancelFutureSafely(totalTimeoutFuture);
         }
     }

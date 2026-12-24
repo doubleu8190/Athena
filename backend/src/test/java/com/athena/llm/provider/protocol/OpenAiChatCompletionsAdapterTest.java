@@ -151,8 +151,7 @@ class OpenAiChatCompletionsAdapterTest {
                 Map.of(),
                 10,
                 10,
-                () -> false,
-                Duration.ofMillis(50));
+                com.athena.common.execution.ExecutionControl.NONE);
 
         assertEquals("think", result.reasoningContent());
         assertEquals("ok", result.content());

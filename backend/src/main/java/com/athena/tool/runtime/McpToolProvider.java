@@ -224,7 +224,7 @@ public class McpToolProvider implements ToolProvider {
                     ToolExecutionResult.error("mcp_call_failed", "MCP 工具调用失败。"), 1, false);
         }
         String operatorId = resolveOperatorId(execCtx, args);
-        return invokeMcpWithRetry(tool, config, secrets, allowRetry, args, operatorId);
+        return invokeMcpWithRetry(tool, config, secrets, allowRetry, args, operatorId, execCtx);
     }
 
     private static String resolveOperatorId(ToolExecutionContext execCtx, Map<String, Object> args) {
@@ -246,8 +246,10 @@ public class McpToolProvider implements ToolProvider {
             Map<String, String> secrets,
             boolean allowRetry,
             Map<String, Object> args,
-            String operatorId) {
+            String operatorId,
+            ToolExecutionContext execCtx) {
         Duration configuredTimeout = getCallTimeout();
+        var control = execCtx != null ? execCtx.control() : com.athena.common.execution.ExecutionControl.NONE;
         return retryExecutor.execute(
                 allowRetry,
                 true,
@@ -255,6 +257,7 @@ public class McpToolProvider implements ToolProvider {
                 "MCP 工具调用失败。",
                 "mcp_call_failed",
                 "MCP 工具调用失败。",
+                control,
                 remainingTimeout -> {
                     Duration callTimeout = resolveCallTimeout(configuredTimeout, allowRetry, remainingTimeout);
                     JsonNode resultNode = mcpTransportClient.callTool(
@@ -265,7 +268,8 @@ public class McpToolProvider implements ToolProvider {
                             args,
                             callTimeout,
                             allowRetry,
-                            operatorId);
+                            operatorId,
+                            control);
                     return buildMcpExecutionResult(tool, resultNode);
                 });
     }

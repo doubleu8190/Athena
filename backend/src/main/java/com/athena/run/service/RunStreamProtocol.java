@@ -21,6 +21,7 @@ public final class RunStreamProtocol {
     public static final String KIND_REASONING_DELTA = "reasoning_delta";
     public static final String NOTIFY_CHANNEL = "athena:run:stream-notify";
     public static final String EVENT_NOTIFY_PREFIX = "ev:";
+    public static final String CANCEL_NOTIFY_PREFIX = "cancel:";
 
     private RunStreamProtocol() {}
 
@@ -34,6 +35,10 @@ public final class RunStreamProtocol {
 
     public static String formatEventNotifyPayload(String runId) {
         return EVENT_NOTIFY_PREFIX + runId;
+    }
+
+    public static String formatCancelNotifyPayload(String runId) {
+        return CANCEL_NOTIFY_PREFIX + runId;
     }
 
     public static String formatCursor(String instanceId, String redisStreamId) {

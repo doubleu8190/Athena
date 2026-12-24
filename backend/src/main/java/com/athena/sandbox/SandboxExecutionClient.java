@@ -1,5 +1,6 @@
 package com.athena.sandbox;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 
@@ -9,6 +10,10 @@ import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 public interface SandboxExecutionClient {
 
     SandboxExecutionResult execute(SandboxExecutionRequest request);
+
+    default SandboxExecutionResult execute(SandboxExecutionRequest request, ExecutionControl control) {
+        return execute(request);
+    }
 
     boolean isRemote();
 

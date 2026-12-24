@@ -304,6 +304,21 @@ public class RunEventPublisher {
         }
     }
 
+    public void publishCancelNotification(String runId) {
+        if (redisTemplate == null || runId == null || runId.isBlank()) {
+            return;
+        }
+        CommonUtils.runAfterCommit(() -> {
+            try {
+                redisTemplate.convertAndSend(
+                        RunStreamProtocol.NOTIFY_CHANNEL,
+                        RunStreamProtocol.formatCancelNotifyPayload(runId));
+            } catch (Exception e) {
+                log.warn("run_cancel_redis_notify_failed run_id={} err={}", runId, e.getMessage());
+            }
+        });
+    }
+
     private void publishRealtimeNotification(RunEventEntity event) {
         if (redisTemplate == null) {
             return;

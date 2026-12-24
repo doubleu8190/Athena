@@ -331,7 +331,29 @@ public final class SandboxModels {
             String ownerId,
             String toolCallRecordId,
             List<String> runInputFileIds,
-            Map<String, Object> arguments) {
+            Map<String, Object> arguments,
+            com.athena.common.execution.ExecutionControl control) {
+
+        public SandboxToolInvocation {
+            control = control != null ? control : com.athena.common.execution.ExecutionControl.NONE;
+        }
+
+        public SandboxToolInvocation(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String toolCallRecordId,
+                List<String> runInputFileIds,
+                Map<String, Object> arguments) {
+            this(
+                    runId,
+                    sessionId,
+                    ownerId,
+                    toolCallRecordId,
+                    runInputFileIds,
+                    arguments,
+                    com.athena.common.execution.ExecutionControl.NONE);
+        }
     }
 
     /**

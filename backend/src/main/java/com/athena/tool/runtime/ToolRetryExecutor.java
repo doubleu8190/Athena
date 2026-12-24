@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.ToolProperties;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.web.DomainException;
@@ -57,35 +58,105 @@ public class ToolRetryExecutor {
             String nonTransientExceptionCode,
             String nonTransientExceptionMessage,
             RetryableInvocation invocation) {
+        return execute(
+                allowRetry,
+                catchNonTransientExceptions,
+                transientErrorCode,
+                transientErrorMessage,
+                nonTransientExceptionCode,
+                nonTransientExceptionMessage,
+                ExecutionControl.NONE,
+                invocation);
+    }
+
+    public ToolExecutionResult execute(
+            boolean allowRetry,
+            boolean catchNonTransientExceptions,
+            String transientErrorCode,
+            String transientErrorMessage,
+            String nonTransientExceptionCode,
+            String nonTransientExceptionMessage,
+            ExecutionControl control,
+            RetryableInvocation invocation) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
         ToolRetryPolicy policy = this.retryPolicy;
         int maxAttempts = allowRetry ? 1 + policy.maxRetries() : 1;
         long deadlineNanos = nanoTimeSource.getAsLong() + policy.totalTimeoutMs() * 1_000_000L;
 
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
-            long remainingMs = Math.max(100L, (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L);
-            ToolExecutionResult terminal = null;
-            try {
-                ToolExecutionResult result = invocation.invoke(Duration.ofMillis(remainingMs));
-                boolean transientErr = !result.success() && policy.isTransientErrorCode(result.errorCode());
-                if (result.success() || !shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
-                    terminal = withRetryMetadata(result, attempt + 1, transientErr);
-                }
-            } catch (DomainException de) {
-                boolean transientErr = policy.isTransientException(de) || policy.isTransientErrorCode(de.getCode());
-                if (!shouldBackoffAndRetry(policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos)) {
-                    terminal = withRetryMetadata(ToolExecutionResult.error(de.getCode(), nonTransientExceptionMessage), attempt + 1, transientErr);
-                }
-            } catch (Exception ex) {
-                terminal = resolveUnexpectedException(
-                        policy, ex, attempt, maxAttempts, deadlineNanos, allowRetry,
-                        catchNonTransientExceptions, transientErrorCode, transientErrorMessage,
-                        nonTransientExceptionCode, nonTransientExceptionMessage);
+            if (isCancelled(effectiveControl)) {
+                return cancelledResult(attempt + 1);
             }
+            long remainingMs = Math.max(100L, (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L);
+            ToolExecutionResult terminal = runSingleAttempt(
+                    policy, allowRetry, catchNonTransientExceptions, transientErrorCode,
+                    transientErrorMessage, nonTransientExceptionCode, nonTransientExceptionMessage,
+                    effectiveControl, attempt, maxAttempts, deadlineNanos, remainingMs, invocation);
             if (terminal != null) {
                 return terminal;
             }
         }
         return withRetryMetadata(ToolExecutionResult.error(transientErrorCode, transientErrorMessage), maxAttempts, true);
+    }
+
+    private ToolExecutionResult runSingleAttempt(
+            ToolRetryPolicy policy,
+            boolean allowRetry,
+            boolean catchNonTransientExceptions,
+            String transientErrorCode,
+            String transientErrorMessage,
+            String nonTransientExceptionCode,
+            String nonTransientExceptionMessage,
+            ExecutionControl control,
+            int attempt,
+            int maxAttempts,
+            long deadlineNanos,
+            long remainingMs,
+            RetryableInvocation invocation) {
+        try {
+            ToolExecutionResult result = invocation.invoke(Duration.ofMillis(remainingMs));
+            if (isCancelled(control)) {
+                return cancelledResult(attempt + 1);
+            }
+            boolean transientErr = !result.success() && policy.isTransientErrorCode(result.errorCode());
+            if (result.success() || !shouldBackoffAndRetry(
+                    policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos, control)) {
+                return withRetryMetadata(result, attempt + 1, transientErr);
+            }
+            return null;
+        } catch (DomainException de) {
+            if (isCancelled(control)) {
+                return cancelledResult(attempt + 1);
+            }
+            boolean transientErr = policy.isTransientException(de) || policy.isTransientErrorCode(de.getCode());
+            if (!shouldBackoffAndRetry(
+                    policy, allowRetry, transientErr, attempt, maxAttempts, deadlineNanos, control)) {
+                return withRetryMetadata(
+                        ToolExecutionResult.error(de.getCode(), nonTransientExceptionMessage),
+                        attempt + 1,
+                        transientErr);
+            }
+            return null;
+        } catch (Exception ex) {
+            if (isCancelled(control)) {
+                return cancelledResult(attempt + 1);
+            }
+            return resolveUnexpectedException(
+                    policy, ex, attempt, maxAttempts, deadlineNanos, allowRetry,
+                    catchNonTransientExceptions, transientErrorCode, transientErrorMessage,
+                    nonTransientExceptionCode, nonTransientExceptionMessage, control);
+        }
+    }
+
+    private static boolean isCancelled(ExecutionControl control) {
+        return control.isCancelled() || Thread.currentThread().isInterrupted();
+    }
+
+    private static ToolExecutionResult cancelledResult(int attempts) {
+        return withRetryMetadata(
+                ToolExecutionResult.error("tool_cancelled", "工具调用已取消。"),
+                attempts,
+                false);
     }
 
     private ToolExecutionResult resolveUnexpectedException(
@@ -99,10 +170,14 @@ public class ToolRetryExecutor {
             String transientErrorCode,
             String transientErrorMessage,
             String nonTransientExceptionCode,
-            String nonTransientExceptionMessage) {
+            String nonTransientExceptionMessage,
+            ExecutionControl control) {
         boolean transientEx = policy.isTransientException(ex);
-        if (shouldBackoffAndRetry(policy, allowRetry, transientEx, attempt, maxAttempts, deadlineNanos)) {
+        if (shouldBackoffAndRetry(policy, allowRetry, transientEx, attempt, maxAttempts, deadlineNanos, control)) {
             return null;
+        }
+        if (isCancelled(control)) {
+            return cancelledResult(attempt + 1);
         }
         if (transientEx) {
             return withRetryMetadata(ToolExecutionResult.error(transientErrorCode, transientErrorMessage), attempt + 1, true);
@@ -119,9 +194,10 @@ public class ToolRetryExecutor {
             boolean isTransient,
             int attempt,
             int maxAttempts,
-            long deadlineNanos) {
+            long deadlineNanos,
+            ExecutionControl control) {
         long remainingMs = (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L;
-        if (!allowRetry || !isTransient || attempt >= maxAttempts - 1 || remainingMs <= 0L) {
+        if (isCancelled(control) || !allowRetry || !isTransient || attempt >= maxAttempts - 1 || remainingMs <= 0L) {
             return false;
         }
         long backoffMs = policy.computeBackoffMs(attempt, remainingMs);
@@ -131,7 +207,7 @@ public class ToolRetryExecutor {
         if (!sleepBackoff(backoffMs)) {
             return false;
         }
-        return (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L > 0L;
+        return !isCancelled(control) && (deadlineNanos - nanoTimeSource.getAsLong()) / 1_000_000L > 0L;
     }
 
     private boolean sleepBackoff(long millis) {

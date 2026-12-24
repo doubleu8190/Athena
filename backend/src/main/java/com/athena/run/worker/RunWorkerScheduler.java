@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import com.athena.common.Ids;
+import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.properties.RunWorkerProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,6 +53,7 @@ public class RunWorkerScheduler {
     private final RunSnapshotService runSnapshotService;
     private final TransactionTemplate transactionTemplate;
     private final RunContextSnapshotStore snapshotStore;
+    private final RunExecutionControlRegistry controlRegistry;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean accepting = new AtomicBoolean(false);
@@ -73,6 +76,35 @@ public class RunWorkerScheduler {
             RunToolCallMapper runToolCallMapper,
             RunInputRequestMapper runInputRequestMapper,
             @Nullable RunContextSnapshotStore snapshotStore) {
+        this(
+                runMapper,
+                runExecutor,
+                runWorkerProperties,
+                subagentRunCoordinator,
+                streamEpochRegistry,
+                eventPublisher,
+                runSnapshotService,
+                transactionTemplate,
+                runToolCallMapper,
+                runInputRequestMapper,
+                snapshotStore,
+                new RunExecutionControlRegistry());
+    }
+
+    @Autowired
+    public RunWorkerScheduler(
+            RunMapper runMapper,
+            RunExecutor runExecutor,
+            RunWorkerProperties runWorkerProperties,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunStreamEpochRegistry streamEpochRegistry,
+            RunEventPublisher eventPublisher,
+            RunSnapshotService runSnapshotService,
+            TransactionTemplate transactionTemplate,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            @Nullable RunContextSnapshotStore snapshotStore,
+            @Nullable RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -84,6 +116,7 @@ public class RunWorkerScheduler {
         this.runSnapshotService = runSnapshotService;
         this.transactionTemplate = transactionTemplate;
         this.snapshotStore = snapshotStore;
+        this.controlRegistry = controlRegistry != null ? controlRegistry : new RunExecutionControlRegistry();
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.workerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -138,6 +171,7 @@ public class RunWorkerScheduler {
             if (inFlightCount > 0) {
                 log.warn("run_worker_shutdown_drain_timeout worker_id={} remaining_runs={}",
                         workerId, inFlightCount);
+                controlRegistry.signalAll(ExecutionStopReason.SHUTDOWN);
                 activeHeartbeatThreads.forEach(Thread::interrupt);
                 activeExecThreads.forEach(Thread::interrupt);
             }
@@ -348,6 +382,7 @@ public class RunWorkerScheduler {
         AtomicBoolean active = new AtomicBoolean(true);
         long epoch = run.effectiveEpoch(1L);
         long heartbeatMs = Math.max(1000L, props.heartbeatSeconds() * 1000L);
+        controlRegistry.register(run, execThread);
 
         Thread heartbeatThread = Thread.ofVirtual()
                 .name("athena-run-hb-", 0)
@@ -359,18 +394,24 @@ public class RunWorkerScheduler {
                                     if (!active.get() || !heartbeatRunning.get()) {
                                         break;
                                     }
-                                    int renewed = runMapper.renewLease(
+                                    RunStatus status = runMapper.renewLeaseAndGetStatus(
                                             run.getId(),
                                             workerId,
                                             epoch,
-                                            Math.max(5, props.leaseSeconds()));
-                                    if (renewed == 0 && active.get()) {
-                                        // 租约续期失败（已被回收或代次变更）：立即中断工作虚拟线程，中止在途流阻塞
+                                            Math.max(5, props.leaseSeconds()),
+                                            Math.max(1, props.cancelGraceSeconds()));
+                                    if (status == RunStatus.CANCELLING) {
+                                        controlRegistry.signalCancel(
+                                                run.getId(), ExecutionStopReason.USER_CANCELLED);
+                                    } else if (status == null && active.get()) {
+                                        // 租约续期失败（已被回收、取消宽限期已过或代次变更）：触发控制信号中止在途阻塞
                                         log.warn(
                                                 "run_lease_lost_interrupting_worker run_id={} worker_id={} epoch={}",
                                                 run.getId(),
                                                 workerId,
                                                 epoch);
+                                        controlRegistry.signalCancel(
+                                                run.getId(), ExecutionStopReason.LEASE_LOST);
                                         execThread.interrupt();
                                         break;
                                     }
@@ -388,6 +429,7 @@ public class RunWorkerScheduler {
 
         synchronized (drainMonitor) {
             if (!heartbeatRunning.get()) {
+                controlRegistry.unregister(run.getId(), epoch);
                 concurrencyLimiter.release();
                 return;
             }
@@ -423,6 +465,7 @@ public class RunWorkerScheduler {
         } finally {
             active.set(false);
             heartbeatThread.interrupt();
+            controlRegistry.unregister(run.getId(), epoch);
             synchronized (drainMonitor) {
                 activeExecThreads.remove(execThread);
                 activeHeartbeatThreads.remove(heartbeatThread);

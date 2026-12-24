@@ -2,6 +2,7 @@ package com.athena.run.worker;
 
 import com.athena.common.BuiltinToolIds;
 import com.athena.common.Ids;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.service.SessionFileService;
@@ -71,6 +72,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -131,6 +133,7 @@ public class ToolRoundCoordinator {
     private final int maxToolResultContextChars;
     private final SessionFileService sessionFileService;
     private final BooleanSupplier sandboxAvailableSupplier;
+    private final RunExecutionControlRegistry controlRegistry;
 
     public ToolRoundCoordinator(
             RunMapper runMapper,
@@ -150,6 +153,47 @@ public class ToolRoundCoordinator {
             TransactionTemplate transactionTemplate,
             @Nullable SessionFileService sessionFileService,
             @Nullable SandboxToolExecutor sandboxToolExecutor) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                conversationMessageMapper,
+                sessionMapper,
+                executionMessageWriter,
+                toolBridge,
+                eventPublisher,
+                subagentRunCoordinator,
+                contextAssembler,
+                snapshotStore,
+                clock,
+                runWorkerProperties,
+                llmProperties,
+                transactionTemplate,
+                sessionFileService,
+                sandboxToolExecutor,
+                null);
+    }
+
+    @Autowired
+    public ToolRoundCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            SessionMapper sessionMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            ToolExecutionBridge toolBridge,
+            RunEventPublisher eventPublisher,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextAssembler contextAssembler,
+            @Nullable RunContextSnapshotStore snapshotStore,
+            Clock clock,
+            RunWorkerProperties runWorkerProperties,
+            LlmProperties llmProperties,
+            TransactionTemplate transactionTemplate,
+            @Nullable SessionFileService sessionFileService,
+            @Nullable SandboxToolExecutor sandboxToolExecutor,
+            @Nullable RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -173,6 +217,18 @@ public class ToolRoundCoordinator {
                 : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
         this.sessionFileService = sessionFileService;
         this.sandboxAvailableSupplier = sandboxToolExecutor != null ? sandboxToolExecutor::isAvailable : () -> false;
+        this.controlRegistry = controlRegistry;
+    }
+
+    private ExecutionControl resolveControl(RunEntity run) {
+        if (controlRegistry == null || run == null || run.getId() == null) {
+            return ExecutionControl.NONE;
+        }
+        return controlRegistry.getOrNone(run.getId());
+    }
+
+    private boolean isCancelled(RunEntity run, ExecutionControl control) {
+        return control.isCancelled() || runMapper.isRunOrParentCancelled(run);
     }
 
     public ToolRoundOutcome executeRound(
@@ -611,15 +667,19 @@ public class ToolRoundCoordinator {
 
     private BatchExecutionResult executeSequentially(
             RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        ExecutionControl control = resolveControl(run);
         Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
         for (RunnableToolTask task : tasks) {
-            if (runMapper.isRunOrParentCancelled(run)) {
+            if (isCancelled(run, control)) {
+                Thread.interrupted();
                 return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
             }
             ToolExecutionResult singleRes = executeAndRecordToolCall(run, task, options, null);
-            if (singleRes == null || Thread.currentThread().isInterrupted()) {
+            if (singleRes == null || Thread.currentThread().isInterrupted() || control.isCancelled()) {
                 Thread.interrupted();
-                return new BatchExecutionResult(interruptedRound(run), Map.of());
+                return new BatchExecutionResult(
+                        control.isCancelled() ? ToolRoundOutcome.CANCELLED : interruptedRound(run),
+                        Map.of());
             }
             resultsBySlot.put(task.slotIndex(), singleRes);
         }
@@ -628,13 +688,14 @@ public class ToolRoundCoordinator {
 
     private BatchExecutionResult executeConcurrently(
             RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        ExecutionControl control = resolveControl(run);
         boolean suppressRealtime = RunEventPublisher.isRealtimeSuppressed();
         Semaphore concurrencyLimiter = new Semaphore(toolConcurrency);
         AtomicBoolean batchAborted = new AtomicBoolean(false);
         CountDownLatch doneLatch = new CountDownLatch(tasks.size());
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         List<Future<ToolExecutionResult>> futures = new ArrayList<>(tasks.size());
-        try {
+        try (AutoCloseable cancelGuard = control.bind(() -> abortBatch(batchAborted, futures, executor))) {
             for (RunnableToolTask task : tasks) {
                 futures.add(
                         executor.submit(
@@ -650,16 +711,27 @@ public class ToolRoundCoordinator {
 
             long pollMs = Math.max(20L, cancelPollInterval.toMillis());
             while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
-                if (runMapper.isRunOrParentCancelled(run)) {
+                if (isCancelled(run, control)) {
                     abortBatch(batchAborted, futures, executor);
                     return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
                 }
+            }
+            if (control.isCancelled() || batchAborted.get()) {
+                return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
             }
             return collectConcurrentResults(run, tasks, futures, batchAborted, executor);
         } catch (InterruptedException ie) {
             abortBatch(batchAborted, futures, executor);
             Thread.interrupted();
-            return new BatchExecutionResult(interruptedRound(run), Map.of());
+            return new BatchExecutionResult(
+                    control.isCancelled() ? ToolRoundOutcome.CANCELLED : interruptedRound(run),
+                    Map.of());
+        } catch (Exception ex) {
+            abortBatch(batchAborted, futures, executor);
+            if (ex instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new IllegalStateException("工具并发执行失败", ex);
         } finally {
             if (!batchAborted.get()) {
                 executor.shutdown();
@@ -816,7 +888,8 @@ public class ToolRoundCoordinator {
                 entity.getFunctionName(),
                 task.argumentsJson(),
                 entity.getId(),
-                options);
+                options,
+                resolveControl(run));
         try {
             return task.prepared() != null
                     ? toolBridge.executePreparedToolCall(task.prepared(), context)

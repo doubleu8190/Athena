@@ -1,6 +1,8 @@
 package com.athena.run.worker;
 
 import com.athena.common.Ids;
+import com.athena.common.execution.ExecutionControl;
+import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
@@ -59,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -89,6 +92,50 @@ public class RunExecutor {
     private final RunReasoningService reasoningService;
     private final ToolRetryPolicy toolRetryPolicy;
     private final TransactionTemplate transactionTemplate;
+    private final RunExecutionControlRegistry controlRegistry;
+
+    public RunExecutor(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            SessionMapper sessionMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            ModelProfileService modelProfileService,
+            LlmClient llmClient,
+            ToolExecutionBridge toolBridge,
+            ToolRoundCoordinator toolRoundCoordinator,
+            RunEventPublisher eventPublisher,
+            AutoTitleService autoTitleService,
+            Clock clock,
+            RunWorkerProperties runWorkerProperties,
+            LlmProperties llmProperties,
+            ToolProperties toolProperties,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextAssembler contextAssembler,
+            RunReasoningService reasoningService,
+            TransactionTemplate transactionTemplate) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                sessionMapper,
+                conversationMessageMapper,
+                executionMessageWriter,
+                modelProfileService,
+                llmClient,
+                toolBridge,
+                toolRoundCoordinator,
+                eventPublisher,
+                autoTitleService,
+                clock,
+                runWorkerProperties,
+                llmProperties,
+                toolProperties,
+                subagentRunCoordinator,
+                contextAssembler,
+                reasoningService,
+                transactionTemplate,
+                null);
+    }
 
     @Autowired
     public RunExecutor(
@@ -110,7 +157,8 @@ public class RunExecutor {
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
             RunReasoningService reasoningService,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            @Nullable RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
@@ -131,6 +179,7 @@ public class RunExecutor {
         this.reasoningService = reasoningService;
         this.toolRetryPolicy = ToolRetryPolicy.from(toolProperties);
         this.transactionTemplate = transactionTemplate;
+        this.controlRegistry = controlRegistry;
     }
 
     /**
@@ -142,7 +191,10 @@ public class RunExecutor {
     }
 
     public void execute(RunEntity run, boolean streamAllowed, RunExecutionOptions options) {
-        ExecutionState state = ExecutionState.create(run, streamAllowed);
+        ExecutionControl control = controlRegistry != null
+                ? controlRegistry.getOrNone(run.getId())
+                : ExecutionControl.NONE;
+        ExecutionState state = ExecutionState.create(run, streamAllowed, control);
         try {
             eventPublisher.publish(
                     state.runId,
@@ -182,7 +234,7 @@ public class RunExecutor {
             if (outcome.aborted()) {
                 return;
             }
-            if (runMapper.isRunOrParentCancelled(run)) {
+            if (isCancelled(run, state)) {
                 flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
                 markCancelled(run);
                 return;
@@ -224,8 +276,12 @@ public class RunExecutor {
         }
     }
 
+    private boolean isCancelled(RunEntity run, ExecutionState state) {
+        return state.control.isCancelled() || runMapper.isRunOrParentCancelled(run);
+    }
+
     private boolean checkEntryGuards(RunEntity run, ExecutionState state) {
-        if (runMapper.isRunOrParentCancelled(run)) {
+        if (isCancelled(run, state)) {
             markCancelled(run);
             return false;
         }
@@ -289,7 +345,7 @@ public class RunExecutor {
     private LoopOutcome runLlmRounds(LoopContext ctx, ExecutionState state) {
         for (int i = 0; i < state.remainingRounds; i++) {
             int round = (int) state.usedRounds;
-            if (runMapper.isRunOrParentCancelled(ctx.run)) {
+            if (isCancelled(ctx.run, state)) {
                 flushUsageIfDirtySafely(ctx.run, state.workerId, state.epoch, state.usage);
                 markCancelled(ctx.run);
                 return LoopOutcome.abortedOutcome();
@@ -393,8 +449,7 @@ public class RunExecutor {
                 ctx.modelProfile,
                 req,
                 listener,
-                () -> runMapper.isRunOrParentCancelled(ctx.run),
-                cancelPollInterval);
+                state.control);
         state.llmCallInFlight = false;
         return result;
     }
@@ -490,17 +545,20 @@ public class RunExecutor {
         if ("llm_interrupted".equals(e.getErrorCode())) {
             // 在访问 DB 与 Redis 发布取消事件前必须先清除线程中断标志，避免 Lettuce/JDBC 触发二次中断异常而误走 markFailed
             Thread.interrupted();
-            if (runMapper.isRunOrParentCancelled(run)) {
+            ExecutionStopReason stopReason = state.control.stopReason();
+            if (stopReason == ExecutionStopReason.USER_CANCELLED
+                    || (stopReason == ExecutionStopReason.NONE && runMapper.isRunOrParentCancelled(run))) {
                 log.info("run_llm_cancelled_after_interrupt run_id={}", state.runId);
                 flushAfterException(run, state);
                 markCancelled(run);
             } else {
-                // 非取消场景的中断（如心跳发现租约丢失并主动中断工作线程）：直接退出，严禁 markFailed 覆盖新 owner
+                // 非取消场景的中断（如心跳发现租约丢失、宽限期耗尽或停机排空）：直接退出，严禁覆写新 owner 状态
                 log.warn(
-                        "run_llm_interrupted_abort run_id={} worker_id={} epoch={}",
+                        "run_llm_interrupted_abort run_id={} worker_id={} epoch={} reason={}",
                         state.runId,
                         state.workerId,
-                        state.epoch);
+                        state.epoch,
+                        stopReason);
             }
             return;
         }
@@ -603,8 +661,14 @@ public class RunExecutor {
     private void markCancelled(RunEntity run) {
         Instant now = clock.instant();
         long epoch = run.effectiveEpoch(1L);
-        int updated = runMapper.markCancelledIfOwner(run.getId(), run.getWorkerId(), epoch, now);
-        if (updated == 0) {
+        boolean marked = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            int updated = runMapper.markCancelledIfOwner(run.getId(), run.getWorkerId(), epoch, now);
+            if (updated > 0) {
+                runToolCallMapper.markExecutingRegularCallsUnknown(run.getId(), now);
+            }
+            return updated > 0;
+        }));
+        if (!marked) {
             log.warn(
                     "run_lease_lost_before_cancel run_id={} worker_id={} epoch={}",
                     run.getId(),
@@ -938,6 +1002,7 @@ public class RunExecutor {
         final int remainingRounds;
         final UsageAccumulator usage;
         final boolean streamAllowed;
+        final ExecutionControl control;
         final long startedNanos = System.nanoTime();
         final Map<String, String> rawToolOutputs = new BoundedToolOutputMemory();
         MidRunCompressionState midRunState = MidRunCompressionState.empty();
@@ -948,7 +1013,11 @@ public class RunExecutor {
         boolean emptyResponseRetried;
 
         private ExecutionState(
-                RunEntity run, long usedRounds, int maxRounds, boolean streamAllowed) {
+                RunEntity run,
+                long usedRounds,
+                int maxRounds,
+                boolean streamAllowed,
+                ExecutionControl control) {
             this.runId = run.getId();
             this.sessionId = run.getSessionId();
             this.subagentRun = run.isSubagent();
@@ -960,10 +1029,12 @@ public class RunExecutor {
             this.usage = UsageAccumulator.fromRun(run, usedRounds);
             this.streamAllowed = streamAllowed;
             this.streamOpen = streamAllowed;
+            this.control = control != null ? control : ExecutionControl.NONE;
         }
 
-        static ExecutionState create(RunEntity run, boolean streamAllowed) {
-            return new ExecutionState(run, resolveUsedRounds(run), resolveMaxRounds(run), streamAllowed);
+        static ExecutionState create(RunEntity run, boolean streamAllowed, ExecutionControl control) {
+            return new ExecutionState(
+                    run, resolveUsedRounds(run), resolveMaxRounds(run), streamAllowed, control);
         }
     }
 

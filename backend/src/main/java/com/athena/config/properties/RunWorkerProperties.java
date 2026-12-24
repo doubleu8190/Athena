@@ -21,13 +21,15 @@ public record RunWorkerProperties(
         @DefaultValue("86400") int contextCacheTtlSeconds,
         @DefaultValue("2097152") int contextCacheMaxBytes,
         @DefaultValue("30") int subagentDefaultMaxLlmRequests,
-        @DefaultValue("200") int subagentDefaultTimeoutSeconds) {
+        @DefaultValue("200") int subagentDefaultTimeoutSeconds,
+        @DefaultValue("15") int cancelGraceSeconds) {
 
     public RunWorkerProperties {
         contextCacheTtlSeconds = Math.max(60, contextCacheTtlSeconds);
         contextCacheMaxBytes = Math.max(1024, contextCacheMaxBytes);
         subagentDefaultMaxLlmRequests = Math.max(1, subagentDefaultMaxLlmRequests);
         subagentDefaultTimeoutSeconds = Math.max(1, subagentDefaultTimeoutSeconds);
+        cancelGraceSeconds = Math.max(1, cancelGraceSeconds);
     }
 
     // 保底 50ms 避免高频率空转查询数据库
@@ -65,6 +67,7 @@ public record RunWorkerProperties(
                 86400,
                 2 * 1024 * 1024,
                 8,
-                120);
+                120,
+                15);
     }
 }

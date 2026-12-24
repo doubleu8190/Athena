@@ -127,6 +127,7 @@ athena:
       worker-concurrency: ${ATHENA_RUN_WORKER_CONCURRENCY:4}
       lease-seconds: ${ATHENA_RUN_LEASE_SECONDS:30}
       heartbeat-seconds: ${ATHENA_RUN_HEARTBEAT_SECONDS:5}
+      cancel-grace-seconds: ${ATHENA_RUN_CANCEL_GRACE_SECONDS:15}
       execution-seconds: ${ATHENA_RUN_EXECUTION_SECONDS:300}
       cancel-poll-seconds: ${ATHENA_RUN_CANCEL_POLL_SECONDS:1.0}
       queue-poll-seconds: ${ATHENA_RUN_QUEUE_POLL_SECONDS:1.0}

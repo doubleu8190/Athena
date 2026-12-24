@@ -2,6 +2,7 @@ package com.athena.sandbox;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.enums.SandboxMode;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
@@ -46,6 +47,14 @@ public class DelegatingSandboxExecutionClient implements SandboxExecutionClient 
 
     @Override
     public SandboxExecutionResult execute(SandboxExecutionRequest request) {
-        return isRemote() ? remoteClient.execute(request) : localClient.execute(request);
+        return execute(request, ExecutionControl.NONE);
+    }
+
+    @Override
+    public SandboxExecutionResult execute(SandboxExecutionRequest request, ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        return isRemote()
+                ? remoteClient.execute(request, effectiveControl)
+                : localClient.execute(request, effectiveControl);
     }
 }

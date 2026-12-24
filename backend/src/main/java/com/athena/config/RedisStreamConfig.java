@@ -1,8 +1,10 @@
 package com.athena.config;
 
 import com.athena.access.service.AccessPolicyService;
+import com.athena.common.execution.ExecutionStopReason;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.run.service.RunStreamProtocol;
+import com.athena.run.worker.RunExecutionControlRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,14 +30,18 @@ public class RedisStreamConfig {
     public RedisPubSubRegistrar redisPubSubRegistrar(
             ObjectProvider<RedisConnectionFactory> connectionFactoryProvider,
             ObjectProvider<RunStreamNotificationHub> notificationHubProvider,
-            ObjectProvider<AccessPolicyService> accessPolicyServiceProvider) {
+            ObjectProvider<AccessPolicyService> accessPolicyServiceProvider,
+            ObjectProvider<RunExecutionControlRegistry> controlRegistryProvider) {
         RedisConnectionFactory connectionFactory = connectionFactoryProvider.getIfAvailable();
         RunStreamNotificationHub notificationHub = notificationHubProvider.getIfAvailable();
         AccessPolicyService accessPolicyService = accessPolicyServiceProvider.getIfAvailable();
-        if (connectionFactory == null || (notificationHub == null && accessPolicyService == null)) {
+        RunExecutionControlRegistry controlRegistry = controlRegistryProvider.getIfAvailable();
+        if (connectionFactory == null
+                || (notificationHub == null && accessPolicyService == null && controlRegistry == null)) {
             return null;
         }
-        return new RedisPubSubRegistrar(connectionFactory, notificationHub, accessPolicyService);
+        return new RedisPubSubRegistrar(
+                connectionFactory, notificationHub, accessPolicyService, controlRegistry);
     }
 
     public static final class RedisPubSubRegistrar implements SmartLifecycle, DisposableBean {
@@ -45,6 +51,7 @@ public class RedisStreamConfig {
         private final RedisConnectionFactory connectionFactory;
         private final RunStreamNotificationHub notificationHub;
         private final AccessPolicyService accessPolicyService;
+        private final RunExecutionControlRegistry controlRegistry;
         private final AtomicBoolean running = new AtomicBoolean(false);
         private RedisMessageListenerContainer container;
         private ExecutorService subscriptionExecutor;
@@ -53,9 +60,18 @@ public class RedisStreamConfig {
                 RedisConnectionFactory connectionFactory,
                 @Nullable RunStreamNotificationHub notificationHub,
                 @Nullable AccessPolicyService accessPolicyService) {
+            this(connectionFactory, notificationHub, accessPolicyService, null);
+        }
+
+        public RedisPubSubRegistrar(
+                RedisConnectionFactory connectionFactory,
+                @Nullable RunStreamNotificationHub notificationHub,
+                @Nullable AccessPolicyService accessPolicyService,
+                @Nullable RunExecutionControlRegistry controlRegistry) {
             this.connectionFactory = connectionFactory;
             this.notificationHub = notificationHub;
             this.accessPolicyService = accessPolicyService;
+            this.controlRegistry = controlRegistry;
         }
 
         public synchronized int getContainerCount() {
@@ -81,7 +97,7 @@ public class RedisStreamConfig {
                 container.setErrorHandler(err -> log.warn(
                         "redis_pubsub_error err={}",
                         err != null ? err.getMessage() : "unknown"));
-                if (notificationHub != null) {
+                if (notificationHub != null || controlRegistry != null) {
                     container.addMessageListener(
                             (message, pattern) -> handleRunNotify(message.getBody()),
                             ChannelTopic.of(RunStreamProtocol.NOTIFY_CHANNEL));
@@ -132,10 +148,20 @@ public class RedisStreamConfig {
         }
 
         public void handleRunNotify(byte[] body) {
-            if (notificationHub == null || body == null || body.length == 0) {
+            if (body == null || body.length == 0) {
                 return;
             }
             String payload = new String(body, StandardCharsets.UTF_8);
+            if (payload.startsWith(RunStreamProtocol.CANCEL_NOTIFY_PREFIX)) {
+                if (controlRegistry != null) {
+                    String runId = payload.substring(RunStreamProtocol.CANCEL_NOTIFY_PREFIX.length());
+                    controlRegistry.signalCancel(runId, ExecutionStopReason.USER_CANCELLED);
+                }
+                return;
+            }
+            if (notificationHub == null) {
+                return;
+            }
             if (payload.startsWith(RunStreamProtocol.EVENT_NOTIFY_PREFIX)) {
                 notificationHub.notifyRunEvent(
                         payload.substring(RunStreamProtocol.EVENT_NOTIFY_PREFIX.length()));

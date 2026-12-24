@@ -16,6 +16,11 @@ type errorResponse struct {
 	Message string `json:"message"`
 }
 
+type cancelResponse struct {
+	ExecutionID string `json:"execution_id"`
+	Cancelled   bool   `json:"cancelled"`
+}
+
 func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) http.Handler {
 	mux := http.NewServeMux()
 	auth := func(next http.HandlerFunc) http.HandlerFunc {
@@ -96,6 +101,30 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
+	mux.HandleFunc("POST /v1/executions/{execution_id}/cancel", auth(func(w http.ResponseWriter, r *http.Request) {
+		execID := strings.TrimSpace(r.PathValue("execution_id"))
+		cancelled, err := executor.Cancel(r.Context(), execID)
+		if err != nil {
+			if errors.Is(err, ErrInvalidRequest) {
+				writeJSON(w, http.StatusBadRequest, errorResponse{
+					Error:   "sandbox_request_invalid",
+					Message: err.Error(),
+				})
+				return
+			}
+			log.Printf("sandbox_cancel_error execution_id=%s err=%v", execID, err)
+			writeJSON(w, http.StatusInternalServerError, errorResponse{
+				Error:   "sandbox_internal_error",
+				Message: "failed to cancel sandbox execution",
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, cancelResponse{
+			ExecutionID: execID,
+			Cancelled:   cancelled,
+		})
+	}))
+
 	return mux
 }
 
@@ -125,6 +154,8 @@ func handleExecuteError(w http.ResponseWriter, metrics *GatewayMetrics, err erro
 	switch {
 	case errors.Is(err, ErrInvalidRequest):
 		writeExecuteError(w, metrics, http.StatusBadRequest, "invalid", "sandbox_request_invalid", err.Error())
+	case errors.Is(err, ErrCancelled):
+		writeExecuteError(w, metrics, http.StatusRequestTimeout, "cancelled", "sandbox_cancelled", "sandbox execution cancelled")
 	case errors.Is(err, ErrBusy):
 		writeExecuteError(w, metrics, http.StatusTooManyRequests, "busy", "sandbox_busy", "sandbox concurrency capacity exhausted")
 	case errors.Is(err, ErrRuntimeUnavailable):

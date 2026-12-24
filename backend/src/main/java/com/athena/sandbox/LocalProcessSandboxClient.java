@@ -2,6 +2,7 @@ package com.athena.sandbox;
 
 import com.athena.common.ArchivePaths;
 import com.athena.common.CommonUtils;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
@@ -71,6 +72,15 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
 
     @Override
     public SandboxExecutionResult execute(SandboxExecutionRequest request) {
+        return execute(request, ExecutionControl.NONE);
+    }
+
+    @Override
+    public SandboxExecutionResult execute(SandboxExecutionRequest request, ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        if (effectiveControl.isCancelled()) {
+            throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+        }
         ValidatedRequest validated = validateRequest(request);
         Duration effectiveTimeout = resolveEffectiveTimeout(request.timeout());
         Path workDir = null;
@@ -90,7 +100,11 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
 
             Path scriptFile = resolveEntrypointFile(workDir, effectiveEntrypoint);
             String executable = resolveExecutable(validated.runtime(), effectiveEntrypoint);
-            ProcessResult procResult = runProcess(executable, workDir, scriptFile, paramsJson, effectiveTimeout);
+            ProcessResult procResult = runProcess(
+                    executable, workDir, scriptFile, paramsJson, effectiveTimeout, effectiveControl);
+            if (effectiveControl.isCancelled()) {
+                throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+            }
             ArtifactCollectionResult collected = collectArtifacts(outputsDir);
             return new SandboxExecutionResult(
                     procResult.exitCode(),
@@ -102,7 +116,18 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
                     List.of());
         } catch (DomainException e) {
             throw e;
+        } catch (InterruptedException e) {
+            if (effectiveControl.isCancelled()) {
+                throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+            }
+            Thread.currentThread().interrupt();
+            log.error("local_sandbox_execution_interrupted execution_id={}", validated.executionId(), e);
+            throw new DomainException(
+                    HttpStatus.INTERNAL_SERVER_ERROR, "skill_execution_failed");
         } catch (Exception e) {
+            if (effectiveControl.isCancelled()) {
+                throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+            }
             log.error("local_sandbox_execution_error execution_id={}", validated.executionId(), e);
             throw new DomainException(
                     HttpStatus.INTERNAL_SERVER_ERROR, "skill_execution_failed");
@@ -241,7 +266,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
             Path workDir,
             Path scriptFile,
             String paramsJson,
-            Duration timeout)
+            Duration timeout,
+            ExecutionControl control)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(executable, scriptFile.toString());
         pb.directory(workDir.toFile());
@@ -253,14 +279,27 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         AtomicBoolean truncated = new AtomicBoolean(false);
         Thread readerThread = startOutputReader(process, outputBuf, truncated);
 
-        boolean finished = process.waitFor(Math.max(1L, timeout.toMillis()), TimeUnit.MILLISECONDS);
-        if (!finished) {
+        boolean finished;
+        try (AutoCloseable cancelGuard = control.bind(process::destroyForcibly)) {
+            finished = process.waitFor(Math.max(1L, timeout.toMillis()), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+            readerThread.join(2000);
+            throw e;
+        } catch (Exception e) {
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+            readerThread.join(2000);
+            throw new IOException("sandbox process execution failed", e);
+        }
+        if (!finished || control.isCancelled()) {
             process.destroyForcibly();
             process.waitFor(5, TimeUnit.SECONDS);
             readerThread.join(2000);
             return new ProcessResult(
                     -1,
-                    true,
+                    !control.isCancelled(),
                     outputBuf.toString(StandardCharsets.UTF_8),
                     truncated.get());
         }

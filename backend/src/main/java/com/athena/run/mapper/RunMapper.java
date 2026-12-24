@@ -265,6 +265,27 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("executionEpoch") long executionEpoch,
                         @Param("leaseSeconds") int leaseSeconds);
 
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
+                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} AND runs.worker_id = #{workerId} "
+                        + "AND runs.execution_epoch = #{executionEpoch} "
+                        + "AND (runs.status = 'running' "
+                        + "     OR (runs.status = 'cancelling' "
+                        + "         AND runs.cancel_requested_at IS NOT NULL "
+                        + "         AND runs.cancel_requested_at + make_interval(secs => #{cancelGraceSeconds}) > db_now.ts)) "
+                        + "AND runs.lease_expires_at > db_now.ts "
+                        + "AND (runs.execution_deadline_at IS NULL OR runs.execution_deadline_at > db_now.ts) "
+                        + "RETURNING runs.status")
+        RunStatus renewLeaseAndGetStatus(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("leaseSeconds") int leaseSeconds,
+                        @Param("cancelGraceSeconds") int cancelGraceSeconds);
+
         /**
          * 回收已过期租约的 cancelling Run 为 cancelled 终态并返回受影响行。
          */

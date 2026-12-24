@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
 import com.athena.common.CommonUtils;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.SandboxProperties;
@@ -19,6 +20,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -26,6 +28,8 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Buffer;
 import okio.BufferedSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -33,9 +37,13 @@ import org.springframework.http.HttpStatus;
  */
 public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
+    private static final Logger log = LoggerFactory.getLogger(RemoteHttpSandboxClient.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final long RESPONSE_ENVELOPE_OVERHEAD_BYTES = 8L * 1024 * 1024;
     private static final Duration GATEWAY_OVERHEAD_BUFFER = Duration.ofSeconds(15);
+    private static final Duration CANCEL_REQUEST_TIMEOUT = Duration.ofSeconds(3);
+    private static final RequestBody EMPTY_JSON_BODY =
+            RequestBody.create("{}", HttpClientConfig.JSON_MEDIA_TYPE);
 
     private final SandboxProperties sandboxProperties;
     private final OkHttpClient httpClient;
@@ -80,6 +88,15 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
     @Override
     public SandboxExecutionResult execute(SandboxExecutionRequest request) {
+        return execute(request, ExecutionControl.NONE);
+    }
+
+    @Override
+    public SandboxExecutionResult execute(SandboxExecutionRequest request, ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        if (effectiveControl.isCancelled()) {
+            throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+        }
         if (request == null) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
@@ -111,7 +128,12 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
                     .readTimeout(callTimeout)
                     .build();
 
-            try (Response response = callClient.newCall(httpReq).execute()) {
+            Call call = callClient.newCall(httpReq);
+            try (AutoCloseable cancelGuard = effectiveControl.bind(() -> {
+                call.cancel();
+                cancelRemoteExecutionAsync(endpoint, authToken, request.executionId());
+            });
+                    Response response = call.execute()) {
                 verifyHttpStatus(response.code());
                 ResponseBody body = response.body();
                 if (body == null) {
@@ -124,13 +146,49 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
         } catch (DomainException e) {
             throw e;
         } catch (IOException e) {
+            if (effectiveControl.isCancelled()) {
+                throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+            }
             if (HttpClientConfig.isTimeoutException(e)) {
                 throw new DomainException(HttpStatus.GATEWAY_TIMEOUT, "sandbox_timeout");
             }
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         } catch (Exception e) {
+            if (effectiveControl.isCancelled()) {
+                throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
+            }
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         }
+    }
+
+    private void cancelRemoteExecutionAsync(String endpoint, String authToken, String executionId) {
+        String safeExecId = CommonUtils.trimToNull(executionId);
+        if (safeExecId == null) {
+            return;
+        }
+        String cancelUrl = endpoint.replaceAll("/+$", "") + "/v1/executions/" + safeExecId + "/cancel";
+        Thread.ofVirtual()
+                .name("athena-sandbox-cancel-", 0)
+                .start(() -> {
+                    OkHttpClient cancelClient = httpClient.newBuilder()
+                            .callTimeout(CANCEL_REQUEST_TIMEOUT)
+                            .readTimeout(CANCEL_REQUEST_TIMEOUT)
+                            .build();
+                    Request cancelReq = new Request.Builder()
+                            .url(cancelUrl)
+                            .header("Content-Type", "application/json")
+                            .header("X-Sandbox-Token", authToken)
+                            .post(EMPTY_JSON_BODY)
+                            .build();
+                    try (Response ignored = cancelClient.newCall(cancelReq).execute()) {
+                        // 尽力通知远端网关终止容器
+                    } catch (Exception e) {
+                        log.debug(
+                                "sandbox_remote_cancel_failed execution_id={} err={}",
+                                safeExecId,
+                                e.getMessage());
+                    }
+                });
     }
 
     private static void verifyHttpStatus(int status) {

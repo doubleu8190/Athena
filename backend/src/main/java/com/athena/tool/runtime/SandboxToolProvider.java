@@ -147,7 +147,8 @@ public class SandboxToolProvider implements ToolProvider {
                                 context != null ? context.ownerId() : null,
                                 context != null ? context.toolCallRecordId() : null,
                                 resolvedRun != null ? resolvedRun.inputFileIds() : null,
-                                args);
+                                args,
+                                context != null ? context.control() : null);
                 SandboxToolOutcome outcome = sandboxToolExecutor.execute(invocation);
                 if (!outcome.success()) {
                         return ToolExecutionResult.error(

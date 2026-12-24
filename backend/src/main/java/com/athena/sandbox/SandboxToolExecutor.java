@@ -119,8 +119,12 @@ public class SandboxToolExecutor {
                             script,
                             "{}",
                             timeout,
-                            inputFiles));
+                            inputFiles),
+                    invocation.control());
         } catch (DomainException e) {
+            if ("sandbox_cancelled".equals(e.getCode())) {
+                return SandboxToolOutcome.error("tool_cancelled", "工具调用已取消。");
+            }
             return SandboxToolOutcome.error(e.getCode(), mapSandboxErrorMessage(e.getCode()));
         } catch (Exception e) {
             log.error("sandbox_execute_failed execution_id={}", executionId, e);

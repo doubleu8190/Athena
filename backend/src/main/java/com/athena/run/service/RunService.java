@@ -723,6 +723,7 @@ public class RunService {
                 sessionId,
                 RunEventType.RUN_CANCELLING,
                 Map.of("run_id", runId, "status", RunStatus.CANCELLING.value()));
+        eventPublisher.publishCancelNotification(runId);
         if (isRootRun) {
             subagentRunCoordinator.cascadeCancelChildren(run, now);
         }

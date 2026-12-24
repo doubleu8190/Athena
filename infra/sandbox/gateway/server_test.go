@@ -214,3 +214,154 @@ func TestServerHealthRuntimeCheckAndMetricsAuth(t *testing.T) {
 		t.Fatalf("expected 200 with prometheus metrics, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestServerCancelExecutionAuthAndValidation(t *testing.T) {
+	state := &mockDockerState{rawLogs: makeMuxLogFrame(2, "ok")}
+	dockerClient := newMockDockerClient(state)
+	cfg := baseTestConfig("http://docker.mock")
+	exec := NewSandboxExecutor(cfg, dockerClient)
+	handler := NewHTTPHandler(cfg, dockerClient, exec)
+
+	// 1. Unauthorized without token
+	req := httptest.NewRequest(http.MethodPost, "/v1/executions/sbx_1/cancel", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// 2. Invalid execution_id returns 400
+	req = httptest.NewRequest(http.MethodPost, "/v1/executions/bad$id/cancel", nil)
+	req.Header.Set("X-Sandbox-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid execution_id, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Unknown execution_id returns 200 cancelled=false (idempotent)
+	req = httptest.NewRequest(http.MethodPost, "/v1/executions/sbx_missing/cancel", nil)
+	req.Header.Set("X-Sandbox-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for missing execution, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp cancelResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode cancel response: %v", err)
+	}
+	if resp.Cancelled || resp.ExecutionID != "sbx_missing" {
+		t.Fatalf("unexpected cancel response: %+v", resp)
+	}
+}
+
+func TestServerCancelRunningExecutionAndReplicaFallback(t *testing.T) {
+	// 1. Cancel in-flight local execution
+	state := &mockDockerState{
+		rawLogs:   makeMuxLogFrame(2, "ok"),
+		waitDelay: 5 * time.Second,
+	}
+	dockerClient := newMockDockerClient(state)
+	cfg := baseTestConfig("http://docker.mock")
+	exec := NewSandboxExecutor(cfg, dockerClient)
+	handler := NewHTTPHandler(cfg, dockerClient, exec)
+
+	execDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/v1/execute",
+			bytes.NewBufferString(`{"execution_id":"sbx_live_1","runtime":"python","inline_script":"print(1)","timeout_seconds":10}`),
+		)
+		req.Header.Set("X-Sandbox-Token", "secret-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		execDone <- rec
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state.mu.Lock()
+		started := len(state.startedIDs) > 0
+		state.mu.Unlock()
+		if started {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancelReq := httptest.NewRequest(http.MethodPost, "/v1/executions/sbx_live_1/cancel", nil)
+	cancelReq.Header.Set("X-Sandbox-Token", "secret-token")
+	cancelRec := httptest.NewRecorder()
+	handler.ServeHTTP(cancelRec, cancelReq)
+	if cancelRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on cancel, got %d body=%s", cancelRec.Code, cancelRec.Body.String())
+	}
+	var cResp cancelResponse
+	if err := json.Unmarshal(cancelRec.Body.Bytes(), &cResp); err != nil {
+		t.Fatalf("decode cancel response: %v", err)
+	}
+	if !cResp.Cancelled {
+		t.Fatalf("expected cancelled=true for running execution")
+	}
+
+	select {
+	case execRec := <-execDone:
+		if execRec.Code != http.StatusRequestTimeout {
+			t.Fatalf("expected 408 sandbox_cancelled on execute, got %d body=%s", execRec.Code, execRec.Body.String())
+		}
+		if !strings.Contains(execRec.Body.String(), "sandbox_cancelled") {
+			t.Fatalf("expected sandbox_cancelled error code, got %s", execRec.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cancelled execute request to finish")
+	}
+
+	state.mu.Lock()
+	killed := append([]string(nil), state.killedIDs...)
+	state.mu.Unlock()
+	if len(killed) == 0 {
+		t.Fatalf("expected KillContainer to be called for cancelled execution")
+	}
+
+	// 2. Fallback to Docker label lookup when not tracked in activeExecs
+	replicaState := &mockDockerState{
+		listedContainers: []ContainerSummary{
+			{
+				ID:     "ctr_replica_1",
+				State:  "running",
+				Labels: map[string]string{"athena.execution_id": "sbx_other_replica"},
+			},
+			{
+				ID:     "ctr_replica_dead",
+				State:  "exited",
+				Labels: map[string]string{"athena.execution_id": "sbx_other_replica"},
+			},
+		},
+	}
+	replicaDocker := newMockDockerClient(replicaState)
+	replicaExec := NewSandboxExecutor(cfg, replicaDocker)
+	replicaHandler := NewHTTPHandler(cfg, replicaDocker, replicaExec)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/executions/sbx_other_replica/cancel", nil)
+	req.Header.Set("X-Sandbox-Token", "secret-token")
+	rec := httptest.NewRecorder()
+	replicaHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on replica cancel, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var rResp cancelResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &rResp); err != nil {
+		t.Fatalf("decode replica cancel response: %v", err)
+	}
+	if !rResp.Cancelled {
+		t.Fatalf("expected cancelled=true for replica fallback container")
+	}
+	replicaState.mu.Lock()
+	replicaKilled := append([]string(nil), replicaState.killedIDs...)
+	replicaState.mu.Unlock()
+	if len(replicaKilled) != 1 || replicaKilled[0] != "ctr_replica_1" {
+		t.Fatalf("expected only ctr_replica_1 killed, got %v", replicaKilled)
+	}
+}

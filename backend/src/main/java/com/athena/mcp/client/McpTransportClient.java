@@ -1,6 +1,7 @@
 package com.athena.mcp.client;
 
 import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
@@ -441,9 +442,36 @@ public class McpTransportClient {
             Duration timeout,
             boolean allowOperationRetry,
             String operatorId) {
+        return callTool(
+                serverId,
+                config,
+                secrets,
+                remoteName,
+                arguments,
+                timeout,
+                allowOperationRetry,
+                operatorId,
+                ExecutionControl.NONE);
+    }
+
+    public JsonNode callTool(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            String remoteName,
+            Map<String, Object> arguments,
+            Duration timeout,
+            boolean allowOperationRetry,
+            String operatorId,
+            ExecutionControl control) {
+        ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
+        if (effectiveControl.isCancelled()) {
+            throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "mcp_tool_cancelled");
+        }
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        try (McpIdentitySigner.ScopedOperator ignored = McpIdentitySigner.bindOperator(operatorId)) {
+        try (AutoCloseable controlScope = McpAwaitSupport.bindScope(effectiveControl);
+                McpIdentitySigner.ScopedOperator ignored = McpIdentitySigner.bindOperator(operatorId)) {
             return withPooledClient(
                     serverId,
                     config,
@@ -452,6 +480,10 @@ public class McpTransportClient {
                     false,
                     allowOperationRetry,
                     (client, deadlineNanos) -> client.callTool(remoteName, safeArgs, deadlineNanos));
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("MCP call scope close failed", e);
         }
     }
 
@@ -494,6 +526,10 @@ public class McpTransportClient {
     private static <T> T awaitWithinDeadline(
             Mono<T> operation, long deadlineNanos, boolean discovery) {
         Duration remaining = remainingTimeout(deadlineNanos, discovery);
+        ExecutionControl control = discovery ? ExecutionControl.NONE : McpAwaitSupport.currentControl();
+        if (control != ExecutionControl.NONE) {
+            return McpAwaitSupport.awaitWithControl(operation, remaining, control, discovery);
+        }
         try {
             return operation.block(remaining);
         } catch (IllegalStateException e) {

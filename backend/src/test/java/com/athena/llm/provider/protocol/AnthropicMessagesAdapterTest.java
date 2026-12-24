@@ -253,8 +253,7 @@ class AnthropicMessagesAdapterTest {
                 Map.of(),
                 10,
                 10,
-                () -> false,
-                Duration.ofMillis(50));
+                com.athena.common.execution.ExecutionControl.NONE);
 
         assertEquals("Hi there", result.content());
         assertEquals(List.of("Hi ", "there"), contentChunks);

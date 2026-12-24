@@ -1100,6 +1100,7 @@ public final class TestProperties {
         private int contextCacheMaxBytes;
         private int subagentDefaultMaxLlmRequests;
         private int subagentDefaultTimeoutSeconds;
+        private int cancelGraceSeconds;
 
         private RunWorkerBuilder(RunWorkerProperties base) {
             this.enabled = base.enabled();
@@ -1118,6 +1119,7 @@ public final class TestProperties {
             this.contextCacheMaxBytes = base.contextCacheMaxBytes();
             this.subagentDefaultMaxLlmRequests = base.subagentDefaultMaxLlmRequests();
             this.subagentDefaultTimeoutSeconds = base.subagentDefaultTimeoutSeconds();
+            this.cancelGraceSeconds = base.cancelGraceSeconds();
         }
 
         public RunWorkerBuilder enabled(boolean enabled) {
@@ -1200,8 +1202,13 @@ public final class TestProperties {
             return this;
         }
 
+        public RunWorkerBuilder cancelGraceSeconds(int cancelGraceSeconds) {
+            this.cancelGraceSeconds = cancelGraceSeconds;
+            return this;
+        }
+
         public RunWorkerProperties build() {
-            return new RunWorkerProperties(enabled, workerConcurrency, leaseSeconds, heartbeatSeconds, executionSeconds, cancelPollSeconds, queuePollSeconds, reclaimSeconds, toolTimeoutSeconds, toolConcurrency, shutdownDrainSeconds, contextCacheEnabled, contextCacheTtlSeconds, contextCacheMaxBytes, subagentDefaultMaxLlmRequests, subagentDefaultTimeoutSeconds);
+            return new RunWorkerProperties(enabled, workerConcurrency, leaseSeconds, heartbeatSeconds, executionSeconds, cancelPollSeconds, queuePollSeconds, reclaimSeconds, toolTimeoutSeconds, toolConcurrency, shutdownDrainSeconds, contextCacheEnabled, contextCacheTtlSeconds, contextCacheMaxBytes, subagentDefaultMaxLlmRequests, subagentDefaultTimeoutSeconds, cancelGraceSeconds);
         }
     }
 

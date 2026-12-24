@@ -110,6 +110,11 @@ function shouldReconcileMessages(
 // 首轮无标题会话完成后的有界退避静默复查计划（最多 2 次，title 到达或卸载立即清理）。
 export const AUTO_TITLE_RETRY_DELAYS_MS = [1_000, 2_500] as const;
 
+// 主 Run 已进入终态（如 cancelled/failed）但子智能体仍在协作停止（cancelling）时，父 SSE 已关闭；
+// 通过有界轮询定期刷新父 Run 详情与最新列表，确保子任务收敛至终态后主卡片状态与耗时同步更新。
+export const TERMINAL_SUBAGENT_POLL_INTERVAL_MS = 1_500;
+export const MAX_TERMINAL_SUBAGENT_POLL_ATTEMPTS = 20;
+
 function flattenCachedMessages(
   data: MessageInfiniteData | undefined,
 ): ConversationMessage[] {
@@ -677,6 +682,38 @@ export function useSessionChatController({
       streamMatchesRun,
     ],
   );
+  const hasActiveSubagentTasks = useMemo(
+    () => subagentTasks.some((task) => isActiveRunStatus(task.status)),
+    [subagentTasks],
+  );
+
+  // 主 Run 进入终态（如手动取消时父 Run 立即 cancelled，但运行中的子 Run 仍为 cancelling 等待协作退出）后，
+  // 父 SSE 已关闭且不会再推送子任务状态事件；此时有界轮询父 Run 缓存直至所有子任务收敛至终态。
+  useEffect(() => {
+    if (
+      !currentRunId ||
+      !isTerminalRunStatus(status) ||
+      !hasActiveSubagentTasks
+    ) {
+      return;
+    }
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.run(sessionId, currentRunId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.latestRun(sessionId),
+      });
+      if (attempts >= MAX_TERMINAL_SUBAGENT_POLL_ATTEMPTS) {
+        window.clearInterval(timer);
+      }
+    }, TERMINAL_SUBAGENT_POLL_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [currentRunId, hasActiveSubagentTasks, queryClient, sessionId, status]);
   const pendingSubagentInputs = useMemo(
     () =>
       run?.pending_subagent_inputs ??

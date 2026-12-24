@@ -65,9 +65,9 @@ class SubagentControllerTest {
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR,
                                                     adminAuth))
                             .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.groups[0].group_key").value("builtin"))
-                            .andExpect(jsonPath("$.groups[1].group_key").value("mcp"))
-                            .andExpect(jsonPath("$.groups[1].items[0].tool_id").value("tool_crm_1"));
+                            .andExpect(jsonPath("$.groups.length()").value(1))
+                            .andExpect(jsonPath("$.groups[0].group_key").value("mcp"))
+                            .andExpect(jsonPath("$.groups[0].items[0].tool_id").value("tool_crm_1"));
 
                     // 2. POST /
                     MvcResult createdResult =
@@ -91,6 +91,8 @@ class SubagentControllerTest {
                                     .andExpect(status().isCreated())
                                     .andExpect(jsonPath("$.slug").value("code-reviewer"))
                                     .andExpect(jsonPath("$.version").value(1))
+                                    .andExpect(jsonPath("$.allowed_tool_ids.length()").value(1))
+                                    .andExpect(jsonPath("$.allowed_tool_ids[0]").value("tool_crm_1"))
                                     .andReturn();
                     JsonNode createdJson =
                             JSON.readTree(createdResult.getResponse().getContentAsString());

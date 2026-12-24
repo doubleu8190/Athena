@@ -298,8 +298,8 @@ export function SubagentDialog({
       closeDisabled={pending}
       description={
         editing
-          ? "修改子智能体提示词、模型绑定与工具白名单；提交时校验乐观锁版本号。"
-          : "配置可被主智能体按需调度的子智能体，并授予最小必要工具权限。"
+          ? "修改子智能体提示词、模型绑定与 MCP 外部工具白名单；提交时校验乐观锁版本号。"
+          : "配置可被主智能体按需调度的子智能体（平台内置工具默认开放），并按需授予 MCP 外部工具权限。"
       }
       footer={
         <>
@@ -558,7 +558,7 @@ export function SubagentDialog({
             className="m-0 flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-border-default bg-subtle p-[13px]"
           >
             <legend className="px-1.5 text-[13px] font-semibold text-text-primary">
-              工具权限白名单
+              MCP 外部工具白名单
             </legend>
             <p
               className="text-xs leading-[1.65] text-text-tertiary [overflow-wrap:anywhere] [&>svg]:mr-1 [&>svg]:inline-block [&>svg]:align-[-2px]"
@@ -570,9 +570,7 @@ export function SubagentDialog({
                 size={13}
                 strokeWidth={1.7}
               />{" "}
-              最多可选择 {MAX_SUBAGENT_ALLOWED_TOOLS} 项。
-              系统已自动禁止子智能体嵌套调度（<code>dispatch_subagents</code>{" "}
-              不会出现在可选目录中）。
+              平台内置工具（知识库检索、会话文件与历史、记忆、Skill 与沙盒执行）已默认对所有子智能体开放，系统已自动禁止子智能体嵌套调度（<code>dispatch_subagents</code>）。此处仅勾选额外授权的 MCP 外部工具，最多可选择 {MAX_SUBAGENT_ALLOWED_TOOLS} 项。
             </p>
             <p
               aria-live="polite"
@@ -611,7 +609,9 @@ export function SubagentDialog({
                 {adminErrorMessage(availableTools.error)}
               </InlineAlert>
             ) : availableTools.data.groups.length === 0 ? (
-              <p className={ADMIN_MUTED_CLASS}>当前没有可授予的工具。</p>
+              <p className={ADMIN_MUTED_CLASS}>
+                当前没有可授予的 MCP 外部工具（平台内置工具已默认开放）。
+              </p>
             ) : (
               <div className="flex max-h-[min(42svh,320px)] min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto pr-0.5 min-[721px]:max-h-[280px]">
                 {availableTools.data.groups.map((group) => (

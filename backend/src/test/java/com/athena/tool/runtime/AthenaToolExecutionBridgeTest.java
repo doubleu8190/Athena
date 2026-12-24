@@ -266,8 +266,11 @@ class AthenaToolExecutionBridgeTest {
                                     .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                                     .toList();
                     assertTrue(subagentNames.contains("mcp__crm_query_customer"));
-                    assertFalse(subagentNames.contains("skill_load"));
-                    assertFalse(subagentNames.contains("memory_save"));
+                    assertTrue(subagentNames.contains("skill_load"));
+                    assertTrue(subagentNames.contains("memory_save"));
+                    assertTrue(subagentNames.contains("knowledge_search"));
+                    assertTrue(subagentNames.contains("request_user_input"));
+                    assertFalse(subagentNames.contains("dispatch_subagents"));
 
                     PreparedToolCall subagentMcpIns =
                             env.bridge()
@@ -1162,7 +1165,24 @@ class AthenaToolExecutionBridgeTest {
                             tools.stream()
                                     .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                                     .toList();
-                    assertEquals(List.of("knowledge_search", "mcp__crm_search"), names);
+                    assertTrue(names.contains("knowledge_search"));
+                    assertTrue(names.contains("memory_save"));
+                    assertTrue(names.contains("request_user_input"));
+                    assertTrue(names.contains("mcp__crm_search"));
+                    assertFalse(names.contains("mcp__crm_delete"));
+                    assertFalse(names.contains("dispatch_subagents"));
+
+                    ToolRunView emptyWhitelistSubView =
+                            new ToolRunView("usr_1", "sess_1", 1, Set.of(), Set.of(), List.of(), null, null);
+                    List<String> emptyWhitelistNames =
+                            env.bridge().listToolsForRun(emptyWhitelistSubView, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList();
+                    assertTrue(emptyWhitelistNames.contains("knowledge_search"));
+                    assertTrue(emptyWhitelistNames.contains("memory_save"));
+                    assertTrue(emptyWhitelistNames.contains("request_user_input"));
+                    assertFalse(emptyWhitelistNames.contains("mcp__crm_search"));
+                    assertFalse(emptyWhitelistNames.contains("dispatch_subagents"));
 
                     ToolExecutionContext nestedCtx =
                             new ToolExecutionContext(
@@ -1184,7 +1204,7 @@ class AthenaToolExecutionBridgeTest {
                             "subagent_tool_forbidden",
                             env.bridge().executeToolCall(null, nestedCtx).errorCode());
 
-                    ToolExecutionContext unauthorizedBuiltin =
+                    ToolExecutionContext defaultOpenBuiltin =
                             new ToolExecutionContext(
                                     "sub_run_1",
                                     "sess_1",
@@ -1194,15 +1214,7 @@ class AthenaToolExecutionBridgeTest {
                                     "{\"content\":\"secret\"}",
                                     null,
                                     ToolOptions.DEFAULT);
-                    assertEquals(
-                            "subagent_tool_forbidden",
-                            env.bridge()
-                                    .prepareToolCall(subView, unauthorizedBuiltin)
-                                    .validationError()
-                                    .errorCode());
-                    assertEquals(
-                            "subagent_tool_forbidden",
-                            env.bridge().executeToolCall(null, unauthorizedBuiltin).errorCode());
+                    assertTrue(env.bridge().prepareToolCall(subView, defaultOpenBuiltin).isValid());
 
                     ToolExecutionContext unauthorizedMcp =
                             new ToolExecutionContext(
@@ -1220,6 +1232,9 @@ class AthenaToolExecutionBridgeTest {
                                     .prepareToolCall(subView, unauthorizedMcp)
                                     .validationError()
                                     .errorCode());
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge().executeToolCall(null, unauthorizedMcp).errorCode());
 
                     assertTrue(
                             env.bridge()
@@ -1608,7 +1623,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     @Test
-    void sandboxExecuteStaysOffMainAgentAndHonorsSubagentWhitelist() throws Exception {
+    void sandboxExecuteStaysOffMainAgentAndIsOpenByDefaultForSubagent() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_sbx",
                 props -> {
@@ -1635,7 +1650,7 @@ class AthenaToolExecutionBridgeTest {
                                     "usr_1",
                                     "sess_1",
                                     1,
-                                    Set.of("builtin_sandbox_execute"),
+                                    Set.of(),
                                     Set.of(),
                                     List.of(),
                                     null,
@@ -1680,37 +1695,6 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(execRes.success());
                     assertEquals("1", execRes.outputText().trim());
 
-                    ToolRunView subWithoutSandbox =
-                            new ToolRunView(
-                                    "usr_1",
-                                    "sess_1",
-                                    1,
-                                    Set.of("builtin_knowledge_search"),
-                                    Set.of(),
-                                    List.of(),
-                                    null,
-                                    null);
-                    assertFalse(
-                            env.bridge().listToolsForRun(subWithoutSandbox, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                                    .toList()
-                                    .contains("sandbox_execute"));
-                    assertEquals(
-                            "subagent_tool_forbidden",
-                            env.bridge()
-                                    .prepareToolCall(
-                                            subWithoutSandbox,
-                                            new ToolExecutionContext(
-                                                    "sub_1",
-                                                    "sess_1",
-                                                    "usr_1",
-                                                    "c_sub",
-                                                    "sandbox_execute",
-                                                    "{\"runtime\":\"bash\",\"script\":\"id\"}",
-                                                    null,
-                                                    ToolOptions.DEFAULT))
-                                    .validationError()
-                                    .errorCode());
                     assertTrue(
                             env.bridge()
                                     .prepareToolCall(

@@ -12,7 +12,6 @@ import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
-import com.athena.sandbox.SandboxModels;
 import com.athena.security.model.AuthContext;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.enums.AvailableToolSourceType;
@@ -48,31 +47,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class SubagentService {
-
-    static final List<AvailableToolItemResponse> BUILTIN_AVAILABLE_TOOLS = List.of(
-            builtinTool(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search", "检索已授权的企业知识库文档片段"),
-            builtinTool(BuiltinToolIds.SESSION_FILE_LIST_TOOL_ID, "list_session_files", "列出当前会话上传的文件清单"),
-            builtinTool(BuiltinToolIds.SESSION_FILE_READ_TOOL_ID, "read_session_file", "读取当前会话中指定文本文件内容"),
-            builtinTool(BuiltinToolIds.MEMORY_SEARCH_TOOL_ID, "memory_search", "检索用户的个人全局记忆与当前项目记忆"),
-            builtinTool(BuiltinToolIds.MEMORY_SAVE_TOOL_ID, "memory_save", "保存用户的长期偏好、事实、决策或工作经历"),
-            builtinTool(BuiltinToolIds.SESSION_HISTORY_SEARCH_TOOL_ID, "search_session_history", "检索当前会话早期对话与工具调用记录"),
-            builtinTool(
-                    BuiltinToolIds.TOOL_CALL_RESULT_GET_TOOL_ID,
-                    "get_tool_call_result",
-                    "按 tool_call_id 读取当前会话历史工具调用的原始入参与返回结果"),
-            builtinTool(BuiltinToolIds.SKILL_LOAD_TOOL_ID, "skill_load", "加载已启用技能的完整操作指南"),
-            builtinTool(BuiltinToolIds.SKILL_READ_RESOURCE_TOOL_ID, "skill_read_resource", "读取技能包内的模板或参考文件"),
-            builtinTool(
-                    BuiltinToolIds.SKILL_EXECUTE_TOOL_ID,
-                    "skill_execute",
-                    "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）"),
-            builtinTool(
-                    SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
-                    SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
-                    "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本",
-                    true));
-
-    static final Set<String> BUILTIN_TOOL_IDS = buildBuiltinToolIds();
 
     private final SubagentMapper subagentMapper;
     private final LlmModelProfileVersionMapper modelProfileMapper;
@@ -126,15 +100,11 @@ public class SubagentService {
     }
 
     /**
-     * 返回当前管理员可选的受控工具分组目录（绝不包含 dispatch_subagents）。
+     * 返回当前管理员可选的受控外部工具分组目录（平台内置工具默认对子智能体开放，绝不包含 dispatch_subagents）。
      */
     public SubagentAvailableToolsResponse listAvailableTools(AuthContext actor) {
         ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
         List<AvailableToolGroupResponse> groups = new ArrayList<>();
-        groups.add(
-                new AvailableToolGroupResponse(
-                        "builtin", "平台内置工具", BUILTIN_AVAILABLE_TOOLS));
-
         List<AvailableToolItemResponse> mcpItems = loadReadableMcpTools(actor.user().id());
         if (!mcpItems.isEmpty()) {
             groups.add(new AvailableToolGroupResponse("mcp", "MCP 外部工具", mcpItems));
@@ -366,23 +336,7 @@ public class SubagentService {
         return List.copyOf(deduped);
     }
 
-    private static AvailableToolItemResponse builtinTool(String id, String fn, String desc) {
-        return builtinTool(id, fn, desc, false);
-    }
 
-    private static AvailableToolItemResponse builtinTool(
-            String id, String fn, String desc, boolean requiresApproval) {
-        return new AvailableToolItemResponse(
-                id, fn, desc, AvailableToolSourceType.BUILTIN, requiresApproval, null, null);
-    }
-
-    private static Set<String> buildBuiltinToolIds() {
-        Set<String> ids = new LinkedHashSet<>();
-        for (AvailableToolItemResponse item : BUILTIN_AVAILABLE_TOOLS) {
-            ids.add(item.toolId());
-        }
-        return Set.copyOf(ids);
-    }
 
     private static String validateRequiredText(
             String raw, int maxLen, boolean allowWhitespace, String errorCode) {
@@ -418,14 +372,14 @@ public class SubagentService {
         return id;
     }
 
-    private static List<String> extractNonBuiltinToolIds(List<String> toolIds) {
-        List<String> nonBuiltin = new ArrayList<>();
+    private static List<String> extractExternalToolIds(List<String> toolIds) {
+        List<String> external = new ArrayList<>();
         for (String id : toolIds) {
-            if (!BUILTIN_TOOL_IDS.contains(id)) {
-                nonBuiltin.add(id);
+            if (!BuiltinToolIds.isDefaultSubagentTool(id)) {
+                external.add(id);
             }
         }
-        return nonBuiltin;
+        return List.copyOf(external);
     }
 
     private static String validateSingleToolId(String raw) {
@@ -549,20 +503,20 @@ public class SubagentService {
 
     private List<String> validateAndVerifyAllowedTools(List<String> raw) {
         List<String> normalized = normalizeAndValidateAllowedTools(raw);
-        List<String> nonBuiltin = extractNonBuiltinToolIds(normalized);
-        if (!nonBuiltin.isEmpty()) {
-            List<String> foundIds = subagentMapper.selectExistingMcpToolIds(nonBuiltin);
-            if (foundIds.size() != nonBuiltin.size()) {
+        List<String> externalIds = extractExternalToolIds(normalized);
+        if (!externalIds.isEmpty()) {
+            List<String> foundIds = subagentMapper.selectExistingMcpToolIds(externalIds);
+            if (foundIds.size() != externalIds.size()) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "subagent_allowed_tools_invalid");
             }
-            List<String> templatedIds = subagentMapper.selectTemplatedMcpToolIds(nonBuiltin);
-            if (templatedIds.size() != nonBuiltin.size()) {
+            List<String> templatedIds = subagentMapper.selectTemplatedMcpToolIds(externalIds);
+            if (templatedIds.size() != externalIds.size()) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "subagent_mcp_tool_templates_required");
             }
         }
-        return normalized;
+        return externalIds;
     }
 
     @SuppressWarnings("null")

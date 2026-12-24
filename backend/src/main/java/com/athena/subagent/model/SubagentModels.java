@@ -1,6 +1,7 @@
 package com.athena.subagent.model;
 
 import com.athena.access.enums.VisibilityScope;
+import com.athena.common.BuiltinToolIds;
 import com.athena.subagent.enums.AvailableToolSourceType;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantDto;
@@ -71,7 +72,11 @@ public final class SubagentModels {
                                         e.getDescription(),
                                         e.getSystemPrompt(),
                                         e.getModelProfileId(),
-                                        e.getAllowedToolIds() != null ? e.getAllowedToolIds() : List.of(),
+                                        e.getAllowedToolIds() != null
+                                                        ? e.getAllowedToolIds().stream()
+                                                                        .filter(id -> !BuiltinToolIds.isDefaultSubagentTool(id))
+                                                                        .toList()
+                                                        : List.of(),
                                         Boolean.TRUE.equals(e.getEnabled()),
                                         e.getVisibilityScope(),
                                         e.getOwnerDepartmentId(),

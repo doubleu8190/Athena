@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
 import com.athena.common.ArchivePaths;
+import com.athena.common.BuiltinToolIds;
 import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.config.JacksonConfig;
@@ -32,7 +33,7 @@ public final class SandboxModels {
     private SandboxModels() {
     }
 
-    public static final String SANDBOX_EXECUTE_TOOL_ID = "builtin_sandbox_execute";
+    public static final String SANDBOX_EXECUTE_TOOL_ID = BuiltinToolIds.SANDBOX_EXECUTE_TOOL_ID;
     public static final String SANDBOX_EXECUTE_FUNCTION_NAME = "sandbox_execute";
 
     public static final Set<String> ALLOWED_RUNTIMES = Set.of("python", "bash", "sh", "node", "auto");

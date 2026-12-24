@@ -183,7 +183,7 @@ class SubagentRunCoordinatorTest {
                             "调研助手",
                             "你是调研助手",
                             null,
-                            List.of("builtin_knowledge_search", "dispatch_subagents"),
+                            List.of("mcp_crm_query", "builtin_knowledge_search", "dispatch_subagents"),
                             6,
                             90);
                     seedSubagent(
@@ -257,10 +257,7 @@ class SubagentRunCoordinatorTest {
                     assertEquals(1, child1.getToolSnapshot().taskIndex());
                     assertEquals("查财报 2024", child1.getToolSnapshot().taskSummary());
                     assertEquals(
-                            List.of(
-                                    "builtin_knowledge_search",
-                                    "builtin_tool_call_result_get",
-                                    "builtin_request_user_input"),
+                            List.of("mcp_crm_query"),
                             child1.getToolSnapshot().allowedToolIds());
 
                     RunEntity child2 =

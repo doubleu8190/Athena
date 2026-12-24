@@ -129,7 +129,7 @@ class SubagentRunCoordinatorExtendedTest {
                     sa.setSystemPrompt("sys");
                     sa.setVisibilityScope(VisibilityScope.COMPANY);
                     sa.setAllowedToolIds(
-                            List.of("builtin_knowledge_search", "dispatch_subagents"));
+                            List.of("mcp_crm_query", "builtin_knowledge_search", "dispatch_subagents"));
                     sa.setEnabled(true);
                     sa.setVersion(1);
                     sa.setCreatedBy("usr_admin");
@@ -157,7 +157,7 @@ class SubagentRunCoordinatorExtendedTest {
                                     ToolOptions.DEFAULT);
                     assertThat(ok.valid()).isTrue();
                     assertThat(ok.allowedToolIds())
-                            .containsExactly("builtin_knowledge_search");
+                            .containsExactly("mcp_crm_query");
 
                     // 2. notifyParentSubagentStatusChanged & cancelPendingDispatches
                     RunIntegrationTestSupport.seedRun(

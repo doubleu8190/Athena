@@ -133,7 +133,7 @@ export function AdminSubagentsPage() {
         <div className={PAGE_HEADING_COPY_CLASS}>
           <h1 className={PAGE_TITLE_CLASS}>子智能体管理</h1>
           <p className={PAGE_DESC_CLASS}>
-            配置可被主智能体异步派发的子智能体。每个子智能体拥有独立系统提示词、可选绑定模型与最小工具权限白名单。
+            配置可被主智能体异步派发的子智能体。每个子智能体默认开放全部平台内置工具，并可独立配置系统提示词、可选绑定模型与 MCP 外部工具白名单。
           </p>
         </div>
         <Button
@@ -259,7 +259,7 @@ export function AdminSubagentsPage() {
                       <dd>{boundModelLabel}</dd>
                     </div>
                     <div>
-                      <dt>已授权工具</dt>
+                      <dt>已授权 MCP 工具</dt>
                       <dd>{subagent.allowed_tool_ids.length} 个</dd>
                     </div>
                     <div>

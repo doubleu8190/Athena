@@ -58,16 +58,13 @@ class SubagentServiceTest {
     }
 
     @Test
-    void builtinAvailableToolsNeverIncludesDispatchSubagents() {
+    void defaultSubagentBuiltinToolsNeverIncludesDispatchSubagents() {
         boolean containsDispatch =
-                SubagentService.BUILTIN_AVAILABLE_TOOLS.stream()
-                        .anyMatch(
-                                item ->
-                                        SubagentModels.FORBIDDEN_TOOL_IDS.contains(item.toolId())
-                                                || SubagentModels.FORBIDDEN_TOOL_IDS.contains(
-                                                        item.name()));
+                BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS.stream()
+                        .anyMatch(SubagentModels.FORBIDDEN_TOOL_IDS::contains);
         assertFalse(containsDispatch);
-        assertTrue(SubagentService.BUILTIN_TOOL_IDS.contains(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID));
+        assertTrue(BuiltinToolIds.isDefaultSubagentTool(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID));
+        assertTrue(BuiltinToolIds.isDefaultSubagentTool(BuiltinToolIds.SANDBOX_EXECUTE_TOOL_ID));
     }
 
     @Test
@@ -102,9 +99,7 @@ class SubagentServiceTest {
                     SubagentResponse created = ctx.subagentService().createSubagent(adminAuth, req);
                     assertEquals("code-reviewer", created.slug());
                     assertEquals(1, created.version());
-                    assertEquals(
-                            List.of(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID),
-                            created.allowedToolIds());
+                    assertEquals(List.of(), created.allowedToolIds());
 
                     SubagentEntity persisted = ctx.subagentMapper().selectById(created.id());
                     assertEquals("code-reviewer", persisted.getSlug());
@@ -221,13 +216,12 @@ class SubagentServiceTest {
                                     "usr_admin", "admin@athena.local", UserRole.SUPER_ADMIN);
                     SubagentAvailableToolsResponse tools =
                             ctx.subagentService().listAvailableTools(adminAuth);
-                    assertEquals(2, tools.groups().size());
-                    assertEquals("builtin", tools.groups().get(0).groupKey());
-                    assertEquals("mcp", tools.groups().get(1).groupKey());
-                    assertEquals(1, tools.groups().get(1).items().size());
-                    assertEquals("tool_hr_1", tools.groups().get(1).items().get(0).toolId());
-                    assertEquals("HR MCP", tools.groups().get(1).items().get(0).serverName());
-                    assertTrue(tools.groups().get(1).items().get(0).requiresApproval());
+                    assertEquals(1, tools.groups().size());
+                    assertEquals("mcp", tools.groups().get(0).groupKey());
+                    assertEquals(1, tools.groups().get(0).items().size());
+                    assertEquals("tool_hr_1", tools.groups().get(0).items().get(0).toolId());
+                    assertEquals("HR MCP", tools.groups().get(0).items().get(0).serverName());
+                    assertTrue(tools.groups().get(0).items().get(0).requiresApproval());
                 });
     }
 }

@@ -52,9 +52,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
 
         Set<String> allowedIds = run.allowedToolIds();
-        if (allowedIds.isEmpty()) {
-            return List.of();
-        }
         List<Map<String, Object>> filtered = new ArrayList<>();
         for (ToolDescriptor descriptor : descriptors) {
             if (ToolProvider.isToolAllowedForSubagent(

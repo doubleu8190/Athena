@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.BuiltinToolIds;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
@@ -42,11 +43,14 @@ public interface ToolProvider {
 
     static boolean isToolAllowedForSubagent(
             Set<String> allowedIds, String toolId, String functionName) {
-        if (allowedIds == null || allowedIds.isEmpty()) {
-            return false;
-        }
         if (SubagentModels.FORBIDDEN_TOOL_IDS.contains(toolId)
                 || SubagentModels.FORBIDDEN_TOOL_IDS.contains(functionName)) {
+            return false;
+        }
+        if (BuiltinToolIds.isDefaultSubagentTool(toolId)) {
+            return true;
+        }
+        if (allowedIds == null || allowedIds.isEmpty()) {
             return false;
         }
         return toolId != null && allowedIds.contains(toolId);

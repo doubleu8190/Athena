@@ -31,7 +31,6 @@ import com.athena.run.service.ToolCallProjectionHelper;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels;
-import com.athena.tool.runtime.BuiltinToolExecutor;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.web.DomainException;
@@ -512,7 +511,8 @@ public class SubagentRunCoordinator {
         List<String> allowedToolIds = subagent.getAllowedToolIds() != null
                 ? subagent.getAllowedToolIds().stream()
                         .filter(id -> id != null && !id.isBlank()
-                                && !SubagentModels.FORBIDDEN_TOOL_IDS.contains(id))
+                                && !SubagentModels.FORBIDDEN_TOOL_IDS.contains(id)
+                                && !BuiltinToolIds.isDefaultSubagentTool(id))
                         .distinct()
                         .toList()
                 : List.of();
@@ -1007,16 +1007,14 @@ public class SubagentRunCoordinator {
         List<String> effective = new ArrayList<>();
         if (allowedToolIds != null) {
             for (String toolId : allowedToolIds) {
-                if (toolId != null && !toolId.isBlank() && !effective.contains(toolId)) {
+                if (toolId != null
+                        && !toolId.isBlank()
+                        && !SubagentModels.FORBIDDEN_TOOL_IDS.contains(toolId)
+                        && !BuiltinToolIds.isDefaultSubagentTool(toolId)
+                        && !effective.contains(toolId)) {
                     effective.add(toolId);
                 }
             }
-        }
-        if (!effective.contains(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID)) {
-            effective.add(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID);
-        }
-        if (!effective.contains(BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID)) {
-            effective.add(BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID);
         }
         return List.copyOf(effective);
     }

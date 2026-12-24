@@ -42,30 +42,6 @@ function makeSubagent(
 const AVAILABLE_TOOLS: SubagentAvailableToolsResponse = {
   groups: [
     {
-      group_key: "builtin",
-      label: "内置工具",
-      items: [
-        {
-          tool_id: "builtin_knowledge_search",
-          name: "知识库检索",
-          description: "检索会话与项目绑定的知识库。",
-          source_type: "builtin",
-          requires_approval: false,
-          server_id: null,
-          server_name: null,
-        },
-        {
-          tool_id: "builtin_skill_execute",
-          name: "执行技能",
-          description: "执行受控技能脚本。",
-          source_type: "builtin",
-          requires_approval: true,
-          server_id: null,
-          server_name: null,
-        },
-      ],
-    },
-    {
       group_key: "mcp:mcp-1",
       label: "MCP · 内部检索服务",
       items: [
@@ -162,14 +138,16 @@ describe("管理子智能体页", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(
+      within(dialog).getByText(/平台内置工具.*已默认对所有子智能体开放/),
+    ).toBeInTheDocument();
+    expect(
       within(dialog).getByText(/系统已自动禁止子智能体嵌套调度/),
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(/main、default、system、subagent/),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("内置工具")).toBeInTheDocument();
     expect(within(dialog).getByText("MCP · 内部检索服务")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("需人工审批")).toHaveLength(2);
+    expect(within(dialog).getAllByText("需人工审批")).toHaveLength(1);
 
     // 校验保留字拦截
     await user.type(within(dialog).getByLabelText("Slug 标识"), "system");
@@ -534,7 +512,9 @@ describe("管理子智能体页", () => {
 
     await user.click(screen.getByRole("button", { name: "新建子智能体" }));
     const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("内置工具")).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText("MCP · 内部检索服务"),
+    ).toBeInTheDocument();
     expect(availableToolsCalls).toBe(1);
   });
 

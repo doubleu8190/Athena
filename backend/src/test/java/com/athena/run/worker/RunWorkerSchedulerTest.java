@@ -4,6 +4,7 @@ package com.athena.run.worker;
 import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.properties.LlmProperties;
@@ -14,7 +15,10 @@ import com.athena.llm.client.LlmRole;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.RunIntegrationTestSupport.RunContext;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunInputRequestStatus;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
@@ -143,6 +147,8 @@ class RunWorkerSchedulerTest {
                         ctx.eventPublisher(),
                         ctx.snapshotService(),
                         ctx.transactionTemplate(),
+                        ctx.runToolCallMapper(),
+                        ctx.runInputRequestMapper(),
                         ctx.contextSnapshotStore());
         this.activeScheduler = scheduler;
         return scheduler;
@@ -453,6 +459,277 @@ class RunWorkerSchedulerTest {
                             ctx.runMapper().selectById("run_parent_2").getStatus());
                     assertFalse(ctx.contextSnapshotStore().load("run_main_lost").isPresent());
                     assertFalse(ctx.contextSnapshotStore().load("sub_to").isPresent());
+                });
+    }
+
+    @Test
+    void reclaimExpiredCancellingRunFinalizesToolCallsInputRequestsChildrenAndPublishesEvent()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sched_reclaim_cancelling",
+                ctx -> {
+                    Instant past = Instant.now().minusSeconds(120);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", past);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_can_main",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.CANCELLING,
+                            0,
+                            null,
+                            "wrk_dead",
+                            1L,
+                            past,
+                            past);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_can_child",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            1,
+                            "run_can_main",
+                            null,
+                            1L,
+                            null,
+                            past);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_can_call",
+                            "ses_1",
+                            "run_can_main",
+                            1L,
+                            "assistant",
+                            "[]",
+                            past);
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO conversation_messages("
+                                            + "id,session_id,role,status,sequence,parts,run_id,context_turn_id,created_at,completed_at,metadata)"
+                                            + " VALUES('cmsg_q','ses_1','assistant','completed',2,'[]'::jsonb,'run_can_main','cmsg_q',?,?,'{}'::jsonb)",
+                                    Timestamp.from(past),
+                                    Timestamp.from(past));
+
+                    RunToolCallEntity execRegular = new RunToolCallEntity();
+                    execRegular.setId("rtc_exec_reg");
+                    execRegular.setRunId("run_can_main");
+                    execRegular.setSessionId("ses_1");
+                    execRegular.setProtocolToolCallId("call_exec_reg");
+                    execRegular.setOrdinal(1L);
+                    execRegular.setToolKind(ToolKind.BUILTIN);
+                    execRegular.setFunctionName("search_docs");
+                    execRegular.setExecutionEpoch(1L);
+                    execRegular.setCallMessageId("emsg_can_call");
+                    execRegular.setStatus(RunToolCallStatus.EXECUTING);
+                    execRegular.setRequiresApproval(false);
+                    execRegular.setRoundNo(0L);
+                    ctx.runToolCallMapper().insert(execRegular);
+
+                    RunToolCallEntity pendingApproval = new RunToolCallEntity();
+                    pendingApproval.setId("rtc_pending_appr");
+                    pendingApproval.setRunId("run_can_main");
+                    pendingApproval.setSessionId("ses_1");
+                    pendingApproval.setProtocolToolCallId("call_pending_appr");
+                    pendingApproval.setOrdinal(2L);
+                    pendingApproval.setToolKind(ToolKind.BUILTIN);
+                    pendingApproval.setFunctionName("delete_file");
+                    pendingApproval.setExecutionEpoch(1L);
+                    pendingApproval.setCallMessageId("emsg_can_call");
+                    pendingApproval.setStatus(RunToolCallStatus.PENDING_APPROVAL);
+                    pendingApproval.setRequiresApproval(true);
+                    pendingApproval.setRoundNo(0L);
+                    ctx.runToolCallMapper().insert(pendingApproval);
+
+                    RunToolCallEntity approvedCall = new RunToolCallEntity();
+                    approvedCall.setId("rtc_approved");
+                    approvedCall.setRunId("run_can_main");
+                    approvedCall.setSessionId("ses_1");
+                    approvedCall.setProtocolToolCallId("call_approved");
+                    approvedCall.setOrdinal(3L);
+                    approvedCall.setToolKind(ToolKind.BUILTIN);
+                    approvedCall.setFunctionName("write_file");
+                    approvedCall.setExecutionEpoch(1L);
+                    approvedCall.setCallMessageId("emsg_can_call");
+                    approvedCall.setStatus(RunToolCallStatus.APPROVED);
+                    approvedCall.setRequiresApproval(true);
+                    approvedCall.setRoundNo(0L);
+                    ctx.runToolCallMapper().insert(approvedCall);
+
+                    RunInputRequestEntity inputReq = new RunInputRequestEntity();
+                    inputReq.setId("inpreq_can");
+                    inputReq.setRunId("run_can_main");
+                    inputReq.setSessionId("ses_1");
+                    inputReq.setQuestionMessageId("cmsg_q");
+                    inputReq.setStatus(RunInputRequestStatus.PENDING);
+                    inputReq.setOptions(List.of());
+                    inputReq.setAllowMultiple(false);
+                    inputReq.setCreatedAt(past);
+                    ctx.runInputRequestMapper().insert(inputReq);
+
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(ctx, baseProps(), (r, s) -> {});
+                    scheduler.start();
+                    scheduler.reclaimExpiredLeases();
+
+                    RunEntity mainAfter = ctx.runMapper().selectById("run_can_main");
+                    assertEquals(RunStatus.CANCELLED, mainAfter.getStatus());
+                    assertNotNull(mainAfter.getFinishedAt());
+
+                    RunToolCallEntity execAfter = ctx.runToolCallMapper().selectById("rtc_exec_reg");
+                    assertEquals(RunToolCallStatus.UNKNOWN, execAfter.getStatus());
+                    assertEquals("tool_execution_interrupted", execAfter.getErrorCode());
+
+                    RunToolCallEntity pendingAfter =
+                            ctx.runToolCallMapper().selectById("rtc_pending_appr");
+                    assertEquals(RunToolCallStatus.CANCELLED, pendingAfter.getStatus());
+                    assertEquals("run_cancelled", pendingAfter.getErrorCode());
+
+                    RunToolCallEntity approvedAfter =
+                            ctx.runToolCallMapper().selectById("rtc_approved");
+                    assertEquals(RunToolCallStatus.CANCELLED, approvedAfter.getStatus());
+                    assertEquals("run_cancelled", approvedAfter.getErrorCode());
+
+                    assertEquals(
+                            RunInputRequestStatus.CLOSED,
+                            ctx.runInputRequestMapper().selectById("inpreq_can").getStatus());
+                    assertEquals(
+                            RunStatus.CANCELLED,
+                            ctx.runMapper().selectById("sub_can_child").getStatus());
+
+                    Integer cancelledEvents =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM run_events"
+                                                    + " WHERE run_id = 'run_can_main'"
+                                                    + " AND type = ? AND payload->>'status' = ?",
+                                            Integer.class,
+                                            RunEventType.RUN_CANCELLED.value(),
+                                            RunStatus.CANCELLED.value());
+                    assertEquals(1, cancelledEvents);
+
+                    scheduler.reclaimExpiredLeases();
+                    Integer cancelledEventsAfterRetry =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM run_events"
+                                                    + " WHERE run_id = 'run_can_main'"
+                                                    + " AND type = ?",
+                                            Integer.class,
+                                            RunEventType.RUN_CANCELLED.value());
+                    assertEquals(1, cancelledEventsAfterRetry);
+                });
+    }
+
+    @Test
+    void failTimedOutAndLeaseExpiredRunsFinalizeSubRunToolsAndPublishFailedEvents()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sched_reclaim_failed_events",
+                ctx -> {
+                    Instant past = Instant.now().minusSeconds(120);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_2", "usr_1", "测试会话2", past);
+
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_parent_to",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            past);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_timeout_evt",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            1,
+                            "run_parent_to",
+                            "wrk_1",
+                            1L,
+                            Instant.now().plusSeconds(300),
+                            past);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET execution_deadline_at = ?"
+                                            + " WHERE id = 'sub_timeout_evt'",
+                                    Timestamp.from(past));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_sub_to",
+                            "ses_1",
+                            "sub_timeout_evt",
+                            1L,
+                            "assistant",
+                            "[]",
+                            past);
+                    RunToolCallEntity subExecTool = new RunToolCallEntity();
+                    subExecTool.setId("rtc_sub_exec");
+                    subExecTool.setRunId("sub_timeout_evt");
+                    subExecTool.setSessionId("ses_1");
+                    subExecTool.setProtocolToolCallId("call_sub_exec");
+                    subExecTool.setOrdinal(1L);
+                    subExecTool.setToolKind(ToolKind.BUILTIN);
+                    subExecTool.setFunctionName("fetch_page");
+                    subExecTool.setExecutionEpoch(1L);
+                    subExecTool.setCallMessageId("emsg_sub_to");
+                    subExecTool.setStatus(RunToolCallStatus.EXECUTING);
+                    subExecTool.setRequiresApproval(false);
+                    subExecTool.setRoundNo(0L);
+                    ctx.runToolCallMapper().insert(subExecTool);
+
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_lost_evt",
+                            "ses_2",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_dead",
+                            2L,
+                            past,
+                            past);
+
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(ctx, baseProps(), (r, s) -> {});
+                    scheduler.start();
+                    scheduler.reclaimExpiredLeases();
+
+                    assertEquals(
+                            RunToolCallStatus.UNKNOWN,
+                            ctx.runToolCallMapper().selectById("rtc_sub_exec").getStatus());
+                    Integer subFailedEvents =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM run_events"
+                                                    + " WHERE run_id = 'sub_timeout_evt'"
+                                                    + " AND type = ?"
+                                                    + " AND payload->>'error_code' = 'run_execution_timeout'",
+                                            Integer.class,
+                                            RunEventType.RUN_FAILED.value());
+                    Integer mainFailedEvents =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM run_events"
+                                                    + " WHERE run_id = 'run_lost_evt'"
+                                                    + " AND type = ?"
+                                                    + " AND payload->>'error_code' = 'run_worker_lost'",
+                                            Integer.class,
+                                            RunEventType.RUN_FAILED.value());
+                    assertEquals(1, subFailedEvents);
+                    assertEquals(1, mainFailedEvents);
                 });
     }
 

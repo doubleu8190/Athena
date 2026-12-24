@@ -366,6 +366,7 @@ class SubagentRoundPgIntegrationTest {
                     llmProperties, toolProperties, coordinator, contexts, null, transactions);
             var scheduler = new RunWorkerScheduler(
                     runs, executor, runWorkerProperties, coordinator, null, events, snapshots, transactions,
+                    calls, sql.getMapper(com.athena.run.mapper.RunInputRequestMapper.class),
                     (com.athena.run.service.RunContextSnapshotStore) null);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));

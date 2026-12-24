@@ -7,6 +7,7 @@ import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -19,8 +20,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
+import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
@@ -37,6 +41,8 @@ public class RunWorkerScheduler {
     private static final Logger log = LoggerFactory.getLogger(RunWorkerScheduler.class);
 
     private final RunMapper runMapper;
+    private final RunToolCallMapper runToolCallMapper;
+    private final RunInputRequestMapper runInputRequestMapper;
     private final RunExecutor runExecutor;
     private final RunWorkerProperties props;
     private final SubagentRunCoordinator subagentRunCoordinator;
@@ -64,8 +70,12 @@ public class RunWorkerScheduler {
             RunEventPublisher eventPublisher,
             RunSnapshotService runSnapshotService,
             TransactionTemplate transactionTemplate,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
             @Nullable RunContextSnapshotStore snapshotStore) {
         this.runMapper = runMapper;
+        this.runToolCallMapper = runToolCallMapper;
+        this.runInputRequestMapper = runInputRequestMapper;
         this.runExecutor = runExecutor;
         this.props = runWorkerProperties != null ? runWorkerProperties : RunWorkerProperties.defaults();
         this.subagentRunCoordinator = subagentRunCoordinator;
@@ -202,7 +212,7 @@ public class RunWorkerScheduler {
         }
         try {
             notifyReclaimedSubRuns(
-                    runMapper.reclaimExpiredCancellingRuns(),
+                    reclaimCancellingRuns(),
                     RunStatus.CANCELLED,
                     "run_cancelled",
                     "subagent_reclaim_cancel_notify_failed");
@@ -235,26 +245,81 @@ public class RunWorkerScheduler {
         }
     }
 
+    List<RunEntity> reclaimCancellingRuns() {
+        return reclaimRunsInTx(
+                runMapper::reclaimExpiredCancellingRuns,
+                RunStatus.CANCELLED,
+                "run_cancelled",
+                "Cancelled by user");
+    }
+
     List<RunEntity> failTimedOutRuns() {
-        return failExpiredRunsWithChildren(runMapper::failDeadlineExceededRuns);
+        return reclaimRunsInTx(
+                runMapper::failDeadlineExceededRuns,
+                RunStatus.FAILED,
+                "run_execution_timeout",
+                "Run execution timed out");
     }
 
     List<RunEntity> failLeaseExpiredRuns() {
-        return failExpiredRunsWithChildren(runMapper::failLeaseExpiredRuns);
+        return reclaimRunsInTx(
+                runMapper::failLeaseExpiredRuns,
+                RunStatus.FAILED,
+                "run_worker_lost",
+                "Run worker lost");
     }
 
-    private List<RunEntity> failExpiredRunsWithChildren(
-            java.util.function.Supplier<List<RunEntity>> reclaimAction) {
+    private List<RunEntity> reclaimRunsInTx(
+            java.util.function.Supplier<List<RunEntity>> reclaimAction,
+            RunStatus terminalStatus,
+            String errorCode,
+            String summary) {
         return transactionTemplate.execute(status -> {
-            List<RunEntity> expired = reclaimAction.get();
-            for (RunEntity run : expired) {
-                if (run.getParentRunId() == null || run.getParentRunId().isBlank()) {
-                    Instant stopAt = run.getFinishedAt() != null ? run.getFinishedAt() : Instant.now();
-                    subagentRunCoordinator.stopChildrenAfterParentFailure(run, stopAt);
-                }
+            List<RunEntity> reclaimed = reclaimAction.get();
+            if (reclaimed == null || reclaimed.isEmpty()) {
+                return List.of();
             }
-            return expired;
+            for (RunEntity run : reclaimed) {
+                Instant stopAt = run.getFinishedAt() != null ? run.getFinishedAt() : Instant.now();
+                finalizeReclaimedRunInTx(run, terminalStatus, errorCode, summary, stopAt);
+            }
+            return reclaimed;
         });
+    }
+
+    private void finalizeReclaimedRunInTx(
+            RunEntity run, RunStatus terminalStatus, String errorCode, String summary, Instant now) {
+        runToolCallMapper.markExecutingRegularCallsUnknown(run.getId(), now);
+        runInputRequestMapper.closePendingByRunId(run.getId(), now);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectExecutingUserInputCalls(run.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectPendingApprovals(run.getId()), now, errorCode, summary);
+        runToolCallMapper.cancelToolCalls(
+                runToolCallMapper.selectApprovedCalls(run.getId()), now, errorCode, summary);
+        if (!run.isSubagent()) {
+            if (terminalStatus == RunStatus.CANCELLED) {
+                subagentRunCoordinator.cascadeCancelChildren(run, now);
+            } else {
+                subagentRunCoordinator.stopChildrenAfterParentFailure(run, now);
+            }
+        }
+        if (terminalStatus == RunStatus.CANCELLED) {
+            eventPublisher.publish(
+                    run.getId(),
+                    run.getSessionId(),
+                    RunEventType.RUN_CANCELLED,
+                    Map.of("run_id", run.getId(), "status", RunStatus.CANCELLED.value()));
+            return;
+        }
+        eventPublisher.publish(
+                run.getId(),
+                run.getSessionId(),
+                RunEventType.RUN_FAILED,
+                Map.of(
+                        "run_id", run.getId(),
+                        "status", RunStatus.FAILED.value(),
+                        "error_code", errorCode));
     }
 
     private void notifyReclaimedSubRuns(

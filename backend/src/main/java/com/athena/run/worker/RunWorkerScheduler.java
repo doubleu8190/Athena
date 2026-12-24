@@ -142,10 +142,9 @@ public class RunWorkerScheduler {
         while (reserveDispatch()) {
             boolean started = false;
             try {
-                Instant now = Instant.now();
-                Instant leaseExpiresAt = now.plusSeconds(Math.max(5, props.leaseSeconds()));
-                Instant deadlineAt = now.plusSeconds(Math.max(10, props.executionSeconds()));
-                RunEntity claimed = runMapper.claimNextQueuedRun(workerId, now, leaseExpiresAt, deadlineAt);
+                int leaseSeconds = Math.max(5, props.leaseSeconds());
+                int executionSeconds = Math.max(10, props.executionSeconds());
+                RunEntity claimed = runMapper.claimNextQueuedRun(workerId, leaseSeconds, executionSeconds);
                 if (claimed == null) {
                     return;
                 }
@@ -202,19 +201,18 @@ public class RunWorkerScheduler {
             return;
         }
         try {
-            Instant now = Instant.now();
             notifyReclaimedSubRuns(
-                    runMapper.reclaimExpiredCancellingRuns(now),
+                    runMapper.reclaimExpiredCancellingRuns(),
                     RunStatus.CANCELLED,
                     "run_cancelled",
                     "subagent_reclaim_cancel_notify_failed");
             notifyReclaimedSubRuns(
-                    failTimedOutRuns(now),
+                    failTimedOutRuns(),
                     RunStatus.FAILED,
                     "run_execution_timeout",
                     "subagent_reclaim_timeout_notify_failed");
             notifyReclaimedSubRuns(
-                    failLeaseExpiredRuns(now),
+                    failLeaseExpiredRuns(),
                     RunStatus.FAILED,
                     "run_worker_lost",
                     "subagent_reclaim_worker_lost_notify_failed");
@@ -237,21 +235,22 @@ public class RunWorkerScheduler {
         }
     }
 
-    List<RunEntity> failTimedOutRuns(Instant now) {
-        return failExpiredRunsWithChildren(() -> runMapper.failDeadlineExceededRuns(now), now);
+    List<RunEntity> failTimedOutRuns() {
+        return failExpiredRunsWithChildren(runMapper::failDeadlineExceededRuns);
     }
 
-    List<RunEntity> failLeaseExpiredRuns(Instant now) {
-        return failExpiredRunsWithChildren(() -> runMapper.failLeaseExpiredRuns(now), now);
+    List<RunEntity> failLeaseExpiredRuns() {
+        return failExpiredRunsWithChildren(runMapper::failLeaseExpiredRuns);
     }
 
     private List<RunEntity> failExpiredRunsWithChildren(
-            java.util.function.Supplier<List<RunEntity>> reclaimAction, Instant now) {
+            java.util.function.Supplier<List<RunEntity>> reclaimAction) {
         return transactionTemplate.execute(status -> {
             List<RunEntity> expired = reclaimAction.get();
             for (RunEntity run : expired) {
                 if (run.getParentRunId() == null || run.getParentRunId().isBlank()) {
-                    subagentRunCoordinator.stopChildrenAfterParentFailure(run, now);
+                    Instant stopAt = run.getFinishedAt() != null ? run.getFinishedAt() : Instant.now();
+                    subagentRunCoordinator.stopChildrenAfterParentFailure(run, stopAt);
                 }
             }
             return expired;
@@ -295,15 +294,11 @@ public class RunWorkerScheduler {
                                     if (!active.get() || !heartbeatRunning.get()) {
                                         break;
                                     }
-                                    Instant now = Instant.now();
-                                    Instant nextLease = now.plusSeconds(
-                                            Math.max(5, props.leaseSeconds()));
                                     int renewed = runMapper.renewLease(
                                             run.getId(),
                                             workerId,
                                             epoch,
-                                            now,
-                                            nextLease);
+                                            Math.max(5, props.leaseSeconds()));
                                     if (renewed == 0 && active.get()) {
                                         // 租约续期失败（已被回收或代次变更）：立即中断工作虚拟线程，中止在途流阻塞
                                         log.warn(

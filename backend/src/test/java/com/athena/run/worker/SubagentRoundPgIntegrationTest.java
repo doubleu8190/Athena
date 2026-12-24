@@ -84,19 +84,20 @@ class SubagentRoundPgIntegrationTest {
         withDatabase(fixture -> {
             String childId = dispatch(fixture).subRunIds().getFirst();
             fixture.jdbc().update("UPDATE runs SET status = 'waiting_for_approval' WHERE id = ?", childId);
+            fixture.jdbc().update(
+                    "UPDATE runs SET execution_deadline_at = clock_timestamp() - INTERVAL '1 second' WHERE id = 'parent'");
             fixture.jdbc().execute("""
                     ALTER TABLE runs ADD CONSTRAINT test_child_cancellation CHECK (status <> 'cancelled')
                     """);
-            Instant timeout = NOW.plusSeconds(61);
 
-            assertThatThrownBy(() -> fixture.scheduler().failTimedOutRuns(timeout))
+            assertThatThrownBy(() -> fixture.scheduler().failTimedOutRuns())
                     .isInstanceOf(org.springframework.dao.DataAccessException.class);
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.RUNNING);
             assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.WAITING_FOR_APPROVAL);
             assertThat(fixture.calls().selectById("dispatch").getStatus()).isEqualTo(RunToolCallStatus.EXECUTING);
 
             fixture.jdbc().execute("ALTER TABLE runs DROP CONSTRAINT test_child_cancellation");
-            assertThat(fixture.scheduler().failTimedOutRuns(timeout))
+            assertThat(fixture.scheduler().failTimedOutRuns())
                     .extracting(RunEntity::getId).containsExactly("parent");
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.FAILED);
             assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.CANCELLED);
@@ -109,9 +110,11 @@ class SubagentRoundPgIntegrationTest {
         withDatabase(fixture -> {
             String childId = dispatch(fixture).subRunIds().getFirst();
             fixture.jdbc().update("UPDATE run_tool_calls SET status = 'executing' WHERE id = 'interrupted'");
-            Instant afterLeaseBeforeDeadline = NOW.plusSeconds(2);
+            fixture.jdbc().update(
+                    "UPDATE runs SET lease_expires_at = clock_timestamp() - INTERVAL '1 second',"
+                            + " execution_deadline_at = clock_timestamp() + INTERVAL '60 seconds' WHERE id = 'parent'");
 
-            List<RunEntity> failed = fixture.scheduler().failLeaseExpiredRuns(afterLeaseBeforeDeadline);
+            List<RunEntity> failed = fixture.scheduler().failLeaseExpiredRuns();
             assertThat(failed).extracting(RunEntity::getId).containsExactly("parent");
 
             RunEntity parent = fixture.runs().selectById("parent");
@@ -128,23 +131,18 @@ class SubagentRoundPgIntegrationTest {
     @Test
     void deadlineExceededStopsLeaseRenewalAndFailsActiveRunEvenBeforeLeaseExpires() throws Exception {
         withDatabase(fixture -> {
-            RunEntity parent = fixture.runs().claimNextQueuedRun(
-                    "worker_alive", NOW, NOW.plusSeconds(300), NOW.plusSeconds(60));
+            RunEntity parent = fixture.runs().claimNextQueuedRun("worker_alive", 300, 60);
             assertThat(parent.getExecutionEpoch()).isEqualTo(1L);
 
-            Instant afterDeadlineBeforeLease = NOW.plusSeconds(61);
-            assertThat(fixture.runs().renewLease(
-                    "parent",
-                    "worker_alive",
-                    1L,
-                    afterDeadlineBeforeLease,
-                    afterDeadlineBeforeLease.plusSeconds(30)))
+            fixture.jdbc().update(
+                    "UPDATE runs SET lease_expires_at = clock_timestamp() + INTERVAL '300 seconds',"
+                            + " execution_deadline_at = clock_timestamp() - INTERVAL '1 second' WHERE id = 'parent'");
+            assertThat(fixture.runs().renewLease("parent", "worker_alive", 1L, 30))
                     .isZero();
 
-            assertThat(fixture.runs().markCompletedIfOwner(
-                    "parent", "worker_alive", 1L, null, null, afterDeadlineBeforeLease)).isZero();
-            assertThat(fixture.scheduler().failLeaseExpiredRuns(afterDeadlineBeforeLease)).isEmpty();
-            assertThat(fixture.scheduler().failTimedOutRuns(afterDeadlineBeforeLease))
+            assertThat(fixture.runs().markCompletedIfOwner("parent", "worker_alive", 1L, null, null)).isZero();
+            assertThat(fixture.scheduler().failLeaseExpiredRuns()).isEmpty();
+            assertThat(fixture.scheduler().failTimedOutRuns())
                     .extracting(RunEntity::getId)
                     .containsExactly("parent");
 
@@ -153,6 +151,17 @@ class SubagentRoundPgIntegrationTest {
             assertThat(updated.getErrorCode()).isEqualTo("run_execution_timeout");
             assertThat(updated.getWorkerId()).isNull();
             assertThat(updated.getLeaseExpiresAt()).isNull();
+        });
+    }
+
+    @Test
+    void leaseExpiredPreventsLeaseRenewal() throws Exception {
+        withDatabase(fixture -> {
+            RunEntity parent = fixture.runs().claimNextQueuedRun("worker_alive", 30, 60);
+            assertThat(parent.getExecutionEpoch()).isEqualTo(1L);
+            fixture.jdbc().update(
+                    "UPDATE runs SET lease_expires_at = clock_timestamp() - INTERVAL '1 second' WHERE id = 'parent'");
+            assertThat(fixture.runs().renewLease("parent", "worker_alive", 1L, 30)).isZero();
         });
     }
 
@@ -171,16 +180,14 @@ class SubagentRoundPgIntegrationTest {
             assertThat(fixture.calls().selectById("dispatch").getErrorCode()).isEqualTo("parent_run_failed");
             assertThat(fixture.calls().selectById("deferred").getStatus())
                     .isEqualTo(RunToolCallStatus.UNKNOWN);
-            assertThat(fixture.runs().claimNextQueuedRun(
-                    "another_worker", NOW, NOW.plusSeconds(5), NOW.plusSeconds(30))).isNull();
+            assertThat(fixture.runs().claimNextQueuedRun("another_worker", 5, 30)).isNull();
         });
     }
 
     @Test
     void mixedApprovalRoundPersistsBothCallsAndCancellationClosesThem() throws Exception {
         withDatabase(fixture -> {
-            RunEntity parent = fixture.runs().claimNextQueuedRun(
-                    "worker_old", NOW, NOW.plusSeconds(20), NOW.plusSeconds(60));
+            RunEntity parent = fixture.runs().claimNextQueuedRun("worker_old", 20, 60);
             var round = new LlmStreamResult("", "", List.of(
                     new LlmToolCall("regular", "memory_search", "{\"value\":19}"),
                     new LlmToolCall("approval", "memory_delete", "{\"value\":20}")),
@@ -210,8 +217,7 @@ class SubagentRoundPgIntegrationTest {
     void subagentToolExecutionAndImmediateFailureNotifyParentRun() throws Exception {
         withDatabase(fixture -> {
             String childId = dispatch(fixture).subRunIds().getFirst();
-            RunEntity child = fixture.runs().claimNextQueuedRun(
-                    "worker_sub", NOW, NOW.plusSeconds(30), NOW.plusSeconds(60));
+            RunEntity child = fixture.runs().claimNextQueuedRun("worker_sub", 30, 60);
             assertThat(child).isNotNull();
             assertThat(child.getId()).isEqualTo(childId);
             assertThat(child.isSubagent()).isTrue();
@@ -240,8 +246,7 @@ class SubagentRoundPgIntegrationTest {
     }
 
     private static PreDispatchOutcome dispatch(Fixture fixture) {
-        RunEntity parent = fixture.runs().claimNextQueuedRun(
-                "worker_old", NOW, NOW.plusSeconds(1), NOW.plusSeconds(60));
+        RunEntity parent = fixture.runs().claimNextQueuedRun("worker_old", 1, 60);
         ModelSnapshot snapshot = new ModelSnapshot(
                 "profile", "provider", "openai_compatible", LlmProtocol.CHAT_COMPLETIONS,
                 "测试配置", "test-model", "测试", false, 1, 8192,

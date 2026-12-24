@@ -55,6 +55,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -359,7 +360,7 @@ public class RunExecutor {
     private LlmStreamResult streamLlmRound(LoopContext ctx, ExecutionState state, int round) {
         var modelOptions = ctx.options.model();
         int readTimeoutSec = Math.max(1, ctx.modelProfile.requestTimeoutSeconds());
-        int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(ctx.run, ctx.modelProfile);
+        int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(ctx.run, ctx.modelProfile, state);
         boolean hasTools = ctx.tools != null && !ctx.tools.isEmpty();
         Boolean parallelToolCalls = hasTools && ctx.modelProfile.supportsParallelToolCalls()
                 ? Boolean.TRUE
@@ -719,7 +720,7 @@ public class RunExecutor {
                 ? null
                 : sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
         int updated = runMapper.markCompletedIfOwner(
-                runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, clock.instant());
+                runId, run.getWorkerId(), epoch, assistantMsgId, runUsage);
         if (updated == 0) {
             return false;
         }
@@ -782,13 +783,22 @@ public class RunExecutor {
         }
     }
 
-    private int resolveStreamTotalTimeoutSeconds(RunEntity run, RuntimeModelProfile runtime) {
+    private int resolveStreamTotalTimeoutSeconds(
+            RunEntity run, RuntimeModelProfile runtime, ExecutionState state) {
         int profileCap = Math.max(
                 1, Math.max(runtime.requestTimeoutSeconds(), runtime.executionTimeoutSeconds()));
         if (run.getExecutionDeadlineAt() == null) {
             return profileCap;
         }
-        long remainingSec = Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
+        long remainingSec;
+        if (run.getExecutionStartedAt() != null) {
+            long totalBudgetSec = Duration.between(run.getExecutionStartedAt(), run.getExecutionDeadlineAt())
+                    .getSeconds();
+            long elapsedSec = TimeUnit.NANOSECONDS.toSeconds(Math.max(0L, System.nanoTime() - state.startedNanos));
+            remainingSec = totalBudgetSec - elapsedSec;
+        } else {
+            remainingSec = Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
+        }
         long boundedRemaining = Math.max(1L, remainingSec);
         return (int) Math.min((long) profileCap, boundedRemaining);
     }
@@ -928,6 +938,7 @@ public class RunExecutor {
         final int remainingRounds;
         final UsageAccumulator usage;
         final boolean streamAllowed;
+        final long startedNanos = System.nanoTime();
         final Map<String, String> rawToolOutputs = new BoundedToolOutputMemory();
         MidRunCompressionState midRunState = MidRunCompressionState.empty();
         long usedRounds;

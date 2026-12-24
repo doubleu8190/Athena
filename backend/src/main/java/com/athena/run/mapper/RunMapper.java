@@ -95,60 +95,62 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         /**
          * PostgreSQL FOR UPDATE SKIP LOCKED 队列抢占下一条 queued Run。
          */
-        @Select("UPDATE runs SET "
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
                         + "status = 'running', "
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
-                        + "lease_expires_at = #{leaseExpiresAt}, "
-                        + "execution_started_at = #{now}, "
-                        + "execution_deadline_at = CASE "
+                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
+                        + "execution_started_at = db_now.ts, "
+                        + "execution_deadline_at = db_now.ts + make_interval(secs => CASE "
                         + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
-                        + "    THEN CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds) "
-                        + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
-                        + "END, "
-                        + "first_started_at = COALESCE(first_started_at, #{now}), "
-                        + "updated_at = #{now} "
-                        + "WHERE id = ("
+                        + "    THEN timeout_seconds "
+                        + "    ELSE #{executionSeconds} "
+                        + "END), "
+                        + "first_started_at = COALESCE(first_started_at, db_now.ts), "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = ("
                         + "    SELECT id FROM runs "
                         + "    WHERE status = 'queued' AND origin = 'user' "
                         + "    ORDER BY queued_at ASC, id ASC "
                         + "    FOR UPDATE SKIP LOCKED "
                         + "    LIMIT 1"
                         + ") "
-                        + "RETURNING *")
+                        + "RETURNING runs.*")
         @ResultMap("mybatis-plus_RunEntity")
         RunEntity claimNextQueuedRun(
                         @Param("workerId") String workerId,
-                        @Param("now") Instant now,
-                        @Param("leaseExpiresAt") Instant leaseExpiresAt,
-                        @Param("executionDeadlineAt") Instant executionDeadlineAt);
+                        @Param("leaseSeconds") int leaseSeconds,
+                        @Param("executionSeconds") int executionSeconds);
 
         /**
          * 抢占指定的评测 Run（origin = 'eval'），供 EvalTrialRunner 同步驱动执行。
          */
-        @Select("UPDATE runs SET "
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
                         + "status = 'running', "
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
-                        + "lease_expires_at = #{leaseExpiresAt}, "
-                        + "execution_started_at = #{now}, "
+                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
+                        + "execution_started_at = db_now.ts, "
                         + "execution_deadline_at = CASE "
                         + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
-                        + "    THEN LEAST(CAST(#{executionDeadlineAt} AS timestamptz), "
-                        + "               CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds)) "
-                        + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
+                        + "    THEN LEAST(db_now.ts + make_interval(secs => #{executionSeconds}), "
+                        + "               db_now.ts + make_interval(secs => timeout_seconds)) "
+                        + "    ELSE db_now.ts + make_interval(secs => #{executionSeconds}) "
                         + "END, "
-                        + "first_started_at = COALESCE(first_started_at, #{now}), "
-                        + "updated_at = #{now} "
-                        + "WHERE id = #{runId} AND status = 'queued' AND origin = 'eval' "
-                        + "RETURNING *")
+                        + "first_started_at = COALESCE(first_started_at, db_now.ts), "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} AND runs.status = 'queued' AND runs.origin = 'eval' "
+                        + "RETURNING runs.*")
         @ResultMap("mybatis-plus_RunEntity")
         RunEntity claimEvalRunById(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
-                        @Param("now") Instant now,
-                        @Param("leaseExpiresAt") Instant leaseExpiresAt,
-                        @Param("executionDeadlineAt") Instant executionDeadlineAt);
+                        @Param("leaseSeconds") int leaseSeconds,
+                        @Param("executionSeconds") int executionSeconds);
 
         /**
          * 终结指定评测 Trial 下尚未进入终态的所有父/子 Run（防止超时或异常退出后遗留不可调度的孤儿 Run）。
@@ -247,61 +249,72 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         /**
          * 租约心跳续期（仅当仍归属当前 worker 且代次未变化时生效）。
          */
-        @Update("UPDATE runs SET lease_expires_at = #{leaseExpiresAt}, updated_at = #{now} "
-                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                        + "AND execution_epoch = #{executionEpoch} "
-                        + "AND status IN ('running', 'cancelling') "
-                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
+        @Update("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
+                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} AND runs.worker_id = #{workerId} "
+                        + "AND runs.execution_epoch = #{executionEpoch} "
+                        + "AND runs.status IN ('running', 'cancelling') "
+                        + "AND runs.lease_expires_at > db_now.ts "
+                        + "AND (runs.execution_deadline_at IS NULL OR runs.execution_deadline_at > db_now.ts)")
         int renewLease(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
                         @Param("executionEpoch") long executionEpoch,
-                        @Param("now") Instant now,
-                        @Param("leaseExpiresAt") Instant leaseExpiresAt);
+                        @Param("leaseSeconds") int leaseSeconds);
 
         /**
          * 回收已过期租约的 cancelling Run 为 cancelled 终态并返回受影响行。
          */
-        @Select("UPDATE runs SET "
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
                         + "status = 'cancelled', "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
-                        + "finished_at = #{now}, "
-                        + "updated_at = #{now} "
-                        + "WHERE status = 'cancelling' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                        + "RETURNING *")
+                        + "finished_at = db_now.ts, "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.status = 'cancelling' AND runs.origin = 'user' "
+                        + "AND runs.lease_expires_at IS NOT NULL AND runs.lease_expires_at < db_now.ts "
+                        + "RETURNING runs.*")
         @ResultMap("mybatis-plus_RunEntity")
-        List<RunEntity> reclaimExpiredCancellingRuns(@Param("now") Instant now);
+        List<RunEntity> reclaimExpiredCancellingRuns();
 
         /**
          * 回收超过总执行截止时间的 running Run 为 failed 终态并返回受影响行。
          */
-        @Select("UPDATE runs SET "
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
                         + "status = 'failed', "
                         + "error_code = 'run_execution_timeout', "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
-                        + "finished_at = #{now}, "
-                        + "updated_at = #{now} "
-                        + "WHERE status = 'running' AND origin = 'user' "
-                        + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
-                        + "RETURNING *")
+                        + "finished_at = db_now.ts, "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.status = 'running' AND runs.origin = 'user' "
+                        + "AND runs.execution_deadline_at IS NOT NULL AND runs.execution_deadline_at <= db_now.ts "
+                        + "RETURNING runs.*")
         @ResultMap("mybatis-plus_RunEntity")
-        List<RunEntity> failDeadlineExceededRuns(@Param("now") Instant now);
+        List<RunEntity> failDeadlineExceededRuns();
 
-        @Select("UPDATE runs SET "
+        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
                         + "status = 'failed', "
                         + "error_code = 'run_worker_lost', "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
-                        + "finished_at = #{now}, "
-                        + "updated_at = #{now} "
-                        + "WHERE status = 'running' AND origin = 'user' "
-                        + "AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now}) "
-                        + "RETURNING *")
+                        + "finished_at = db_now.ts, "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.status = 'running' AND runs.origin = 'user' "
+                        + "AND runs.lease_expires_at IS NOT NULL AND runs.lease_expires_at < db_now.ts "
+                        + "AND (runs.execution_deadline_at IS NULL OR runs.execution_deadline_at > db_now.ts) "
+                        + "RETURNING runs.*")
         @ResultMap("mybatis-plus_RunEntity")
-        List<RunEntity> failLeaseExpiredRuns(@Param("now") Instant now);
+        List<RunEntity> failLeaseExpiredRuns();
 
         /**
          * 原子递增事件序号并返回递增后的新序号。
@@ -367,20 +380,21 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         /**
          * 仅在仍持有当前租约且处于 running 状态时将 Run 置为 completed 终态。
          */
-        @Update("UPDATE runs SET status = 'completed', response_message_id = #{responseMessageId}, "
+        @Update("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET status = 'completed', response_message_id = #{responseMessageId}, "
                         + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                         + "worker_id = NULL, lease_expires_at = NULL, "
-                        + "finished_at = #{now}, updated_at = #{now} "
-                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                        + "AND execution_epoch = #{executionEpoch} AND status = 'running' "
-                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
+                        + "finished_at = db_now.ts, updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} AND runs.worker_id = #{workerId} "
+                        + "AND runs.execution_epoch = #{executionEpoch} AND runs.status = 'running' "
+                        + "AND (runs.execution_deadline_at IS NULL OR runs.execution_deadline_at > db_now.ts)")
         int markCompletedIfOwner(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
                         @Param("executionEpoch") long executionEpoch,
                         @Param("responseMessageId") String responseMessageId,
-                        @Param("usage") RunUsage usage,
-                        @Param("now") Instant now);
+                        @Param("usage") RunUsage usage);
 
         /**
          * 仅在仍持有当前租约时将 Run 置为 cancelled 终态。

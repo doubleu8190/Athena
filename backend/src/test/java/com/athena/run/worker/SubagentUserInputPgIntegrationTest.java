@@ -289,8 +289,8 @@ class SubagentUserInputPgIntegrationTest {
 
             ctx.jdbc().update(
                     "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
-                            + "lease_expires_at = ?, execution_deadline_at = ? WHERE id = 'sub_1'",
-                    Timestamp.from(NOW.plusSeconds(120)), Timestamp.from(NOW.plusSeconds(120)));
+                            + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
+                            + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' WHERE id = 'sub_1'");
             ctx.openAiServer().enqueue(ResponseSpec.text("已按 Q1、Q2 完成分析。"));
             executor.execute(ctx.runMapper().selectById("sub_1"), false);
 
@@ -352,8 +352,8 @@ class SubagentUserInputPgIntegrationTest {
                     new RunAnswerRequest("req_ans_dup", "答案1", List.of()));
             ctx.jdbc().update(
                     "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
-                            + "lease_expires_at = ?, execution_deadline_at = ? WHERE id = 'sub_dup'",
-                    Timestamp.from(NOW.plusSeconds(120)), Timestamp.from(NOW.plusSeconds(120)));
+                            + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
+                            + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' WHERE id = 'sub_dup'");
             ctx.openAiServer().enqueue(ResponseSpec.text("完成"));
             executor.execute(ctx.runMapper().selectById("sub_dup"), false);
 
@@ -379,8 +379,8 @@ class SubagentUserInputPgIntegrationTest {
                     new RunToolApprovalRequest("req_apv_1", ApprovalDecision.APPROVE, null));
             ctx.jdbc().update(
                     "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
-                            + "lease_expires_at = ?, execution_deadline_at = ? WHERE id = 'sub_apv'",
-                    Timestamp.from(NOW.plusSeconds(120)), Timestamp.from(NOW.plusSeconds(120)));
+                            + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
+                            + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' WHERE id = 'sub_apv'");
             executor.execute(ctx.runMapper().selectById("sub_apv"), false);
 
             assertEquals(RunStatus.WAITING_FOR_INPUT, ctx.runMapper().selectById("sub_apv").getStatus());
@@ -505,8 +505,7 @@ class SubagentUserInputPgIntegrationTest {
             String parentRunId = createdParent.id();
             ctx.trackRunRedisKeys(parentRunId);
 
-            RunEntity claimedParent1 = ctx.runMapper().claimNextQueuedRun(
-                    "wrk_1", NOW, NOW.plusSeconds(30), NOW.plusSeconds(120));
+            RunEntity claimedParent1 = ctx.runMapper().claimNextQueuedRun("wrk_1", 30, 120);
             assertNotNull(claimedParent1);
             assertEquals(parentRunId, claimedParent1.getId());
             long parentCutoff = claimedParent1.getContextCutoffSequence();
@@ -522,8 +521,7 @@ class SubagentUserInputPgIntegrationTest {
             assertEquals(RunStatus.WAITING_FOR_SUBAGENTS, ctx.runMapper().selectById(parentRunId).getStatus());
 
             // 2. 抢占子 Run，发起 request_user_input 后挂起为 WAITING_FOR_INPUT
-            RunEntity claimedSub1 = ctx.runMapper().claimNextQueuedRun(
-                    "wrk_1", NOW.plusSeconds(1), NOW.plusSeconds(31), NOW.plusSeconds(121));
+            RunEntity claimedSub1 = ctx.runMapper().claimNextQueuedRun("wrk_1", 30, 120);
             assertNotNull(claimedSub1);
             assertTrue(claimedSub1.isSubagent());
             String subRunId = claimedSub1.getId();
@@ -565,12 +563,10 @@ class SubagentUserInputPgIntegrationTest {
                     ctx.runToolCallMapper().selectByRunAndCallId(subRunId, "ses_1", "tc_ask_e2e").getStatus());
 
             // 5. 再次通过 claimNextQueuedRun 抢占恢复子 Run：验证超时重置与快照增量恢复
-            Instant resumeTime = NOW.plusSeconds(200);
-            RunEntity claimedSub2 = ctx.runMapper().claimNextQueuedRun(
-                    "wrk_1", resumeTime, resumeTime.plusSeconds(30), resumeTime.plusSeconds(300));
+            RunEntity claimedSub2 = ctx.runMapper().claimNextQueuedRun("wrk_1", 30, 300);
             assertNotNull(claimedSub2);
             assertEquals(subRunId, claimedSub2.getId());
-            assertEquals(resumeTime.plusSeconds(90), claimedSub2.getExecutionDeadlineAt());
+            assertEquals(claimedSub2.getExecutionStartedAt().plusSeconds(90), claimedSub2.getExecutionDeadlineAt());
 
             ctx.openAiServer().enqueue(ResponseSpec.text("子智能体已完成 Q1、Q2 部门分析。"));
             executor.execute(claimedSub2, false);
@@ -594,8 +590,7 @@ class SubagentUserInputPgIntegrationTest {
             assertEquals(askIdx + 1, toolIdx);
 
             // 6. 抢占恢复父 Run，产出最终回复并校验主对话仅包含用户提问与父 Run 最终回复
-            RunEntity claimedParent2 = ctx.runMapper().claimNextQueuedRun(
-                    "wrk_1", resumeTime.plusSeconds(2), resumeTime.plusSeconds(32), resumeTime.plusSeconds(302));
+            RunEntity claimedParent2 = ctx.runMapper().claimNextQueuedRun("wrk_1", 30, 300);
             assertNotNull(claimedParent2);
             assertEquals(parentRunId, claimedParent2.getId());
 

@@ -62,6 +62,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -432,12 +433,14 @@ public class EvalTrialRunner {
                 return "eval_trial_timeout";
             }
             Instant claimNow = clock.instant();
+            int leaseSeconds = Math.max(60, timeoutSeconds);
+            int executionSeconds = (int) Math.min(
+                    Integer.MAX_VALUE, Math.max(1L, Duration.between(claimNow, deadline).getSeconds()));
             RunEntity claimed = runMapper.claimEvalRunById(
                     runId,
                     "eval-worker-" + trialId,
-                    claimNow,
-                    claimNow.plusSeconds(Math.max(60, timeoutSeconds)),
-                    deadline);
+                    leaseSeconds,
+                    executionSeconds);
             if (claimed == null) {
                 return "failed_to_claim_eval_run";
             }

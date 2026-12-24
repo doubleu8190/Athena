@@ -33,6 +33,7 @@ import {
   type SessionComposerHandle,
 } from "./SessionComposer";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
+import { SubagentDetailDrawer } from "./SubagentDetailDrawer";
 import { SubagentApprovalPanel, subagentInputKey } from "./SubagentHitlPanels";
 import { ToolApprovalPanel } from "./ToolApprovalPanel";
 import { useSessionChatController } from "./useSessionChatController";
@@ -66,6 +67,7 @@ const ExecutionProgressSlot = memo(function ExecutionProgressSlot(
 function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   const queryClient = useQueryClient();
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false);
+  const [selectedSubRunId, setSelectedSubRunId] = useState<string | null>(null);
   // 统一提升至会话工作台顶层挂载单个 FilePreviewDialog，由消息流、执行进度、输入器与右侧文件抽屉共用；
   // 预览打开期间文件抽屉以 open={filesDrawerOpen && !previewTarget} 主动让位卸载，彻底消除两个兄弟 Radix
   // 模态层同时挂载引发的 DismissableLayer / Escape 竞态与 FocusScope 争抢。
@@ -94,6 +96,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
 
   const handleOpenFilesDrawer = useCallback(() => {
     setDrawerRestoreFocusFileId(null);
+    setSelectedSubRunId(null);
     setFilesDrawerOpen(true);
   }, []);
 
@@ -106,6 +109,20 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       setDrawerRestoreFocusFileId(null);
     }
     setFilesDrawerOpen(nextOpen);
+  }, []);
+
+  const handleSelectSubagentTask = useCallback((subRunId: string) => {
+    setFilesDrawerOpen(false);
+    setSelectedSubRunId(subRunId);
+  }, []);
+
+  const handleSubagentDrawerOpenChange = useCallback((nextOpen: boolean) => {
+    if (previewTargetRef.current) {
+      return;
+    }
+    if (!nextOpen) {
+      setSelectedSubRunId(null);
+    }
   }, []);
 
   const handleDrawerFocusRestored = useCallback(() => {
@@ -305,8 +322,10 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         hasReasoning={run.has_reasoning}
         onJumpToSubagentInput={handleJumpToSubagentInput}
         onPreviewFile={handlePreviewFile}
+        onSelectSubagentTask={handleSelectSubagentTask}
         run={run}
         runEvents={streamEvents}
+        selectedSubRunId={selectedSubRunId}
         sessionId={sessionId}
         status={status}
         subagentTasks={subagentTasks}
@@ -315,9 +334,11 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   }, [
     handleJumpToSubagentInput,
     handlePreviewFile,
+    handleSelectSubagentTask,
     hasAnswerText,
     reasoningDisclosure,
     run,
+    selectedSubRunId,
     sessionId,
     status,
     streamEvents,
@@ -644,6 +665,18 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         open={filesDrawerOpen && !previewTarget}
         restoreFocusFileId={drawerRestoreFocusFileId}
         sessionId={sessionId}
+      />
+
+      <SubagentDetailDrawer
+        onJumpToSubagentInput={handleJumpToSubagentInput}
+        onOpenChange={handleSubagentDrawerOpenChange}
+        onPreviewFile={handlePreviewFile}
+        onSelectSubRun={handleSelectSubagentTask}
+        open={Boolean(selectedSubRunId) && !previewTarget}
+        parentRunId={currentRunId}
+        selectedSubRunId={selectedSubRunId}
+        sessionId={sessionId}
+        tasks={subagentTasks}
       />
 
       <FilePreviewDialog

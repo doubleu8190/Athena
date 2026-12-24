@@ -27,6 +27,7 @@ export interface RunStreamState {
   connection: RunStreamConnection;
   events: RunEvent[];
   executionEpoch: number | null;
+  finalOutputText: string | null;
   hasSnapshot: boolean;
   incompleteReason: string | null;
   lastAppliedDeltaSeq: number;
@@ -86,6 +87,7 @@ export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   connection: "idle",
   events: [],
   executionEpoch: null,
+  finalOutputText: null,
   hasSnapshot: false,
   incompleteReason: null,
   lastAppliedDeltaSeq: 0,
@@ -387,6 +389,9 @@ export function runStreamReducer(
             ? state.events
             : boundRunEvents(action.payload.events),
         executionEpoch: action.epoch,
+        finalOutputText: isReconcile
+          ? (action.payload.final_output_text ?? state.finalOutputText)
+          : (action.payload.final_output_text ?? null),
         hasSnapshot: true,
         incompleteReason,
         lastAppliedDeltaSeq: isReconcile ? state.lastAppliedDeltaSeq : 0,

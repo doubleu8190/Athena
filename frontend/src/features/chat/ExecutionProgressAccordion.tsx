@@ -100,8 +100,10 @@ export interface ExecutionProgressAccordionProps {
   liveReasoningRounds?: readonly ReasoningRound[];
   onJumpToSubagentInput?: (subRunId: string) => void;
   onPreviewFile?: (target: FilePreviewTarget) => void;
+  onSelectSubagentTask?: (subRunId: string) => void;
   run: Run | null;
   runEvents?: readonly RunEvent[];
+  selectedSubRunId?: string | null;
   sessionId: string;
   status: RunStatus | null;
   subagentTasks: SubagentTaskSummary[];
@@ -123,8 +125,10 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
   liveReasoningRounds = EMPTY_REASONING_ROUNDS,
   onJumpToSubagentInput,
   onPreviewFile,
+  onSelectSubagentTask,
   run,
   runEvents = EMPTY_RUN_EVENTS,
+  selectedSubRunId = null,
   sessionId,
   status,
   subagentTasks,
@@ -495,8 +499,10 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                 onPreviewFile={onPreviewFile}
                 onRefetchReasoning={() => void reasoningQuery.refetch()}
                 onRefetchToolCalls={() => void callsQuery.refetch()}
+                onSelectSubagentTask={onSelectSubagentTask}
                 reasoningRounds={mergedReasoningRounds}
                 runId={run.id}
+                selectedSubRunId={selectedSubRunId}
                 sessionId={sessionId}
                 subagentTasks={subagentTasks}
                 toolCalls={toolCalls}

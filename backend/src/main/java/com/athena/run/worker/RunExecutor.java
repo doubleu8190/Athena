@@ -399,7 +399,7 @@ public class RunExecutor {
     }
 
     private LlmStreamListener buildStreamListener(ExecutionState state, int round) {
-        if (state.subagentRun || !state.streamAllowed) {
+        if (!state.streamAllowed) {
             return new LlmStreamListener() {
             };
         }
@@ -590,12 +590,12 @@ public class RunExecutor {
                 : Map.of("run_id", runId, "status", RunStatus.COMPLETED);
         eventPublisher.publish(runId, sessionId, RunEventType.RUN_COMPLETED, completedPayload);
 
+        eventPublisher.applyTerminalRetention(runId);
         if (subagentRun) {
             subagentRunCoordinator.onSubRunTerminal(
                     run, RunStatus.COMPLETED, answerText, null);
             return;
         }
-        eventPublisher.applyTerminalRetention(runId);
         scheduleAutoTitleIfNeeded(run, session);
     }
 
@@ -617,11 +617,10 @@ public class RunExecutor {
                 run.getSessionId(),
                 RunEventType.RUN_CANCELLED,
                 Map.of("run_id", run.getId(), "status", RunStatus.CANCELLED));
+        eventPublisher.applyTerminalRetention(run.getId());
         if (run.isSubagent()) {
             subagentRunCoordinator.onSubRunTerminal(
                     run, RunStatus.CANCELLED, null, "run_cancelled");
-        } else {
-            eventPublisher.applyTerminalRetention(run.getId());
         }
     }
 
@@ -657,10 +656,9 @@ public class RunExecutor {
                         RunStatus.FAILED,
                         "error_code",
                         safeCode));
+        eventPublisher.applyTerminalRetention(run.getId());
         if (run.isSubagent()) {
             subagentRunCoordinator.onSubRunTerminal(run, RunStatus.FAILED, null, safeCode);
-        } else {
-            eventPublisher.applyTerminalRetention(run.getId());
         }
     }
 
@@ -950,7 +948,7 @@ public class RunExecutor {
             this.remainingRounds = (int) Math.max(0L, maxRounds - usedRounds);
             this.usage = UsageAccumulator.fromRun(run, usedRounds);
             this.streamAllowed = streamAllowed;
-            this.streamOpen = !this.subagentRun && streamAllowed;
+            this.streamOpen = streamAllowed;
         }
 
         static ExecutionState create(RunEntity run, boolean streamAllowed) {

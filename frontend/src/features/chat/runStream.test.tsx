@@ -2295,4 +2295,30 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       });
     });
   });
+
+  it("parseSnapshotPayload 解析 final_output_text 且 runStreamReducer 在终态保留并切 Run 时重置", () => {
+    const parsed = parseSnapshotPayload({
+      event_sequence: 6,
+      events: [],
+      events_complete: true,
+      final_output_text: "子任务已完成核心指标核对。",
+      messages: [],
+      messages_complete: true,
+      status: "completed",
+    });
+    expect(parsed?.final_output_text).toBe("子任务已完成核心指标核对。");
+
+    const terminalState = runStreamReducer(
+      { ...INITIAL_RUN_STREAM_STATE, executionEpoch: 1, runId: "sub-run-1" },
+      { epoch: 1, payload: parsed!, type: "snapshot" },
+    );
+    expect(terminalState.finalOutputText).toBe("子任务已完成核心指标核对。");
+
+    const switchedState = runStreamReducer(terminalState, {
+      runId: "sub-run-2",
+      status: "running",
+      type: "start",
+    });
+    expect(switchedState.finalOutputText).toBeNull();
+  });
 });

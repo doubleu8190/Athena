@@ -429,6 +429,81 @@ class RunStreamServiceTest {
                 });
     }
 
+    @Test
+    void subagentSnapshotOmitsMainMessagesAndReturnsFinalOutputText() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sse_sub_snap",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_parent",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            0,
+                            null,
+                            null,
+                            1L,
+                            null,
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_done",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            1,
+                            "run_parent",
+                            null,
+                            1L,
+                            null,
+                            now);
+                    RunIntegrationTestSupport.seedConversationMessage(
+                            ctx.jdbc(),
+                            "msg_main_1",
+                            "ses_1",
+                            "user",
+                            1L,
+                            "[{\"type\":\"text\",\"text\":\"主会话消息不应泄露到子流快照\"}]",
+                            "run_parent",
+                            now);
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_sub_final",
+                            "ses_1",
+                            "sub_done",
+                            1L,
+                            "assistant",
+                            "[{\"type\":\"text\",\"text\":\"子任务结论摘要\"}]",
+                            now);
+
+                    RunEntity subDone =
+                            ctx.runMapper().selectByIdSessionOwner("sub_done", "ses_1", "usr_1");
+                    Map<String, Object> payload =
+                            ctx.runStreamService()
+                                    .buildSnapshotPayload(
+                                            subDone,
+                                            "ses_1",
+                                            "reset",
+                                            true,
+                                            null,
+                                            List.of(1),
+                                            "strminst_sub");
+
+                    assertEquals("completed", payload.get("status"));
+                    assertEquals(List.of(), payload.get("messages"));
+                    assertEquals(Boolean.TRUE, payload.get("messages_complete"));
+                    assertEquals(null, payload.get("assistant_message_id"));
+                    assertEquals("子任务结论摘要", payload.get("final_output_text"));
+                    assertFalse(payload.containsKey("subagent_tasks"));
+                });
+    }
+
     private static SseEmitter capturingEmitter(List<String> frames) {
         return new SseEmitter() {
             @Override

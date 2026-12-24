@@ -933,17 +933,20 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       await within(progress).findByRole("button", { name: "查看详情" }),
     );
 
+    const drawer = await screen.findByRole("dialog", {
+      name: "协作任务详情",
+    });
     expect(
-      await within(progress).findByText("补充问答记录"),
+      await within(drawer).findByText("补充问答记录"),
     ).toBeInTheDocument();
-    expect(within(progress).getByText("已回答")).toBeInTheDocument();
+    expect(within(drawer).getByText("已回答")).toBeInTheDocument();
     expect(
-      within(progress).getByText("请确认指标是否包含海外子公司？"),
+      within(drawer).getByText("请确认指标是否包含海外子公司？"),
     ).toBeInTheDocument();
     expect(
-      within(progress).getByText("包含全部海外子公司。"),
+      within(drawer).getByText("包含全部海外子公司。"),
     ).toBeInTheDocument();
-    expect(within(progress).queryByText(/暂无执行步骤/)).toBeNull();
+    expect(within(drawer).queryByText(/暂无执行步骤/)).toBeNull();
   });
 
   it("展开 waiting_for_input 子任务后提交定向回答，即使返回空 input_interactions 也不丢失问答记录并刷新详情", async () => {
@@ -1089,14 +1092,16 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     await user.click(
       await within(progress).findByRole("button", { name: "查看详情" }),
     );
+    const drawer = await screen.findByRole("dialog", {
+      name: "协作任务详情",
+    });
+    expect(await within(drawer).findByText("待回答")).toBeInTheDocument();
     expect(
-      await within(progress).findByText("待回答"),
-    ).toBeInTheDocument();
-    expect(
-      within(progress).getByText("请确认是否包含海外子公司？"),
+      within(drawer).getByText("请确认是否包含海外子公司？"),
     ).toBeInTheDocument();
 
-    // 2. 在 Composer 提交定向回答
+    // 2. 点击「前往补充」关闭侧边栏并在 Composer 提交定向回答
+    await user.click(within(drawer).getByRole("button", { name: "前往补充" }));
     await user.type(
       screen.getByRole("textbox", {
         name: "正在回答子智能体「调研员」的提问",
@@ -1105,15 +1110,21 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     );
     await user.click(screen.getByRole("button", { name: "提交给「调研员」" }));
 
-    // 3. 详情面板保持展开，立即展示已回答内容且不退化为空态，同时触发子 Run 详情刷新
+    // 3. 重新打开侧边栏，展示已回答内容且不退化为空态，同时触发子 Run 详情刷新
+    await user.click(
+      await within(progress).findByRole("button", { name: "查看详情" }),
+    );
+    const reopenedDrawer = await screen.findByRole("dialog", {
+      name: "协作任务详情",
+    });
     expect(
-      await within(progress).findByText("已回答"),
+      await within(reopenedDrawer).findByText("已回答"),
     ).toBeInTheDocument();
     expect(
-      within(progress).getByText("包含海外子公司"),
+      within(reopenedDrawer).getByText("包含海外子公司"),
     ).toBeInTheDocument();
     expect(
-      within(progress).queryByText(/暂无执行步骤或问答记录/),
+      within(reopenedDrawer).queryByText(/暂无执行步骤或问答记录/),
     ).toBeNull();
     await waitFor(() => {
       expect(subRunDetailCalls).toBeGreaterThanOrEqual(2);
@@ -1345,19 +1356,23 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       ),
     ).toBeInTheDocument();
 
-    // 展开已完成子任务，按需展示思考过程与最终执行结果摘要
+    // 点击已完成子任务在右侧边栏展示思考过程与最终执行结果摘要
     const expandButtons = within(progress).getAllByRole("button", {
       name: "查看详情",
     });
     await user.click(expandButtons[0]);
+    const drawer = await screen.findByRole("dialog", {
+      name: "协作任务详情",
+    });
     expect(
-      await within(progress).findByText("先核对年报摘要章节"),
+      await within(drawer).findByText("先核对年报摘要章节"),
     ).toBeInTheDocument();
     expect(
-      await within(progress).findByText("2025 财报营收同比增长 18%。"),
+      await within(drawer).findByText("2025 财报营收同比增长 18%。"),
     ).toBeInTheDocument();
 
-    // 点击「前往补充」自动切换底部补充输入目标至 #3 复核助手
+    // 关闭侧边栏后点击「前往补充」自动切换底部补充输入目标至 #3 复核助手
+    await user.keyboard("{Escape}");
     await user.click(within(progress).getByRole("button", { name: "前往补充" }));
     expect(
       await screen.findByText("当前回复：#3「复核助手」"),
@@ -1672,49 +1687,328 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
         block: "center",
       });
 
-      // 2. 仅展开第二个子任务（sub-run-live），收到 subagent_status_changed 后只刷新该子任务
+      // 2. 点击第二个子任务（sub-run-live）打开右侧边栏并按需建立单条子 Run SSE 流
       const expandButtons = within(progress).getAllByRole("button", {
         name: "查看详情",
       });
       await user.click(expandButtons[1]);
+      const drawer = await screen.findByRole("dialog", {
+        name: "协作任务详情",
+      });
       await waitFor(() => {
         expect(liveDetailFetches).toBeGreaterThanOrEqual(1);
         expect(liveToolCallsFetches).toBeGreaterThanOrEqual(1);
         expect(liveReasoningFetches).toBeGreaterThanOrEqual(1);
       });
-      const detailBefore = liveDetailFetches;
-      const toolCallsBefore = liveToolCallsFetches;
-      const reasoningBefore = liveReasoningFetches;
+      expect(unexpandedApprovalFetches).toBe(0);
 
-      const stream = FakeSseStream.instances.at(-1);
-      expect(stream).toBeDefined();
-      stream?.emit("run_event", {
+      // 3. 在子 Run SSE 流上推送实时思考与实时输出增量，侧边栏即时流式渲染
+      let subLiveStream: FakeSseStream | undefined;
+      await waitFor(() => {
+        subLiveStream = FakeSseStream.instances.find((item) =>
+          item.url.endsWith("/runs/sub-run-live/stream"),
+        );
+        expect(subLiveStream).toBeDefined();
+      });
+      subLiveStream!.emit("snapshot", {
+        execution_epoch: 1,
         payload: {
-          event: {
-            id: "ev-sub-1",
-            run_id: "run-parent-1",
-            sequence: 10,
-            type: "subagent_status_changed",
-            payload: {
-              sub_run_id: "sub-run-live",
-              status: "running",
-            },
-            created_at: "2026-11-16T00:00:04Z",
-          },
+          status: "running",
+          event_sequence: 1,
+          events: [],
+          events_complete: true,
+          messages: [],
+          messages_complete: true,
+          snapshot_mode: "reset",
         },
+        run_id: "sub-run-live",
+      });
+      subLiveStream!.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 1, round_no: 1, text: "正在核对利润表科目" },
+        run_id: "sub-run-live",
+      });
+      subLiveStream!.emit("text_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 2, round_no: 1, text: "初步分析毛利率提升 2.4%" },
+        run_id: "sub-run-live",
       });
 
-      await waitFor(
-        () => {
-          expect(liveDetailFetches).toBeGreaterThan(detailBefore);
-          expect(liveToolCallsFetches).toBeGreaterThan(toolCallsBefore);
-          expect(liveReasoningFetches).toBeGreaterThan(reasoningBefore);
-        },
-        { timeout: 2_500 },
+      expect(
+        await within(drawer).findByText("正在核对利润表科目"),
+      ).toBeInTheDocument();
+      expect(
+        await within(drawer).findByText("初步分析毛利率提升 2.4%"),
+      ).toBeInTheDocument();
+
+      // 4. 在侧边栏头部切换到同轮 #1 调研助手，立即释放旧的 sub-run-live SSE 连接
+      await user.click(
+        within(drawer).getByRole("button", { name: /#1.*调研助手/ }),
       );
-      expect(unexpandedApprovalFetches).toBe(0);
+      await waitFor(() => {
+        expect(subLiveStream?.closed).toBe(true);
+      });
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
+  });
+
+  it("手动取消后父 Run 已 cancelled 而子任务仍在 cancelling 时，轮询收敛主卡片为已取消并停止计时", async () => {
+    const session = makeSession({
+      id: "session-1",
+      project_id: PROJECT_A.id,
+      title: "取消后子任务收敛测试",
+    });
+    let parentFetchCount = 0;
+    const cancellingParentRun = makeRun({
+      status: "cancelled",
+      finished_at: "2026-11-16T00:00:10Z",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-cancel-1",
+          parent_protocol_tool_call_id: "call-disp-1",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "payroll_auditor",
+          subagent_name: "算薪前异常核查与差异归因助手",
+          task_index: 1,
+          task_summary: "核查薪档带宽合规",
+          status: "cancelling",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:01.000Z",
+          finished_at: null,
+          completed_tool_count: 2,
+          total_tool_count: 2,
+          active_tool_display_name: null,
+          active_tool_count: 0,
+          has_reasoning: true,
+        },
+      ],
+    });
+    const settledParentRun = makeRun({
+      status: "cancelled",
+      finished_at: "2026-11-16T00:00:10Z",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-cancel-1",
+          parent_protocol_tool_call_id: "call-disp-1",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "payroll_auditor",
+          subagent_name: "算薪前异常核查与差异归因助手",
+          task_index: 1,
+          task_summary: "核查薪档带宽合规",
+          status: "cancelled",
+          error_code: "run_cancelled",
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:01.000Z",
+          finished_at: "2026-11-16T00:00:10.400Z",
+          completed_tool_count: 2,
+          total_tool_count: 2,
+          active_tool_display_name: null,
+          active_tool_count: 0,
+          has_reasoning: true,
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_USER);
+        }
+        if (url.pathname === "/api/v1/projects") {
+          return jsonResponse({ items: [PROJECT_A] });
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse(listResponse([session], 1, 20, 1));
+        }
+        if (url.pathname === "/api/v1/sessions/session-1") {
+          return jsonResponse(session);
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/messages") {
+          return jsonResponse({ items: [], next_before_sequence: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/files") {
+          return jsonResponse({ items: [], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/skills") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs") {
+          return jsonResponse({
+            items: [parentFetchCount >= 2 ? settledParentRun : cancellingParentRun],
+            next_cursor: null,
+          });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/run-parent-1") {
+          parentFetchCount += 1;
+          return jsonResponse(
+            parentFetchCount >= 2 ? settledParentRun : cancellingParentRun,
+          );
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/run-parent-1/tool-calls"
+        ) {
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (url.pathname.endsWith("/stream") && method === "GET") {
+          return createSseStreamResponse(url.pathname, init);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp("/chat/session-1");
+
+    const progress = await screen.findByRole("region", { name: "执行进度" });
+    await user.click(
+      await within(progress).findByRole("button", { name: /已执行 1 个步骤（已取消）/ }),
+    );
+    expect(await within(progress).findByText("正在停止")).toBeInTheDocument();
+    expect(within(progress).getByText("1 停止中")).toBeInTheDocument();
+
+    // 等待有界轮询触发，主卡片自动从「正在停止」收敛为「已取消」并显示精确耗时 9.4s
+    await waitFor(
+      () => {
+        expect(within(progress).getByText("已取消")).toBeInTheDocument();
+        expect(within(progress).getByText("9.4s")).toBeInTheDocument();
+        expect(within(progress).queryByText("正在停止")).toBeNull();
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("打开子任务详情抽屉获取到最新 cancelled 状态时，立即同步主卡片状态与耗时", async () => {
+    const session = makeSession({
+      id: "session-1",
+      project_id: PROJECT_A.id,
+      title: "抽屉双向同步状态测试",
+    });
+    const staleParentRun = makeRun({
+      status: "cancelled",
+      finished_at: "2026-11-16T00:00:10Z",
+      subagent_tasks: [
+        {
+          sub_run_id: "sub-run-sync-1",
+          parent_protocol_tool_call_id: "call-disp-1",
+          subagent_profile_id: "prof-1",
+          subagent_slug: "payroll_auditor",
+          subagent_name: "算薪前异常核查与差异归因助手",
+          task_index: 1,
+          task_summary: "核查薪档带宽合规",
+          status: "cancelling",
+          error_code: null,
+          created_at: "2026-11-16T00:00:01Z",
+          first_started_at: "2026-11-16T00:00:01.000Z",
+          finished_at: null,
+        },
+      ],
+    });
+    const freshSubRun = makeRun({
+      id: "sub-run-sync-1",
+      parent_run_id: "run-parent-1",
+      status: "cancelled",
+      first_started_at: "2026-11-16T00:00:01.000Z",
+      finished_at: "2026-11-16T00:00:10.400Z",
+      error_code: null,
+    });
+    let parentDetailSynced = false;
+    const syncedParentRun = makeRun({
+      ...staleParentRun,
+      subagent_tasks: [
+        {
+          ...staleParentRun.subagent_tasks![0],
+          status: "cancelled",
+          finished_at: "2026-11-16T00:00:10.400Z",
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(TEST_USER);
+        }
+        if (url.pathname === "/api/v1/projects") {
+          return jsonResponse({ items: [PROJECT_A] });
+        }
+        if (url.pathname === "/api/v1/sessions") {
+          return jsonResponse(listResponse([session], 1, 20, 1));
+        }
+        if (url.pathname === "/api/v1/sessions/session-1") {
+          return jsonResponse(session);
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/messages") {
+          return jsonResponse({ items: [], next_before_sequence: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/files") {
+          return jsonResponse({ items: [], next_cursor: null });
+        }
+        if (url.pathname === "/api/v1/skills") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs") {
+          return jsonResponse({
+            items: [parentDetailSynced ? syncedParentRun : staleParentRun],
+            next_cursor: null,
+          });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/run-parent-1") {
+          return jsonResponse(
+            parentDetailSynced ? syncedParentRun : staleParentRun,
+          );
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/run-parent-1/tool-calls"
+        ) {
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (url.pathname === "/api/v1/sessions/session-1/runs/sub-run-sync-1") {
+          parentDetailSynced = true;
+          return jsonResponse(freshSubRun);
+        }
+        if (
+          url.pathname ===
+          "/api/v1/sessions/session-1/runs/sub-run-sync-1/tool-calls"
+        ) {
+          return jsonResponse({ items: [], next_after_ordinal: null });
+        }
+        if (url.pathname.endsWith("/stream") && method === "GET") {
+          return createSseStreamResponse(url.pathname, init);
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp("/chat/session-1");
+
+    const progress = await screen.findByRole("region", { name: "执行进度" });
+    await user.click(
+      await within(progress).findByRole("button", { name: /已执行 1 个步骤（已取消）/ }),
+    );
+    expect(await within(progress).findByText("正在停止")).toBeInTheDocument();
+
+    // 点击「查看详情」后，抽屉拿到子 Run 的 cancelled 状态，主卡片必须立即同步为「已取消」与 9.4s
+    await user.click(within(progress).getByRole("button", { name: "查看详情" }));
+
+    const drawer = await screen.findByRole("dialog", { name: "协作任务详情" });
+    expect(await within(drawer).findByText("已取消")).toBeInTheDocument();
+    expect(within(drawer).getByText("9.4s")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(within(progress).getByText("已取消")).toBeInTheDocument();
+      expect(within(progress).getByText("9.4s")).toBeInTheDocument();
+      expect(within(progress).queryByText("正在停止")).toBeNull();
+    });
   });
 });

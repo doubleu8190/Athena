@@ -40,8 +40,10 @@ export interface InterleavedRunTimelineProps {
   onPreviewFile?: (target: FilePreviewTarget) => void;
   onRefetchReasoning?: () => void;
   onRefetchToolCalls?: () => void;
+  onSelectSubagentTask?: (subRunId: string) => void;
   reasoningRounds: readonly ReasoningRound[];
   runId: string;
+  selectedSubRunId?: string | null;
   sessionId: string;
   subagentTasks?: readonly SubagentTaskSummary[];
   toolCalls: readonly RunToolCallSummary[];
@@ -63,8 +65,10 @@ export function InterleavedRunTimeline({
   onPreviewFile,
   onRefetchReasoning,
   onRefetchToolCalls,
+  onSelectSubagentTask,
   reasoningRounds,
   runId,
+  selectedSubRunId = null,
   sessionId,
   subagentTasks = EMPTY_SUBAGENT_TASKS,
   toolCalls,
@@ -132,8 +136,8 @@ export function InterleavedRunTimeline({
         return (
           <SubagentTaskGroup
             onJumpToSubagentInput={onJumpToSubagentInput}
-            onPreviewFile={onPreviewFile}
-            sessionId={sessionId}
+            onSelectSubagentTask={onSelectSubagentTask}
+            selectedSubRunId={selectedSubRunId}
             tasks={roundTasks}
           />
         );
@@ -142,8 +146,8 @@ export function InterleavedRunTimeline({
         unmatchedTasks.length > 0 ? (
           <SubagentTaskGroup
             onJumpToSubagentInput={onJumpToSubagentInput}
-            onPreviewFile={onPreviewFile}
-            sessionId={sessionId}
+            onSelectSubagentTask={onSelectSubagentTask}
+            selectedSubRunId={selectedSubRunId}
             tasks={unmatchedTasks}
           />
         ) : null

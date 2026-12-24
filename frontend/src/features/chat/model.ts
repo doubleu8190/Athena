@@ -175,6 +175,8 @@ export interface RunSnapshotPayload {
   events_after_sequence: number | null;
   /** 快照内是否存在无法解析的消息（如未知 part 类型或契约缺键）；为 true 时必须触发权威 HTTP 补拉，禁止静默丢消息。 */
   has_unparseable_messages?: boolean;
+  /** 子 Run 终态结果正文（仅 subagent 且 completed 时填充）。 */
+  final_output_text?: string | null;
   subagent_tasks?: SubagentTaskSummary[];
   pending_subagent_inputs?: PendingSubagentInput[];
   pending_subagent_approvals?: PendingSubagentApproval[];

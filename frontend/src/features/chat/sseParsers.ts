@@ -382,6 +382,7 @@ export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null 
     events_after_sequence: num(value, "events_after_sequence"),
     events_complete: Boolean(value.events_complete),
     event_sequence: numOr(value, "event_sequence", 0),
+    final_output_text: str(value, "final_output_text"),
     has_unparseable_messages: hasUnparseableMessages,
     messages,
     messages_before_sequence: num(value, "messages_before_sequence"),

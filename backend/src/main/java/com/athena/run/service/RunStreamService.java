@@ -375,11 +375,25 @@ public class RunStreamService implements DisposableBean {
             String incompleteReason,
             List<Integer> savedReasoningRounds,
             String streamInstanceId) {
-        SnapshotMessages messages = loadSnapshotMessages(run, sessionId);
         SnapshotEvents events = loadSnapshotEvents(run.getId(), sessionId);
-
         Map<String, Object> payload = buildBaseSnapshotFields(
                 run, snapshotMode, cacheComplete, incompleteReason, savedReasoningRounds, streamInstanceId);
+        if (run.isSubagent()) {
+            payload.put("assistant_message_id", null);
+            payload.put("messages", List.of());
+            payload.put("events", events.dtos());
+            payload.put("messages_complete", true);
+            payload.put("messages_before_sequence", null);
+            payload.put("events_complete", events.complete());
+            payload.put("events_after_sequence", events.afterSequence());
+            payload.put(
+                    "final_output_text",
+                    subagentProjectionService != null
+                            ? subagentProjectionService.resolveSubagentFinalOutputText(run)
+                            : null);
+            return payload;
+        }
+        SnapshotMessages messages = loadSnapshotMessages(run, sessionId);
         payload.put("assistant_message_id", messages.assistantMessageId());
         payload.put("messages", messages.dtos());
         payload.put("events", events.dtos());
@@ -387,6 +401,7 @@ public class RunStreamService implements DisposableBean {
         payload.put("messages_before_sequence", messages.beforeSequence());
         payload.put("events_complete", events.complete());
         payload.put("events_after_sequence", events.afterSequence());
+        payload.put("final_output_text", null);
         appendSubagentProjections(payload, run);
         return payload;
     }
@@ -400,7 +415,10 @@ public class RunStreamService implements DisposableBean {
         Map<String, Object> payload = buildBaseSnapshotFields(
                 run, "reconcile", cacheComplete, incompleteReason, savedReasoningRounds, streamInstanceId);
         payload.put("assistant_message_id", null);
-        appendSubagentProjections(payload, run);
+        payload.put("final_output_text", null);
+        if (!run.isSubagent()) {
+            appendSubagentProjections(payload, run);
+        }
         return payload;
     }
 
@@ -651,7 +669,9 @@ public class RunStreamService implements DisposableBean {
             return true;
         }
 
-        boolean hasAssistantMessage = snapshotPayload.get("assistant_message_id") != null;
+        boolean hasAssistantMessage = latest.isSubagent()
+                ? snapshotPayload.get("final_output_text") != null
+                : snapshotPayload.get("assistant_message_id") != null;
         if (shouldReplayBootstrapRange(cacheComplete, meta, tailH)) {
             replayRangeUntilWatermark(session, meta, tailH, savedRoundSet, hasAssistantMessage);
         }

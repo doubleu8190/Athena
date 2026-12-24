@@ -603,14 +603,14 @@ func TestExecuteAllowsJavaUploadSizedSkillZipAndMetadata(t *testing.T) {
 	}
 	_ = zw.Close()
 
-	norm := normalizedRequest{
+	plan := &execPlan{
 		executionID:    "exec_big_zip",
 		runtime:        "python",
 		entrypoint:     "scripts/run.py",
 		packageZip:     zipBuf.Bytes(),
 		parametersJSON: "{}",
 	}
-	tarBytes, ep, err := buildWorkspaceTar(norm)
+	tarBytes, ep, err := buildWorkspaceTar(plan)
 	if err != nil {
 		t.Fatalf("expected Java-valid 66 MiB / 22 MiB-file skill zip to succeed, got err=%v", err)
 	}
@@ -675,14 +675,14 @@ func TestBuildWorkspaceTarSkipsReservedOutputsAndInputsFromZip(t *testing.T) {
 	}
 	_ = zw.Close()
 
-	norm := normalizedRequest{
+	plan := &execPlan{
 		executionID:    "exec_skip_reserved",
 		runtime:        "python",
 		entrypoint:     "scripts/run.py",
 		packageZip:     zipBuf.Bytes(),
 		parametersJSON: "{}",
 	}
-	tarBytes, _, err := buildWorkspaceTar(norm)
+	tarBytes, _, err := buildWorkspaceTar(plan)
 	if err != nil {
 		t.Fatalf("buildWorkspaceTar failed: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -100,6 +101,16 @@ type ContainerSummary struct {
 	Labels  map[string]string `json:"Labels"`
 }
 
+type attachResult struct {
+	logs             string
+	logTruncated     bool
+	logLimitExceeded bool
+	stdoutTar        []byte
+	stdoutOverflow   bool
+	totalLogBytes    int64
+	err              error
+}
+
 type HTTPDDockerClient struct {
 	baseURL    string
 	apiPrefix  string
@@ -145,11 +156,9 @@ func NewDockerClient(dockerHost, apiVersion string) (*HTTPDDockerClient, error) 
 	}
 
 	return &HTTPDDockerClient{
-		baseURL:   baseURL,
-		apiPrefix: prefix,
-		httpClient: &http.Client{
-			Transport: transport,
-		},
+		baseURL:    baseURL,
+		apiPrefix:  prefix,
+		httpClient: &http.Client{Transport: transport},
 	}, nil
 }
 
@@ -160,71 +169,87 @@ func (c *HTTPDDockerClient) endpoint(path string) string {
 	return c.baseURL + c.apiPrefix + path
 }
 
-func (c *HTTPDDockerClient) Ping(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("/_ping"), nil)
+func (c *HTTPDDockerClient) doRequest(
+	ctx context.Context,
+	method, path string,
+	reqBody io.Reader,
+	contentType string,
+	maxRespBytes int64,
+	op string,
+	allowedStatuses ...int,
+) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(path), reqBody)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: ping status %d", ErrDockerUnavailable, resp.StatusCode)
+
+	var body []byte
+	if maxRespBytes > 0 {
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
 	}
-	return nil
+	if slices.Contains(allowedStatuses, resp.StatusCode) || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
+		return body, nil
+	}
+	if msg := strings.TrimSpace(string(body)); msg != "" {
+		return nil, fmt.Errorf("%w: %s failed (%d): %s", ErrDockerUnavailable, op, resp.StatusCode, msg)
+	}
+	return nil, fmt.Errorf("%w: %s failed (%d)", ErrDockerUnavailable, op, resp.StatusCode)
 }
 
-func (c *HTTPDDockerClient) GetInfo(ctx context.Context) (DaemonInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("/info"), nil)
+func doJSON[T any](c *HTTPDDockerClient, ctx context.Context, method, path string, reqPayload any, maxRespBytes int64, op string) (T, error) {
+	var zero T
+	var reqBody io.Reader
+	var contentType string
+	if reqPayload != nil {
+		raw, err := json.Marshal(reqPayload)
+		if err != nil {
+			return zero, err
+		}
+		reqBody = bytes.NewReader(raw)
+		contentType = "application/json"
+	}
+	body, err := c.doRequest(ctx, method, path, reqBody, contentType, maxRespBytes, op)
 	if err != nil {
-		return DaemonInfo{}, err
+		return zero, err
 	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return DaemonInfo{}, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return DaemonInfo{}, fmt.Errorf("%w: info failed (%d): %s", ErrDockerUnavailable, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var out DaemonInfo
+	var out T
 	if err := json.Unmarshal(body, &out); err != nil {
-		return DaemonInfo{}, fmt.Errorf("%w: invalid info JSON: %v", ErrDockerUnavailable, err)
+		return zero, fmt.Errorf("%w: invalid %s response: %v", ErrDockerUnavailable, op, err)
 	}
 	return out, nil
 }
 
+func (c *HTTPDDockerClient) Ping(ctx context.Context) error {
+	_, err := c.doRequest(ctx, http.MethodGet, "/_ping", nil, "", 0, "ping")
+	return err
+}
+
+func (c *HTTPDDockerClient) GetInfo(ctx context.Context) (DaemonInfo, error) {
+	return doJSON[DaemonInfo](c, ctx, http.MethodGet, "/info", nil, 2*1024*1024, "info")
+}
+
 func (c *HTTPDDockerClient) CreateContainer(ctx context.Context, name string, spec ContainerCreateRequest) (string, error) {
-	payload, err := json.Marshal(spec)
-	if err != nil {
-		return "", err
-	}
 	path := "/containers/create"
 	if name != "" {
 		path += "?name=" + url.QueryEscape(name)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), bytes.NewReader(payload))
+	out, err := doJSON[struct {
+		ID string `json:"Id"`
+	}](c, ctx, http.MethodPost, path, spec, 1024*1024, "create container")
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("%w: create container failed (%d): %s", ErrDockerUnavailable, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var out struct {
-		ID string `json:"Id"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil || out.ID == "" {
+	if out.ID == "" {
 		return "", fmt.Errorf("%w: invalid create container response", ErrDockerUnavailable)
 	}
 	return out.ID, nil
@@ -232,21 +257,8 @@ func (c *HTTPDDockerClient) CreateContainer(ctx context.Context, name string, sp
 
 func (c *HTTPDDockerClient) PutArchive(ctx context.Context, containerID, destPath string, tarStream io.Reader) error {
 	path := fmt.Sprintf("/containers/%s/archive?path=%s", url.PathEscape(containerID), url.QueryEscape(destPath))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.endpoint(path), tarStream)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-tar")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: put archive failed (%d): %s", ErrDockerUnavailable, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return nil
+	_, err := c.doRequest(ctx, http.MethodPut, path, tarStream, "application/x-tar", 64*1024, "put archive")
+	return err
 }
 
 type cancelOnCloseReadCloser struct {
@@ -282,17 +294,15 @@ func (c *HTTPDDockerClient) AttachContainer(ctx context.Context, containerID str
 	}()
 	discardPendingResponse := func() {
 		go func() {
-			pending := <-ch
-			if pending.resp != nil && pending.resp.Body != nil {
+			if pending := <-ch; pending.resp != nil && pending.resp.Body != nil {
 				_ = pending.resp.Body.Close()
 			}
 		}()
 	}
 
-	var timer *time.Timer
 	var timerCh <-chan time.Time
 	if handshakeTimeout > 0 {
-		timer = time.NewTimer(handshakeTimeout)
+		timer := time.NewTimer(handshakeTimeout)
 		timerCh = timer.C
 		defer timer.Stop()
 	}
@@ -323,28 +333,13 @@ func (c *HTTPDDockerClient) AttachContainer(ctx context.Context, containerID str
 		cancelStream()
 		return nil, fmt.Errorf("%w: attach container failed (%d): %s", ErrDockerUnavailable, res.resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	return &cancelOnCloseReadCloser{
-		ReadCloser: res.resp.Body,
-		cancel:     cancelStream,
-	}, nil
+	return &cancelOnCloseReadCloser{ReadCloser: res.resp.Body, cancel: cancelStream}, nil
 }
 
 func (c *HTTPDDockerClient) StartContainer(ctx context.Context, containerID string) error {
 	path := fmt.Sprintf("/containers/%s/start", url.PathEscape(containerID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: start container failed (%d): %s", ErrDockerUnavailable, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return nil
+	_, err := c.doRequest(ctx, http.MethodPost, path, nil, "", 64*1024, "start container")
+	return err
 }
 
 func (c *HTTPDDockerClient) WaitContainer(ctx context.Context, containerID string) (int64, error) {
@@ -355,24 +350,12 @@ func (c *HTTPDDockerClient) WaitContainer(ctx context.Context, containerID strin
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return -1, context.DeadlineExceeded
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return -1, context.Canceled
-		}
-		return -1, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
+		return -1, unwrapCtxOrDockerErr(ctx, err, "")
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if readErr != nil {
-		if errors.Is(readErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return -1, context.DeadlineExceeded
-		}
-		if errors.Is(readErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return -1, context.Canceled
-		}
-		return -1, fmt.Errorf("%w: read wait response: %v", ErrDockerUnavailable, readErr)
+		return -1, unwrapCtxOrDockerErr(ctx, readErr, "read wait response: ")
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return -1, ctxErr
@@ -395,47 +378,25 @@ func (c *HTTPDDockerClient) WaitContainer(ctx context.Context, containerID strin
 	return out.StatusCode, nil
 }
 
+func unwrapCtxOrDockerErr(ctx context.Context, err error, prefix string) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return context.Canceled
+	}
+	return fmt.Errorf("%w: %s%v", ErrDockerUnavailable, prefix, err)
+}
+
 func (c *HTTPDDockerClient) InspectContainer(ctx context.Context, containerID string) (ContainerInspect, error) {
 	path := fmt.Sprintf("/containers/%s/json", url.PathEscape(containerID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
-	if err != nil {
-		return ContainerInspect{}, err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return ContainerInspect{}, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ContainerInspect{}, fmt.Errorf("%w: inspect container failed (%d): %s", ErrDockerUnavailable, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var out ContainerInspect
-	if err := json.Unmarshal(body, &out); err != nil {
-		return ContainerInspect{}, fmt.Errorf("%w: invalid inspect response: %v", ErrDockerUnavailable, err)
-	}
-	return out, nil
+	return doJSON[ContainerInspect](c, ctx, http.MethodGet, path, nil, 1024*1024, "inspect container")
 }
 
 func (c *HTTPDDockerClient) KillContainer(ctx context.Context, containerID string) error {
 	path := fmt.Sprintf("/containers/%s/kill?signal=SIGKILL", url.PathEscape(containerID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
-		return nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: kill container failed (%d)", ErrDockerUnavailable, resp.StatusCode)
-	}
-	return nil
+	_, err := c.doRequest(ctx, http.MethodPost, path, nil, "", 0, "kill container", http.StatusNotFound, http.StatusConflict)
+	return err
 }
 
 func (c *HTTPDDockerClient) GetLogs(ctx context.Context, containerID string, maxBytes int) (string, bool, error) {
@@ -458,46 +419,42 @@ func (c *HTTPDDockerClient) GetLogs(ctx context.Context, containerID string, max
 
 func (c *HTTPDDockerClient) RemoveContainer(ctx context.Context, containerID string) error {
 	path := fmt.Sprintf("/containers/%s?v=1&force=true", url.PathEscape(containerID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.endpoint(path), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
-	if resp.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: remove container failed (%d)", ErrDockerUnavailable, resp.StatusCode)
-	}
-	return nil
+	_, err := c.doRequest(ctx, http.MethodDelete, path, nil, "", 0, "remove container", http.StatusNotFound)
+	return err
 }
 
 func (c *HTTPDDockerClient) ListSandboxContainers(ctx context.Context) ([]ContainerSummary, error) {
-	filtersJSON := `{"label":["athena.sandbox.managed=true"]}`
-	path := "/containers/json?all=1&filters=" + url.QueryEscape(filtersJSON)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint(path), nil)
-	if err != nil {
-		return nil, err
+	path := "/containers/json?all=1&filters=" + url.QueryEscape(`{"label":["athena.sandbox.managed=true"]}`)
+	return doJSON[[]ContainerSummary](c, ctx, http.MethodGet, path, nil, 4*1024*1024, "list containers")
+}
+
+func isDockerMuxHeader(h [8]byte) bool {
+	return h[0] <= 2 && h[1] == 0 && h[2] == 0 && h[3] == 0
+}
+
+// copyBoundedFrame reads frameLen bytes from r, keeping up to limit-dst.Len() bytes in dst and discarding the rest.
+func copyBoundedFrame(dst *bytes.Buffer, r io.Reader, frameLen, limit int64) (truncated bool, eof bool, err error) {
+	remaining := limit - int64(dst.Len())
+	toCopy := max(int64(0), min(frameLen, remaining))
+	truncated = frameLen > remaining
+
+	if toCopy > 0 {
+		if _, err := io.CopyN(dst, r, toCopy); err != nil {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				return truncated, true, nil
+			}
+			return truncated, false, err
+		}
 	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrDockerUnavailable, err)
+	if discard := frameLen - toCopy; discard > 0 {
+		if _, err := io.CopyN(io.Discard, r, discard); err != nil {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				return truncated, true, nil
+			}
+			return truncated, false, err
+		}
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: list containers failed (%d)", ErrDockerUnavailable, resp.StatusCode)
-	}
-	var list []ContainerSummary
-	if err := json.Unmarshal(body, &list); err != nil {
-		return nil, fmt.Errorf("%w: invalid container list JSON: %v", ErrDockerUnavailable, err)
-	}
-	return list, nil
+	return truncated, false, nil
 }
 
 // demuxDockerLogs parses Docker's 8-byte multiplexed log stream ([type,0,0,0,size_be32]) up to maxBytes.
@@ -520,12 +477,8 @@ func demuxDockerLogs(r io.Reader, maxBytes int) (string, bool, error) {
 		if err == io.ErrUnexpectedEOF || (err == io.EOF && n > 0) {
 			if framesRead == 0 && n > 0 {
 				allowed := min(n, maxBytes-out.Len())
-				if allowed > 0 {
-					out.Write(header[:allowed])
-				}
-				if allowed < n {
-					truncated = true
-				}
+				out.Write(header[:allowed])
+				truncated = allowed < n
 			}
 			break
 		}
@@ -533,40 +486,32 @@ func demuxDockerLogs(r io.Reader, maxBytes int) (string, bool, error) {
 			return out.String(), truncated, err
 		}
 
-		isFrameHeader := header[0] <= 2 && header[1] == 0 && header[2] == 0 && header[3] == 0
-		if !isFrameHeader {
-			if framesRead == 0 {
-				// Fallback to raw plain-text log stream
-				allowed := min(8, maxBytes-out.Len())
-				if allowed > 0 {
-					out.Write(header[:allowed])
+		if !isDockerMuxHeader(header) {
+			if framesRead > 0 {
+				return out.String(), truncated, errors.New("corrupt docker multiplexed log header")
+			}
+			// Fallback to raw plain-text log stream
+			allowed := min(8, maxBytes-out.Len())
+			out.Write(header[:allowed])
+			truncated = allowed < 8
+			if remaining := int64(maxBytes - out.Len()); remaining > 0 {
+				written, copyErr := io.CopyN(&out, r, remaining)
+				if copyErr != nil && copyErr != io.EOF {
+					return out.String(), truncated, copyErr
 				}
-				if allowed < 8 {
-					truncated = true
-				}
-				if out.Len() < maxBytes {
-					remaining := int64(maxBytes - out.Len())
-					written, copyErr := io.CopyN(&out, r, remaining)
-					if copyErr != nil && copyErr != io.EOF {
-						return out.String(), truncated, copyErr
-					}
-					if written == remaining {
-						var probe [1]byte
-						pn, _ := r.Read(probe[:])
-						if pn > 0 {
-							truncated = true
-						}
-					}
-				} else {
+				if written == remaining {
 					var probe [1]byte
-					pn, _ := r.Read(probe[:])
-					if pn > 0 {
+					if pn, _ := r.Read(probe[:]); pn > 0 {
 						truncated = true
 					}
 				}
-				break
+			} else {
+				var probe [1]byte
+				if pn, _ := r.Read(probe[:]); pn > 0 {
+					truncated = true
+				}
 			}
-			return out.String(), truncated, errors.New("corrupt docker multiplexed log header")
+			break
 		}
 
 		framesRead++
@@ -574,24 +519,19 @@ func demuxDockerLogs(r io.Reader, maxBytes int) (string, bool, error) {
 		if frameLen == 0 {
 			continue
 		}
-
 		remaining := int64(maxBytes - out.Len())
 		if remaining <= 0 {
 			truncated = true
 			break
 		}
-
-		if frameLen <= remaining {
-			if _, copyErr := io.CopyN(&out, r, frameLen); copyErr != nil {
-				if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-					break
-				}
-				return out.String(), truncated, copyErr
+		toCopy := min(frameLen, remaining)
+		if _, copyErr := io.CopyN(&out, r, toCopy); copyErr != nil && copyErr != io.EOF {
+			if copyErr == io.ErrUnexpectedEOF {
+				break
 			}
-		} else {
-			if _, copyErr := io.CopyN(&out, r, remaining); copyErr != nil && copyErr != io.EOF {
-				return out.String(), truncated, copyErr
-			}
+			return out.String(), truncated, copyErr
+		}
+		if frameLen > remaining {
 			truncated = true
 			break
 		}
@@ -609,43 +549,32 @@ func demuxAttachStream(
 	maxLogStreamBytes int64,
 	maxStdoutTarBytes int64,
 	onLogLimitExceeded func(),
-) (string, bool, bool, []byte, bool, int64, error) {
-	var logBuf bytes.Buffer
+) attachResult {
+	var logBuf, stdoutBuf bytes.Buffer
 	if maxLogBytes > 0 {
 		logBuf.Grow(min(maxLogBytes, 8192))
 	}
-	var stdoutBuf bytes.Buffer
-	logTruncated := false
-	logLimitExceeded := false
-	logLimitCallbackFired := false
-	stdoutOverflow := false
-	var totalLogBytes int64
+	var res attachResult
+	logLimitFired := false
 	var header [8]byte
 
-	triggerLogLimit := func() {
-		logTruncated = true
-		logLimitExceeded = true
-		if !logLimitCallbackFired && onLogLimitExceeded != nil {
-			logLimitCallbackFired = true
-			onLogLimitExceeded()
-		}
+	finish := func(err error) attachResult {
+		res.logs = logBuf.String()
+		res.stdoutTar = stdoutBuf.Bytes()
+		res.err = err
+		return res
 	}
 
 	for {
 		n, err := io.ReadFull(r, header[:])
-		if err == io.EOF && n == 0 {
+		if err == io.EOF || err == io.ErrUnexpectedEOF || n < len(header) {
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return finish(err)
+			}
 			break
 		}
-		if err == io.ErrUnexpectedEOF || (err == io.EOF && n > 0) {
-			break
-		}
-		if err != nil {
-			return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, err
-		}
-
-		isFrameHeader := header[0] <= 2 && header[1] == 0 && header[2] == 0 && header[3] == 0
-		if !isFrameHeader {
-			return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, errors.New("corrupt docker multiplexed attach header")
+		if !isDockerMuxHeader(header) {
+			return finish(errors.New("corrupt docker multiplexed attach header"))
 		}
 
 		streamType := header[0]
@@ -654,80 +583,52 @@ func demuxAttachStream(
 			continue
 		}
 		if frameLen > 64*1024*1024 {
-			return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, errors.New("oversized docker attach frame")
+			return finish(errors.New("oversized docker attach frame"))
 		}
 
-		switch streamType {
-		case 1:
-			remaining := maxStdoutTarBytes - int64(stdoutBuf.Len())
-			if remaining <= 0 {
-				stdoutOverflow = true
-				if _, copyErr := io.CopyN(io.Discard, r, frameLen); copyErr != nil {
-					if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-						return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
-					}
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-				continue
+		if streamType == 1 {
+			trunc, eof, copyErr := copyBoundedFrame(&stdoutBuf, r, frameLen, maxStdoutTarBytes)
+			if trunc {
+				res.stdoutOverflow = true
 			}
-			if frameLen <= remaining {
-				if _, copyErr := io.CopyN(&stdoutBuf, r, frameLen); copyErr != nil {
-					if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-						return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
-					}
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-			} else {
-				if _, copyErr := io.CopyN(&stdoutBuf, r, remaining); copyErr != nil && copyErr != io.EOF {
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-				stdoutOverflow = true
-				if _, copyErr := io.CopyN(io.Discard, r, frameLen-remaining); copyErr != nil && copyErr != io.EOF && copyErr != io.ErrUnexpectedEOF {
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
+			if copyErr != nil {
+				return finish(copyErr)
 			}
-		default:
-			totalLogBytes += frameLen
-			if maxLogStreamBytes > 0 && totalLogBytes > maxLogStreamBytes {
-				triggerLogLimit()
-				if _, copyErr := io.CopyN(io.Discard, r, frameLen); copyErr != nil {
-					if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-						return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
-					}
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-				continue
+			if eof {
+				return finish(nil)
 			}
+			continue
+		}
 
-			remaining := int64(maxLogBytes - logBuf.Len())
-			if remaining <= 0 {
-				logTruncated = true
-				if _, copyErr := io.CopyN(io.Discard, r, frameLen); copyErr != nil {
-					if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-						return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
-					}
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-				continue
+		res.totalLogBytes += frameLen
+		if maxLogStreamBytes > 0 && res.totalLogBytes > maxLogStreamBytes {
+			res.logTruncated = true
+			res.logLimitExceeded = true
+			if !logLimitFired && onLogLimitExceeded != nil {
+				logLimitFired = true
+				onLogLimitExceeded()
 			}
-			if frameLen <= remaining {
-				if _, copyErr := io.CopyN(&logBuf, r, frameLen); copyErr != nil {
-					if copyErr == io.EOF || copyErr == io.ErrUnexpectedEOF {
-						return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
-					}
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-			} else {
-				if _, copyErr := io.CopyN(&logBuf, r, remaining); copyErr != nil && copyErr != io.EOF {
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
-				logTruncated = true
-				if _, copyErr := io.CopyN(io.Discard, r, frameLen-remaining); copyErr != nil && copyErr != io.EOF && copyErr != io.ErrUnexpectedEOF {
-					return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, copyErr
-				}
+			_, eof, copyErr := copyBoundedFrame(&logBuf, r, frameLen, 0)
+			if copyErr != nil {
+				return finish(copyErr)
 			}
+			if eof {
+				return finish(nil)
+			}
+			continue
+		}
+
+		trunc, eof, copyErr := copyBoundedFrame(&logBuf, r, frameLen, int64(maxLogBytes))
+		if trunc {
+			res.logTruncated = true
+		}
+		if copyErr != nil {
+			return finish(copyErr)
+		}
+		if eof {
+			return finish(nil)
 		}
 	}
 
-	return logBuf.String(), logTruncated, logLimitExceeded, stdoutBuf.Bytes(), stdoutOverflow, totalLogBytes, nil
+	return finish(nil)
 }

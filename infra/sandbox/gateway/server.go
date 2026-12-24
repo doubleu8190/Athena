@@ -18,171 +18,125 @@ type errorResponse struct {
 
 func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) http.Handler {
 	mux := http.NewServeMux()
+	auth := func(next http.HandlerFunc) http.HandlerFunc {
+		return requireAuth(cfg.AuthToken, next)
+	}
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if err := docker.Ping(pingCtx); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"status":        "degraded",
-				"docker_ok":     false,
-				"runtime_image": cfg.RuntimeImage,
-				"oci_runtime":   cfg.OCIRuntime,
-				"error":         "docker_unavailable",
-			})
-			return
-		}
-		if err := executor.CheckRuntime(pingCtx); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"status":              "degraded",
-				"docker_ok":           true,
-				"runtime_ok":          false,
-				"runtime_image":       cfg.RuntimeImage,
-				"oci_runtime":         cfg.OCIRuntime,
-				"require_oci_runtime": cfg.RequireOCIRuntime,
-				"error":               "sandbox_runtime_unavailable",
-			})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":              "ok",
-			"docker_ok":           true,
-			"runtime_ok":          true,
+
+		body := map[string]any{
 			"runtime_image":       cfg.RuntimeImage,
 			"oci_runtime":         cfg.OCIRuntime,
 			"require_oci_runtime": cfg.RequireOCIRuntime,
-		})
-	})
-
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimSpace(r.Header.Get("X-Sandbox-Token"))
-		if subtle.ConstantTimeCompare([]byte(token), []byte(cfg.AuthToken)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, errorResponse{
-				Error:   "sandbox_auth_failed",
-				Message: "invalid sandbox auth token",
-			})
+		}
+		if err := docker.Ping(pingCtx); err != nil {
+			body["status"] = "degraded"
+			body["docker_ok"] = false
+			body["error"] = "docker_unavailable"
+			writeJSON(w, http.StatusServiceUnavailable, body)
 			return
 		}
+		body["docker_ok"] = true
+		if err := executor.CheckRuntime(pingCtx); err != nil {
+			body["status"] = "degraded"
+			body["runtime_ok"] = false
+			body["error"] = "sandbox_runtime_unavailable"
+			writeJSON(w, http.StatusServiceUnavailable, body)
+			return
+		}
+		body["status"] = "ok"
+		body["runtime_ok"] = true
+		writeJSON(w, http.StatusOK, body)
+	})
+
+	mux.HandleFunc("GET /metrics", auth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(executor.Metrics().RenderPrometheus()))
-	})
+	}))
 
-	mux.HandleFunc("POST /v1/execute", func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimSpace(r.Header.Get("X-Sandbox-Token"))
-		if subtle.ConstantTimeCompare([]byte(token), []byte(cfg.AuthToken)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, errorResponse{
-				Error:   "sandbox_auth_failed",
-				Message: "invalid sandbox auth token",
-			})
-			return
-		}
-
+	mux.HandleFunc("POST /v1/execute", auth(func(w http.ResponseWriter, r *http.Request) {
+		metrics := executor.Metrics()
 		if r.ContentLength > cfg.MaxRequestBytes {
-			executor.Metrics().IncOutcome("invalid")
-			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{
-				Error:   "sandbox_request_too_large",
-				Message: "request body exceeds maximum allowed size",
-			})
+			writeExecuteError(w, metrics, http.StatusRequestEntityTooLarge, "invalid", "sandbox_request_too_large", "request body exceeds maximum allowed size")
 			return
 		}
 
 		lease, admErr := executor.Admission().TryAcquire(r.ContentLength)
 		if admErr != nil {
-			executor.Metrics().IncOutcome("busy")
-			w.Header().Set("Retry-After", "1")
-			writeJSON(w, http.StatusTooManyRequests, errorResponse{
-				Error:   "sandbox_busy",
-				Message: "sandbox inflight admission budget exhausted",
-			})
+			writeExecuteError(w, metrics, http.StatusTooManyRequests, "busy", "sandbox_busy", "sandbox inflight admission budget exhausted")
 			return
 		}
 		defer lease.Release()
 
 		r.Body = http.MaxBytesReader(w, lease.WrapBody(r.Body), cfg.MaxRequestBytes)
 		var req ExecuteRequest
-		dec := json.NewDecoder(r.Body)
-		if err := dec.Decode(&req); err != nil {
-			if errors.Is(err, ErrBusy) {
-				executor.Metrics().IncOutcome("busy")
-				w.Header().Set("Retry-After", "1")
-				writeJSON(w, http.StatusTooManyRequests, errorResponse{
-					Error:   "sandbox_busy",
-					Message: "sandbox inflight admission budget exhausted",
-				})
-				return
-			}
-			executor.Metrics().IncOutcome("invalid")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{
-					Error:   "sandbox_request_too_large",
-					Message: "request body exceeds maximum allowed size",
-				})
-				return
+			switch {
+			case errors.Is(err, ErrBusy):
+				writeExecuteError(w, metrics, http.StatusTooManyRequests, "busy", "sandbox_busy", "sandbox inflight admission budget exhausted")
+			case errors.As(err, &maxBytesErr):
+				writeExecuteError(w, metrics, http.StatusRequestEntityTooLarge, "invalid", "sandbox_request_too_large", "request body exceeds maximum allowed size")
+			default:
+				writeExecuteError(w, metrics, http.StatusBadRequest, "invalid", "sandbox_request_invalid", "invalid JSON payload")
 			}
-			writeJSON(w, http.StatusBadRequest, errorResponse{
-				Error:   "sandbox_request_invalid",
-				Message: "invalid JSON payload",
-			})
 			return
 		}
 
 		resp, err := executor.Execute(r.Context(), &req)
 		if err != nil {
-			switch {
-			case errors.Is(err, ErrInvalidRequest):
-				executor.Metrics().IncOutcome("invalid")
-				writeJSON(w, http.StatusBadRequest, errorResponse{
-					Error:   "sandbox_request_invalid",
-					Message: err.Error(),
-				})
-			case errors.Is(err, ErrBusy):
-				executor.Metrics().IncOutcome("busy")
-				w.Header().Set("Retry-After", "1")
-				writeJSON(w, http.StatusTooManyRequests, errorResponse{
-					Error:   "sandbox_busy",
-					Message: "sandbox concurrency capacity exhausted",
-				})
-			case errors.Is(err, ErrRuntimeUnavailable):
-				executor.Metrics().IncOutcome("runtime_unavailable")
-				log.Printf("sandbox_runtime_unavailable err=%v", err)
-				writeJSON(w, http.StatusServiceUnavailable, errorResponse{
-					Error:   "sandbox_runtime_unavailable",
-					Message: "required sandbox OCI runtime unavailable",
-				})
-			case errors.Is(err, ErrDockerUnavailable):
-				executor.Metrics().IncOutcome("error")
-				log.Printf("sandbox_docker_unavailable err=%v", err)
-				writeJSON(w, http.StatusServiceUnavailable, errorResponse{
-					Error:   "sandbox_unavailable",
-					Message: "sandbox runtime daemon unavailable",
-				})
-			default:
-				executor.Metrics().IncOutcome("error")
-				log.Printf("sandbox_execution_internal_error err=%v", err)
-				writeJSON(w, http.StatusInternalServerError, errorResponse{
-					Error:   "sandbox_internal_error",
-					Message: "sandbox execution failed",
-				})
-			}
+			handleExecuteError(w, metrics, err)
 			return
 		}
 
-		switch {
-		case resp.OOMKilled:
-			executor.Metrics().IncOutcome("oom")
-		case resp.TerminationReason == "staging_failed":
-			executor.Metrics().IncOutcome("staging_failed")
-		case resp.TimedOut:
-			executor.Metrics().IncOutcome("timeout")
-		default:
-			executor.Metrics().IncOutcome("ok")
-		}
+		metrics.IncOutcome(resp.outcomeLabel())
 		writeJSON(w, http.StatusOK, resp)
-	})
+	}))
 
 	return mux
+}
+
+func requireAuth(expectedToken string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimSpace(r.Header.Get("X-Sandbox-Token"))
+		if subtle.ConstantTimeCompare([]byte(token), []byte(expectedToken)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, errorResponse{
+				Error:   "sandbox_auth_failed",
+				Message: "invalid sandbox auth token",
+			})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeExecuteError(w http.ResponseWriter, metrics *GatewayMetrics, status int, outcome, code, msg string) {
+	metrics.IncOutcome(outcome)
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "1")
+	}
+	writeJSON(w, status, errorResponse{Error: code, Message: msg})
+}
+
+func handleExecuteError(w http.ResponseWriter, metrics *GatewayMetrics, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		writeExecuteError(w, metrics, http.StatusBadRequest, "invalid", "sandbox_request_invalid", err.Error())
+	case errors.Is(err, ErrBusy):
+		writeExecuteError(w, metrics, http.StatusTooManyRequests, "busy", "sandbox_busy", "sandbox concurrency capacity exhausted")
+	case errors.Is(err, ErrRuntimeUnavailable):
+		log.Printf("sandbox_runtime_unavailable err=%v", err)
+		writeExecuteError(w, metrics, http.StatusServiceUnavailable, "runtime_unavailable", "sandbox_runtime_unavailable", "required sandbox OCI runtime unavailable")
+	case errors.Is(err, ErrDockerUnavailable):
+		log.Printf("sandbox_docker_unavailable err=%v", err)
+		writeExecuteError(w, metrics, http.StatusServiceUnavailable, "error", "sandbox_unavailable", "sandbox runtime daemon unavailable")
+	default:
+		log.Printf("sandbox_execution_internal_error err=%v", err)
+		writeExecuteError(w, metrics, http.StatusInternalServerError, "error", "sandbox_internal_error", "sandbox execution failed")
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

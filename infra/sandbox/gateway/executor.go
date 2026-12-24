@@ -35,7 +35,6 @@ const (
 	maxZipSingleFileBytes   = 25 * 1024 * 1024
 	maxInputTotalBytes      = 50 * 1024 * 1024
 	maxEnvParamsBytes       = 64 * 1024
-	defaultConcurrencyWait  = 5 * time.Second
 )
 
 type InputFile struct {
@@ -73,6 +72,19 @@ type ExecuteResponse struct {
 	Warnings           []string       `json:"warnings,omitempty"`
 }
 
+func (r ExecuteResponse) outcomeLabel() string {
+	switch {
+	case r.OOMKilled:
+		return "oom"
+	case r.TerminationReason == "staging_failed":
+		return "staging_failed"
+	case r.TimedOut:
+		return "timeout"
+	default:
+		return "ok"
+	}
+}
+
 type SandboxExecutor struct {
 	cfg                Config
 	docker             DockerClient
@@ -92,25 +104,19 @@ type SandboxExecutor struct {
 func NewSandboxExecutor(cfg Config, docker DockerClient) *SandboxExecutor {
 	cfg = cfg.withDefaults()
 	metrics := NewGatewayMetrics()
-	admission := NewAdmissionController(cfg.MaxInflightRequests, cfg.MaxInflightBytes, metrics)
 	return &SandboxExecutor{
 		cfg:                cfg,
 		docker:             docker,
 		sem:                make(chan struct{}, cfg.MaxConcurrency),
 		metrics:            metrics,
-		admission:          admission,
+		admission:          NewAdmissionController(cfg.MaxInflightRequests, cfg.MaxInflightBytes, metrics),
 		removeRetryBackoff: 200 * time.Millisecond,
 		pendingRemoves:     make(map[string]struct{}),
 	}
 }
 
-func (e *SandboxExecutor) Admission() *AdmissionController {
-	return e.admission
-}
-
-func (e *SandboxExecutor) Metrics() *GatewayMetrics {
-	return e.metrics
-}
+func (e *SandboxExecutor) Admission() *AdmissionController { return e.admission }
+func (e *SandboxExecutor) Metrics() *GatewayMetrics        { return e.metrics }
 
 // CheckRuntime verifies that the configured OCI runtime (e.g. runsc) is registered
 // on the Docker daemon when RequireOCIRuntime is enabled. Results are cached briefly (10s).
@@ -155,15 +161,37 @@ func stageCtx(parent context.Context, maxDur time.Duration) (context.Context, co
 	return context.WithTimeout(parent, maxDur)
 }
 
+func (e *SandboxExecutor) acquireSlot(ctx, execCtx context.Context) (func(), int64, error) {
+	queueStart := time.Now()
+	acquireTimer := time.NewTimer(e.cfg.ConcurrencyWait)
+	defer acquireTimer.Stop()
+
+	select {
+	case e.sem <- struct{}{}:
+		e.metrics.activeContainers.Add(1)
+		release := func() {
+			e.metrics.activeContainers.Add(-1)
+			<-e.sem
+		}
+		return release, time.Since(queueStart).Milliseconds(), nil
+	case <-acquireTimer.C:
+		return nil, time.Since(queueStart).Milliseconds(), ErrBusy
+	case <-execCtx.Done():
+		if errors.Is(execCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return nil, time.Since(queueStart).Milliseconds(), ErrBusy
+		}
+		return nil, time.Since(queueStart).Milliseconds(), execCtx.Err()
+	}
+}
+
 func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (ExecuteResponse, error) {
 	startAll := time.Now()
 	var timings execTimings
 	if req == nil {
 		return ExecuteResponse{}, fmt.Errorf("%w: empty request", ErrInvalidRequest)
 	}
-	defer func() {
-		*req = ExecuteRequest{}
-	}()
+	defer func() { *req = ExecuteRequest{} }()
+
 	execIDForLog := strings.TrimSpace(req.ExecutionID)
 	outcome := "error"
 	var exitCodeForLog int64 = -1
@@ -192,44 +220,26 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	}
 	execIDForLog = plan.executionID
 
-	overallDeadline := time.Now().Add(plan.timeout + e.cfg.LifecycleOverhead)
-	execCtx, cancelExec := context.WithDeadline(ctx, overallDeadline)
+	execCtx, cancelExec := context.WithDeadline(ctx, time.Now().Add(plan.timeout+e.cfg.LifecycleOverhead))
 	defer cancelExec()
 
 	// Acquire a concurrency slot before decoding payloads and building the staging archive.
-	queueStart := time.Now()
-	acquireTimer := time.NewTimer(e.cfg.ConcurrencyWait)
-	select {
-	case e.sem <- struct{}{}:
-		acquireTimer.Stop()
-		timings.queueMs = time.Since(queueStart).Milliseconds()
-		e.metrics.activeContainers.Add(1)
-		defer func() {
-			e.metrics.activeContainers.Add(-1)
-			<-e.sem
-		}()
-	case <-acquireTimer.C:
-		timings.queueMs = time.Since(queueStart).Milliseconds()
-		outcome = "busy"
-		return ExecuteResponse{}, ErrBusy
-	case <-execCtx.Done():
-		acquireTimer.Stop()
-		timings.queueMs = time.Since(queueStart).Milliseconds()
-		if errors.Is(execCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			outcome = "busy"
-			return ExecuteResponse{}, ErrBusy
-		}
-		return ExecuteResponse{}, execCtx.Err()
-	}
-
-	norm, err := e.decodeRequest(plan)
-	plan = requestPlan{}
+	releaseSlot, queueMs, err := e.acquireSlot(ctx, execCtx)
+	timings.queueMs = queueMs
 	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			outcome = "busy"
+		}
+		return ExecuteResponse{}, err
+	}
+	defer releaseSlot()
+
+	if err := plan.decodePayloads(); err != nil {
 		outcome = "invalid"
 		return ExecuteResponse{}, err
 	}
 
-	tarBytes, effectiveEntrypoint, err := buildWorkspaceTar(norm)
+	tarBytes, effectiveEntrypoint, err := buildWorkspaceTar(&plan)
 	if err != nil {
 		outcome = "invalid"
 		return ExecuteResponse{}, err
@@ -240,15 +250,13 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 		return ExecuteResponse{}, fmt.Errorf("%w: staging archive exceeds %d bytes", ErrInvalidRequest, e.cfg.MaxStagingBytes)
 	}
 
-	execID := norm.executionID
-	timeout := norm.timeout
-	containerName := buildContainerName(execID)
-	spec := e.buildContainerSpec(norm, effectiveEntrypoint)
-	norm = normalizedRequest{}
+	execID, timeout := plan.executionID, plan.timeout
+	spec := e.buildContainerSpec(&plan, effectiveEntrypoint)
+	plan = execPlan{}
 
 	createStart := time.Now()
 	createCtx, cancelCreate := stageCtx(execCtx, 15*time.Second)
-	containerID, err := e.docker.CreateContainer(createCtx, containerName, spec)
+	containerID, err := e.docker.CreateContainer(createCtx, buildContainerName(execID), spec)
 	cancelCreate()
 	timings.createMs = time.Since(createStart).Milliseconds()
 	if err != nil {
@@ -283,47 +291,33 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	attachStart := time.Now()
 	attachCtx, cancelAttach := context.WithCancel(execCtx)
 	defer cancelAttach()
-	attachStream, attachErr := e.docker.AttachContainer(attachCtx, containerID, e.cfg.AttachTimeout)
+	attachStream, err := e.docker.AttachContainer(attachCtx, containerID, e.cfg.AttachTimeout)
 	timings.attachMs = time.Since(attachStart).Milliseconds()
-	if attachErr != nil {
-		return ExecuteResponse{}, attachErr
+	if err != nil {
+		return ExecuteResponse{}, err
 	}
 	defer attachStream.Close()
 
-	type attachResult struct {
-		logs             string
-		logTruncated     bool
-		logLimitExceeded bool
-		stdoutTar        []byte
-		stdoutOverflow   bool
-		totalLogBytes    int64
-		err              error
-	}
 	attachDone := make(chan attachResult, 1)
 	maxStdoutTarBytes := e.cfg.MaxArtifactsTotalByte + 2*1024*1024
-	onLogLimit := func() {
-		e.metrics.logLimitKills.Add(1)
-		log.Printf("sandbox_log_limit_exceeded execution_id=%s container_id=%s limit=%d", execID, containerID, e.cfg.MaxLogStreamBytes)
-		go e.killContainerIndependent(containerID)
-	}
 	go func() {
-		logs, logTrunc, logLimitEx, stdoutTar, stdoutOver, totalLogBytes, streamErr := demuxAttachStream(
+		attachDone <- demuxAttachStream(
 			attachStream,
 			e.cfg.MaxOutputBytes,
 			e.cfg.MaxLogStreamBytes,
 			maxStdoutTarBytes,
-			onLogLimit,
+			func() {
+				e.metrics.logLimitKills.Add(1)
+				log.Printf("sandbox_log_limit_exceeded execution_id=%s container_id=%s limit=%d", execID, containerID, e.cfg.MaxLogStreamBytes)
+				go e.killContainerIndependent(containerID)
+			},
 		)
-		attachDone <- attachResult{
-			logs:             logs,
-			logTruncated:     logTrunc,
-			logLimitExceeded: logLimitEx,
-			stdoutTar:        stdoutTar,
-			stdoutOverflow:   stdoutOver,
-			totalLogBytes:    totalLogBytes,
-			err:              streamErr,
-		}
 	}()
+	abortAttach := func() {
+		cancelAttach()
+		_ = attachStream.Close()
+		<-attachDone
+	}
 
 	startStage := time.Now()
 	startCtx, cancelStart := stageCtx(execCtx, 15*time.Second)
@@ -331,9 +325,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	cancelStart()
 	timings.startMs = time.Since(startStage).Milliseconds()
 	if err != nil {
-		cancelAttach()
-		_ = attachStream.Close()
-		<-attachDone
+		abortAttach()
 		return ExecuteResponse{}, err
 	}
 
@@ -351,9 +343,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 			e.killContainerIndependent(containerID)
 		} else {
 			e.killContainerIndependent(containerID)
-			cancelAttach()
-			_ = attachStream.Close()
-			<-attachDone
+			abortAttach()
 			return ExecuteResponse{}, waitErr
 		}
 	}
@@ -370,8 +360,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	}
 	timings.logBytes = attached.totalLogBytes
 
-	output := attached.logs
-	logTruncated := attached.logTruncated
+	output, logTruncated := attached.logs, attached.logTruncated
 	if output == "" && attached.err != nil && !attached.logLimitExceeded {
 		logCtx, cancelLog := context.WithTimeout(context.Background(), 5*time.Second)
 		fallbackOut, fallbackTrunc, logErr := e.docker.GetLogs(logCtx, containerID, e.cfg.MaxOutputBytes)
@@ -379,8 +368,7 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 		if logErr != nil {
 			log.Printf("sandbox_logs_failed execution_id=%s container_id=%s err=%v", execID, containerID, logErr)
 		} else {
-			output = fallbackOut
-			logTruncated = fallbackTrunc
+			output, logTruncated = fallbackOut, fallbackTrunc
 		}
 	}
 
@@ -388,12 +376,13 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 	var terminationReason string
 	var warnings []string
 
-	if attached.logLimitExceeded {
+	switch {
+	case attached.logLimitExceeded:
 		terminationReason = "log_limit_exceeded"
 		warnings = append(warnings, "log_limit_exceeded")
-	} else if timedOut {
+	case timedOut:
 		terminationReason = "timeout"
-	} else if statusCode != 0 {
+	case statusCode != 0:
 		inspectCtx, cancelInspect := context.WithTimeout(context.Background(), 3*time.Second)
 		inspect, inspectErr := e.docker.InspectContainer(inspectCtx, containerID)
 		cancelInspect()
@@ -407,14 +396,12 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 		}
 	}
 
-	var artifacts []ArtifactFile
+	artifacts := []ArtifactFile{}
 	var artifactsTruncated bool
 
 	collectStart := time.Now()
 	if !timedOut && !oomKilled && !attached.logLimitExceeded && terminationReason != "staging_failed" && len(attached.stdoutTar) > 0 {
-		var parseWarnings []string
-		var artErr error
-		artifacts, artifactsTruncated, parseWarnings, artErr = extractArtifactsFromTar(
+		extracted, trunc, parseWarnings, artErr := extractArtifactsFromTar(
 			bytes.NewReader(attached.stdoutTar),
 			e.cfg.MaxArtifactFiles,
 			e.cfg.MaxArtifactFileBytes,
@@ -424,33 +411,17 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 			log.Printf("sandbox_artifacts_parse_failed execution_id=%s err=%v", execID, artErr)
 			warnings = append(warnings, "artifacts_parse_failed")
 		}
-		if attached.stdoutOverflow {
-			artifactsTruncated = true
+		if extracted != nil {
+			artifacts = extracted
 		}
+		artifactsTruncated = trunc || attached.stdoutOverflow
 		warnings = append(warnings, parseWarnings...)
 	}
 	timings.collectMs = time.Since(collectStart).Milliseconds()
-
-	if artifacts == nil {
-		artifacts = []ArtifactFile{}
-	}
 	timings.artifactCount = len(artifacts)
 	exitCodeForLog = statusCode
 
-	switch {
-	case oomKilled:
-		outcome = "oom"
-	case terminationReason == "staging_failed":
-		outcome = "staging_failed"
-	case timedOut:
-		outcome = "timeout"
-	case attached.logLimitExceeded:
-		outcome = "ok"
-	default:
-		outcome = "ok"
-	}
-
-	return ExecuteResponse{
+	resp := ExecuteResponse{
 		ExecutionID:        execID,
 		ExitCode:           statusCode,
 		TimedOut:           timedOut,
@@ -461,7 +432,9 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req *ExecuteRequest) (Exe
 		Artifacts:          artifacts,
 		ArtifactsTruncated: artifactsTruncated,
 		Warnings:           warnings,
-	}, nil
+	}
+	outcome = resp.outcomeLabel()
+	return resp, nil
 }
 
 func (e *SandboxExecutor) killContainerIndependent(containerID string) {
@@ -472,23 +445,32 @@ func (e *SandboxExecutor) killContainerIndependent(containerID string) {
 	}
 }
 
+func (e *SandboxExecutor) tryRemoveTracked(ctx context.Context, containerID string, countFailure bool, logMsg string, args ...any) bool {
+	rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
+	err := e.docker.RemoveContainer(rmCtx, containerID)
+	cancelRm()
+	if err == nil {
+		e.metrics.orphansRemoved.Add(1)
+		e.pendingMu.Lock()
+		delete(e.pendingRemoves, containerID)
+		e.pendingMu.Unlock()
+		return true
+	}
+	if countFailure {
+		e.metrics.orphansRemoveFailed.Add(1)
+	}
+	log.Printf(logMsg, append(args, err)...)
+	return false
+}
+
 func (e *SandboxExecutor) retryRemoveBackground(containerID string) {
 	for attempt := 0; attempt < 2; attempt++ {
-		backoff := e.removeRetryBackoff * time.Duration(1<<attempt)
-		if backoff > 0 {
+		if backoff := e.removeRetryBackoff * time.Duration(1<<attempt); backoff > 0 {
 			time.Sleep(backoff)
 		}
-		rmCtx, cancelRm := context.WithTimeout(context.Background(), 10*time.Second)
-		err := e.docker.RemoveContainer(rmCtx, containerID)
-		cancelRm()
-		if err == nil {
-			e.metrics.orphansRemoved.Add(1)
-			e.pendingMu.Lock()
-			delete(e.pendingRemoves, containerID)
-			e.pendingMu.Unlock()
+		if e.tryRemoveTracked(context.Background(), containerID, false, "sandbox_gc_bg_remove_failed container_id=%s attempt=%d err=%v", containerID, attempt+1) {
 			return
 		}
-		log.Printf("sandbox_gc_bg_remove_failed container_id=%s attempt=%d err=%v", containerID, attempt+1, err)
 	}
 }
 
@@ -504,18 +486,8 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
 	e.pendingMu.Unlock()
 
 	for _, id := range pendingIDs {
-		rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
-		rmErr := e.docker.RemoveContainer(rmCtx, id)
-		cancelRm()
-		if rmErr == nil {
+		if e.tryRemoveTracked(ctx, id, true, "sandbox_gc_pending_remove_failed container_id=%s err=%v", id) {
 			removed++
-			e.metrics.orphansRemoved.Add(1)
-			e.pendingMu.Lock()
-			delete(e.pendingRemoves, id)
-			e.pendingMu.Unlock()
-		} else {
-			e.metrics.orphansRemoveFailed.Add(1)
-			log.Printf("sandbox_gc_pending_remove_failed container_id=%s err=%v", id, rmErr)
 		}
 	}
 
@@ -530,8 +502,7 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
 	}
 
 	now := time.Now().Unix()
-	maxAge := int64(e.cfg.MaxTimeout.Seconds()+e.cfg.LifecycleOverhead.Seconds()) + 60
-	cutoff := now - maxAge
+	cutoff := now - (int64(e.cfg.MaxTimeout.Seconds()+e.cfg.LifecycleOverhead.Seconds()) + 60)
 	exitedCutoff := now - 30
 	for _, c := range containers {
 		createdAt := c.Created
@@ -542,64 +513,39 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
 		}
 		isExpired := createdAt > 0 && createdAt < cutoff
 		isDeadExited := (c.State == "exited" || c.State == "dead") && createdAt > 0 && createdAt < exitedCutoff
-		if isExpired || isDeadExited {
-			rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
-			if rmErr := e.docker.RemoveContainer(rmCtx, c.ID); rmErr == nil {
-				removed++
-				e.metrics.orphansRemoved.Add(1)
-				e.pendingMu.Lock()
-				delete(e.pendingRemoves, c.ID)
-				e.pendingMu.Unlock()
-			} else {
-				e.metrics.orphansRemoveFailed.Add(1)
-				log.Printf("sandbox_gc_orphan_remove_failed container_id=%s err=%v", c.ID, rmErr)
-			}
-			cancelRm()
+		if (isExpired || isDeadExited) && e.tryRemoveTracked(ctx, c.ID, true, "sandbox_gc_orphan_remove_failed container_id=%s err=%v", c.ID) {
+			removed++
 		}
 	}
 	return removed
 }
 
-type normalizedRequest struct {
-	executionID    string
-	runtime        string
-	entrypoint     string
-	packageZip     []byte
-	inlineScript   string
-	parametersJSON string
-	timeout        time.Duration
-	inputFiles     []decodedInputFile
+type stagedInputFile struct {
+	filename      string
+	contentBase64 string
+	content       []byte
 }
 
-type decodedInputFile struct {
-	filename string
-	content  []byte
-}
-
-type requestPlan struct {
+type execPlan struct {
 	executionID      string
 	runtime          string
 	entrypoint       string
-	packageZipBase64 string
 	hasPackage       bool
+	packageZipBase64 string
+	packageZip       []byte
 	inlineScript     string
 	parametersJSON   string
 	timeout          time.Duration
-	inputFiles       []encodedInputFile
+	inputFiles       []stagedInputFile
 }
 
-type encodedInputFile struct {
-	filename      string
-	contentBase64 string
-}
-
-func (e *SandboxExecutor) planRequest(req ExecuteRequest) (requestPlan, error) {
+func (e *SandboxExecutor) planRequest(req ExecuteRequest) (execPlan, error) {
 	execID := strings.TrimSpace(req.ExecutionID)
 	if execID == "" {
 		execID = "sbxexec_" + randomHex(8)
 	}
 	if !isSafeIdentifier(execID) {
-		return requestPlan{}, fmt.Errorf("%w: invalid execution_id", ErrInvalidRequest)
+		return execPlan{}, fmt.Errorf("%w: invalid execution_id", ErrInvalidRequest)
 	}
 
 	rt := strings.ToLower(strings.TrimSpace(req.Runtime))
@@ -609,201 +555,160 @@ func (e *SandboxExecutor) planRequest(req ExecuteRequest) (requestPlan, error) {
 	switch rt {
 	case "python", "bash", "sh", "node", "auto":
 	default:
-		return requestPlan{}, fmt.Errorf("%w: unsupported runtime %q", ErrInvalidRequest, rt)
+		return execPlan{}, fmt.Errorf("%w: unsupported runtime %q", ErrInvalidRequest, rt)
 	}
 
 	hasPackage := strings.TrimSpace(req.PackageZipBase64) != ""
 	hasInline := req.InlineScript != ""
 	if hasPackage == hasInline {
-		return requestPlan{}, fmt.Errorf("%w: specify exactly one of package_zip_base64 or inline_script", ErrInvalidRequest)
+		return execPlan{}, fmt.Errorf("%w: specify exactly one of package_zip_base64 or inline_script", ErrInvalidRequest)
 	}
 
 	entrypoint := ""
 	if hasPackage {
-		rawEntrypoint := strings.TrimSpace(req.Entrypoint)
-		cleanEntrypoint, err := validateRelativePath(rawEntrypoint)
+		cleanEntrypoint, err := validateRelativePath(strings.TrimSpace(req.Entrypoint))
 		if err != nil {
-			return requestPlan{}, fmt.Errorf("%w: invalid entrypoint", ErrInvalidRequest)
+			return execPlan{}, fmt.Errorf("%w: invalid entrypoint", ErrInvalidRequest)
 		}
 		entrypoint = cleanEntrypoint
 	} else if len(req.InlineScript) > maxInlineScriptBytes {
-		return requestPlan{}, fmt.Errorf("%w: inline_script exceeds %d bytes", ErrInvalidRequest, maxInlineScriptBytes)
+		return execPlan{}, fmt.Errorf("%w: inline_script exceeds %d bytes", ErrInvalidRequest, maxInlineScriptBytes)
 	}
 
 	paramsJSON := strings.TrimSpace(req.ParametersJSON)
 	if paramsJSON == "" {
 		paramsJSON = "{}"
 	} else if !json.Valid([]byte(paramsJSON)) {
-		return requestPlan{}, fmt.Errorf("%w: parameters_json must be valid JSON", ErrInvalidRequest)
+		return execPlan{}, fmt.Errorf("%w: parameters_json must be valid JSON", ErrInvalidRequest)
 	}
 
 	timeout := e.cfg.DefaultTimeout
 	if req.TimeoutSeconds > 0 {
-		timeout = time.Duration(req.TimeoutSeconds) * time.Second
-		if timeout > e.cfg.MaxTimeout {
-			timeout = e.cfg.MaxTimeout
-		}
+		timeout = min(time.Duration(req.TimeoutSeconds)*time.Second, e.cfg.MaxTimeout)
 	}
 
-	encodedInputs := make([]encodedInputFile, 0, len(req.InputFiles))
+	inputs := make([]stagedInputFile, 0, len(req.InputFiles))
 	inputDeduper := newFilenameDeduper(len(req.InputFiles))
 	for _, f := range req.InputFiles {
 		safeName, err := sanitizeFlatFilename(f.Filename)
 		if err != nil {
-			return requestPlan{}, fmt.Errorf("%w: invalid input filename %q", ErrInvalidRequest, f.Filename)
+			return execPlan{}, fmt.Errorf("%w: invalid input filename %q", ErrInvalidRequest, f.Filename)
 		}
-		safeName = inputDeduper.dedupe(safeName)
-		encodedInputs = append(encodedInputs, encodedInputFile{
-			filename:      safeName,
+		inputs = append(inputs, stagedInputFile{
+			filename:      inputDeduper.dedupe(safeName),
 			contentBase64: f.ContentBase64,
 		})
 	}
 
-	return requestPlan{
+	return execPlan{
 		executionID:      execID,
 		runtime:          rt,
 		entrypoint:       entrypoint,
-		packageZipBase64: req.PackageZipBase64,
 		hasPackage:       hasPackage,
+		packageZipBase64: req.PackageZipBase64,
 		inlineScript:     req.InlineScript,
 		parametersJSON:   paramsJSON,
 		timeout:          timeout,
-		inputFiles:       encodedInputs,
+		inputFiles:       inputs,
 	}, nil
 }
 
-func (e *SandboxExecutor) decodeRequest(plan requestPlan) (normalizedRequest, error) {
-	var packageBytes []byte
-	if plan.hasPackage {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(plan.packageZipBase64))
+func (p *execPlan) decodePayloads() error {
+	if p.hasPackage {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.packageZipBase64))
+		p.packageZipBase64 = ""
 		if err != nil || len(decoded) == 0 {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid package_zip_base64", ErrInvalidRequest)
+			return fmt.Errorf("%w: invalid package_zip_base64", ErrInvalidRequest)
 		}
-		packageBytes = decoded
+		p.packageZip = decoded
 	}
 
-	decodedInputs := make([]decodedInputFile, 0, len(plan.inputFiles))
 	var totalInputBytes int64
-	for _, f := range plan.inputFiles {
-		content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(f.contentBase64))
+	for i := range p.inputFiles {
+		content, err := base64.StdEncoding.DecodeString(strings.TrimSpace(p.inputFiles[i].contentBase64))
+		p.inputFiles[i].contentBase64 = ""
 		if err != nil {
-			return normalizedRequest{}, fmt.Errorf("%w: invalid base64 for input file %q", ErrInvalidRequest, f.filename)
+			return fmt.Errorf("%w: invalid base64 for input file %q", ErrInvalidRequest, p.inputFiles[i].filename)
 		}
 		totalInputBytes += int64(len(content))
 		if totalInputBytes > maxInputTotalBytes {
-			return normalizedRequest{}, fmt.Errorf("%w: input files exceed limit", ErrInvalidRequest)
+			return fmt.Errorf("%w: input files exceed limit", ErrInvalidRequest)
 		}
-		decodedInputs = append(decodedInputs, decodedInputFile{
-			filename: f.filename,
-			content:  content,
-		})
+		p.inputFiles[i].content = content
 	}
-
-	return normalizedRequest{
-		executionID:    plan.executionID,
-		runtime:        plan.runtime,
-		entrypoint:     plan.entrypoint,
-		packageZip:     packageBytes,
-		inlineScript:   plan.inlineScript,
-		parametersJSON: plan.parametersJSON,
-		timeout:        plan.timeout,
-		inputFiles:     decodedInputs,
-	}, nil
+	return nil
 }
 
-func (e *SandboxExecutor) validateAndNormalize(req ExecuteRequest) (normalizedRequest, error) {
-	plan, err := e.planRequest(req)
-	if err != nil {
-		return normalizedRequest{}, err
-	}
-	return e.decodeRequest(plan)
-}
-
-func (e *SandboxExecutor) buildContainerSpec(norm normalizedRequest, effectiveEntrypoint string) ContainerCreateRequest {
-	envParams := norm.parametersJSON
+func (e *SandboxExecutor) buildContainerSpec(plan *execPlan, effectiveEntrypoint string) ContainerCreateRequest {
+	envParams := plan.parametersJSON
 	if len(envParams) > maxEnvParamsBytes {
 		envParams = "{}"
 	}
 
-	envVars := []string{
-		"ATHENA_SANDBOX_RUNTIME=" + norm.runtime,
-		"ATHENA_SANDBOX_ENTRYPOINT=" + effectiveEntrypoint,
-		"ATHENA_SKILL_WORK_DIR=/workspace",
-		"ATHENA_SANDBOX_PARAMS_FILE=/workspace/params.json",
-		"ATHENA_SANDBOX_INPUT_DIR=/workspace/inputs",
-		"ATHENA_SANDBOX_OUTPUT_DIR=/workspace/outputs",
-		"ATHENA_SANDBOX_MAX_ARTIFACT_FILES=" + strconv.Itoa(e.cfg.MaxArtifactFiles),
-		"ATHENA_SANDBOX_MAX_ARTIFACT_FILE_BYTES=" + strconv.FormatInt(e.cfg.MaxArtifactFileBytes, 10),
-		"ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES=" + strconv.FormatInt(e.cfg.MaxArtifactsTotalByte, 10),
-		"ATHENA_SKILL_PARAMETERS=" + envParams,
-	}
-
 	memoryBytes := e.cfg.MemoryMB * 1024 * 1024
-	nanoCpus := int64(e.cfg.CPUs * 1e9)
 	fsizeBytes := e.cfg.FSizeMB * 1024 * 1024
 	workspaceMB := e.cfg.WorkspaceMB
 	if workspaceMB <= 0 {
 		workspaceMB = 256
 	}
 
-	var logCfg *LogConfig
-	if e.cfg.LogDriver == "none" {
-		logCfg = &LogConfig{Type: "none"}
-	} else {
-		logCfg = &LogConfig{
-			Type: e.cfg.LogDriver,
-			Config: map[string]string{
-				"max-size": e.cfg.LogMaxSize,
-				"max-file": e.cfg.LogMaxFile,
-			},
+	logCfg := &LogConfig{Type: e.cfg.LogDriver}
+	if e.cfg.LogDriver != "none" {
+		logCfg.Config = map[string]string{
+			"max-size": e.cfg.LogMaxSize,
+			"max-file": e.cfg.LogMaxFile,
 		}
-	}
-
-	hostCfg := HostConfig{
-		NetworkMode:    "none",
-		ReadonlyRootfs: true,
-		Privileged:     false,
-		CapDrop:        []string{"ALL"},
-		SecurityOpt:    []string{"no-new-privileges:true"},
-		Tmpfs: map[string]string{
-			"/workspace": fmt.Sprintf("rw,exec,nosuid,nodev,size=%dm,uid=1000,gid=1000,mode=0755", workspaceMB),
-			"/tmp":       fmt.Sprintf("rw,nosuid,nodev,size=%dm,uid=1000,gid=1000,mode=1777", e.cfg.TmpfsMB),
-		},
-		Memory:     memoryBytes,
-		MemorySwap: memoryBytes,
-		NanoCpus:   nanoCpus,
-		PidsLimit:  e.cfg.PidsLimit,
-		Ulimits: []Ulimit{
-			{Name: "fsize", Soft: fsizeBytes, Hard: fsizeBytes},
-			{Name: "nofile", Soft: e.cfg.NoFile, Hard: e.cfg.NoFile},
-			{Name: "nproc", Soft: e.cfg.PidsLimit, Hard: e.cfg.PidsLimit},
-		},
-		Runtime:   e.cfg.OCIRuntime,
-		LogConfig: logCfg,
 	}
 
 	return ContainerCreateRequest{
 		Image:           e.cfg.RuntimeImage,
 		User:            "1000:1000",
 		WorkingDir:      "/workspace",
-		Tty:             false,
-		OpenStdin:       false,
 		NetworkDisabled: true,
-		Env:             envVars,
+		Env: []string{
+			"ATHENA_SANDBOX_RUNTIME=" + plan.runtime,
+			"ATHENA_SANDBOX_ENTRYPOINT=" + effectiveEntrypoint,
+			"ATHENA_SKILL_WORK_DIR=/workspace",
+			"ATHENA_SANDBOX_PARAMS_FILE=/workspace/params.json",
+			"ATHENA_SANDBOX_INPUT_DIR=/workspace/inputs",
+			"ATHENA_SANDBOX_OUTPUT_DIR=/workspace/outputs",
+			"ATHENA_SANDBOX_MAX_ARTIFACT_FILES=" + strconv.Itoa(e.cfg.MaxArtifactFiles),
+			"ATHENA_SANDBOX_MAX_ARTIFACT_FILE_BYTES=" + strconv.FormatInt(e.cfg.MaxArtifactFileBytes, 10),
+			"ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES=" + strconv.FormatInt(e.cfg.MaxArtifactsTotalByte, 10),
+			"ATHENA_SKILL_PARAMETERS=" + envParams,
+		},
 		Labels: map[string]string{
 			"athena.sandbox":         "true",
 			"athena.sandbox.managed": "true",
-			"athena.execution_id":    norm.executionID,
+			"athena.execution_id":    plan.executionID,
 			"athena.created_at":      strconv.FormatInt(time.Now().Unix(), 10),
 		},
-		Volumes: map[string]struct{}{
-			"/sandbox-in": {},
+		Volumes: map[string]struct{}{"/sandbox-in": {}},
+		HostConfig: HostConfig{
+			NetworkMode:    "none",
+			ReadonlyRootfs: true,
+			CapDrop:        []string{"ALL"},
+			SecurityOpt:    []string{"no-new-privileges:true"},
+			Tmpfs: map[string]string{
+				"/workspace": fmt.Sprintf("rw,exec,nosuid,nodev,size=%dm,uid=1000,gid=1000,mode=0755", workspaceMB),
+				"/tmp":       fmt.Sprintf("rw,nosuid,nodev,size=%dm,uid=1000,gid=1000,mode=1777", e.cfg.TmpfsMB),
+			},
+			Memory:     memoryBytes,
+			MemorySwap: memoryBytes,
+			NanoCpus:   int64(e.cfg.CPUs * 1e9),
+			PidsLimit:  e.cfg.PidsLimit,
+			Ulimits: []Ulimit{
+				{Name: "fsize", Soft: fsizeBytes, Hard: fsizeBytes},
+				{Name: "nofile", Soft: e.cfg.NoFile, Hard: e.cfg.NoFile},
+				{Name: "nproc", Soft: e.cfg.PidsLimit, Hard: e.cfg.PidsLimit},
+			},
+			Runtime:   e.cfg.OCIRuntime,
+			LogConfig: logCfg,
 		},
-		HostConfig: hostCfg,
 	}
 }
 
-func buildWorkspaceTar(norm normalizedRequest) ([]byte, string, error) {
+func buildWorkspaceTar(plan *execPlan) ([]byte, string, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	now := time.Now()
@@ -813,22 +718,17 @@ func buildWorkspaceTar(norm normalizedRequest) ([]byte, string, error) {
 			Typeflag: tar.TypeDir,
 			Name:     strings.TrimSuffix(name, "/") + "/",
 			Mode:     0555,
-			Uid:      0,
-			Gid:      0,
 			Uname:    "root",
 			Gname:    "root",
 			ModTime:  now,
 		})
 	}
-
 	writeFile := func(name string, mode int64, data []byte) error {
 		if err := tw.WriteHeader(&tar.Header{
 			Typeflag: tar.TypeReg,
 			Name:     name,
 			Size:     int64(len(data)),
 			Mode:     mode,
-			Uid:      0,
-			Gid:      0,
 			Uname:    "root",
 			Gname:    "root",
 			ModTime:  now,
@@ -846,9 +746,9 @@ func buildWorkspaceTar(norm normalizedRequest) ([]byte, string, error) {
 		return nil, "", err
 	}
 
-	effectiveEntrypoint := norm.entrypoint
-	if len(norm.packageZip) > 0 {
-		zr, err := zip.NewReader(bytes.NewReader(norm.packageZip), int64(len(norm.packageZip)))
+	effectiveEntrypoint := plan.entrypoint
+	if len(plan.packageZip) > 0 {
+		zr, err := zip.NewReader(bytes.NewReader(plan.packageZip), int64(len(plan.packageZip)))
 		if err != nil {
 			return nil, "", fmt.Errorf("%w: invalid zip archive", ErrInvalidRequest)
 		}
@@ -900,45 +800,37 @@ func buildWorkspaceTar(norm normalizedRequest) ([]byte, string, error) {
 			}
 		}
 	} else {
-		inlinePath := inlineScriptPath(norm.runtime)
+		inlinePath := inlineScriptPath(plan.runtime)
 		if err := writeDir("_inline"); err != nil {
 			return nil, "", err
 		}
-		if err := writeFile(inlinePath, 0555, []byte(norm.inlineScript)); err != nil {
+		if err := writeFile(inlinePath, 0555, []byte(plan.inlineScript)); err != nil {
 			return nil, "", err
 		}
 		effectiveEntrypoint = inlinePath
 	}
 
-	for _, f := range norm.inputFiles {
+	for _, f := range plan.inputFiles {
 		if err := writeFile("inputs/"+f.filename, 0444, f.content); err != nil {
 			return nil, "", err
 		}
 	}
-
-	if err := writeFile("params.json", 0444, []byte(norm.parametersJSON)); err != nil {
+	if err := writeFile("params.json", 0444, []byte(plan.parametersJSON)); err != nil {
 		return nil, "", err
 	}
-
 	if err := tw.Close(); err != nil {
 		return nil, "", err
 	}
 	return buf.Bytes(), effectiveEntrypoint, nil
 }
 
-func extractArtifactsFromTar(
-	r io.Reader,
-	maxFiles int,
-	maxSingleBytes int64,
-	maxTotalBytes int64,
-) ([]ArtifactFile, bool, []string, error) {
+func extractArtifactsFromTar(r io.Reader, maxFiles int, maxSingleBytes, maxTotalBytes int64) ([]ArtifactFile, bool, []string, error) {
 	tr := tar.NewReader(r)
 	artifacts := make([]ArtifactFile, 0)
 	artifactDeduper := newFilenameDeduper(maxFiles)
 	var totalBytes int64
-	truncated := false
 	var warnings []string
-	warnedNonRegular := false
+	truncated, warnedNonRegular := false, false
 
 	for {
 		hdr, err := tr.Next()
@@ -948,12 +840,10 @@ func extractArtifactsFromTar(
 		if err != nil {
 			return artifacts, truncated, warnings, err
 		}
-
 		if strings.TrimPrefix(hdr.Name, "./") == ".athena_artifacts_truncated" {
 			truncated = true
 			continue
 		}
-
 		if hdr.Typeflag == tar.TypeDir {
 			continue
 		}
@@ -974,16 +864,11 @@ func extractArtifactsFromTar(
 		if err != nil {
 			continue
 		}
-
 		if len(artifacts) >= maxFiles {
 			truncated = true
 			break
 		}
-		if hdr.Size > maxSingleBytes {
-			truncated = true
-			continue
-		}
-		if totalBytes+hdr.Size > maxTotalBytes {
+		if hdr.Size > maxSingleBytes || totalBytes+hdr.Size > maxTotalBytes {
 			truncated = true
 			continue
 		}
@@ -992,19 +877,14 @@ func extractArtifactsFromTar(
 		if err != nil {
 			return artifacts, truncated, warnings, err
 		}
-		if int64(len(data)) > maxSingleBytes {
-			truncated = true
-			continue
-		}
-		if totalBytes+int64(len(data)) > maxTotalBytes {
+		if int64(len(data)) > maxSingleBytes || totalBytes+int64(len(data)) > maxTotalBytes {
 			truncated = true
 			continue
 		}
 
-		uniqueName := artifactDeduper.dedupe(flatName)
 		totalBytes += int64(len(data))
 		artifacts = append(artifacts, ArtifactFile{
-			Filename:      uniqueName,
+			Filename:      artifactDeduper.dedupe(flatName),
 			ContentBase64: base64.StdEncoding.EncodeToString(data),
 			SizeBytes:     int64(len(data)),
 		})
@@ -1014,33 +894,22 @@ func extractArtifactsFromTar(
 }
 
 func normalizeArtifactTarName(raw string) (string, bool) {
-	trimmed := strings.TrimPrefix(raw, "./")
-	trimmed = strings.TrimPrefix(trimmed, "/")
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(raw, "./"), "/")
 	if trimmed == "outputs" || trimmed == "outputs/" {
 		return "", false
 	}
-	trimmed = strings.TrimPrefix(trimmed, "outputs/")
-	clean, err := validateRelativePath(trimmed)
-	if err != nil {
-		return "", false
-	}
-	return clean, true
+	clean, err := validateRelativePath(strings.TrimPrefix(trimmed, "outputs/"))
+	return clean, err == nil
 }
 
 func validateRelativePath(raw string) (string, error) {
 	if raw == "" || len(raw) > 240 {
 		return "", errors.New("empty_or_too_long")
 	}
-	if strings.HasPrefix(raw, "/") || strings.Contains(raw, "\\") || strings.Contains(raw, ":") {
-		return "", errors.New("unsafe_path_prefix")
+	if strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, "\\:") || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", errors.New("unsafe_path")
 	}
-	for _, r := range raw {
-		if unicode.IsControl(r) {
-			return "", errors.New("control_char")
-		}
-	}
-	segments := strings.Split(raw, "/")
-	for _, seg := range segments {
+	for _, seg := range strings.Split(raw, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return "", errors.New("invalid_segment")
 		}
@@ -1049,19 +918,12 @@ func validateRelativePath(raw string) (string, error) {
 }
 
 func sanitizeFlatFilename(raw string) (string, error) {
-	replaced := strings.ReplaceAll(raw, "\\", "/")
-	base := path.Base(replaced)
-	base = strings.TrimSpace(base)
+	base := strings.TrimSpace(path.Base(strings.ReplaceAll(raw, "\\", "/")))
 	if base == "" || base == "." || base == ".." || len(base) > 255 {
 		return "", errors.New("invalid_filename")
 	}
-	if strings.Contains(base, "/") || strings.Contains(base, ":") {
+	if strings.ContainsAny(base, "/:") || strings.IndexFunc(base, unicode.IsControl) >= 0 {
 		return "", errors.New("invalid_filename_chars")
-	}
-	for _, r := range base {
-		if unicode.IsControl(r) {
-			return "", errors.New("control_char")
-		}
 	}
 	return base, nil
 }
@@ -1072,9 +934,7 @@ type filenameDeduper struct {
 }
 
 func newFilenameDeduper(capHint int) *filenameDeduper {
-	if capHint < 4 {
-		capHint = 4
-	}
+	capHint = max(capHint, 4)
 	return &filenameDeduper{
 		allocated:  make(map[string]struct{}, capHint),
 		nextSuffix: make(map[string]int, capHint),
@@ -1090,13 +950,9 @@ func (d *filenameDeduper) dedupe(name string) string {
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	if stem == "" {
-		stem = name
-		ext = ""
+		stem, ext = name, ""
 	}
-	idx := d.nextSuffix[lower]
-	if idx < 2 {
-		idx = 2
-	}
+	idx := max(d.nextSuffix[lower], 2)
 	for {
 		cand := fmt.Sprintf("%s_%d%s", stem, idx, ext)
 		idx++
@@ -1111,10 +967,7 @@ func (d *filenameDeduper) dedupe(name string) string {
 
 func isIgnoredZipMetadata(cleanPath string) bool {
 	segments := strings.Split(cleanPath, "/")
-	if len(segments) == 0 {
-		return true
-	}
-	if segments[0] == "__MACOSX" {
+	if len(segments) == 0 || segments[0] == "__MACOSX" {
 		return true
 	}
 	if len(segments) == 1 {
@@ -1132,15 +985,11 @@ func isIgnoredZipMetadata(cleanPath string) bool {
 }
 
 func isReservedZipPath(cleanPath string) bool {
-	segments := strings.Split(cleanPath, "/")
-	if len(segments) == 0 {
+	if cleanPath == "params.json" {
 		return true
 	}
-	switch segments[0] {
-	case "outputs", "inputs", "_inline":
-		return true
-	}
-	return cleanPath == "params.json"
+	first, _, _ := strings.Cut(cleanPath, "/")
+	return first == "outputs" || first == "inputs" || first == "_inline"
 }
 
 func inlineScriptPath(runtime string) string {
@@ -1149,8 +998,6 @@ func inlineScriptPath(runtime string) string {
 		return "_inline/script.py"
 	case "node":
 		return "_inline/script.js"
-	case "bash", "sh", "auto":
-		return "_inline/script.sh"
 	default:
 		return "_inline/script.sh"
 	}
@@ -1162,8 +1009,7 @@ func isSafeIdentifier(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		valid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
-		if !valid {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
 			return false
 		}
 	}
@@ -1171,11 +1017,10 @@ func isSafeIdentifier(s string) bool {
 }
 
 func buildContainerName(execID string) string {
-	shortID := execID
-	if len(shortID) > 40 {
-		shortID = shortID[:40]
+	if len(execID) > 40 {
+		execID = execID[:40]
 	}
-	return fmt.Sprintf("athena-exec-%s-%s", shortID, randomHex(4))
+	return fmt.Sprintf("athena-exec-%s-%s", execID, randomHex(4))
 }
 
 func randomHex(nBytes int) string {

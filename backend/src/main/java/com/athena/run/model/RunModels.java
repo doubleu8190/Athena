@@ -283,27 +283,6 @@ public final class RunModels {
                 List<PendingSubagentInputResponse> pendingSubagentInputs,
                 List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
                 List<RunInputInteractionResponse> inputInteractions,
-                boolean replayed) {
-            return fromEntityProjected(
-                    row,
-                    pendingInput,
-                    pendingApprovals,
-                    subagentTasks,
-                    pendingSubagentInputs,
-                    pendingSubagentApprovals,
-                    inputInteractions,
-                    replayed,
-                    null);
-        }
-
-        public static RunResponse fromEntityProjected(
-                RunEntity row,
-                RunInputRequestEntity pendingInput,
-                List<RunPendingToolApprovalResponse> pendingApprovals,
-                List<SubagentTaskResponse> subagentTasks,
-                List<PendingSubagentInputResponse> pendingSubagentInputs,
-                List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
-                List<RunInputInteractionResponse> inputInteractions,
                 boolean replayed,
                 String finalOutputText) {
             return new RunResponse(

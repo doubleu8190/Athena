@@ -139,25 +139,6 @@ public class AccessPolicyService {
             DeptAdminScopeMapper deptAdminScopeMapper,
             ResourceVisibilityGrantMapper grantMapper,
             Clock clock,
-            SnapshotCache snapshotCache) {
-        this(
-                userMapper,
-                departmentMapper,
-                userDepartmentMapper,
-                deptAdminScopeMapper,
-                grantMapper,
-                clock,
-                snapshotCache,
-                null);
-    }
-
-    AccessPolicyService(
-            UserMapper userMapper,
-            DepartmentMapper departmentMapper,
-            UserDepartmentMapper userDepartmentMapper,
-            DeptAdminScopeMapper deptAdminScopeMapper,
-            ResourceVisibilityGrantMapper grantMapper,
-            Clock clock,
             SnapshotCache snapshotCache,
             BiConsumer<String, String> evictionPublisher) {
         this.userMapper = userMapper;

@@ -148,12 +148,6 @@ public final class ContextEpisodeEngine {
     /** Run 内单批轨迹分块压缩（复用统一脱敏、Strict json_schema、核验、重试与抽取回退管道）。 */
     public static MidRunChunkResult compressMidRunChunk(
             int startRound, int endRound, WorkingStateLedger currentLedger, List<TurnSlice> slices,
-            RuntimeModelProfile compProfile, LlmProperties props, LlmClient llmClient) {
-        return compressMidRunChunk(startRound, endRound, currentLedger, slices, compProfile, props, llmClient, null);
-    }
-
-    public static MidRunChunkResult compressMidRunChunk(
-            int startRound, int endRound, WorkingStateLedger currentLedger, List<TurnSlice> slices,
             RuntimeModelProfile compProfile, LlmProperties props, LlmClient llmClient, String sessionId) {
         WorkingStateLedger base = currentLedger != null ? currentLedger : WorkingStateLedger.empty();
         if (slices == null || slices.isEmpty()) {
@@ -235,12 +229,6 @@ public final class ContextEpisodeEngine {
     /** 若内存态活跃分块中存在 >=2 个 L0 分块，则将最早一批原地折叠替换为 1 个 L1 阶段分块。 */
     public static Optional<MidRunFoldOutcome> foldMidRunEpisodesIfPossible(
             List<MidRunEpisode> mutableEpisodes, LlmProperties props,
-            RuntimeModelProfile compProfile, LlmClient llmClient) {
-        return foldMidRunEpisodesIfPossible(mutableEpisodes, props, compProfile, llmClient, null);
-    }
-
-    public static Optional<MidRunFoldOutcome> foldMidRunEpisodesIfPossible(
-            List<MidRunEpisode> mutableEpisodes, LlmProperties props,
             RuntimeModelProfile compProfile, LlmClient llmClient, String sessionId) {
         if (mutableEpisodes == null || compProfile == null) {
             return Optional.empty();
@@ -276,11 +264,6 @@ public final class ContextEpisodeEngine {
     }
 
     /** 将 Run 内最早相邻的多个 L0 MidRunEpisode 折叠为 1 个 L1 阶段分块（用于 Run 内硬上限守卫 Level 1）。 */
-    public static MidRunFoldOutcome foldMidRunEpisodes(
-            List<MidRunEpisode> batch, RuntimeModelProfile compProfile, LlmClient llmClient) {
-        return foldMidRunEpisodes(batch, compProfile, llmClient, null);
-    }
-
     public static MidRunFoldOutcome foldMidRunEpisodes(
             List<MidRunEpisode> batch, RuntimeModelProfile compProfile, LlmClient llmClient, String sessionId) {
         int startRound = batch.get(0).startRound();

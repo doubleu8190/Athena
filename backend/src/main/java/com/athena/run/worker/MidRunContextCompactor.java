@@ -50,13 +50,6 @@ public final class MidRunContextCompactor {
     private MidRunContextCompactor() {
     }
 
-    /** 入口截断兼容代理方法：统一委托至 ToolOutputIngressSupport 结构感知截断。 */
-    public static String truncateToolResultForContext(
-            String toolCallId, String rawOutput, boolean hasRecallTool) {
-        return ToolOutputIngressSupport.truncateForContext(
-                toolCallId, rawOutput, MAX_TOOL_RESULT_CONTEXT_CHARS, hasRecallTool);
-    }
-
     public static void compactIfNeeded(
             RunEntity run,
             RuntimeModelProfile runtime,

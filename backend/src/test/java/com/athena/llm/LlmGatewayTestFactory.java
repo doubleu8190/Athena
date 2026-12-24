@@ -40,7 +40,7 @@ public final class LlmGatewayTestFactory {
 
     public static LlmClient createGateway(OkHttpClient httpClient, LlmProperties llmProperties) {
         LlmProperties effective = llmProperties != null ? llmProperties : LlmProperties.defaults();
-        LlmRateLimiter rateLimiter = new LlmRateLimiter(effective);
+        LlmRateLimiter rateLimiter = new LlmRateLimiter(null, effective);
         return createGateway(httpClient, effective, rateLimiter);
     }
 

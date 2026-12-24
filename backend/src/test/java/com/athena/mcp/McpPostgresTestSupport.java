@@ -230,8 +230,11 @@ public final class McpPostgresTestSupport {
                                         .maxResponseBytes(2 * 1024 * 1024)
                                         .build();
 
-                        McpTransportClient transportClient = new McpTransportClient(mcpProperties,
-                                        okHttpClient);
+                        McpTransportClient transportClient = new McpTransportClient(
+                                        mcpProperties,
+                                        okHttpClient,
+                                        com.athena.mcp.client.McpSessionPoolProperties.defaults(),
+                                        com.athena.config.properties.SecurityProperties.defaults());
                         SecretCipher secretCipher = new SecretCipher(TEST_SECRET_KEY, 1);
 
                         try (AnnotationConfigApplicationContext appCtx = new AnnotationConfigApplicationContext()) {

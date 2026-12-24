@@ -30,10 +30,6 @@ final class LocalLlmRateLimiterBackend {
     private int bgInFlight;
     private final ConcurrentHashMap<String, LocalModelBucket> buckets = new ConcurrentHashMap<>();
 
-    LocalLlmRateLimiterBackend(int maxConcurrentBackground, int maxBuckets) {
-        this(maxConcurrentBackground, maxBuckets, System::nanoTime);
-    }
-
     LocalLlmRateLimiterBackend(
             int maxConcurrentBackground, int maxBuckets, LongSupplier nanoTimeSupplier) {
         this.maxConcurrentBackground = Math.max(1, maxConcurrentBackground);

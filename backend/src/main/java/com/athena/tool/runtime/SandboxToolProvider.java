@@ -90,7 +90,7 @@ public class SandboxToolProvider implements ToolProvider {
                         boolean isSubagentRun,
                         Set<String> subagentAllowedToolIds) {
                 String name = context.toolName().trim();
-                boolean requiresApproval = isSandboxRequiresApproval();
+                boolean requiresApproval = sandboxProperties.toolRequiresApproval();
                 if (isSubagentRun
                                 && !ToolProvider.isToolAllowedForSubagent(
                                                 subagentAllowedToolIds, SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name)) {
@@ -162,7 +162,4 @@ public class SandboxToolProvider implements ToolProvider {
                 return sandboxToolExecutor.isAvailable() && sandboxProperties.toolEnabled();
         }
 
-        private boolean isSandboxRequiresApproval() {
-                return sandboxProperties.toolRequiresApproval();
-        }
 }

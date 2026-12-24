@@ -104,25 +104,6 @@ public class SkillService {
         this.transactionTemplate = transactionTemplate;
     }
 
-    public SkillService(
-            SkillMapper skillMapper,
-            SkillVersionMapper versionMapper,
-            SkillExecutionMapper executionMapper,
-            MarkdownSkillParser markdownParser,
-            SkillPackageService packageService,
-            AccessPolicyService accessPolicyService,
-            ObjectStorageService objectStorageService) {
-        this(
-                skillMapper,
-                versionMapper,
-                executionMapper,
-                markdownParser,
-                packageService,
-                accessPolicyService,
-                objectStorageService,
-                null);
-    }
-
     @Autowired(required = false)
     void setTransactionTemplate(TransactionTemplate transactionTemplate) {
         if (this.transactionTemplate == null) {

@@ -152,25 +152,6 @@ final class RedisLlmRateLimiterBackend {
             long leaseMillis,
             long renewIntervalMillis,
             BooleanSupplier skipRenewPredicate,
-            Consumer<RuntimeException> onRenewFailure) {
-        this(
-                redisTemplate,
-                keyPrefix,
-                maxConcurrentBackground,
-                leaseMillis,
-                renewIntervalMillis,
-                skipRenewPredicate,
-                onRenewFailure,
-                true);
-    }
-
-    RedisLlmRateLimiterBackend(
-            StringRedisTemplate redisTemplate,
-            String keyPrefix,
-            int maxConcurrentBackground,
-            long leaseMillis,
-            long renewIntervalMillis,
-            BooleanSupplier skipRenewPredicate,
             Consumer<RuntimeException> onRenewFailure,
             boolean autoStartRenew) {
         this.redisTemplate = redisTemplate;

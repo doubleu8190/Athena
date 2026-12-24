@@ -952,7 +952,11 @@ public final class ToolIntegrationTestSupport {
 
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
             McpTransportClient transportClient =
-                    new McpTransportClient(mcpProperties, okHttpClient);
+                    new McpTransportClient(
+                            mcpProperties,
+                            okHttpClient,
+                            com.athena.mcp.client.McpSessionPoolProperties.defaults(),
+                            securityProperties);
             ToggleableLocalSandboxClient sandboxClient =
                     new ToggleableLocalSandboxClient(
                             sandboxProperties,

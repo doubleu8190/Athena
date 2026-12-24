@@ -127,7 +127,7 @@ public class BuiltinToolExecutor {
             case SESSION_FILE_READ_TOOL_ID, "read_session_file" ->
                 executeReadSessionFile(context, safeArgs);
             case KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
-                executeKnowledgeSearch(context, safeArgs);
+                knowledgeSearchHook.search(context, safeArgs);
             case SESSION_HISTORY_SEARCH_TOOL_ID, "search_session_history" ->
                 executeSearchSessionHistory(context, safeArgs);
             case TOOL_CALL_RESULT_GET_TOOL_ID, "get_tool_call_result" ->
@@ -346,11 +346,6 @@ public class BuiltinToolExecutor {
         } catch (Exception e) {
             return ToolExecutionResult.error("session_file_unavailable", "会话文件暂时不可用。");
         }
-    }
-
-    private ToolExecutionResult executeKnowledgeSearch(
-            BuiltinExecutionContext context, Map<String, Object> arguments) {
-        return knowledgeSearchHook.search(context, arguments);
     }
 
     private ToolExecutionResult executeSearchSessionHistory(

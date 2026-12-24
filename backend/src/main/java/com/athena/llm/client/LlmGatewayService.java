@@ -181,8 +181,9 @@ public class LlmGatewayService implements LlmClient {
     }
 
     static int resolveCompleteTimeoutSeconds(RuntimeModelProfile runtime, LlmRequest request) {
-        return clampPositiveTimeout(
-                request.timeoutSeconds(), runtime.requestTimeoutSeconds(), profileTimeoutCap(runtime));
+        Integer override = request.timeoutSeconds();
+        int cap = profileTimeoutCap(runtime);
+        return isPositive(override) ? Math.max(1, Math.min(override, cap)) : Math.max(1, runtime.requestTimeoutSeconds());
     }
 
     static int resolveStreamTotalTimeoutSeconds(RuntimeModelProfile runtime, LlmRequest request) {
@@ -210,9 +211,6 @@ public class LlmGatewayService implements LlmClient {
         return value != null && value > 0;
     }
 
-    private static int clampPositiveTimeout(Integer override, int fallback, int cap) {
-        return isPositive(override) ? Math.max(1, Math.min(override, cap)) : Math.max(1, fallback);
-    }
 
     private static String normalizeBaseUrl(String raw) {
         if (raw == null || raw.isBlank()) {

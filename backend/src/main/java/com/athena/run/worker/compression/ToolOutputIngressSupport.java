@@ -323,11 +323,6 @@ public final class ToolOutputIngressSupport {
     }
 
     private static PrimaryArrayHit inspectJsonObject(
-            JsonNode obj, List<String> topKeys, Map<String, String> statusSummary) {
-        return inspectJsonObject(obj, topKeys, statusSummary, null);
-    }
-
-    private static PrimaryArrayHit inspectJsonObject(
             JsonNode obj,
             List<String> topKeys,
             Map<String, String> statusSummary,
@@ -648,7 +643,7 @@ public final class ToolOutputIngressSupport {
     private static StructuredListMeta detectJsonStructuredList(JsonNode root) {
         JsonNode array = root.isArray() && !root.isEmpty() ? root : null;
         if (array == null && root.isObject()) {
-            PrimaryArrayHit hit = inspectJsonObject(root, new ArrayList<>(), new LinkedHashMap<>());
+            PrimaryArrayHit hit = inspectJsonObject(root, new ArrayList<>(), new LinkedHashMap<>(), null);
             array = hit != null && hit.array().size() >= 2 ? hit.array() : null;
         }
         if (array == null || array.isEmpty()) {

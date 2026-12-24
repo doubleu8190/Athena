@@ -131,59 +131,6 @@ public class McpTransportClient {
                 securityProperties != null ? securityProperties.mcpIdentitySigningSecret() : null);
     }
 
-    public McpTransportClient(
-            McpProperties mcpProperties,
-            OkHttpClient okHttpClient,
-            McpSessionPoolProperties poolProperties) {
-        this(
-                mcpProperties,
-                okHttpClient,
-                poolProperties,
-                com.athena.config.properties.SecurityProperties.defaults());
-    }
-
-    public McpTransportClient(McpProperties mcpProperties, OkHttpClient okHttpClient) {
-        this(mcpProperties, okHttpClient, McpSessionPoolProperties.defaults());
-    }
-
-    McpTransportClient(
-            Set<String> allowedStdioBaseEnvNames,
-            Map<String, String> hostEnvironment,
-            OkHttpClient okHttpClient,
-            Duration deadline,
-            int maxResponseBytes) {
-        this(
-                allowedStdioBaseEnvNames,
-                hostEnvironment,
-                okHttpClient,
-                deadline,
-                maxResponseBytes,
-                McpSessionPoolProperties.defaults(),
-                System::nanoTime,
-                extractSslContext(okHttpClient),
-                null);
-    }
-
-    McpTransportClient(
-            Set<String> allowedStdioBaseEnvNames,
-            Map<String, String> hostEnvironment,
-            OkHttpClient okHttpClient,
-            Duration deadline,
-            int maxResponseBytes,
-            McpSessionPoolProperties poolProperties,
-            LongSupplier ticker) {
-        this(
-                allowedStdioBaseEnvNames,
-                hostEnvironment,
-                okHttpClient,
-                deadline,
-                maxResponseBytes,
-                poolProperties,
-                ticker,
-                extractSslContext(okHttpClient),
-                null);
-    }
-
     McpTransportClient(
             Set<String> allowedStdioBaseEnvNames,
             Map<String, String> hostEnvironment,
@@ -196,7 +143,7 @@ public class McpTransportClient {
             String globalIdentitySigningSecret) {
         this.allowedStdioBaseEnvNames = Set.copyOf(allowedStdioBaseEnvNames);
         this.stdioBaseEnvironment = filterBaseEnvironment(this.allowedStdioBaseEnvNames, hostEnvironment);
-        this.customSslContext = customSslContext;
+        this.customSslContext = customSslContext != null ? customSslContext : extractSslContext(okHttpClient);
         this.globalIdentitySigningSecret =
                 (globalIdentitySigningSecret != null && !globalIdentitySigningSecret.isBlank())
                         ? globalIdentitySigningSecret.trim()
@@ -355,10 +302,6 @@ public class McpTransportClient {
     /**
      * 在单一 deadline 内连接远端 MCP Server 并发现全部工具定义。
      */
-    public List<DiscoveredMcpTool> discover(McpServerConfig config, Map<String, String> secrets) {
-        return discover(null, config, secrets);
-    }
-
     public List<DiscoveredMcpTool> discover(
             String serverId, McpServerConfig config, Map<String, String> secrets) {
         return withPooledClient(
@@ -368,12 +311,7 @@ public class McpTransportClient {
                 deadline,
                 true,
                 true,
-                McpTransportClient::collectDiscoveredTools);
-    }
-
-    private static List<DiscoveredMcpTool> collectDiscoveredTools(
-            ClientAdapter client, long deadlineNanos) {
-        return client.listTools(deadlineNanos);
+                ClientAdapter::listTools);
     }
 
     private static List<DiscoveredMcpTool> collectClassicDiscoveredTools(
@@ -403,57 +341,6 @@ public class McpTransportClient {
     /**
      * 调用远端 MCP 工具并返回 JSON-RPC result 对象（默认不重试非幂等操作）。
      */
-    public JsonNode callTool(
-            McpServerConfig config,
-            Map<String, String> secrets,
-            String remoteName,
-            Map<String, Object> arguments,
-            Duration timeout) {
-        return callTool(null, config, secrets, remoteName, arguments, timeout, false);
-    }
-
-    public JsonNode callTool(
-            String serverId,
-            McpServerConfig config,
-            Map<String, String> secrets,
-            String remoteName,
-            Map<String, Object> arguments,
-            Duration timeout) {
-        return callTool(serverId, config, secrets, remoteName, arguments, timeout, false);
-    }
-
-    public JsonNode callTool(
-            String serverId,
-            McpServerConfig config,
-            Map<String, String> secrets,
-            String remoteName,
-            Map<String, Object> arguments,
-            Duration timeout,
-            boolean allowOperationRetry) {
-        return callTool(serverId, config, secrets, remoteName, arguments, timeout, allowOperationRetry, null);
-    }
-
-    public JsonNode callTool(
-            String serverId,
-            McpServerConfig config,
-            Map<String, String> secrets,
-            String remoteName,
-            Map<String, Object> arguments,
-            Duration timeout,
-            boolean allowOperationRetry,
-            String operatorId) {
-        return callTool(
-                serverId,
-                config,
-                secrets,
-                remoteName,
-                arguments,
-                timeout,
-                allowOperationRetry,
-                operatorId,
-                ExecutionControl.NONE);
-    }
-
     public JsonNode callTool(
             String serverId,
             McpServerConfig config,

@@ -56,6 +56,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import com.athena.common.execution.ExecutionControl;
 
 class McpModernProtocolClientTest {
 
@@ -230,7 +231,7 @@ class McpModernProtocolClientTest {
         List<DiscoveredMcpTool> tools = client.discover("srv-p05", config, Map.of());
         assertEquals(1, tools.size());
         JsonNode res =
-                client.callTool("srv-p05", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+                client.callTool("srv-p05", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
         assertEquals("ok:classic-fb", res.get("content").get(0).get("text").asText());
         assertEquals(1, discoverCount.get());
         assertEquals(1, initializeCount.get());
@@ -264,7 +265,7 @@ class McpModernProtocolClientTest {
         DomainException ex =
                 assertThrows(
                         DomainException.class,
-                        () -> client.callTool("srv-p06", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5)));
+                        () -> client.callTool("srv-p06", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE));
         assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
         assertEquals("mcp_tool_protocol_failed", ex.getCode());
     }
@@ -287,7 +288,7 @@ class McpModernProtocolClientTest {
         List<DiscoveredMcpTool> tools = client.discover("srv-p07", config, Map.of());
         assertEquals(1, tools.size());
         JsonNode res =
-                client.callTool("srv-p07", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+                client.callTool("srv-p07", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
         assertEquals("ok:2025-11-25", res.get("content").get(0).get("text").asText());
     }
 
@@ -385,7 +386,7 @@ class McpModernProtocolClientTest {
         DomainException ex =
                 assertThrows(
                         DomainException.class,
-                        () -> client.callTool("srv-c07", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5)));
+                        () -> client.callTool("srv-c07", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE));
         assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
         assertEquals("mcp_tool_protocol_failed", ex.getCode());
         assertEquals(1, initializeCount.get());
@@ -415,15 +416,13 @@ class McpModernProtocolClientTest {
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         try {
             JsonNode first =
-                    client.callTool(
-                            "srv-c08", config, Map.of(), "crash_after_reply", Map.of(), Duration.ofSeconds(5));
+                    client.callTool("srv-c08", config, Map.of(), "crash_after_reply", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
             assertEquals("ok:before-crash", first.get("content").get(0).get("text").asText());
             Thread.sleep(150L);
             ticker.addAndGet(TimeUnit.SECONDS.toNanos(11));
 
             JsonNode second =
-                    client.callTool(
-                            "srv-c08", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5));
+                    client.callTool("srv-c08", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
             assertEquals("ok:recovered", second.get("content").get(0).get("text").asText());
             assertEquals(2L, Files.readAllLines(startsFile).stream().filter("started"::equals).count());
         } finally {
@@ -475,16 +474,10 @@ class McpModernProtocolClientTest {
 
         McpTransportClient client =
                 track(
-                        new McpTransportClient(
-                                Set.of("PATH"),
-                                Map.of("PATH", "/bin:/usr/bin", "AWS_SECRET_ACCESS_KEY", "leak"),
-                                okHttpClient,
-                                Duration.ofSeconds(5),
-                                TEST_MAX_RESPONSE_BYTES));
+                        new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/bin:/usr/bin", "AWS_SECRET_ACCESS_KEY", "leak"), okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         JsonNode res =
-                client.callTool(
-                        "srv-s05", config, Map.of("MY_KEY", "allowed"), "echo", Map.of(), Duration.ofSeconds(5));
+                client.callTool("srv-s05", config, Map.of("MY_KEY", "allowed"), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
         assertEquals("|allowed", res.get("content").get(0).get("text").asText());
     }
 
@@ -525,12 +518,7 @@ class McpModernProtocolClientTest {
         Path tmpDir = Files.createTempDirectory("athena-mcp-py-stdio-");
         McpTransportClient client =
                 track(
-                        new McpTransportClient(
-                                Set.of("PATH"),
-                                System.getenv(),
-                                okHttpClient,
-                                Duration.ofSeconds(15),
-                                TEST_MAX_RESPONSE_BYTES));
+                        new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, Duration.ofSeconds(15), TEST_MAX_RESPONSE_BYTES, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
         try {
             StdioConfig recConfig =
                     new StdioConfig(
@@ -546,13 +534,7 @@ class McpModernProtocolClientTest {
             List<DiscoveredMcpTool> recTools = client.discover("py-rec-stdio", recConfig, Map.of());
             assertEquals(9, recTools.size());
             JsonNode recCall =
-                    client.callTool(
-                            "py-rec-stdio",
-                            recConfig,
-                            Map.of(),
-                            "rec_list_requisitions",
-                            Map.of("operator_id", "QL0604", "status", "OPEN"),
-                            Duration.ofSeconds(15));
+                    client.callTool("py-rec-stdio", recConfig, Map.of(), "rec_list_requisitions", Map.of("operator_id", "QL0604", "status", "OPEN"), Duration.ofSeconds(15), false, null, ExecutionControl.NONE);
             assertTrue(!recCall.path("isError").asBoolean(false));
 
             StdioConfig payConfig =
@@ -569,16 +551,10 @@ class McpModernProtocolClientTest {
             List<DiscoveredMcpTool> payTools = client.discover("py-pay-stdio", payConfig, Map.of());
             assertEquals(8, payTools.size());
             JsonNode payCall =
-                    client.callTool(
-                            "py-pay-stdio",
-                            payConfig,
-                            Map.of(),
-                            "pay_list_variance_alerts",
-                            Map.of(
+                    client.callTool("py-pay-stdio", payConfig, Map.of(), "pay_list_variance_alerts", Map.of(
                                     "operator_id", "P9001",
                                     "run_id", "RUN-2026-12-HQ",
-                                    "severity", "HIGH"),
-                            Duration.ofSeconds(15));
+                                    "severity", "HIGH"), Duration.ofSeconds(15), false, null, ExecutionControl.NONE);
             assertTrue(!payCall.path("isError").asBoolean(false));
             JsonNode payload = MAPPER.readTree(payCall.get("content").get(0).get("text").asText());
             assertEquals(6, payload.get("total").asInt());
@@ -635,15 +611,7 @@ class McpModernProtocolClientTest {
                     futures.add(
                             pool.submit(
                                     () ->
-                                            client.callTool(
-                                                    "py-rec-http",
-                                                    config,
-                                                    Map.of(McpIdentitySigner.SECRET_KEY_SIGNING_SECRET, "test-modern-hmac-secret"),
-                                                    "rec_list_requisitions",
-                                                    Map.of("operator_id", "QL0604", "status", "OPEN"),
-                                                    Duration.ofSeconds(15),
-                                                    false,
-                                                    "QL0604")));
+                                            client.callTool("py-rec-http", config, Map.of(McpIdentitySigner.SECRET_KEY_SIGNING_SECRET, "test-modern-hmac-secret"), "rec_list_requisitions", Map.of("operator_id", "QL0604", "status", "OPEN"), Duration.ofSeconds(15), false, "QL0604", ExecutionControl.NONE)));
                 }
                 for (Future<JsonNode> f : futures) {
                     JsonNode res = f.get(15, TimeUnit.SECONDS);
@@ -676,13 +644,7 @@ class McpModernProtocolClientTest {
                                     ready.countDown();
                                     start.await(5, TimeUnit.SECONDS);
                                     JsonNode res =
-                                            client.callTool(
-                                                    serverId,
-                                                    config,
-                                                    Map.of(),
-                                                    "echo",
-                                                    Map.of("operator_id", opId),
-                                                    Duration.ofSeconds(5));
+                                            client.callTool(serverId, config, Map.of(), "echo", Map.of("operator_id", opId), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
                                     return res.get("content").get(0).get("text").asText();
                                 }));
             }
@@ -698,20 +660,12 @@ class McpModernProtocolClientTest {
 
     private McpTransportClient newClient(Duration timeout, int maxResponseBytes) {
         return track(
-                new McpTransportClient(
-                        Set.of("PATH"), System.getenv(), okHttpClient, timeout, maxResponseBytes));
+                new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, timeout, maxResponseBytes, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
     }
 
     private McpTransportClient newPoolClient(AtomicLong ticker, McpSessionPoolProperties props) {
         return track(
-                new McpTransportClient(
-                        Set.of("PATH"),
-                        System.getenv(),
-                        okHttpClient,
-                        Duration.ofSeconds(5),
-                        TEST_MAX_RESPONSE_BYTES,
-                        props,
-                        ticker::get));
+                new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, props, ticker::get, null, null));
     }
 
     private McpTransportClient track(McpTransportClient client) {

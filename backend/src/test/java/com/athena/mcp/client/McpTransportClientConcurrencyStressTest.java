@@ -3,6 +3,7 @@ package com.athena.mcp.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -169,7 +170,9 @@ class McpTransportClientConcurrencyStressTest {
                 Duration.ofSeconds(15),
                 TEST_MAX_RESPONSE_BYTES,
                 props,
-                ticker::get);
+                ticker::get,
+                null,
+                null);
         createdClients.add(client);
         return client;
     }
@@ -248,7 +251,9 @@ class McpTransportClientConcurrencyStressTest {
                                     "echo",
                                     Map.of("tag", tag),
                                     Duration.ofSeconds(10),
-                                    false)
+                                    false,
+                                    null,
+                                    ExecutionControl.NONE)
                             .get("content")
                             .get(0)
                             .get("text")
@@ -341,7 +346,9 @@ class McpTransportClientConcurrencyStressTest {
                                     "echo",
                                     Map.of("tag", tag),
                                     Duration.ofSeconds(10),
-                                    false)
+                                    false,
+                                    null,
+                                    ExecutionControl.NONE)
                             .get("content")
                             .get(0)
                             .get("text")
@@ -392,7 +399,9 @@ class McpTransportClientConcurrencyStressTest {
                                         "echo",
                                         Map.of("idx", reqId),
                                         Duration.ofSeconds(15),
-                                        false)
+                                        false,
+                                        null,
+                                        ExecutionControl.NONE)
                                 .get("content")
                                 .get(0)
                                 .get("text")
@@ -497,7 +506,9 @@ class McpTransportClientConcurrencyStressTest {
                                     "echo",
                                     Map.of("tag", tag),
                                     Duration.ofSeconds(10),
-                                    true)
+                                    true,
+                                    null,
+                                    ExecutionControl.NONE)
                             .get("content")
                             .get(0)
                             .get("text")

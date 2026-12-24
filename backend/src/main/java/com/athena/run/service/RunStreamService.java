@@ -611,10 +611,9 @@ public class RunStreamService implements DisposableBean {
         if (outcome == ReconcileOutcome.TERMINATED) {
             return false;
         }
-        if (outcome == ReconcileOutcome.REBOOTSTRAP) {
-            if (!bootstrapSession(session) || completeIfTerminal(session)) {
-                return false;
-            }
+        if (outcome == ReconcileOutcome.REBOOTSTRAP
+                && (!bootstrapSession(session) || completeIfTerminal(session))) {
+            return false;
         }
         state.lastReconcileAt = nowMs;
         return true;

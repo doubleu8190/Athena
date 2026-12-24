@@ -22,15 +22,15 @@ class LlmRateLimiterTest {
 
     @Test
     void enforcesPerModelConcurrencyAndReleasesIdempotently() {
-        LlmRateLimiter limiter = new LlmRateLimiter(2, 2, 120, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 2, 2, 120, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o");
 
-        LlmRateLimiter.Permit p1 = limiter.acquire(key, false, null);
-        LlmRateLimiter.Permit p2 = limiter.acquire(key, false, null);
+        LlmRateLimiter.Permit p1 = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null));
+        LlmRateLimiter.Permit p2 = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null));
 
         LlmClientException ex = assertThrows(
                 LlmClientException.class,
-                () -> limiter.acquire(key, false, null));
+                () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null)));
         assertEquals("llm_rate_limited", ex.getErrorCode());
         assertEquals(429, ex.getStatusCode());
 
@@ -38,10 +38,10 @@ class LlmRateLimiterTest {
         p1.close();
         p1.close();
 
-        try (LlmRateLimiter.Permit p3 = limiter.acquire(key, false, null)) {
+        try (LlmRateLimiter.Permit p3 = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null))) {
             LlmClientException stillFull = assertThrows(
                     LlmClientException.class,
-                    () -> limiter.acquire(key, false, null));
+                    () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null)));
             assertEquals("llm_rate_limited", stillFull.getErrorCode());
         } finally {
             p2.close();
@@ -50,17 +50,17 @@ class LlmRateLimiterTest {
 
     @Test
     void isolatesBackgroundQuotaFromForegroundStreams() {
-        LlmRateLimiter limiter = new LlmRateLimiter(4, 1, 100, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 4, 1, 100, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o");
 
-        try (LlmRateLimiter.Permit bg = limiter.acquire(key, true, null)) {
+        try (LlmRateLimiter.Permit bg = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, true, null))) {
             LlmClientException bgBlocked = assertThrows(
                     LlmClientException.class,
-                    () -> limiter.acquire(key, true, null));
+                    () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, true, null)));
             assertEquals("llm_rate_limited", bgBlocked.getErrorCode());
 
             // 前台流式请求仍可正常获取许可，不受后台配额打满影响
-            try (LlmRateLimiter.Permit fg = limiter.acquire(key, false, null)) {
+            try (LlmRateLimiter.Permit fg = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null))) {
                 assertTrue(fg != null);
             }
         }
@@ -68,11 +68,11 @@ class LlmRateLimiterTest {
 
     @Test
     void abortsWaitWhenCancellationCheckTurnsTrue() {
-        LlmRateLimiter limiter = new LlmRateLimiter(1, 1, 5_000, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 1, 1, 5_000, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o");
         AtomicBoolean cancelled = new AtomicBoolean(false);
 
-        try (LlmRateLimiter.Permit held = limiter.acquire(key, false, null)) {
+        try (LlmRateLimiter.Permit held = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null))) {
             Thread trigger = new Thread(() -> {
                 try {
                     Thread.sleep(60);
@@ -86,7 +86,7 @@ class LlmRateLimiterTest {
             long startMs = System.currentTimeMillis();
             LlmClientException ex = assertThrows(
                     LlmClientException.class,
-                    () -> limiter.acquire(key, false, cancelled::get));
+                    () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, cancelled::get)));
             long elapsedMs = System.currentTimeMillis() - startMs;
 
             assertEquals("llm_cancelled", ex.getErrorCode());
@@ -96,19 +96,16 @@ class LlmRateLimiterTest {
 
     @Test
     void evaluatesCancellationCheckOutsideBackgroundAndBucketLocks() throws Exception {
-        LlmRateLimiter limiter = new LlmRateLimiter(4, 1, 2_000, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 4, 1, 2_000, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = "llmprof_cancel_lock_scope";
-        LlmRateLimiter.Permit held = limiter.acquire(key, true, null);
+        LlmRateLimiter.Permit held = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, true, null));
         CountDownLatch checkEntered = new CountDownLatch(1);
         CountDownLatch allowCheckToReturn = new CountDownLatch(1);
         CountDownLatch waiterAcquired = new CountDownLatch(1);
         AtomicBoolean firstCheck = new AtomicBoolean(true);
 
         Thread waiter = new Thread(() -> {
-            try (LlmRateLimiter.Permit ignored = limiter.acquire(
-                    key,
-                    true,
-                    () -> {
+            try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, true, () -> {
                         if (firstCheck.getAndSet(false)) {
                             checkEntered.countDown();
                             try {
@@ -118,7 +115,7 @@ class LlmRateLimiterTest {
                             }
                         }
                         return false;
-                    })) {
+                    }))) {
                 waiterAcquired.countDown();
             }
         });
@@ -144,43 +141,43 @@ class LlmRateLimiterTest {
 
     @Test
     void enforcesRpmLimitWhenConfigured() {
-        LlmRateLimiter limiter = new LlmRateLimiter(4, 4, 100, 2);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 4, 4, 100, 2, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o-mini");
 
-        try (LlmRateLimiter.Permit ignored = limiter.acquire(key, false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 2, false, null))) {
             // first request ok
         }
-        try (LlmRateLimiter.Permit ignored = limiter.acquire(key, false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 2, false, null))) {
             // second request ok
         }
 
         LlmClientException ex = assertThrows(
                 LlmClientException.class,
-                () -> limiter.acquire(key, false, null));
+                () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 2, false, null)));
         assertEquals("llm_rate_limited", ex.getErrorCode());
         assertEquals(429, ex.getStatusCode());
     }
 
     @Test
     void evictsIdleBucketsWhenMaxBucketsReached() {
-        LlmRateLimiter limiter = new LlmRateLimiter(2, 2, 100, 0, 2);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 2, 2, 100, 0, 30_000L, 10_000L, 2, true, 5_000L, System::nanoTime);
 
-        try (LlmRateLimiter.Permit ignored = limiter.acquire("m1", false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest("m1", 0, 0, false, null))) {
             // release immediately
         }
-        try (LlmRateLimiter.Permit ignored = limiter.acquire("m2", false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest("m2", 0, 0, false, null))) {
             // release immediately
         }
         assertEquals(2, limiter.bucketCount());
 
-        try (LlmRateLimiter.Permit ignored = limiter.acquire("m3", false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest("m3", 0, 0, false, null))) {
             assertEquals(1, limiter.bucketCount());
         }
     }
 
     @Test
     void supportsDynamicConcurrencyAdjustmentsOnSameBucket() {
-        LlmRateLimiter limiter = new LlmRateLimiter(4, 4, 80, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 4, 4, 80, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String bucket = "llmprof_dynamic";
 
         // 初始并发上限 = 1
@@ -219,7 +216,7 @@ class LlmRateLimiterTest {
 
     @Test
     void enforcesPerRequestRpmOverride() {
-        LlmRateLimiter limiter = new LlmRateLimiter(4, 4, 80, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 4, 4, 80, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String bucket = "llmprof_rpm_override";
 
         try (LlmRateLimiter.Permit ignored = limiter.acquire(
@@ -278,19 +275,19 @@ class LlmRateLimiterTest {
 
     @Test
     void rejectsPreInterruptedThreadEvenWhenSlotsAreAvailable() {
-        LlmRateLimiter limiter = new LlmRateLimiter(2, 2, 120, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 2, 2, 120, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o");
 
         Thread.currentThread().interrupt();
         try {
             LlmClientException fgEx = assertThrows(
                     LlmClientException.class,
-                    () -> limiter.acquire(key, false, null));
+                    () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null)));
             assertEquals("llm_interrupted", fgEx.getErrorCode());
 
             LlmClientException bgEx = assertThrows(
                     LlmClientException.class,
-                    () -> limiter.acquire(key, true, null));
+                    () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, true, null)));
             assertEquals("llm_interrupted", bgEx.getErrorCode());
         } finally {
             Thread.interrupted();
@@ -316,50 +313,50 @@ class LlmRateLimiterTest {
         String bucket = "llmprof_sliding_rpm";
 
         // t = 0s: 第 1 次请求消耗 1 个 RPM 配额
-        try (LlmRateLimiter.Permit ignored = limiter.acquire(bucket, false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null))) {
             // ok
         }
 
         // t = 30s: 第 2 次请求消耗第 2 个 RPM 配额，窗口已满
         clockOffsetNanos.addAndGet(TimeUnit.SECONDS.toNanos(30));
-        try (LlmRateLimiter.Permit ignored = limiter.acquire(bucket, false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null))) {
             // ok
         }
         LlmClientException exhausted = assertThrows(
                 LlmClientException.class,
-                () -> limiter.acquire(bucket, false, null));
+                () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null)));
         assertEquals("llm_rate_limited", exhausted.getErrorCode());
         assertEquals(429, exhausted.getStatusCode());
 
         // t = 61s: 仅第 1 次请求滑出 60s 窗口，恢复 1 个配额；第 2 次仍在窗口内
         clockOffsetNanos.addAndGet(TimeUnit.SECONDS.toNanos(31));
-        try (LlmRateLimiter.Permit ignored = limiter.acquire(bucket, false, null)) {
+        try (LlmRateLimiter.Permit ignored = limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null))) {
             // 3rd ok
         }
         LlmClientException stillLimited = assertThrows(
                 LlmClientException.class,
-                () -> limiter.acquire(bucket, false, null));
+                () -> limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null)));
         assertEquals("llm_rate_limited", stillLimited.getErrorCode());
 
         // t = 92s: 第 2 次请求滑出窗口，再次恢复 1 个配额
         clockOffsetNanos.addAndGet(TimeUnit.SECONDS.toNanos(31));
-        try (LlmRateLimiter.Permit recovered = limiter.acquire(bucket, false, null)) {
+        try (LlmRateLimiter.Permit recovered = limiter.acquire(new LlmRateLimiter.AcquireRequest(bucket, 0, 2, false, null))) {
             assertTrue(recovered != null);
         }
     }
 
     @Test
     void waitsAndAcquiresReleasedConcurrencySlotBeforeTimeout() throws Exception {
-        LlmRateLimiter limiter = new LlmRateLimiter(1, 1, 1_000, 0);
+        LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 1, 1, 1_000, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
         String key = LlmRateLimiter.modelKey("https://api.example.com/v1", "gpt-4o");
         CountDownLatch waiterStarted = new CountDownLatch(1);
         AtomicReference<Throwable> waiterError = new AtomicReference<>();
         AtomicBoolean acquired = new AtomicBoolean(false);
 
-        LlmRateLimiter.Permit first = limiter.acquire(key, false, null);
+        LlmRateLimiter.Permit first = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null));
         Thread waiter = new Thread(() -> {
             waiterStarted.countDown();
-            try (LlmRateLimiter.Permit second = limiter.acquire(key, false, null)) {
+            try (LlmRateLimiter.Permit second = limiter.acquire(new LlmRateLimiter.AcquireRequest(key, 0, 0, false, null))) {
                 acquired.set(second != null);
             } catch (Throwable t) {
                 waiterError.set(t);
@@ -387,13 +384,13 @@ class LlmRateLimiterTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            LlmRateLimiter limiter = new LlmRateLimiter(1, 1, 50, 0);
+            LlmRateLimiter limiter = new LlmRateLimiter(null, LlmRateLimiter.DEFAULT_KEY_PREFIX, 1, 1, 50, 0, 30_000L, 10_000L, 1_024, true, 5_000L, System::nanoTime);
 
             // 1. background_concurrency
-            try (LlmRateLimiter.Permit bgHeld = limiter.acquire("bucket_bg", true, null)) {
+            try (LlmRateLimiter.Permit bgHeld = limiter.acquire(new LlmRateLimiter.AcquireRequest("bucket_bg", 0, 0, true, null))) {
                 LlmClientException bgEx = assertThrows(
                         LlmClientException.class,
-                        () -> limiter.acquire("bucket_bg", true, null));
+                        () -> limiter.acquire(new LlmRateLimiter.AcquireRequest("bucket_bg", 0, 0, true, null)));
                 assertEquals("llm_rate_limited", bgEx.getErrorCode());
             }
 

@@ -97,31 +97,6 @@ public class KnowledgeDocumentService {
                 this.clock = clock;
         }
 
-        public KnowledgeDocumentService(
-                        KnowledgeService knowledgeService,
-                        KnowledgeSourceMapper sourceMapper,
-                        KnowledgeDocumentMapper documentMapper,
-                        KnowledgeDocumentVersionMapper versionMapper,
-                        KnowledgeJobMapper jobMapper,
-                        KnowledgeRequestMapper requestMapper,
-                        ObjectStorageService objectStorageService,
-                        DocumentParserService documentParserService,
-                        RemoteEmbeddingClient embeddingClient,
-                        Clock clock) {
-                this(
-                                knowledgeService,
-                                sourceMapper,
-                                documentMapper,
-                                versionMapper,
-                                jobMapper,
-                                requestMapper,
-                                objectStorageService,
-                                documentParserService,
-                                embeddingClient,
-                                null,
-                                clock);
-        }
-
         @Autowired(required = false)
         void setTransactionTemplate(TransactionTemplate transactionTemplate) {
                 if (this.transactionTemplate == null) {
@@ -183,7 +158,7 @@ public class KnowledgeDocumentService {
                         return replay;
                 }
                 if (isReplace) {
-                        requireReplaceableDocument(baseId, documentId);
+                        validateReplaceableDocument(documentMapper.selectById(documentId), baseId);
                 }
                 if (!isReplace || isFile) {
                         checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
@@ -637,10 +612,6 @@ public class KnowledgeDocumentService {
                                         e.getMessage(),
                                         e);
                 }
-        }
-
-        private void requireReplaceableDocument(String baseId, String documentId) {
-                validateReplaceableDocument(documentMapper.selectById(documentId), baseId);
         }
 
         private KnowledgeDocumentEntity validateReplaceableDocument(

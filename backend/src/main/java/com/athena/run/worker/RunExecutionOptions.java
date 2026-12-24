@@ -26,11 +26,7 @@ public record RunExecutionOptions(
         }
 
         public boolean allowsSkill(String id) {
-            return allows(skillIds, id);
+            return skillIds == null || (id != null && skillIds.contains(id));
         }
-    }
-
-    private static boolean allows(Set<String> ids, String id) {
-        return ids == null || (id != null && ids.contains(id));
     }
 }

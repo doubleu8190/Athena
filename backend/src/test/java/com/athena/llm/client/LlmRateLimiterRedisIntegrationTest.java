@@ -143,17 +143,7 @@ class LlmRateLimiterRedisIntegrationTest {
             long renewIntervalMillis,
             boolean autoStartRedisRenew) {
         LlmRateLimiter limiter =
-                new LlmRateLimiter(
-                        template,
-                        keyPrefix,
-                        defaultMaxConc,
-                        maxBgConc,
-                        acquireTimeoutMillis,
-                        defaultMaxRpm,
-                        leaseMillis,
-                        renewIntervalMillis,
-                        64,
-                        autoStartRedisRenew);
+                new LlmRateLimiter(template, keyPrefix, defaultMaxConc, maxBgConc, acquireTimeoutMillis, defaultMaxRpm, leaseMillis, renewIntervalMillis, 64, autoStartRedisRenew, 5_000L, System::nanoTime);
         createdLimiters.add(limiter);
         return limiter;
     }

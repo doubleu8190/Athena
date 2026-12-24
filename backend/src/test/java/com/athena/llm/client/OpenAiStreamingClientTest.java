@@ -433,7 +433,7 @@ class OpenAiStreamingClientTest {
                         .maxConcurrentBackground(1)
                         .rateLimitAcquireTimeoutMillis(5_000L)
                         .build();
-        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(null, props);
         LlmClient limitedClient =
                 LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
         RuntimeModelProfile profile =
@@ -854,7 +854,7 @@ class OpenAiStreamingClientTest {
                         .rateLimitLeaseMillis(30_000L)
                         .rateLimitRenewIntervalMillis(10_000L)
                         .build();
-        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(null, props);
         LlmClient limitedClient =
                 LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
 
@@ -902,7 +902,7 @@ class OpenAiStreamingClientTest {
                         .rateLimitLeaseMillis(30_000L)
                         .rateLimitRenewIntervalMillis(10_000L)
                         .build();
-        LlmRateLimiter sharedLimiter = new LlmRateLimiter(props);
+        LlmRateLimiter sharedLimiter = new LlmRateLimiter(null, props);
         LlmClient limitedClient =
                 LlmGatewayTestFactory.createGateway(okHttpClient, props, sharedLimiter);
 

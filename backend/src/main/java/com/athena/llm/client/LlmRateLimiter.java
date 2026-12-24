@@ -75,115 +75,14 @@ public final class LlmRateLimiter implements DisposableBean {
         this(
                 redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null,
                 DEFAULT_KEY_PREFIX,
-                properties != null ? properties : LlmProperties.defaults(),
-                DEFAULT_MAX_BUCKETS);
-    }
-
-    public LlmRateLimiter(LlmProperties properties) {
-        this(null, DEFAULT_KEY_PREFIX, properties != null ? properties : LlmProperties.defaults(),
-                DEFAULT_MAX_BUCKETS);
-    }
-
-    public LlmRateLimiter(
-            int maxConcurrentPerModel,
-            int maxConcurrentBackground,
-            long acquireTimeoutMillis,
-            int maxRpmPerModel) {
-        this(
-                null,
-                DEFAULT_KEY_PREFIX,
-                maxConcurrentPerModel,
-                maxConcurrentBackground,
-                acquireTimeoutMillis,
-                maxRpmPerModel,
-                30_000L,
-                10_000L,
+                (properties != null ? properties : LlmProperties.defaults()).maxConcurrentPerModel(),
+                (properties != null ? properties : LlmProperties.defaults()).maxConcurrentBackground(),
+                (properties != null ? properties : LlmProperties.defaults()).rateLimitAcquireTimeoutMillis(),
+                (properties != null ? properties : LlmProperties.defaults()).maxRpmPerModel(),
+                (properties != null ? properties : LlmProperties.defaults()).rateLimitLeaseMillis(),
+                (properties != null ? properties : LlmProperties.defaults()).rateLimitRenewIntervalMillis(),
                 DEFAULT_MAX_BUCKETS,
-                true);
-    }
-
-    LlmRateLimiter(
-            int maxConcurrentPerModel,
-            int maxConcurrentBackground,
-            long acquireTimeoutMillis,
-            int maxRpmPerModel,
-            int maxBuckets) {
-        this(
-                null,
-                DEFAULT_KEY_PREFIX,
-                maxConcurrentPerModel,
-                maxConcurrentBackground,
-                acquireTimeoutMillis,
-                maxRpmPerModel,
-                30_000L,
-                10_000L,
-                maxBuckets,
-                true);
-    }
-
-    LlmRateLimiter(
-            @Nullable StringRedisTemplate redisTemplate,
-            String keyPrefix,
-            LlmProperties properties,
-            int maxBuckets) {
-        this(
-                redisTemplate,
-                keyPrefix,
-                properties.maxConcurrentPerModel(),
-                properties.maxConcurrentBackground(),
-                properties.rateLimitAcquireTimeoutMillis(),
-                properties.maxRpmPerModel(),
-                properties.rateLimitLeaseMillis(),
-                properties.rateLimitRenewIntervalMillis(),
-                maxBuckets,
-                true);
-    }
-
-    LlmRateLimiter(
-            @Nullable StringRedisTemplate redisTemplate,
-            String keyPrefix,
-            int maxConcurrentPerModel,
-            int maxConcurrentBackground,
-            long acquireTimeoutMillis,
-            int maxRpmPerModel,
-            long leaseMillis,
-            long renewIntervalMillis,
-            int maxBuckets) {
-        this(
-                redisTemplate,
-                keyPrefix,
-                maxConcurrentPerModel,
-                maxConcurrentBackground,
-                acquireTimeoutMillis,
-                maxRpmPerModel,
-                leaseMillis,
-                renewIntervalMillis,
-                maxBuckets,
-                true);
-    }
-
-    LlmRateLimiter(
-            @Nullable StringRedisTemplate redisTemplate,
-            String keyPrefix,
-            int maxConcurrentPerModel,
-            int maxConcurrentBackground,
-            long acquireTimeoutMillis,
-            int maxRpmPerModel,
-            long leaseMillis,
-            long renewIntervalMillis,
-            int maxBuckets,
-            boolean autoStartRedisRenew) {
-        this(
-                redisTemplate,
-                keyPrefix,
-                maxConcurrentPerModel,
-                maxConcurrentBackground,
-                acquireTimeoutMillis,
-                maxRpmPerModel,
-                leaseMillis,
-                renewIntervalMillis,
-                maxBuckets,
-                autoStartRedisRenew,
+                true,
                 REDIS_FALLBACK_COOLDOWN_MILLIS,
                 System::nanoTime);
     }
@@ -297,16 +196,6 @@ public final class LlmRateLimiter implements DisposableBean {
         }
         String fallback = modelKey(normalizedBaseUrl, model);
         return sha256Prefix16Hex(fallback);
-    }
-
-    public Permit acquire(
-            String bucketKey, boolean background, @Nullable BooleanSupplier cancellationCheck) {
-        return acquire(new AcquireRequest(
-                bucketKey,
-                defaultMaxConcurrentPerModel,
-                defaultMaxRpmPerModel,
-                background,
-                cancellationCheck));
     }
 
     public Permit acquire(AcquireRequest request) {

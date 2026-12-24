@@ -25,6 +25,7 @@ import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
 import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.athena.run.worker.compression.CompressionModels.MidRunEpisode;
 import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
+import com.athena.run.worker.compression.ToolOutputIngressSupport;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import java.time.Instant;
@@ -113,18 +114,19 @@ class MidRunContextCompactorTest {
     void ingressTruncationPreservesShortOutputAndTruncatesHeadTailForLargeOutput() {
         assertEquals(
                 "short",
-                MidRunContextCompactor.truncateToolResultForContext("call_1", "short", true));
+                ToolOutputIngressSupport.truncateForContext(
+                        "call_1", "short", MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, true));
 
         String large = "HEAD_PART_".repeat(300) + "MIDDLE_".repeat(300) + "TAIL_PART_".repeat(150);
-        String withRecall =
-                MidRunContextCompactor.truncateToolResultForContext("call_big", large, true);
+        String withRecall = ToolOutputIngressSupport.truncateForContext(
+                "call_big", large, MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, true);
         assertTrue(withRecall.length() < large.length());
         assertTrue(withRecall.startsWith("HEAD_PART_"));
         assertTrue(withRecall.contains("TAIL_PART_"));
         assertTrue(withRecall.contains("get_tool_call_result(tool_call_id=\"call_big\")"));
 
-        String withoutRecall =
-                MidRunContextCompactor.truncateToolResultForContext("call_big", large, false);
+        String withoutRecall = ToolOutputIngressSupport.truncateForContext(
+                "call_big", large, MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, false);
         assertTrue(withoutRecall.contains("已省略"));
         assertFalse(withoutRecall.contains("get_tool_call_result"));
     }

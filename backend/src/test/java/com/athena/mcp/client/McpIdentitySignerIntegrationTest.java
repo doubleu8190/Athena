@@ -3,6 +3,7 @@ package com.athena.mcp.client;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.web.DomainException;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.SecurityProperties;
@@ -131,7 +132,8 @@ class McpIdentitySignerIntegrationTest {
                         Map.of("run_id", "RUN-2026-12-HQ", "severity", "HIGH"),
                         Duration.ofSeconds(10),
                         false,
-                        "P9001");
+                        "P9001",
+                        ExecutionControl.NONE);
             } catch (Exception e) {
                 String logText = Files.exists(serverLog) ? Files.readString(serverLog) : "";
                 throw new AssertionError("Server output:\n" + logText, e);
@@ -148,7 +150,8 @@ class McpIdentitySignerIntegrationTest {
                     Map.of("operator_id", "P9002"),
                     Duration.ofSeconds(10),
                     false,
-                    "P9001");
+                    "P9001",
+                    ExecutionControl.NONE);
             assertThat(mismatchRes.path("isError").asBoolean(false)).isTrue();
             assertThat(mismatchRes.path("content").toString()).contains("OPERATOR_MISMATCH");
 
@@ -161,7 +164,8 @@ class McpIdentitySignerIntegrationTest {
                     Map.of(),
                     Duration.ofSeconds(10),
                     false,
-                    "P9001"))
+                    "P9001",
+                    ExecutionControl.NONE))
                     .isInstanceOf(DomainException.class);
         } finally {
             client.close();

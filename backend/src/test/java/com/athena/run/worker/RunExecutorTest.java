@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 
+import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -69,7 +70,7 @@ class RunExecutorTest {
                                 ToolInterceptTarget.BUILTIN,
                                 Map.of(),
                                 null,
-                                (c, t) -> ToolExecutionResult.ok("ok", Map.of("status", "ok")));
+                                (c, t) -> ToolExecutionBridge.ToolExecutionResult.ok("ok", Map.of("status", "ok")));
         private BiFunction<PreparedToolCall, ToolExecutionContext, ToolExecutionResult>
                 execPreparedFn =
                         (prep, ctx) ->
@@ -109,6 +110,14 @@ class RunExecutorTest {
 
     private static RunExecutor buildExecutor(
             RunContext ctx, ToolExecutionBridge bridge, int toolConcurrency) {
+        return buildExecutor(ctx, bridge, toolConcurrency, new RunExecutionControlRegistry());
+    }
+
+    private static RunExecutor buildExecutor(
+            RunContext ctx,
+            ToolExecutionBridge bridge,
+            int toolConcurrency,
+            RunExecutionControlRegistry controlRegistry) {
         RunWorkerProperties workerProps =
                 TestProperties.runWorker()
                         .cancelPollSeconds(0.1)
@@ -132,7 +141,8 @@ class RunExecutorTest {
                         LlmProperties.defaults(),
                         ctx.transactionTemplate(),
                         null,
-                        null);
+                        null,
+                        controlRegistry);
         return new RunExecutor(
                 ctx.runMapper(),
                 ctx.runToolCallMapper(),
@@ -152,7 +162,8 @@ class RunExecutorTest {
                 ctx.subagentRunCoordinator(),
                 ctx.contextAssembler(),
                 ctx.reasoningService(),
-                ctx.transactionTemplate());
+                ctx.transactionTemplate(),
+                controlRegistry);
     }
 
     private static RunEntity seedRunningRun(
@@ -1350,6 +1361,354 @@ class RunExecutorTest {
                     assertEquals(40L, failed.getUsage().outputTokens());
                     assertEquals(140L, failed.getUsage().totalTokens());
                     assertEquals(Boolean.FALSE, failed.getUsage().complete());
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SHUTDOWN", "LEASE_LOST"})
+    void nonUserAbortDuringLlmStreamLeavesRunRunningWithoutCancelEvent(String reasonName)
+            throws Exception {
+        ExecutionStopReason stopReason = ExecutionStopReason.valueOf(reasonName);
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_abort_llm_" + reasonName.toLowerCase(),
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    RunEntity run =
+                            seedRunningRun(ctx, "run_1", "ses_1", "usr_1", profile.id(), 1L);
+
+                    RunExecutionControlRegistry registry = new RunExecutionControlRegistry();
+                    RunExecutor executor = buildExecutor(ctx, new TestToolExecutionBridge(), 1, registry);
+                    ctx.openAiServer()
+                            .enqueue(
+                                    new ResponseSpec(
+                                            200,
+                                            null,
+                                            List.of(),
+                                            List.of("chunk1", "chunk2", "chunk3"),
+                                            List.of(),
+                                            "stop",
+                                            10,
+                                            5,
+                                            15,
+                                            1000));
+
+                    Thread execThread = Thread.ofVirtual().start(() -> {
+                        registry.register(run, Thread.currentThread());
+                        try {
+                            executor.execute(run, false);
+                        } finally {
+                            registry.unregister(run.getId(), run.effectiveEpoch(1L));
+                        }
+                    });
+
+                    long deadline = System.currentTimeMillis() + 5000;
+                    while (ctx.openAiServer().requestCount() == 0
+                            && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(20);
+                    }
+                    assertTrue(ctx.openAiServer().requestCount() > 0);
+                    Thread.sleep(100);
+                    registry.signalCancel(run.getId(), stopReason);
+                    execThread.join(5000);
+                    assertFalse(execThread.isAlive());
+
+                    RunEntity after = ctx.runMapper().selectById("run_1");
+                    assertEquals(RunStatus.RUNNING, after.getStatus());
+                    List<RunEventEntity> events = ctx.runEventMapper().selectList(
+                            new LambdaQueryWrapper<RunEventEntity>()
+                                    .eq(RunEventEntity::getRunId, "run_1"));
+                    assertFalse(events.stream().anyMatch(e -> e.getType() == RunEventType.RUN_CANCELLED));
+                    assertFalse(events.stream().anyMatch(e -> e.getType() == RunEventType.RUN_FAILED));
+                });
+    }
+
+    @Test
+    void shutdownDuringSequentialToolExecutionLeavesRunRunning() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_shutdown_seq_tool",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    RunEntity run =
+                            seedRunningRun(ctx, "run_1", "ses_1", "usr_1", profile.id(), 1L);
+
+                    RunExecutionControlRegistry registry = new RunExecutionControlRegistry();
+                    TestToolExecutionBridge bridge = new TestToolExecutionBridge();
+                    CountDownLatch toolStarted = new CountDownLatch(1);
+                    bridge.execPreparedFn = (prep, execCtx) -> {
+                        toolStarted.countDown();
+                        try {
+                            Thread.sleep(5000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return ToolExecutionBridge.ToolExecutionResult.ok(
+                                "late", Map.of("status", "ok", "truncated", false));
+                    };
+
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.toolCalls(
+                                            List.of(),
+                                            List.of(),
+                                            List.of(new ToolCallSpec("tc_1", "slow_tool", "{}")),
+                                            10,
+                                            5));
+
+                    RunExecutor executor = buildExecutor(ctx, bridge, 1, registry);
+                    Thread execThread = Thread.ofVirtual().start(() -> {
+                        registry.register(run, Thread.currentThread());
+                        try {
+                            executor.execute(run, false);
+                        } finally {
+                            registry.unregister(run.getId(), run.effectiveEpoch(1L));
+                        }
+                    });
+
+                    assertTrue(toolStarted.await(5, TimeUnit.SECONDS));
+                    registry.signalCancel(run.getId(), ExecutionStopReason.SHUTDOWN);
+                    execThread.join(5000);
+                    assertFalse(execThread.isAlive());
+
+                    assertEquals(RunStatus.RUNNING, ctx.runMapper().selectById("run_1").getStatus());
+                    List<RunEventEntity> events = ctx.runEventMapper().selectList(
+                            new LambdaQueryWrapper<RunEventEntity>()
+                                    .eq(RunEventEntity::getRunId, "run_1"));
+                    assertFalse(events.stream().anyMatch(e -> e.getType() == RunEventType.RUN_CANCELLED));
+                });
+    }
+
+    @Test
+    void leaseLostDuringConcurrentToolBatchDoesNotCancelParentOrChildren() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_lease_lost_concurrent_sub",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    SubagentEntity subagent = new SubagentEntity();
+                    subagent.setId("sub_1");
+                    subagent.setSlug("researcher");
+                    subagent.setName("研究员");
+                    subagent.setDescription("desc");
+                    subagent.setSystemPrompt("sys");
+                    subagent.setModelProfileId(profile.id());
+                    subagent.setVisibilityScope(VisibilityScope.COMPANY);
+                    subagent.setEnabled(true);
+                    subagent.setCreatedBy("usr_admin");
+                    subagent.setCreatedAt(NOW);
+                    subagent.setUpdatedAt(NOW);
+                    ctx.subagentMapper().insert(subagent);
+
+                    RunEntity parent =
+                            seedRunningRun(ctx, "run_p", "ses_1", "usr_1", profile.id(), 1L);
+
+                    RunExecutionControlRegistry registry = new RunExecutionControlRegistry();
+                    TestToolExecutionBridge bridge = new TestToolExecutionBridge();
+                    CountDownLatch toolsStarted = new CountDownLatch(2);
+                    bridge.prepareFn = (view, tc) -> {
+                        if (SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(tc.toolName())) {
+                            return ToolExecutionBridge.PreparedToolCall.ready(
+                                    tc.toolName(),
+                                    SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+                                    "builtin",
+                                    false,
+                                    false,
+                                    ToolExecutionBridge.ToolInterceptTarget.BUILTIN,
+                                    Map.of(),
+                                    null,
+                                    (c, t) -> ToolExecutionBridge.ToolExecutionResult.ok("ok", Map.of("status", "ok")));
+                        }
+                        return ToolExecutionBridge.PreparedToolCall.ready(
+                                tc.toolName(),
+                                "builtin_" + tc.toolName(),
+                                "builtin",
+                                false,
+                                false,
+                                ToolExecutionBridge.ToolInterceptTarget.BUILTIN,
+                                Map.of(),
+                                null,
+                                (c, t) -> ToolExecutionBridge.ToolExecutionResult.ok("ok", Map.of("status", "ok")));
+                    };
+                    bridge.execPreparedFn = (prep, execCtx) -> {
+                        toolsStarted.countDown();
+                        try {
+                            Thread.sleep(5000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return ToolExecutionBridge.ToolExecutionResult.ok(
+                                "late", Map.of("status", "ok", "truncated", false));
+                    };
+
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.toolCalls(
+                                            List.of(),
+                                            List.of(),
+                                            List.of(
+                                                    new ToolCallSpec(
+                                                            "tc_sub",
+                                                            SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
+                                                            "{\"subagent_slug\":\"researcher\",\"task\":\"go\"}"),
+                                                    new ToolCallSpec("tc_1", "slow_a", "{}"),
+                                                    new ToolCallSpec("tc_2", "slow_b", "{}")),
+                                            10,
+                                            5));
+
+                    RunExecutor executor = buildExecutor(ctx, bridge, 2, registry);
+                    Thread execThread = Thread.ofVirtual().start(() -> {
+                        registry.register(parent, Thread.currentThread());
+                        try {
+                            executor.execute(parent, false);
+                        } finally {
+                            registry.unregister(parent.getId(), parent.effectiveEpoch(1L));
+                        }
+                    });
+
+                    assertTrue(toolsStarted.await(5, TimeUnit.SECONDS));
+                    List<RunEntity> children = ctx.runMapper().listByParentRunId("run_p");
+                    assertEquals(1, children.size());
+                    assertEquals(RunStatus.QUEUED, children.getFirst().getStatus());
+
+                    registry.signalCancel(parent.getId(), ExecutionStopReason.LEASE_LOST);
+                    execThread.join(5000);
+                    assertFalse(execThread.isAlive());
+
+                    assertEquals(RunStatus.RUNNING, ctx.runMapper().selectById("run_p").getStatus());
+                    assertEquals(
+                            RunStatus.QUEUED,
+                            ctx.runMapper().selectById(children.getFirst().getId()).getStatus());
+                });
+    }
+
+    @Test
+    void userCancelledDuringConcurrentToolBatchCancelsParentAndChildren() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_exec_user_cancel_concurrent_sub",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+                    SubagentEntity subagent = new SubagentEntity();
+                    subagent.setId("sub_1");
+                    subagent.setSlug("researcher");
+                    subagent.setName("研究员");
+                    subagent.setDescription("desc");
+                    subagent.setSystemPrompt("sys");
+                    subagent.setModelProfileId(profile.id());
+                    subagent.setVisibilityScope(VisibilityScope.COMPANY);
+                    subagent.setEnabled(true);
+                    subagent.setCreatedBy("usr_admin");
+                    subagent.setCreatedAt(NOW);
+                    subagent.setUpdatedAt(NOW);
+                    ctx.subagentMapper().insert(subagent);
+
+                    RunEntity parent =
+                            seedRunningRun(ctx, "run_p", "ses_1", "usr_1", profile.id(), 1L);
+
+                    RunExecutionControlRegistry registry = new RunExecutionControlRegistry();
+                    TestToolExecutionBridge bridge = new TestToolExecutionBridge();
+                    CountDownLatch toolsStarted = new CountDownLatch(2);
+                    bridge.prepareFn = (view, tc) -> {
+                        if (SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(tc.toolName())) {
+                            return ToolExecutionBridge.PreparedToolCall.ready(
+                                    tc.toolName(),
+                                    SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+                                    "builtin",
+                                    false,
+                                    false,
+                                    ToolExecutionBridge.ToolInterceptTarget.BUILTIN,
+                                    Map.of(),
+                                    null,
+                                    (c, t) -> ToolExecutionBridge.ToolExecutionResult.ok("ok", Map.of("status", "ok")));
+                        }
+                        return ToolExecutionBridge.PreparedToolCall.ready(
+                                tc.toolName(),
+                                "builtin_" + tc.toolName(),
+                                "builtin",
+                                false,
+                                false,
+                                ToolExecutionBridge.ToolInterceptTarget.BUILTIN,
+                                Map.of(),
+                                null,
+                                (c, t) -> ToolExecutionBridge.ToolExecutionResult.ok("ok", Map.of("status", "ok")));
+                    };
+                    bridge.execPreparedFn = (prep, execCtx) -> {
+                        toolsStarted.countDown();
+                        try {
+                            Thread.sleep(5000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return ToolExecutionBridge.ToolExecutionResult.ok(
+                                "late", Map.of("status", "ok", "truncated", false));
+                    };
+
+                    ctx.openAiServer()
+                            .enqueue(
+                                    ResponseSpec.toolCalls(
+                                            List.of(),
+                                            List.of(),
+                                            List.of(
+                                                    new ToolCallSpec(
+                                                            "tc_sub",
+                                                            SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
+                                                            "{\"subagent_slug\":\"researcher\",\"task\":\"go\"}"),
+                                                    new ToolCallSpec("tc_1", "slow_a", "{}"),
+                                                    new ToolCallSpec("tc_2", "slow_b", "{}")),
+                                            10,
+                                            5));
+
+                    RunExecutor executor = buildExecutor(ctx, bridge, 2, registry);
+                    Thread execThread = Thread.ofVirtual().start(() -> {
+                        registry.register(parent, Thread.currentThread());
+                        try {
+                            executor.execute(parent, false);
+                        } finally {
+                            registry.unregister(parent.getId(), parent.effectiveEpoch(1L));
+                        }
+                    });
+
+                    assertTrue(toolsStarted.await(5, TimeUnit.SECONDS));
+                    List<RunEntity> children = ctx.runMapper().listByParentRunId("run_p");
+                    assertEquals(1, children.size());
+
+                    registry.signalCancel(parent.getId(), ExecutionStopReason.USER_CANCELLED);
+                    execThread.join(5000);
+                    assertFalse(execThread.isAlive());
+
+                    assertEquals(RunStatus.CANCELLED, ctx.runMapper().selectById("run_p").getStatus());
+                    assertEquals(
+                            RunStatus.CANCELLED,
+                            ctx.runMapper().selectById(children.getFirst().getId()).getStatus());
+                    List<RunEventEntity> events = ctx.runEventMapper().selectList(
+                            new LambdaQueryWrapper<RunEventEntity>()
+                                    .eq(RunEventEntity::getRunId, "run_p"));
+                    assertTrue(events.stream().anyMatch(e -> e.getType() == RunEventType.RUN_CANCELLED));
                 });
     }
 }

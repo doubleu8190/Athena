@@ -234,9 +234,7 @@ public class RunExecutor {
             if (outcome.aborted()) {
                 return;
             }
-            if (isCancelled(run, state)) {
-                flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
-                markCancelled(run);
+            if (handleStopIfRequested(run, state, true)) {
                 return;
             }
             if (!outcome.completedWithAnswer()) {
@@ -266,23 +264,70 @@ public class RunExecutor {
         } catch (LlmClientException e) {
             handleLlmClientException(run, state, e);
         } catch (DomainException de) {
+            if (state.control.isAbortedWithoutUserCancel()) {
+                Thread.interrupted();
+                log.warn(
+                        "run_execution_aborted_without_cancel run_id={} worker_id={} epoch={} reason={}",
+                        state.runId,
+                        state.workerId,
+                        state.epoch,
+                        state.control.stopReason());
+                return;
+            }
             flushAfterException(run, state);
             log.warn("run_domain_failed run_id={} code={}", state.runId, de.getCode());
             markFailed(run, de.getCode());
         } catch (Exception e) {
+            if (state.control.isAbortedWithoutUserCancel()) {
+                Thread.interrupted();
+                log.warn(
+                        "run_execution_aborted_without_cancel run_id={} worker_id={} epoch={} reason={}",
+                        state.runId,
+                        state.workerId,
+                        state.epoch,
+                        state.control.stopReason());
+                return;
+            }
             flushAfterException(run, state);
             log.error("run_execution_unexpected_error run_id={}", state.runId, e);
             markFailed(run, "run_execution_failed");
         }
     }
 
-    private boolean isCancelled(RunEntity run, ExecutionState state) {
-        return state.control.isCancelled() || runMapper.isRunOrParentCancelled(run);
+    private ExecutionStopReason resolveStopReason(RunEntity run, ExecutionState state) {
+        ExecutionStopReason reason = state.control.stopReason();
+        if (reason != ExecutionStopReason.NONE) {
+            return reason;
+        }
+        return runMapper.isRunOrParentCancelled(run)
+                ? ExecutionStopReason.USER_CANCELLED
+                : ExecutionStopReason.NONE;
+    }
+
+    private boolean handleStopIfRequested(RunEntity run, ExecutionState state, boolean flushUsage) {
+        ExecutionStopReason reason = resolveStopReason(run, state);
+        if (reason == ExecutionStopReason.NONE) {
+            return false;
+        }
+        Thread.interrupted();
+        if (reason == ExecutionStopReason.USER_CANCELLED) {
+            if (flushUsage) {
+                flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+            }
+            markCancelled(run);
+            return true;
+        }
+        log.warn(
+                "run_execution_aborted_without_cancel run_id={} worker_id={} epoch={} reason={}",
+                state.runId,
+                state.workerId,
+                state.epoch,
+                reason);
+        return true;
     }
 
     private boolean checkEntryGuards(RunEntity run, ExecutionState state) {
-        if (isCancelled(run, state)) {
-            markCancelled(run);
+        if (handleStopIfRequested(run, state, false)) {
             return false;
         }
         if (state.remainingRounds <= 0) {
@@ -345,9 +390,7 @@ public class RunExecutor {
     private LoopOutcome runLlmRounds(LoopContext ctx, ExecutionState state) {
         for (int i = 0; i < state.remainingRounds; i++) {
             int round = (int) state.usedRounds;
-            if (isCancelled(ctx.run, state)) {
-                flushUsageIfDirtySafely(ctx.run, state.workerId, state.epoch, state.usage);
-                markCancelled(ctx.run);
+            if (handleStopIfRequested(ctx.run, state, true)) {
                 return LoopOutcome.abortedOutcome();
             }
 
@@ -542,33 +585,27 @@ public class RunExecutor {
 
     private void handleLlmClientException(
             RunEntity run, ExecutionState state, LlmClientException e) {
-        if ("llm_interrupted".equals(e.getErrorCode())) {
+        if ("llm_interrupted".equals(e.getErrorCode()) || "llm_cancelled".equals(e.getErrorCode())) {
             // 在访问 DB 与 Redis 发布取消事件前必须先清除线程中断标志，避免 Lettuce/JDBC 触发二次中断异常而误走 markFailed
             Thread.interrupted();
-            ExecutionStopReason stopReason = state.control.stopReason();
-            if (stopReason == ExecutionStopReason.USER_CANCELLED
-                    || (stopReason == ExecutionStopReason.NONE && runMapper.isRunOrParentCancelled(run))) {
-                log.info("run_llm_cancelled_after_interrupt run_id={}", state.runId);
+            ExecutionStopReason stopReason = resolveStopReason(run, state);
+            if (stopReason == ExecutionStopReason.USER_CANCELLED) {
+                log.info("run_llm_cancelled run_id={} code={}", state.runId, e.getErrorCode());
                 flushAfterException(run, state);
                 markCancelled(run);
             } else {
                 // 非取消场景的中断（如心跳发现租约丢失、宽限期耗尽或停机排空）：直接退出，严禁覆写新 owner 状态
                 log.warn(
-                        "run_llm_interrupted_abort run_id={} worker_id={} epoch={} reason={}",
+                        "run_llm_interrupted_abort run_id={} worker_id={} epoch={} code={} reason={}",
                         state.runId,
                         state.workerId,
                         state.epoch,
+                        e.getErrorCode(),
                         stopReason);
             }
             return;
         }
         flushAfterException(run, state);
-        if ("llm_cancelled".equals(e.getErrorCode())) {
-            // 流中命中取消请求：按 owner 条件落库 cancelled 终态
-            log.info("run_llm_cancelled run_id={} code={}", state.runId, e.getErrorCode());
-            markCancelled(run);
-            return;
-        }
         log.warn("run_llm_failed run_id={} code={}", state.runId, e.getErrorCode());
         markFailed(run, e.getErrorCode());
     }

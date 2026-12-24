@@ -3,6 +3,7 @@ package com.athena.run.worker;
 import com.athena.common.BuiltinToolIds;
 import com.athena.common.Ids;
 import com.athena.common.execution.ExecutionControl;
+import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.service.SessionFileService;
@@ -231,6 +232,19 @@ public class ToolRoundCoordinator {
         return control.isCancelled() || runMapper.isRunOrParentCancelled(run);
     }
 
+    private ToolRoundOutcome resolveStopOutcome(RunEntity run, ExecutionControl control) {
+        ExecutionStopReason reason = control != null ? control.stopReason() : ExecutionStopReason.NONE;
+        if (reason == ExecutionStopReason.USER_CANCELLED) {
+            return ToolRoundOutcome.CANCELLED;
+        }
+        if (reason == ExecutionStopReason.LEASE_LOST || reason == ExecutionStopReason.SHUTDOWN) {
+            return ToolRoundOutcome.LEASE_LOST;
+        }
+        return runMapper.isRunOrParentCancelled(run)
+                ? ToolRoundOutcome.CANCELLED
+                : ToolRoundOutcome.LEASE_LOST;
+    }
+
     public ToolRoundOutcome executeRound(
             RunEntity run,
             LlmStreamResult result,
@@ -301,13 +315,31 @@ public class ToolRoundCoordinator {
                 executionPrefixEndIndex, midRunState, rawToolOutputs, staging);
     }
 
+    private ToolRoundOutcome checkStopBeforeTool(
+            RunEntity run,
+            ExecutionControl control,
+            List<PendingSubagentDispatch> pendingDispatches) {
+        if (control.isAbortedWithoutUserCancel()) {
+            return ToolRoundOutcome.LEASE_LOST;
+        }
+        if (control.isUserCancelled() || runMapper.isRunOrParentCancelled(run)) {
+            if (!pendingDispatches.isEmpty()) {
+                subagentRunCoordinator.cancelPendingDispatches(pendingDispatches);
+            }
+            return ToolRoundOutcome.CANCELLED;
+        }
+        return null;
+    }
+
     public ToolRoundOutcome executeApprovedTools(
             RunEntity run, List<RunToolCallEntity> approved, ToolOptions options) {
         long epoch = run.effectiveEpoch(1L);
+        ExecutionControl control = resolveControl(run);
         List<RunToolCallEntity> remainingApproved = new ArrayList<>(approved.size());
         for (RunToolCallEntity entity : approved) {
-            if (runMapper.isRunOrParentCancelled(run)) {
-                return ToolRoundOutcome.CANCELLED;
+            ToolRoundOutcome stopOutcome = checkStopBeforeTool(run, control, List.of());
+            if (stopOutcome != null) {
+                return stopOutcome;
             }
             if (isRequestUserInputCall(entity.getFunctionName(), entity.getToolId())) {
                 ToolRoundOutcome inputOutcome = handleApprovedUserInput(run, epoch, entity, options);
@@ -324,9 +356,9 @@ public class ToolRoundCoordinator {
 
         for (int i = 0; i < remainingApproved.size(); i++) {
             RunToolCallEntity entity = remainingApproved.get(i);
-            if (runMapper.isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                return ToolRoundOutcome.CANCELLED;
+            ToolRoundOutcome stopOutcome = checkStopBeforeTool(run, control, pendingSubagentDispatches);
+            if (stopOutcome != null) {
+                return stopOutcome;
             }
             String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
             if (isDispatchSubagentsCall(entity.getFunctionName(), entity.getToolId())) {
@@ -412,9 +444,13 @@ public class ToolRoundCoordinator {
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             RoundStaging staging) {
+        ExecutionControl control = resolveControl(run);
         for (int i = 0; i < toolCalls.size(); i++) {
             LlmToolCall tc = toolCalls.get(i);
-            if (runMapper.isRunOrParentCancelled(run)) {
+            if (control.isAbortedWithoutUserCancel()) {
+                return ToolRoundOutcome.LEASE_LOST;
+            }
+            if (control.isUserCancelled() || runMapper.isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(staging.pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
             }
@@ -672,14 +708,12 @@ public class ToolRoundCoordinator {
         for (RunnableToolTask task : tasks) {
             if (isCancelled(run, control)) {
                 Thread.interrupted();
-                return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
+                return new BatchExecutionResult(resolveStopOutcome(run, control), Map.of());
             }
             ToolExecutionResult singleRes = executeAndRecordToolCall(run, task, options, null);
             if (singleRes == null || Thread.currentThread().isInterrupted() || control.isCancelled()) {
                 Thread.interrupted();
-                return new BatchExecutionResult(
-                        control.isCancelled() ? ToolRoundOutcome.CANCELLED : interruptedRound(run),
-                        Map.of());
+                return new BatchExecutionResult(resolveStopOutcome(run, control), Map.of());
             }
             resultsBySlot.put(task.slotIndex(), singleRes);
         }
@@ -713,19 +747,17 @@ public class ToolRoundCoordinator {
             while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
                 if (isCancelled(run, control)) {
                     abortBatch(batchAborted, futures, executor);
-                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
+                    return new BatchExecutionResult(resolveStopOutcome(run, control), Map.of());
                 }
             }
             if (control.isCancelled() || batchAborted.get()) {
-                return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
+                return new BatchExecutionResult(resolveStopOutcome(run, control), Map.of());
             }
             return collectConcurrentResults(run, tasks, futures, batchAborted, executor);
         } catch (InterruptedException ie) {
             abortBatch(batchAborted, futures, executor);
             Thread.interrupted();
-            return new BatchExecutionResult(
-                    control.isCancelled() ? ToolRoundOutcome.CANCELLED : interruptedRound(run),
-                    Map.of());
+            return new BatchExecutionResult(resolveStopOutcome(run, control), Map.of());
         } catch (Exception ex) {
             abortBatch(batchAborted, futures, executor);
             if (ex instanceof RuntimeException re) {
@@ -1227,7 +1259,8 @@ public class ToolRoundCoordinator {
         if (batchOutcome == ToolRoundOutcome.LEASE_LOST) {
             return ToolRoundOutcome.LEASE_LOST;
         }
-        if (batchOutcome == ToolRoundOutcome.CANCELLED || runMapper.isRunOrParentCancelled(run)) {
+        if (batchOutcome == ToolRoundOutcome.CANCELLED
+                || resolveStopOutcome(run, resolveControl(run)) == ToolRoundOutcome.CANCELLED) {
             if (hasDispatchedSubagents) {
                 subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
             } else {
@@ -1347,7 +1380,7 @@ public class ToolRoundCoordinator {
     }
 
     private ToolRoundOutcome interruptedRound(RunEntity run) {
-        return runMapper.isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST;
+        return resolveStopOutcome(run, resolveControl(run));
     }
 
     private static boolean isPreDispatchAborted(PreDispatchOutcome preDispatch) {

@@ -25,5 +25,14 @@ public interface ExecutionControl {
 
     ExecutionStopReason stopReason();
 
+    default boolean isUserCancelled() {
+        return stopReason() == ExecutionStopReason.USER_CANCELLED;
+    }
+
+    default boolean isAbortedWithoutUserCancel() {
+        ExecutionStopReason reason = stopReason();
+        return reason == ExecutionStopReason.LEASE_LOST || reason == ExecutionStopReason.SHUTDOWN;
+    }
+
     AutoCloseable bind(Runnable abortAction);
 }

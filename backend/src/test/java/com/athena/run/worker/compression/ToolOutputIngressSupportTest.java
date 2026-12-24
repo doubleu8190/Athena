@@ -75,7 +75,7 @@ class ToolOutputIngressSupportTest {
 
         OffloadResult offload =
                 new OffloadResult("sf_01", "tool_output_tc_list.json", List.of("candidate_id", "name", "notes"), 20);
-        String out = ToolOutputIngressSupport.truncateForContext("tc_list", raw, 1200, true, offload);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_list", raw, 1200, offload);
 
         assertThat(out).contains("JSON 数组已截断");
         assertThat(out).contains("总条数=20");
@@ -97,7 +97,7 @@ class ToolOutputIngressSupportTest {
             sb.append("| CAND-").append(String.format("%03d", i))
                     .append(" | 终面 | ").append("结构化技术面试反馈记录".repeat(8)).append(" |\n");
         }
-        String out = ToolOutputIngressSupport.truncateForContext("tc_md", sb.toString(), 1200, true);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_md", sb.toString(), 1200);
 
         assertThat(out).contains("Markdown 表格已截断");
         assertThat(out).contains("| candidate_id | stage | summary |");
@@ -120,7 +120,7 @@ class ToolOutputIngressSupportTest {
                         .append(" payload=").append("X".repeat(40)).append("\n");
             }
         }
-        String out = ToolOutputIngressSupport.truncateForContext("tc_log", sb.toString(), 4000, true);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_log", sb.toString(), 4000);
 
         assertThat(out).contains("日志/堆栈已截断");
         assertThat(out).contains("line_1");
@@ -202,7 +202,7 @@ class ToolOutputIngressSupportTest {
                     assertThat(store).isNotEmpty();
 
                     String truncated = ToolOutputIngressSupport.truncateForContext(
-                            "tc_off_1", raw, 1000, true, offloaded);
+                            "tc_off_1", raw, 1000, offloaded);
                     assertThat(truncated).contains("file_id=" + offloaded.fileId());
                     assertThat(truncated).contains("tool_output_rtcall_off_1.json");
                 });
@@ -222,11 +222,11 @@ class ToolOutputIngressSupportTest {
         }
         json.append("]");
 
-        String jsonOut = ToolOutputIngressSupport.truncateForContext("tc_big_json", json.toString(), 1000, true);
+        String jsonOut = ToolOutputIngressSupport.truncateForContext("tc_big_json", json.toString(), 1000);
         assertThat(jsonOut.length()).isLessThanOrEqualTo(1000);
         assertThat(jsonOut).contains("已省略");
 
-        String mdOut = ToolOutputIngressSupport.truncateForContext("tc_big_md", md.toString(), 1000, true);
+        String mdOut = ToolOutputIngressSupport.truncateForContext("tc_big_md", md.toString(), 1000);
         assertThat(mdOut.length()).isLessThanOrEqualTo(1000);
         assertThat(mdOut).contains("已省略");
     }
@@ -244,10 +244,10 @@ class ToolOutputIngressSupportTest {
         raw.append("]}");
 
         String expected = ToolOutputIngressSupport.truncateForContext(
-                "tc_ingest", raw.toString(), 1200, true);
+                "tc_ingest", raw.toString(), 1200);
         ToolOutputIngressSupport.IngestResult result = ToolOutputIngressSupport.ingestForContext(
                 null, "ses_1", "usr_1", "rtcall_1", "tc_ingest",
-                raw.toString(), 1200, true, false);
+                raw.toString(), 1200, false);
 
         assertThat(result.content()).isEqualTo(expected);
         assertThat(result.offload().isPresent()).isFalse();
@@ -273,27 +273,27 @@ class ToolOutputIngressSupportTest {
         }
         sb.append("]}");
 
-        String out = ToolOutputIngressSupport.truncateForContext("tc_snap", sb.toString(), 1200, true);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_snap", sb.toString(), 1200);
 
         assertThat(out).contains("各数组字段条数: {requisitions=14, applications=62}");
     }
 
     @Test
     void truncateForContextHandlesNullEmptyBoundaryAndMinimumCap() {
-        assertThat(ToolOutputIngressSupport.truncateForContext("tc_null", null, 500, true)).isEmpty();
-        assertThat(ToolOutputIngressSupport.truncateForContext("tc_empty", "", 500, true)).isEmpty();
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_null", null, 500)).isEmpty();
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_empty", "", 500)).isEmpty();
 
         String exact = "A".repeat(500);
-        assertThat(ToolOutputIngressSupport.truncateForContext("tc_exact", exact, 500, true))
+        assertThat(ToolOutputIngressSupport.truncateForContext("tc_exact", exact, 500))
                 .isEqualTo(exact);
 
         String overByOne = "A".repeat(501);
-        String truncated = ToolOutputIngressSupport.truncateForContext("tc_over", overByOne, 500, true);
+        String truncated = ToolOutputIngressSupport.truncateForContext("tc_over", overByOne, 500);
         assertThat(truncated.length()).isLessThanOrEqualTo(500);
         assertThat(truncated).contains("已省略");
 
         String longText = "B".repeat(600);
-        String minCapped = ToolOutputIngressSupport.truncateForContext("tc_min", longText, 50, true);
+        String minCapped = ToolOutputIngressSupport.truncateForContext("tc_min", longText, 50);
         assertThat(minCapped).isNotEmpty();
         assertThat(minCapped.length()).isLessThanOrEqualTo(200);
     }
@@ -303,7 +303,7 @@ class ToolOutputIngressSupportTest {
         String raw = "[{\"candidate_id\":\"CAND-001\",\"notes\":\"" + "长文本内容".repeat(200)
                 + "\"},{\"candidate_id\":\"CAND-002\",\"notes\":\"tail\"}]";
 
-        String out = ToolOutputIngressSupport.truncateForContext("tc_single_big", raw, 600, true);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_single_big", raw, 600);
 
         assertThat(out).contains("JSON 数组已截断");
         assertThat(out.length()).isLessThanOrEqualTo(600);
@@ -314,7 +314,7 @@ class ToolOutputIngressSupportTest {
         String raw = "{\"status\":\"ok\",\"code\":200,\"tags\":[\"a\"],\"detail\":\""
                 + "详情内容".repeat(300) + "\"}";
 
-        String out = ToolOutputIngressSupport.truncateForContext("tc_obj", raw, 800, true);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_obj", raw, 800);
 
         assertThat(out).contains("[JSON 对象已截断");
         assertThat(out).contains("顶层键=");
@@ -331,7 +331,7 @@ class ToolOutputIngressSupportTest {
                     .append(",\"Beijing, China\",\"\"\"senior\"\" ")
                     .append("详细评价".repeat(8)).append("\"\n");
         }
-        String csvOut = ToolOutputIngressSupport.truncateForContext("tc_csv", csv.toString(), 1000, true);
+        String csvOut = ToolOutputIngressSupport.truncateForContext("tc_csv", csv.toString(), 1000);
         assertThat(csvOut).contains("CSV 表格已截断");
         assertThat(csvOut).contains("id,city,level");
         assertThat(csvOut).contains("省略首列主键");
@@ -343,7 +343,7 @@ class ToolOutputIngressSupportTest {
             tsv.append("CAND-").append(String.format("%03d", i))
                     .append("\t终面\t").append("面试记录".repeat(12)).append("\n");
         }
-        String tsvOut = ToolOutputIngressSupport.truncateForContext("tc_tsv", tsv.toString(), 1000, true);
+        String tsvOut = ToolOutputIngressSupport.truncateForContext("tc_tsv", tsv.toString(), 1000);
         assertThat(tsvOut).contains("TSV 表格已截断");
         assertThat(tsvOut).contains("id\tstage\tnotes");
         assertThat(tsvOut).contains("省略首列主键");
@@ -360,7 +360,7 @@ class ToolOutputIngressSupportTest {
             }
         }
         String fallbackOut =
-                ToolOutputIngressSupport.truncateForContext("tc_not_csv", inconsistent.toString(), 600, true);
+                ToolOutputIngressSupport.truncateForContext("tc_not_csv", inconsistent.toString(), 600);
         assertThat(fallbackOut).doesNotContain("CSV 表格");
         assertThat(fallbackOut).contains("已省略");
         assertThat(fallbackOut.length()).isLessThanOrEqualTo(600);
@@ -378,11 +378,11 @@ class ToolOutputIngressSupportTest {
             }
         }
 
-        String out = ToolOutputIngressSupport.truncateForContext("tc_biglog", sb.toString(), 800, false);
+        String out = ToolOutputIngressSupport.truncateForContext("tc_biglog", sb.toString(), 800);
 
         assertThat(out).contains("日志/堆栈已截断");
         assertThat(out).contains("超出日志预览上限");
-        assertThat(out).doesNotContain("get_tool_call_result");
+        assertThat(out).contains("get_tool_call_result(tool_call_id=\"tc_biglog\")");
         assertThat(out.length()).isLessThanOrEqualTo(800);
     }
 
@@ -393,17 +393,17 @@ class ToolOutputIngressSupportTest {
             multiLine.append("LINE_").append(String.format("%02d", i)).append("_CONTENT_ABCDEF\n");
         }
         String multiOut =
-                ToolOutputIngressSupport.truncateForContext("tc_plain", multiLine.toString(), 600, false);
+                ToolOutputIngressSupport.truncateForContext("tc_plain", multiLine.toString(), 600);
         assertThat(multiOut).contains("LINE_01_CONTENT_ABCDEF");
         assertThat(multiOut).contains("LINE_60_CONTENT_ABCDEF");
         assertThat(multiOut).contains("已省略");
         assertThat(multiOut).contains("ABCDEF\n... [已省略");
-        assertThat(multiOut).doesNotContain("get_tool_call_result");
+        assertThat(multiOut).contains("get_tool_call_result(tool_call_id=\"tc_plain\")");
         assertThat(multiOut.length()).isLessThanOrEqualTo(600);
 
         String noNewline = "N".repeat(1500);
         String noNewlineOut =
-                ToolOutputIngressSupport.truncateForContext("tc_flat", noNewline, 600, false);
+                ToolOutputIngressSupport.truncateForContext("tc_flat", noNewline, 600);
         assertThat(noNewlineOut).contains("已省略");
         assertThat(noNewlineOut.length()).isLessThanOrEqualTo(600);
     }
@@ -449,13 +449,13 @@ class ToolOutputIngressSupportTest {
                     String plainText = "普通文本内容".repeat(250);
                     ToolOutputIngressSupport.IngestResult plainRes = ToolOutputIngressSupport.ingestForContext(
                             okFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_plain_off",
-                            plainText, 800, true, true);
+                            plainText, 800, true);
                     assertThat(plainRes.offload().isPresent()).isFalse();
 
                     String logText = ("2026-12-12 10:00:00 ERROR fail_msg " + "X".repeat(80) + "\n").repeat(30);
                     ToolOutputIngressSupport.IngestResult logRes = ToolOutputIngressSupport.ingestForContext(
                             okFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_log_off",
-                            logText, 800, true, true);
+                            logText, 800, true);
                     assertThat(logRes.offload().isPresent()).isFalse();
 
                     ObjectStorageService failingStorage = new ObjectStorageService(StorageProperties.defaults()) {
@@ -490,7 +490,7 @@ class ToolOutputIngressSupportTest {
 
                     ToolOutputIngressSupport.IngestResult fallbackRes = ToolOutputIngressSupport.ingestForContext(
                             failingFileService, "ses_off_2", "usr_1", "rtcall_off_2", "tc_off_2",
-                            json.toString(), 800, true, true);
+                            json.toString(), 800, true);
                     assertThat(fallbackRes.offload().isPresent()).isFalse();
                     assertThat(fallbackRes.content()).contains("JSON 数组已截断");
                     assertThat(fallbackRes.content().length()).isLessThanOrEqualTo(800);
@@ -519,7 +519,7 @@ class ToolOutputIngressSupportTest {
                 40);
 
         String jsonOut = ToolOutputIngressSupport.truncateForContext(
-                "call_json_footer", json.toString(), 1500, true, offload);
+                "call_json_footer", json.toString(), 1500, offload);
         assertThat(jsonOut.length()).isLessThanOrEqualTo(1500);
         assertThat(jsonOut).contains("file_id=file_019abcdef123456");
         assertThat(jsonOut).contains("get_tool_call_result(tool_call_id=\"call_json_footer\")");
@@ -530,7 +530,7 @@ class ToolOutputIngressSupportTest {
                 List.of("candidate_id", "stage", "notes"),
                 40);
         String csvOut = ToolOutputIngressSupport.truncateForContext(
-                "call_csv_footer", csv.toString(), 1500, true, csvOffload);
+                "call_csv_footer", csv.toString(), 1500, csvOffload);
         assertThat(csvOut.length()).isLessThanOrEqualTo(1500);
         assertThat(csvOut).contains("file_id=file_019abcdef123456");
         assertThat(csvOut).contains("get_tool_call_result(tool_call_id=\"call_csv_footer\")");

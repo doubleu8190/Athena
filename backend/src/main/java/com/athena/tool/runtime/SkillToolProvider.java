@@ -5,6 +5,7 @@ import com.athena.config.JacksonConfig;
 import com.athena.config.JsonSchemas;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.entity.SkillEntity;
@@ -406,14 +407,14 @@ public class SkillToolProvider implements ToolProvider {
                                 new ToolDescriptor(
                                                 SkillModels.SKILL_LOAD_TOOL_ID,
                                                 "skill_load",
-                                                ToolProvider.buildFunctionTool("skill_load", skillHint,
+                                                new LlmToolDefinition("skill_load", skillHint,
                                                                 SCHEMA_SKILL_LOAD)));
                 if (hasPackage) {
                         descriptors.add(
                                         new ToolDescriptor(
                                                         SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
                                                         "skill_read_resource",
-                                                        ToolProvider.buildFunctionTool(
+                                                        new LlmToolDefinition(
                                                                         "skill_read_resource",
                                                                         "读取技能包内的模板或参考文件",
                                                                         SCHEMA_SKILL_READ_RESOURCE)));
@@ -423,7 +424,7 @@ public class SkillToolProvider implements ToolProvider {
                                         new ToolDescriptor(
                                                         SkillModels.SKILL_EXECUTE_TOOL_ID,
                                                         "skill_execute",
-                                                        ToolProvider.buildFunctionTool(
+                                                        new LlmToolDefinition(
                                                                         "skill_execute",
                                                                         "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
                                                                         SCHEMA_SKILL_EXECUTE)));

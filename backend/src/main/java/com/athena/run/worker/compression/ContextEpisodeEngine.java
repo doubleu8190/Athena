@@ -455,7 +455,7 @@ public final class ContextEpisodeEngine {
                 String masked = ToolOutputIngressSupport.maskPii(item.rawText(), maskPii);
                 if (masked.length() > maxItemChars) {
                     masked = ToolOutputIngressSupport.truncateForContext(
-                            extractToolCallId(item.evidenceRef()), masked, maxItemChars, true);
+                            extractToolCallId(item.evidenceRef()), masked, maxItemChars);
                 }
                 allowedRefs.add(item.evidenceRef());
                 sourceTextByRef.put(item.evidenceRef(), masked);

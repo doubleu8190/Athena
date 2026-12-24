@@ -82,7 +82,6 @@ public class RunExecutor {
     private final RunEventPublisher eventPublisher;
     private final AutoTitleService autoTitleService;
     private final Clock clock;
-    private final Duration cancelPollInterval;
     private final LlmProperties llmProperties;
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunContextAssembler contextAssembler;
@@ -125,8 +124,6 @@ public class RunExecutor {
         this.autoTitleService = autoTitleService;
         this.clock = clock;
         this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
-        this.cancelPollInterval = RunWorkerProperties.resolveCancelPollInterval(
-                runWorkerProperties, this.llmProperties);
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
@@ -163,14 +160,13 @@ public class RunExecutor {
                 return;
             }
 
-            List<LlmToolDefinition> tools = RunContextAssembler.toToolDefinitions(
-                    toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run), options.tools()));
+            List<LlmToolDefinition> tools = toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run),
+                    options.tools());
             CompressionEventListener compressionListener = buildCompressionEventListener(run, state.subagentRun);
-            boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
 
             // 优先复用挂起前缓存的上下文快照并增量拼接，未命中时回退全量构建
             AssembledContext assembled = contextAssembler.assembleInitialContext(
-                    run, modelProfile, session, options.prompts(), tools, compressionListener, hasRecallTool);
+                    run, modelProfile, session, options.prompts(), tools, compressionListener);
             state.midRunState = assembled.midRunState() != null
                     ? assembled.midRunState()
                     : MidRunCompressionState.empty();
@@ -179,7 +175,7 @@ public class RunExecutor {
                     contextAssembler.getTokenCounter(), ContextBudgetCalculator.resolveEncoding(modelProfile));
             LoopContext loopCtx = new LoopContext(
                     run, modelProfile, assembled.compressionPolicy(), assembled.messages(),
-                    assembled.executionPrefixEndIndex(), tools, assembled.toolsTokens(), hasRecallTool,
+                    assembled.executionPrefixEndIndex(), tools, assembled.toolsTokens(),
                     compressionListener, circuitBreaker, messageTokenCache, options);
             LoopOutcome outcome = runLlmRounds(loopCtx, state);
             if (outcome.aborted()) {
@@ -348,7 +344,7 @@ public class RunExecutor {
             // 高水位检查并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底
             state.midRunState = MidRunContextCompactor.compactIfNeeded(
                     ctx.run, ctx.modelProfile, ctx.compressionPolicy, llmProperties, ctx.messages,
-                    ctx.executionPrefixEndIndex, ctx.tools, ctx.toolsTokens, contextAssembler.getTokenCounter(),
+                    ctx.executionPrefixEndIndex, ctx.toolsTokens, contextAssembler.getTokenCounter(),
                     contextAssembler, ctx.compressionListener, state.midRunState, state.rawToolOutputs,
                     ctx.messageTokenCache);
 
@@ -520,7 +516,7 @@ public class RunExecutor {
 
         ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
                 ctx.run, result, ctx.messages, round, ctx.options.tools(), ctx.circuitBreaker,
-                ctx.hasRecallTool, ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs);
+                ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs);
         if (roundOutcome == ToolRoundOutcome.WAITING_FOR_INPUT
                 || roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                 || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
@@ -1031,7 +1027,6 @@ public class RunExecutor {
             int executionPrefixEndIndex,
             List<LlmToolDefinition> tools,
             int toolsTokens,
-            boolean hasRecallTool,
             CompressionEventListener compressionListener,
             ToolFailureCircuitBreaker circuitBreaker,
             MessageTokenCache messageTokenCache,

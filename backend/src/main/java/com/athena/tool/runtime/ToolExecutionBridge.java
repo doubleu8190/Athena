@@ -1,6 +1,7 @@
 package com.athena.tool.runtime;
 
 import com.athena.common.execution.ExecutionControl;
+import com.athena.llm.client.LlmToolDefinition;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -145,7 +146,7 @@ public interface ToolExecutionBridge {
         }
     }
 
-    List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options);
+    List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options);
 
     PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context);
 

@@ -12,6 +12,7 @@ import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRole;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.RunIntegrationTestSupport.RunContext;
 import com.athena.run.entity.RunEntity;
@@ -48,7 +49,7 @@ class RunWorkerSchedulerTest {
     private static final ToolExecutionBridge NOOP_TOOL_BRIDGE =
             new ToolExecutionBridge() {
                 @Override
-                public List<Map<String, Object>> listToolsForRun(
+                public List<LlmToolDefinition> listToolsForRun(
                         ToolRunView run, ToolOptions options) {
                     return List.of();
                 }

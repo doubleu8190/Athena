@@ -17,6 +17,7 @@ import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmStreamResult;
 import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.LlmUsage;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -99,18 +100,18 @@ class ToolTruncationIntegrationTest {
     }
 
     private static final class StubToolBridge implements ToolExecutionBridge {
-        private final List<Map<String, Object>> tools;
+        private final List<LlmToolDefinition> tools;
         private final BiFunction<ToolRunView, ToolExecutionContext, ToolExecutionResult> handler;
 
         StubToolBridge(
-                List<Map<String, Object>> tools,
+                List<LlmToolDefinition> tools,
                 BiFunction<ToolRunView, ToolExecutionContext, ToolExecutionResult> handler) {
             this.tools = tools;
             this.handler = handler;
         }
 
         @Override
-        public List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options) {
+        public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
             return tools;
         }
 
@@ -313,19 +314,11 @@ class ToolTruncationIntegrationTest {
                     String fullJson = buildCandidatesJson(40, 25, "TARGET_CAND_025_SPECIAL");
                     assertThat(fullJson.length()).isGreaterThan(5000);
 
-                    List<Map<String, Object>> toolSpecs = List.of(
-                            Map.of(
-                                    "type", "function",
-                                    "function", Map.of(
-                                            "name", "fetch_candidates",
-                                            "description", "查询候选人列表",
-                                            "parameters", Map.of("type", "object"))),
-                            Map.of(
-                                    "type", "function",
-                                    "function", Map.of(
-                                            "name", "get_tool_call_result",
-                                            "description", "回查工具原始输出",
-                                            "parameters", Map.of("type", "object"))));
+                    List<LlmToolDefinition> toolSpecs = List.of(
+                            new LlmToolDefinition(
+                                    "fetch_candidates", "查询候选人列表", Map.of("type", "object")),
+                            new LlmToolDefinition(
+                                    "get_tool_call_result", "回查工具原始输出", Map.of("type", "object")));
 
                     ToolExecutionBridge bridge = new StubToolBridge(toolSpecs, (toolRun, execCtx) -> {
                         if ("fetch_candidates".equals(execCtx.toolName())) {
@@ -597,7 +590,7 @@ class ToolTruncationIntegrationTest {
                     // 路径 A：无快照，全量从 DB 重建
                     AssembledContext fromDb = assembler.assembleInitialContext(
                             run, runtime, session, RunExecutionOptions.PromptOptions.DEFAULT,
-                            List.of(), CompressionEventListener.NOOP, true);
+                            List.of(), CompressionEventListener.NOOP);
                     String dbNorm = findLlmToolText(fromDb.messages(), "call_norm");
                     String dbRec = findLlmToolText(fromDb.messages(), "call_rec");
                     assertThat(dbNorm).isNotNull();
@@ -627,7 +620,7 @@ class ToolTruncationIntegrationTest {
 
                     AssembledContext fromSnap = assembler.assembleInitialContext(
                             run, runtime, session, RunExecutionOptions.PromptOptions.DEFAULT,
-                            List.of(), CompressionEventListener.NOOP, true);
+                            List.of(), CompressionEventListener.NOOP);
                     String snapNorm = findLlmToolText(fromSnap.messages(), "call_norm");
                     String snapRec = findLlmToolText(fromSnap.messages(), "call_rec");
                     assertThat(snapNorm).isNotNull();
@@ -671,7 +664,7 @@ class ToolTruncationIntegrationTest {
                     RunContextAssembler assembler = buildAssembler(ctx, custom, null);
                     List<LlmMessage> messages = new ArrayList<>();
                     assembler.appendPersistedExecutionMessagesAfter(
-                            "run_cfg", messages, false, 0L, java.util.Set.of(), true);
+                            "run_cfg", messages, false, 0L, java.util.Set.of());
 
                     String restored = findLlmToolText(messages, "call_cfg");
                     assertThat(restored).isNotNull();

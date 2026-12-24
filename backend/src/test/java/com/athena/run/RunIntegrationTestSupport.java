@@ -1262,7 +1262,7 @@ public final class RunIntegrationTestSupport {
         }
         LettuceConnectionFactory redisFactory = null;
         StringRedisTemplate redisTemplate = null;
-        RunStreamNotificationHub notificationHub = null;
+        RunStreamNotificationHub notificationHub = new RunStreamNotificationHub();
         RedisPubSubRegistrar pubSubRegistrar = null;
         if (enableRedis) {
             redisFactory = connectRedisOrSkip(envInfo.redisUrl());
@@ -1270,13 +1270,13 @@ public final class RunIntegrationTestSupport {
                 return;
             }
             redisTemplate = new StringRedisTemplate(redisFactory);
-            notificationHub = new RunStreamNotificationHub();
         }
 
         DriverManagerDataSource adminDs =
                 new DriverManagerDataSource(envInfo.dbUrl(), envInfo.dbUser(), envInfo.dbPassword());
         JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
-        String schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "");
+        String safePrefix = prefix.length() > 30 ? prefix.substring(0, 30) : prefix;
+        String schema = safePrefix + "_" + UUID.randomUUID().toString().replace("-", "");
         adminJdbc.execute("CREATE SCHEMA " + schema);
 
         OkHttpClient okHttpClient = new OkHttpClient();
@@ -1329,13 +1329,13 @@ public final class RunIntegrationTestSupport {
                 appCtx.registerBean(RunWorkerProperties.class, () -> runWorkerProperties);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
+                RunStreamNotificationHub hub = notificationHub;
+                appCtx.registerBean(RunStreamNotificationHub.class, () -> hub);
                 if (redisTemplate != null) {
                     StringRedisTemplate rt = redisTemplate;
-                    RunStreamNotificationHub hub = notificationHub;
                     pubSubRegistrar = new RedisPubSubRegistrar(redisFactory, hub, null);
                     RedisPubSubRegistrar reg = pubSubRegistrar;
                     appCtx.registerBean(StringRedisTemplate.class, () -> rt);
-                    appCtx.registerBean(RunStreamNotificationHub.class, () -> hub);
                     appCtx.registerBean(RedisPubSubRegistrar.class, () -> reg);
                 }
                 registerMappers(appCtx, sqlSession);

@@ -9,7 +9,6 @@ import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmToolCall;
-import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.enums.LlmProtocol;
@@ -32,7 +31,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MidRunContextCompactorTest {
@@ -115,20 +113,16 @@ class MidRunContextCompactorTest {
         assertEquals(
                 "short",
                 ToolOutputIngressSupport.truncateForContext(
-                        "call_1", "short", MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, true));
+                        "call_1", "short", MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS));
 
         String large = "HEAD_PART_".repeat(300) + "MIDDLE_".repeat(300) + "TAIL_PART_".repeat(150);
-        String withRecall = ToolOutputIngressSupport.truncateForContext(
-                "call_big", large, MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, true);
-        assertTrue(withRecall.length() < large.length());
-        assertTrue(withRecall.startsWith("HEAD_PART_"));
-        assertTrue(withRecall.contains("TAIL_PART_"));
-        assertTrue(withRecall.contains("get_tool_call_result(tool_call_id=\"call_big\")"));
-
-        String withoutRecall = ToolOutputIngressSupport.truncateForContext(
-                "call_big", large, MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS, false);
-        assertTrue(withoutRecall.contains("已省略"));
-        assertFalse(withoutRecall.contains("get_tool_call_result"));
+        String truncated = ToolOutputIngressSupport.truncateForContext(
+                "call_big", large, MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS);
+        assertTrue(truncated.length() < large.length());
+        assertTrue(truncated.startsWith("HEAD_PART_"));
+        assertTrue(truncated.contains("TAIL_PART_"));
+        assertTrue(truncated.contains("已省略"));
+        assertTrue(truncated.contains("get_tool_call_result(tool_call_id=\"call_big\")"));
     }
 
     @Test
@@ -146,7 +140,6 @@ class MidRunContextCompactorTest {
                 policy("llmprof_comp", 48_000L),
                 messages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,
@@ -156,7 +149,7 @@ class MidRunContextCompactorTest {
     }
 
     @Test
-    void microcompactClearsOlderToolOutputsAndAdaptsRecallHint() {
+    void microcompactClearsOlderToolOutputsAndIncludesRecallHint() {
         List<LlmMessage> messages = new ArrayList<>();
         messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
         messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
@@ -165,16 +158,12 @@ class MidRunContextCompactorTest {
         appendToolRound(messages, "call_recent_1", "recent_1");
         appendToolRound(messages, "call_recent_2", "recent_2");
 
-        List<LlmToolDefinition> toolsWithRecall =
-                List.of(new LlmToolDefinition("get_tool_call_result", "", Map.of("type", "object")));
-
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
                 runtime(2_000, 200),
                 policy("llmprof_comp", 450L),
                 messages,
                 2,
-                toolsWithRecall,
                 0,
                 tokenCounter,
                 null,
@@ -185,32 +174,6 @@ class MidRunContextCompactorTest {
         assertTrue(clearedOld.contains("get_tool_call_result(tool_call_id=\"call_old\")"));
         assertEquals("recent_1", messages.get(5).plainText());
         assertEquals("recent_2", messages.get(7).plainText());
-    }
-
-    @Test
-    void microcompactOmitsRecallHintWhenRecallToolNotMounted() {
-        List<LlmMessage> messages = new ArrayList<>();
-        messages.add(LlmMessage.ofText(LlmRole.SYSTEM, "sys"));
-        messages.add(LlmMessage.ofText(LlmRole.USER, "analyze"));
-        appendToolRound(messages, "call_old", "DATA_ROW_98765 ".repeat(120));
-        appendToolRound(messages, "call_recent_1", "r1");
-        appendToolRound(messages, "call_recent_2", "r2");
-
-        MidRunContextCompactor.compactIfNeeded(
-                sampleRun(),
-                runtime(2_000, 200),
-                policy("llmprof_comp", 300L),
-                messages,
-                2,
-                List.of(),
-                0,
-                tokenCounter,
-                null,
-                CompressionEventListener.NOOP);
-
-        String clearedOld = messages.get(3).plainText();
-        assertTrue(clearedOld.contains("旧工具输出已清理"));
-        assertFalse(clearedOld.contains("get_tool_call_result"));
     }
 
     @Test
@@ -272,7 +235,6 @@ class MidRunContextCompactorTest {
                             null,
                             messages,
                             2,
-                            List.of(),
                             0,
                             ctx.tokenCounter(),
                             ctx.contextAssembler(),
@@ -332,7 +294,6 @@ class MidRunContextCompactorTest {
                             policy(prof.id(), 100L),
                             messages,
                             2,
-                            List.of(),
                             0,
                             ctx.tokenCounter(),
                             ctx.contextAssembler(),
@@ -396,7 +357,6 @@ class MidRunContextCompactorTest {
                             null,
                             messages,
                             2,
-                            List.of(),
                             0,
                             ctx.tokenCounter(),
                             ctx.contextAssembler(),
@@ -428,7 +388,6 @@ class MidRunContextCompactorTest {
                 null,
                 messages,
                 2,
-                List.of(),
                 0,
                 counting,
                 null,
@@ -448,7 +407,6 @@ class MidRunContextCompactorTest {
                 null,
                 messages,
                 2,
-                List.of(),
                 0,
                 counting,
                 null,
@@ -466,7 +424,6 @@ class MidRunContextCompactorTest {
                 null,
                 messages,
                 2,
-                List.of(),
                 0,
                 counting,
                 null,
@@ -505,7 +462,6 @@ class MidRunContextCompactorTest {
                 LlmProperties.defaults(),
                 messages,
                 2,
-                List.of(new LlmToolDefinition("get_tool_call_result", "", Map.of("type", "object"))),
                 0,
                 tokenCounter,
                 null,
@@ -542,7 +498,6 @@ class MidRunContextCompactorTest {
                 dualNameProps,
                 messages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,
@@ -571,7 +526,6 @@ class MidRunContextCompactorTest {
                 emptyExcludeProps,
                 emptyListMessages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,
@@ -603,7 +557,6 @@ class MidRunContextCompactorTest {
                 policy("llmprof_comp", 200L),
                 messages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,
@@ -659,7 +612,6 @@ class MidRunContextCompactorTest {
                             null,
                             messages,
                             2,
-                            List.of(),
                             0,
                             ctx.tokenCounter(),
                             ctx.contextAssembler(),
@@ -703,7 +655,6 @@ class MidRunContextCompactorTest {
                 null,
                 l3Messages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,
@@ -730,7 +681,6 @@ class MidRunContextCompactorTest {
                 props,
                 l4Messages,
                 2,
-                List.of(),
                 0,
                 tokenCounter,
                 null,

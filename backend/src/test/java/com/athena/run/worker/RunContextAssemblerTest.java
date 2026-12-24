@@ -483,8 +483,7 @@ class RunContextAssemblerTest {
                                             null,
                                             PromptOptions.DEFAULT,
                                             List.of(),
-                                            CompressionEventListener.NOOP,
-                                            true);
+                                            CompressionEventListener.NOOP);
                     assertEquals(2, hit.executionPrefixEndIndex());
                     assertEquals(5, hit.messages().size());
                     assertEquals("approved result", hit.messages().get(3).plainText());
@@ -502,8 +501,7 @@ class RunContextAssemblerTest {
                                             null,
                                             PromptOptions.DEFAULT,
                                             List.of(),
-                                            CompressionEventListener.NOOP,
-                                            true);
+                                            CompressionEventListener.NOOP);
                     assertFalse("cached system".equals(miss.messages().get(0).plainText()));
 
                     // 验证 v2 快照恢复 midRunState 与 v1 旧快照自动 miss 回退全量构建
@@ -523,7 +521,7 @@ class RunContextAssemblerTest {
                             RunContextSnapshotStore.SCHEMA_VERSION, runId, 2L, 100L, 10L, 2,
                             cachedMessages, now, expectedMid));
                     AssembledContext v2Hit = ctx.contextAssembler().assembleInitialContext(
-                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP, true);
+                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP);
                     assertEquals(2, v2Hit.midRunState().compactedThroughRound());
                     assertEquals(1, v2Hit.midRunState().ledger().items().size());
                     assertEquals(1, v2Hit.midRunState().activeEpisodes().size());
@@ -542,7 +540,7 @@ class RunContextAssemblerTest {
                             "payload",
                             v1Json);
                     AssembledContext v1Miss = ctx.contextAssembler().assembleInitialContext(
-                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP, true);
+                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP);
                     assertFalse("legacy v1 system".equals(v1Miss.messages().get(0).plainText()));
                     assertEquals(0, v1Miss.midRunState().compactedThroughRound());
                 });

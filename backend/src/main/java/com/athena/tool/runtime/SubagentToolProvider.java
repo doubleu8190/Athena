@@ -1,6 +1,7 @@
 package com.athena.tool.runtime;
 
 import com.athena.config.JsonSchemas;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
@@ -78,7 +79,7 @@ public class SubagentToolProvider implements ToolProvider {
                 new ToolDescriptor(
                         SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
                         SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
-                        ToolProvider.buildFunctionTool(
+                        new LlmToolDefinition(
                                 SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
                                 subHint.toString(),
                                 SCHEMA_DISPATCH_SUBAGENTS)));

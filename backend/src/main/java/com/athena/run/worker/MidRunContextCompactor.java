@@ -6,7 +6,6 @@ import com.athena.llm.client.LlmContentPart;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmToolCall;
-import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -56,14 +55,13 @@ public final class MidRunContextCompactor {
             LlmCompressionPolicyVersionEntity policy,
             List<LlmMessage> messages,
             int prefixEndIndex,
-            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
             CompressionEventListener eventListener) {
         compactIfNeeded(
                 run, runtime, policy, null, messages, prefixEndIndex,
-                tools, toolsTokens, tokenCounter, contextAssembler, eventListener, null, null);
+                toolsTokens, tokenCounter, contextAssembler, eventListener, null, null);
     }
 
     /**
@@ -76,7 +74,6 @@ public final class MidRunContextCompactor {
             LlmProperties llmProperties,
             List<LlmMessage> messages,
             int prefixEndIndex,
-            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
@@ -84,7 +81,7 @@ public final class MidRunContextCompactor {
             MidRunCompressionState initialState,
             Map<String, String> rawToolOutputsMemory) {
         return compactIfNeeded(
-                run, runtime, policy, llmProperties, messages, prefixEndIndex, tools, toolsTokens,
+                run, runtime, policy, llmProperties, messages, prefixEndIndex, toolsTokens,
                 tokenCounter, contextAssembler, eventListener, initialState, rawToolOutputsMemory,
                 new MessageTokenCache(tokenCounter, ContextBudgetCalculator.resolveEncoding(runtime)));
     }
@@ -96,7 +93,6 @@ public final class MidRunContextCompactor {
             LlmProperties llmProperties,
             List<LlmMessage> messages,
             int prefixEndIndex,
-            List<LlmToolDefinition> tools,
             int toolsTokens,
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
@@ -123,7 +119,7 @@ public final class MidRunContextCompactor {
         CompactionContext ctx = new CompactionContext(
                 run, policy, props, budget, messages,
                 Math.max(0, Math.min(prefixEndIndex, messages.size())),
-                hasGetToolCallResultTool(tools), toolsTokens, tokenCounter, encoding,
+                toolsTokens, tokenCounter, encoding,
                 contextAssembler, eventListener != null ? eventListener : CompressionEventListener.NOOP,
                 rawOutputs, tokenCache);
 
@@ -147,7 +143,7 @@ public final class MidRunContextCompactor {
         Set<String> excludeTools = ctx.props().expandedToolClearingExcludeTools();
         boolean cleared = clearOldToolResults(
                 ctx.messages(), ctx.safePrefixEnd(), KEEP_RECENT_TOOL_ROUNDS,
-                ctx.hasRecallTool(), ctx.rawOutputs(), excludeTools);
+                ctx.rawOutputs(), excludeTools);
         if (!cleared) {
             return totalTokens;
         }
@@ -296,8 +292,7 @@ public final class MidRunContextCompactor {
         LlmMessage msg = ctx.messages().get(targetIdx);
         String text = msg.plainText();
         int nextLimit = Math.max(200, text.length() / 2);
-        String truncated = ToolOutputIngressSupport.truncateForContext(msg.toolCallId(), text, nextLimit,
-                ctx.hasRecallTool());
+        String truncated = ToolOutputIngressSupport.truncateForContext(msg.toolCallId(), text, nextLimit);
         ctx.messages().set(targetIdx, new LlmMessage(
                 msg.role(),
                 List.of(new LlmContentPart.TextPart(truncated)),
@@ -349,7 +344,7 @@ public final class MidRunContextCompactor {
                 }
                 collectProtocolToolsFromAssistant(msg, toolRecords);
             } else if (msg.role() == LlmRole.TOOL && msg.toolCallId() != null) {
-                String raw = resolveRawToolOutput(msg, ctx.rawOutputs(), dbRaw, maxToolChars, ctx.hasRecallTool());
+                String raw = resolveRawToolOutput(msg, ctx.rawOutputs(), dbRaw, maxToolChars);
                 items.add(new SourceItem("tool_call_id:" + msg.toolCallId(), "tool", raw));
                 tokens += ctx.tokenCounter().countTokens(raw, ctx.encoding());
             }
@@ -358,8 +353,7 @@ public final class MidRunContextCompactor {
     }
 
     private static String resolveRawToolOutput(
-            LlmMessage msg, Map<String, String> memRaw, Map<String, String> dbRaw,
-            int maxToolChars, boolean hasRecallTool) {
+            LlmMessage msg, Map<String, String> memRaw, Map<String, String> dbRaw, int maxToolChars) {
         String tcId = msg.toolCallId();
         String raw = memRaw.get(tcId);
         if (raw == null || raw.isBlank()) {
@@ -369,7 +363,7 @@ public final class MidRunContextCompactor {
             String current = msg.plainText();
             return current.startsWith(CLEARED_PREFIX) ? "" : current;
         }
-        return ToolOutputIngressSupport.truncateForContext(tcId, raw, maxToolChars, hasRecallTool);
+        return ToolOutputIngressSupport.truncateForContext(tcId, raw, maxToolChars);
     }
 
     private static void collectProtocolToolsFromAssistant(LlmMessage msg, List<ProtocolToolRecord> out) {
@@ -389,7 +383,6 @@ public final class MidRunContextCompactor {
             List<LlmMessage> messages,
             int prefixEndIndex,
             int keepRecentRounds,
-            boolean hasRecallTool,
             Map<String, String> rawOutputs,
             Set<String> excludeTools) {
         List<ToolRoundSpan> rounds = findToolRounds(messages, prefixEndIndex);
@@ -410,7 +403,7 @@ public final class MidRunContextCompactor {
                 if (msg.toolCallId() != null) {
                     rawOutputs.putIfAbsent(msg.toolCallId(), raw);
                 }
-                String placeholder = buildClearedPlaceholder(msg.toolCallId(), hasRecallTool);
+                String placeholder = buildClearedPlaceholder(msg.toolCallId());
                 if (raw.length() <= placeholder.length()) {
                     continue;
                 }
@@ -443,28 +436,13 @@ public final class MidRunContextCompactor {
         return index;
     }
 
-    private static String buildClearedPlaceholder(String toolCallId, boolean hasRecallTool) {
+    private static String buildClearedPlaceholder(String toolCallId) {
         String safeCallId = toolCallId != null ? toolCallId : "";
-        if (hasRecallTool && !safeCallId.isEmpty()) {
+        if (!safeCallId.isEmpty()) {
             return CLEARED_PREFIX + "tool_call_id=" + safeCallId
                     + " | 如需原值请调用 get_tool_call_result(tool_call_id=\"" + safeCallId + "\")]";
         }
-        return CLEARED_PREFIX + "tool_call_id=" + safeCallId + "]";
-    }
-
-    static boolean hasGetToolCallResultTool(List<LlmToolDefinition> tools) {
-        if (tools == null || tools.isEmpty()) {
-            return false;
-        }
-        for (LlmToolDefinition tool : tools) {
-            if (tool != null && tool.name() != null) {
-                String trimmed = tool.name().trim();
-                if ("get_tool_call_result".equals(trimmed) || "builtin_tool_call_result_get".equals(trimmed)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return CLEARED_PREFIX + "tool_call_id=]";
     }
 
     private static int countTotalTokens(
@@ -536,7 +514,6 @@ public final class MidRunContextCompactor {
             BudgetSpec budget,
             List<LlmMessage> messages,
             int safePrefixEnd,
-            boolean hasRecallTool,
             int toolsTokens,
             TokenCounter tokenCounter,
             String encoding,

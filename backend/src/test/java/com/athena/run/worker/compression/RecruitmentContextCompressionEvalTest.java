@@ -58,7 +58,7 @@ class RecruitmentContextCompressionEvalTest {
         return new RuntimeModelProfile(
                 "llmprof_eval",
                 "llmprov_eval",
-                "openai_compatible",
+                "standard_openai",
                 LlmProtocol.CHAT_COMPLETIONS,
                 "Eval",
                 baseUrl,
@@ -410,7 +410,7 @@ class RecruitmentContextCompressionEvalTest {
                     assertThat(inMemStore).isNotEmpty();
 
                     String truncated = ToolOutputIngressSupport.truncateForContext(
-                            "tc_big_list", masked, 4_000, true, offloaded);
+                            "tc_big_list", masked, 4_000, offloaded);
                     for (int i = 1; i <= 30; i++) {
                         assertThat(truncated).contains("CAND-" + String.format("%03d", i));
                     }

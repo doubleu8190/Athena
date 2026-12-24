@@ -2,6 +2,7 @@ package com.athena.tool.runtime;
 
 import com.athena.config.JsonSchemas;
 import com.athena.config.properties.SandboxProperties;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
 import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
@@ -67,7 +68,7 @@ public class SandboxToolProvider implements ToolProvider {
                                 new ToolDescriptor(
                                                 SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
                                                 SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
-                                                ToolProvider.buildFunctionTool(
+                                                new LlmToolDefinition(
                                                                 SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                                                                 "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本（完全断网，预装 pandas/openpyxl/matplotlib/pypdf 等常用库；会话输入文件位于 /workspace/inputs/，写入 /workspace/outputs/ 的产物会自动保存为可下载的会话文件）",
                                                                 SCHEMA_SANDBOX_EXECUTE)));

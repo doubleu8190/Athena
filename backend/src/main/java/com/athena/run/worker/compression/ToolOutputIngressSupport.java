@@ -87,12 +87,12 @@ public final class ToolOutputIngressSupport {
         return maskPattern(masked, EMAIL_PATTERN, "***");
     }
 
-    public static String truncateForContext(String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool) {
-        return truncateForContext(toolCallId, rawOutput, maxChars, hasRecallTool, null);
+    public static String truncateForContext(String toolCallId, String rawOutput, int maxChars) {
+        return truncateForContext(toolCallId, rawOutput, maxChars, null);
     }
 
     public static String truncateForContext(
-            String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool, OffloadResult offloadResult) {
+            String toolCallId, String rawOutput, int maxChars, OffloadResult offloadResult) {
         if (rawOutput == null || rawOutput.isEmpty()) {
             return "";
         }
@@ -102,7 +102,7 @@ public final class ToolOutputIngressSupport {
         }
         ParsedOutput parsed = parseOutput(rawOutput);
         String out = truncateParsed(
-                toolCallId, rawOutput, parsed, effectiveMax, hasRecallTool, offloadResult);
+                toolCallId, rawOutput, parsed, effectiveMax, offloadResult);
         return capTotalLength(out, effectiveMax);
     }
 
@@ -114,7 +114,6 @@ public final class ToolOutputIngressSupport {
             String toolCallId,
             String rawOutput,
             int maxChars,
-            boolean hasRecallTool,
             boolean sandboxEnabled) {
         if (rawOutput == null || rawOutput.isEmpty()) {
             return new IngestResult("", OffloadResult.empty());
@@ -128,7 +127,7 @@ public final class ToolOutputIngressSupport {
                 fileService, sessionId, ownerId, offloadFileToken, rawOutput,
                 maxChars, sandboxEnabled, parsed);
         String truncated = truncateParsed(
-                toolCallId, rawOutput, parsed, effectiveMax, hasRecallTool, offload);
+                toolCallId, rawOutput, parsed, effectiveMax, offload);
         return new IngestResult(capTotalLength(truncated, effectiveMax), offload);
     }
 
@@ -211,17 +210,16 @@ public final class ToolOutputIngressSupport {
             String rawOutput,
             ParsedOutput parsed,
             int maxChars,
-            boolean hasRecallTool,
             OffloadResult offload) {
-        String out = tryTruncateJson(toolCallId, parsed, maxChars, hasRecallTool, offload);
+        String out = tryTruncateJson(toolCallId, parsed, maxChars, offload);
         if (out == null) {
-            out = tryTruncateTable(toolCallId, rawOutput, parsed, maxChars, hasRecallTool, offload);
+            out = tryTruncateTable(toolCallId, rawOutput, parsed, maxChars, offload);
         }
         if (out == null) {
             out = isLogOrStackTrace(rawOutput)
                     ? truncateLogOutput(
-                            toolCallId, parsed.allLines(), rawOutput.length(), maxChars, hasRecallTool)
-                    : truncatePlainText(toolCallId, rawOutput, maxChars, hasRecallTool, offload);
+                            toolCallId, parsed.allLines(), rawOutput.length(), maxChars)
+                    : truncatePlainText(toolCallId, rawOutput, maxChars, offload);
         }
         return out;
     }
@@ -268,7 +266,6 @@ public final class ToolOutputIngressSupport {
             String toolCallId,
             ParsedOutput parsed,
             int maxChars,
-            boolean hasRecallTool,
             OffloadResult offload) {
         JsonNode root = parsed.json();
         if (root == null) {
@@ -277,11 +274,11 @@ public final class ToolOutputIngressSupport {
         int trimmedLength = parsed.trimmed().length();
         if (root.isArray()) {
             return formatTruncatedJsonArray(
-                    toolCallId, root, null, Map.of(), Map.of(), trimmedLength, maxChars, hasRecallTool, offload);
+                    toolCallId, root, null, Map.of(), Map.of(), trimmedLength, maxChars, offload);
         }
         return root.isObject()
                 ? formatTruncatedJsonObject(
-                        toolCallId, root, trimmedLength, maxChars, hasRecallTool, offload)
+                        toolCallId, root, trimmedLength, maxChars, offload)
                 : null;
     }
 
@@ -297,8 +294,7 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String formatTruncatedJsonObject(
-            String toolCallId, JsonNode obj, int totalChars, int maxChars,
-            boolean hasRecallTool, OffloadResult offload) {
+            String toolCallId, JsonNode obj, int totalChars, int maxChars, OffloadResult offload) {
         Map<String, String> statusSummary = new LinkedHashMap<>();
         Map<String, Integer> arrayCounts = new LinkedHashMap<>();
         List<String> topKeys = new ArrayList<>();
@@ -306,7 +302,7 @@ public final class ToolOutputIngressSupport {
         if (arrayHit != null && arrayHit.array().size() >= 2) {
             return formatTruncatedJsonArray(
                     toolCallId, arrayHit.array(), arrayHit.fieldName(), statusSummary, arrayCounts,
-                    totalChars, maxChars, hasRecallTool, offload);
+                    totalChars, maxChars, offload);
         }
         StringBuilder sb = new StringBuilder("[JSON 对象已截断 | 原长度=").append(totalChars)
                 .append(" 字符 | 顶层键=").append(String.join(", ", topKeys)).append("]\n");
@@ -316,7 +312,7 @@ public final class ToolOutputIngressSupport {
         if (!arrayCounts.isEmpty()) {
             sb.append("各数组字段条数: ").append(arrayCounts).append("\n");
         }
-        String footer = buildFooter(toolCallId, hasRecallTool, offload, false);
+        String footer = buildFooter(toolCallId, offload, false);
         int previewBudget = Math.max(120, maxChars - sb.length() - footer.length() - 16);
         return assembleWithFooter(sb.append(safePrefix(obj.toString(), previewBudget)).append("\n").toString(), footer,
                 maxChars);
@@ -380,12 +376,11 @@ public final class ToolOutputIngressSupport {
 
     private static String formatTruncatedJsonArray(
             String toolCallId, JsonNode array, String wrapperField, Map<String, String> statusSummary,
-            Map<String, Integer> arrayCounts, int totalChars, int maxChars,
-            boolean hasRecallTool, OffloadResult offload) {
+            Map<String, Integer> arrayCounts, int totalChars, int maxChars, OffloadResult offload) {
         int total = array.size();
         String header = buildJsonArrayHeader(total, wrapperField, statusSummary, arrayCounts, totalChars);
         String lastItem = total > 0 ? safePrefix(array.get(total - 1).toString(), Math.max(120, maxChars / 4)) : "";
-        String footer = buildFooter(toolCallId, hasRecallTool, offload, true);
+        String footer = buildFooter(toolCallId, offload, true);
         int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
         int omittedReserve = keyCharBudget + 120;
         int headBudget = Math.max(0, maxChars - header.length() - lastItem.length() - footer.length()
@@ -447,7 +442,6 @@ public final class ToolOutputIngressSupport {
             String rawOutput,
             ParsedOutput parsed,
             int maxChars,
-            boolean hasRecallTool,
             OffloadResult offload) {
         List<String> nonEmpty = parsed.nonEmptyLines();
         if (nonEmpty.size() < 3) {
@@ -455,7 +449,7 @@ public final class ToolOutputIngressSupport {
         }
         if (isMarkdownTable(nonEmpty)) {
             return formatTruncatedTable(toolCallId, "Markdown 表格", List.of(nonEmpty.get(0), nonEmpty.get(1)),
-                    nonEmpty.subList(2, nonEmpty.size()), "|", rawOutput.length(), maxChars, hasRecallTool, offload);
+                    nonEmpty.subList(2, nonEmpty.size()), "|", rawOutput.length(), maxChars, offload);
         }
         String delimiter = detectDelimitedTable(nonEmpty, 5);
         if (delimiter == null) {
@@ -463,17 +457,17 @@ public final class ToolOutputIngressSupport {
         }
         return formatTruncatedTable(toolCallId, "\t".equals(delimiter) ? "TSV 表格" : "CSV 表格",
                 List.of(nonEmpty.get(0)), nonEmpty.subList(1, nonEmpty.size()),
-                delimiter, rawOutput.length(), maxChars, hasRecallTool, offload);
+                delimiter, rawOutput.length(), maxChars, offload);
     }
 
     private static String formatTruncatedTable(
             String toolCallId, String tableLabel, List<String> headerLines, List<String> dataRows,
-            String delimiter, int totalChars, int maxChars, boolean hasRecallTool, OffloadResult offload) {
+            String delimiter, int totalChars, int maxChars, OffloadResult offload) {
         int totalRows = dataRows.size();
         StringBuilder sb = new StringBuilder("[").append(tableLabel).append("已截断 | 数据总行数=")
                 .append(totalRows).append(" | 原长度=").append(totalChars).append(" 字符]\n");
         headerLines.forEach(hl -> sb.append(hl).append("\n"));
-        String footer = buildFooter(toolCallId, hasRecallTool, offload, true);
+        String footer = buildFooter(toolCallId, offload, true);
         String lastRow = totalRows > 0 ? safePrefix(dataRows.get(totalRows - 1), Math.max(120, maxChars / 4)) : "";
         int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
         int omittedReserve = keyCharBudget + 120;
@@ -540,10 +534,9 @@ public final class ToolOutputIngressSupport {
             String toolCallId,
             String[] lines,
             int rawLength,
-            int maxChars,
-            boolean hasRecallTool) {
+            int maxChars) {
         Set<Integer> selected = selectLogIndices(lines);
-        String footer = buildFooter(toolCallId, hasRecallTool, null, false);
+        String footer = buildFooter(toolCallId, null, false);
         int bodyBudget = Math.max(120, maxChars - footer.length() - 96);
         StringBuilder sb = new StringBuilder("[日志/堆栈已截断 | 总行数=")
                 .append(lines.length).append(" | 原长度=").append(rawLength).append(" 字符]\n");
@@ -587,8 +580,8 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String truncatePlainText(
-            String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool, OffloadResult offload) {
-        String footer = buildFooter(toolCallId, hasRecallTool, offload, false);
+            String toolCallId, String rawOutput, int maxChars, OffloadResult offload) {
+        String footer = buildFooter(toolCallId, offload, false);
         int contentBudget = Math.max(100, maxChars - footer.length() - 80);
         int headLimit = (contentBudget * 2) / 3;
         int tailLimit = Math.max(40, contentBudget - headLimit);
@@ -609,7 +602,7 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String buildFooter(
-            String toolCallId, boolean hasRecallTool, OffloadResult offload, boolean warnNoEstimation) {
+            String toolCallId, OffloadResult offload, boolean warnNoEstimation) {
         StringBuilder sb = new StringBuilder();
         if (warnNoEstimation) {
             sb.append("[提示] 禁止基于截断样本直接估算或统计总数，请基于完整数据计算。");
@@ -619,7 +612,7 @@ public final class ToolOutputIngressSupport {
                     + " | filename=" + offload.filename() + " | rows=" + offload.rowCount()
                     + (offload.columns().isEmpty() ? "" : " | columns=" + String.join(", ", offload.columns())));
         }
-        if (hasRecallTool && !CommonUtils.isBlank(toolCallId)) {
+        if (!CommonUtils.isBlank(toolCallId)) {
             appendLine(sb, "[完整回查] 可调用 get_tool_call_result(tool_call_id=\""
                     + toolCallId + "\") 分段或按关键词读取原始输出。");
         }

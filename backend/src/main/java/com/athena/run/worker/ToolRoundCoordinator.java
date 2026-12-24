@@ -211,7 +211,7 @@ public class ToolRoundCoordinator {
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker) {
-        return executeRound(run, result, messages, round, options, circuitBreaker, true, 0, null, null);
+        return executeRound(run, result, messages, round, options, circuitBreaker, 0, null, null);
     }
 
     public ToolRoundOutcome executeRound(
@@ -221,7 +221,6 @@ public class ToolRoundCoordinator {
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
-            boolean hasRecallTool,
             int executionPrefixEndIndex,
             MidRunCompressionState midRunState,
             Map<String, String> rawToolOutputs) {
@@ -270,7 +269,7 @@ public class ToolRoundCoordinator {
         }
 
         return dispatchAndExecuteRound(
-                run, messages, options, circuitBreaker, hasRecallTool,
+                run, messages, options, circuitBreaker,
                 executionPrefixEndIndex, midRunState, rawToolOutputs, staging);
     }
 
@@ -551,7 +550,6 @@ public class ToolRoundCoordinator {
             List<LlmMessage> messages,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
-            boolean hasRecallTool,
             int executionPrefixEndIndex,
             MidRunCompressionState midRunState,
             Map<String, String> rawToolOutputs,
@@ -587,7 +585,7 @@ public class ToolRoundCoordinator {
         }
 
         applyBatchResultsToSlots(
-                run, tasksToRun, batchResult, circuitBreaker, hasRecallTool,
+                run, tasksToRun, batchResult, circuitBreaker,
                 rawToolOutputs, staging.slotMessages);
 
         if (hasDispatchedSubagents) {
@@ -612,7 +610,6 @@ public class ToolRoundCoordinator {
             List<RunnableToolTask> tasks,
             BatchExecutionResult batchResult,
             ToolFailureCircuitBreaker circuitBreaker,
-            boolean hasRecallTool,
             Map<String, String> rawToolOutputs,
             LlmMessage[] slotMessages) {
         for (RunnableToolTask task : tasks) {
@@ -633,7 +630,7 @@ public class ToolRoundCoordinator {
             }
             slotMessages[task.slotIndex()] = LlmMessage.ofToolResult(
                     callId,
-                    formatToolResultForContext(run, task.entity(), toolRes.outputText(), hasRecallTool));
+                    formatToolResultForContext(run, task.entity(), toolRes.outputText()));
         }
     }
 
@@ -899,7 +896,7 @@ public class ToolRoundCoordinator {
     }
 
     private String formatToolResultForContext(
-            RunEntity run, RunToolCallEntity entity, String rawOutput, boolean hasRecallTool) {
+            RunEntity run, RunToolCallEntity entity, String rawOutput) {
         if (isToolCallResultGetCall(entity)) {
             return rawOutput != null ? rawOutput : "";
         }
@@ -914,7 +911,6 @@ public class ToolRoundCoordinator {
                 protocolCallId,
                 rawOutput,
                 maxToolResultContextChars,
-                hasRecallTool,
                 sandboxAvailable).content();
     }
 
@@ -1138,7 +1134,7 @@ public class ToolRoundCoordinator {
                 messages.add(
                         LlmMessage.ofToolResult(
                                 entity.getProtocolToolCallId(),
-                                formatToolResultForContext(run, entity, result.outputText(), true)));
+                                formatToolResultForContext(run, entity, result.outputText())));
             }
         }
         return persisted;

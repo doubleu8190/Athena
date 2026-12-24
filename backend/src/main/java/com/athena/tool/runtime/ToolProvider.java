@@ -1,12 +1,11 @@
 package com.athena.tool.runtime;
 
 import com.athena.common.BuiltinToolIds;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -17,7 +16,7 @@ public interface ToolProvider {
     record ToolDescriptor(
             String toolId,
             String functionName,
-            Map<String, Object> definition) {
+            LlmToolDefinition definition) {
     }
 
     int order();
@@ -31,15 +30,6 @@ public interface ToolProvider {
             ToolExecutionContext context,
             boolean isSubagentRun,
             Set<String> subagentAllowedToolIds);
-
-    static Map<String, Object> buildFunctionTool(
-            String name, String description, Map<String, Object> parameters) {
-        Map<String, Object> fn = new LinkedHashMap<>();
-        fn.put("name", name);
-        fn.put("description", description);
-        fn.put("parameters", parameters);
-        return Map.of("type", "function", "function", fn);
-    }
 
     static boolean isToolAllowedForSubagent(
             Set<String> allowedIds, String toolId, String functionName) {

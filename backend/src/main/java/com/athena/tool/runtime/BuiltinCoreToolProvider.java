@@ -2,6 +2,7 @@ package com.athena.tool.runtime;
 
 import com.athena.common.BuiltinToolIds;
 import com.athena.config.JsonSchemas;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.config.properties.ToolProperties;
 import com.athena.file.service.SessionFileService;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
@@ -316,7 +317,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
           new ToolDescriptor(
               spec.toolId(),
               spec.functionName(),
-              ToolProvider.buildFunctionTool(
+              new LlmToolDefinition(
                   spec.functionName(), spec.description(),
                   resolveSchema(spec))));
     }

@@ -13,6 +13,7 @@ import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.StdioConfig;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
@@ -202,11 +203,11 @@ class AthenaToolExecutionBridgeTest {
 
                     ToolRunView runView =
                             new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
-                    List<Map<String, Object>> tools =
+                    List<LlmToolDefinition> tools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
                     List<String> names =
                             tools.stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList();
 
                     assertTrue(names.contains("memory_save"));
@@ -263,7 +264,7 @@ class AthenaToolExecutionBridgeTest {
                                     null);
                     List<String> subagentNames =
                             env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList();
                     assertTrue(subagentNames.contains("mcp__crm_query_customer"));
                     assertTrue(subagentNames.contains("skill_load"));
@@ -814,13 +815,11 @@ class AthenaToolExecutionBridgeTest {
                                     List.of(),
                                     null,
                                     null);
-                    List<Map<String, Object>> tools =
+                    List<LlmToolDefinition> tools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
                     Map<String, Map<String, Object>> schemaByName = new LinkedHashMap<>();
-                    for (Map<String, Object> t : tools) {
-                        Map<String, Object> fn = (Map<String, Object>) t.get("function");
-                        schemaByName.put(
-                                (String) fn.get("name"), (Map<String, Object>) fn.get("parameters"));
+                    for (LlmToolDefinition t : tools) {
+                        schemaByName.put(t.name(), t.inputSchema());
                     }
 
                     assertTrue(
@@ -1159,11 +1158,11 @@ class AthenaToolExecutionBridgeTest {
                             null);
 
                     ToolRunView subView = RunEntityToolRunResolver.from(subRun);
-                    List<Map<String, Object>> tools =
+                    List<LlmToolDefinition> tools =
                             env.bridge().listToolsForRun(subView, ToolOptions.DEFAULT);
                     List<String> names =
                             tools.stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList();
                     assertTrue(names.contains("knowledge_search"));
                     assertTrue(names.contains("memory_save"));
@@ -1176,7 +1175,7 @@ class AthenaToolExecutionBridgeTest {
                             new ToolRunView("usr_1", "sess_1", 1, Set.of(), Set.of(), List.of(), null, null);
                     List<String> emptyWhitelistNames =
                             env.bridge().listToolsForRun(emptyWhitelistSubView, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList();
                     assertTrue(emptyWhitelistNames.contains("knowledge_search"));
                     assertTrue(emptyWhitelistNames.contains("memory_save"));
@@ -1564,12 +1563,11 @@ class AthenaToolExecutionBridgeTest {
                                     null,
                                     null);
 
-                    List<Map<String, Object>> tools =
+                    List<LlmToolDefinition> tools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
-                    Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
-                    for (Map<String, Object> t : tools) {
-                        Map<String, Object> fn = (Map<String, Object>) t.get("function");
-                        byName.put((String) fn.get("name"), fn);
+                    Map<String, LlmToolDefinition> byName = new LinkedHashMap<>();
+                    for (LlmToolDefinition t : tools) {
+                        byName.put(t.name(), t);
                     }
 
                     assertTrue(byName.containsKey("skill_load"));
@@ -1577,7 +1575,7 @@ class AthenaToolExecutionBridgeTest {
                     assertTrue(byName.containsKey("skill_execute"));
                     assertFalse(byName.containsKey("dispatch_subagents"));
 
-                    String skillLoadDesc = (String) byName.get("skill_load").get("description");
+                    String skillLoadDesc = byName.get("skill_load").description();
                     assertTrue(skillLoadDesc.contains("hr-monthly-compliance-audit"));
                     assertTrue(skillLoadDesc.contains("HR月度合规审计"));
                     assertTrue(skillLoadDesc.contains("执行发薪合规核验并提交发薪批次"));
@@ -1590,9 +1588,8 @@ class AthenaToolExecutionBridgeTest {
                             new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
                     String dispatchDesc =
                             env.bridge().listToolsForRun(mainView, ToolOptions.DEFAULT).stream()
-                                    .filter(t -> "dispatch_subagents"
-                                            .equals(((Map<?, ?>) t.get("function")).get("name")))
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("description"))
+                                    .filter(t -> "dispatch_subagents".equals(t.name()))
+                                    .map(LlmToolDefinition::description)
                                     .findFirst()
                                     .orElseThrow();
                     assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));
@@ -1641,7 +1638,7 @@ class AthenaToolExecutionBridgeTest {
                             new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
                     List<String> rootNames =
                             env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList();
                     assertFalse(rootNames.contains("sandbox_execute"));
 
@@ -1657,7 +1654,7 @@ class AthenaToolExecutionBridgeTest {
                                     null);
                     assertTrue(
                             env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList()
                                     .contains("sandbox_execute"));
 
@@ -1714,7 +1711,7 @@ class AthenaToolExecutionBridgeTest {
                     env.sandboxClient().setIsolatedAvailable(false);
                     assertFalse(
                             env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
-                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .map(LlmToolDefinition::name)
                                     .toList()
                                     .contains("sandbox_execute"));
                     assertEquals(
@@ -1790,20 +1787,14 @@ class AthenaToolExecutionBridgeTest {
                                     List.of(),
                                     null,
                                     null);
-                    List<Map<String, Object>> exposedTools =
+                    List<LlmToolDefinition> exposedTools =
                             env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
-                    Map<String, Object> hrToolDef =
+                    LlmToolDefinition hrToolDef =
                             exposedTools.stream()
-                                    .filter(
-                                            t ->
-                                                    "mcp__hr_terminate"
-                                                            .equals(
-                                                                    ((Map<?, ?>) t.get("function"))
-                                                                            .get("name")))
+                                    .filter(t -> "mcp__hr_terminate".equals(t.name()))
                                     .findFirst()
                                     .orElseThrow();
-                    Map<?, ?> params =
-                            (Map<?, ?>) ((Map<?, ?>) hrToolDef.get("function")).get("parameters");
+                    Map<String, Object> params = hrToolDef.inputSchema();
                     assertFalse(((Map<?, ?>) params.get("properties")).containsKey("operator_no"));
                     assertEquals(List.of("employee_no"), params.get("required"));
 
@@ -2254,7 +2245,7 @@ class AthenaToolExecutionBridgeTest {
                             "usr_1", "s_1", 0, Set.of(), Set.of(), List.of(), null, null);
                     List<String> mainToolNames = env.bridge().listToolsForRun(mainRun, ToolOptions.DEFAULT)
                             .stream()
-                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .map(LlmToolDefinition::name)
                             .toList();
                     assertFalse(mainToolNames.contains("mcp__one_op"));
                     assertFalse(mainToolNames.contains("mcp__two_op"));
@@ -2263,7 +2254,7 @@ class AthenaToolExecutionBridgeTest {
                             null, Set.of("srv_bind"), null, RetrievalOptions.DEFAULT, null);
                     List<String> evalToolNames = env.bridge().listToolsForRun(mainRun, evalOptions)
                             .stream()
-                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .map(LlmToolDefinition::name)
                             .toList();
                     assertFalse(evalToolNames.contains("mcp__one_op"));
                     assertFalse(evalToolNames.contains("mcp__two_op"));
@@ -2282,7 +2273,7 @@ class AthenaToolExecutionBridgeTest {
                             "usr_1", "s_1", 1, Set.of("mt_two"), Set.of(), List.of(), null, null);
                     List<String> subagentToolNames = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
                             .stream()
-                            .map(def -> String.valueOf(((Map<?, ?>) def.get("function")).get("name")))
+                            .map(LlmToolDefinition::name)
                             .toList();
                     assertFalse(subagentToolNames.contains("mcp__one_op"));
                     assertTrue(subagentToolNames.contains("mcp__two_op"));
@@ -2336,14 +2327,12 @@ class AthenaToolExecutionBridgeTest {
 
                     ToolRunView subagentRun = new ToolRunView(
                             "usr_1", "ses_1", 1, Set.of("mt_strict"), Set.of(), List.of(), null, null);
-                    Map<String, Object> listedTool = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
+                    LlmToolDefinition listedTool = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
                             .stream()
-                            .filter(def -> "mcp__strict_op"
-                                    .equals(String.valueOf(((Map<?, ?>) def.get("function")).get("name"))))
+                            .filter(def -> "mcp__strict_op".equals(def.name()))
                             .findFirst()
                             .orElseThrow();
-                    Map<?, ?> fn = (Map<?, ?>) listedTool.get("function");
-                    Map<?, ?> params = (Map<?, ?>) fn.get("parameters");
+                    Map<String, Object> params = listedTool.inputSchema();
                     assertEquals(Boolean.FALSE, params.get("additionalProperties"));
 
                     PreparedToolCall extraArgCall = env.bridge().prepareToolCall(

@@ -1,11 +1,11 @@
 package com.athena.tool.runtime;
 
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolProvider.ToolDescriptor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -29,7 +29,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     @SuppressWarnings("null")
     @Override
-    public List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options) {
+    public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
         if (run == null || run.ownerId() == null || run.ownerId().isBlank()) {
             return List.of();
         }
@@ -52,7 +52,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
 
         Set<String> allowedIds = run.allowedToolIds();
-        List<Map<String, Object>> filtered = new ArrayList<>();
+        List<LlmToolDefinition> filtered = new ArrayList<>();
         for (ToolDescriptor descriptor : descriptors) {
             if (ToolProvider.isToolAllowedForSubagent(
                     allowedIds, descriptor.toolId(), descriptor.functionName())) {

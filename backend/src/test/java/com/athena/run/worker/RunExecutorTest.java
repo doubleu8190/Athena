@@ -12,6 +12,7 @@ import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -58,7 +59,7 @@ class RunExecutorTest {
     private static final Instant NOW = RunIntegrationTestSupport.DEFAULT_NOW;
 
     private static final class TestToolExecutionBridge implements ToolExecutionBridge {
-        private List<Map<String, Object>> tools = List.of();
+        private List<LlmToolDefinition> tools = List.of();
         private BiFunction<ToolRunView, ToolExecutionContext, PreparedToolCall> prepareFn =
                 (run, ctx) ->
                         PreparedToolCall.ready(
@@ -85,7 +86,7 @@ class RunExecutorTest {
         final List<ToolExecutionContext> executedContexts = new CopyOnWriteArrayList<>();
 
         @Override
-        public List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options) {
+        public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
             return tools;
         }
 
@@ -942,11 +943,8 @@ class RunExecutorTest {
                     TestToolExecutionBridge bridge = new TestToolExecutionBridge();
                     bridge.tools =
                             List.of(
-                                    Map.of(
-                                            "type",
-                                            "function",
-                                            "function",
-                                            Map.of("name", "knowledge_search")));
+                                    new LlmToolDefinition(
+                                            "knowledge_search", "", Map.of("type", "object")));
                     bridge.execPreparedFn =
                             (prep, c) -> {
                                 int cur = inFlight.incrementAndGet();

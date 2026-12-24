@@ -4,6 +4,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.config.JacksonConfig;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
@@ -107,7 +108,7 @@ public class McpToolProvider implements ToolProvider {
                     new ToolDescriptor(
                             mcpTool.getId(),
                             mcpTool.getFunctionName(),
-                            ToolProvider.buildFunctionTool(
+                            new LlmToolDefinition(
                                     mcpTool.getFunctionName(),
                                     descriptionWithOutput,
                                     schema)));

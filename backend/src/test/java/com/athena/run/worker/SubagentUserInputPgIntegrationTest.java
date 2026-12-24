@@ -11,6 +11,7 @@ import com.athena.config.TestProperties;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
@@ -69,7 +70,7 @@ class SubagentUserInputPgIntegrationTest {
         }
 
         @Override
-        public List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options) {
+        public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
             return List.of();
         }
 

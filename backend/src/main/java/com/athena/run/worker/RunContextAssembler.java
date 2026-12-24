@@ -218,32 +218,6 @@ public class RunContextAssembler {
         return snapshotStore;
     }
 
-    /** 将 ToolExecutionBridge 返回的 OpenAI 格式工具声明列表转换为协议无关的 LlmToolDefinition 列表。 */
-    @SuppressWarnings("unchecked")
-    public static List<LlmToolDefinition> toToolDefinitions(List<Map<String, Object>> rawTools) {
-        if (rawTools == null || rawTools.isEmpty()) {
-            return List.of();
-        }
-        List<LlmToolDefinition> defs = new ArrayList<>(rawTools.size());
-        for (Map<String, Object> tool : rawTools) {
-            if (tool == null) {
-                continue;
-            }
-            Object fnObj = tool.get("function");
-            Map<String, Object> fn = fnObj instanceof Map<?, ?> map ? (Map<String, Object>) map : tool;
-            String name = fn.get("name") instanceof String s ? s : "";
-            if (name.isBlank()) {
-                continue;
-            }
-            String description = fn.get("description") instanceof String d ? d : "";
-            Map<String, Object> params = fn.get("parameters") instanceof Map<?, ?> p
-                    ? (Map<String, Object>) p
-                    : Map.of("type", "object");
-            defs.add(new LlmToolDefinition(name, description, params));
-        }
-        return defs;
-    }
-
     /**
      * 按 protocol_tool_call_id 批量读取当前 Run 在 execution_messages 中的原始工具输出文本（跳过占位符）。
      */
@@ -275,14 +249,13 @@ public class RunContextAssembler {
             SessionEntity session,
             PromptOptions options,
             List<LlmToolDefinition> tools,
-            CompressionEventListener eventListener,
-            boolean hasRecallTool) {
+            CompressionEventListener eventListener) {
         boolean subagentRun = run.isSubagent();
         long currentEpoch = run.effectiveEpoch(1L);
         String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
         int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
         LlmCompressionPolicyVersionEntity compressionPolicy = loadCompressionPolicy(run);
-        AssembledContext restored = tryRestoreFromSnapshot(run, subagentRun, currentEpoch, hasRecallTool);
+        AssembledContext restored = tryRestoreFromSnapshot(run, subagentRun, currentEpoch);
         if (restored != null) {
             return new AssembledContext(
                     restored.messages(),
@@ -302,7 +275,7 @@ public class RunContextAssembler {
     }
 
     private AssembledContext tryRestoreFromSnapshot(
-            RunEntity run, boolean subagentRun, long currentEpoch, boolean hasRecallTool) {
+            RunEntity run, boolean subagentRun, long currentEpoch) {
         String runId = run.getId();
         Optional<RunContextSnapshot> snapshotOpt = snapshotStore.load(runId);
         if (snapshotOpt.isEmpty()) {
@@ -318,7 +291,7 @@ public class RunContextAssembler {
         List<LlmMessage> messages = new ArrayList<>(snapshot.messages());
         Set<String> existingToolResultIds = collectExistingToolResultIds(messages);
         appendPersistedExecutionMessagesAfter(
-                runId, messages, subagentRun, snapshot.lastExecutionSequence(), existingToolResultIds, hasRecallTool);
+                runId, messages, subagentRun, snapshot.lastExecutionSequence(), existingToolResultIds);
         log.info(
                 "run_context_snapshot_hit run_id={} epoch={} last_exec_seq={} msg_count={}",
                 runId, currentEpoch, snapshot.lastExecutionSequence(), messages.size());
@@ -433,7 +406,7 @@ public class RunContextAssembler {
         List<LlmMessage> messages = buildContextMessagesWithCompression(
                 run, runtime, session, systemPrompt, options, tools, eventListener,
                 sources, toolsTokens, compressionPolicy);
-        appendPersistedExecutionMessagesAfter(runId, messages, false, 0L, Set.of(), true);
+        appendPersistedExecutionMessagesAfter(runId, messages, false, 0L, Set.of());
         return messages;
     }
 
@@ -583,18 +556,16 @@ public class RunContextAssembler {
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             result.add(LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt));
         }
-        appendPersistedExecutionMessagesAfter(runId, result, true, 0L, Set.of(), true);
+        appendPersistedExecutionMessagesAfter(runId, result, true, 0L, Set.of());
         return result;
     }
 
-    @SuppressWarnings("null")
     void appendPersistedExecutionMessagesAfter(
             String runId,
             List<LlmMessage> messages,
             boolean includeUserMessages,
             long afterSequence,
-            Set<String> existingToolResultIds,
-            boolean hasRecallTool) {
+            Set<String> existingToolResultIds) {
         List<ExecutionMessageEntity> execRows = loadExecutionMessagesAfter(runId, includeUserMessages, afterSequence);
         Set<String> seenToolResultIds = new HashSet<>(existingToolResultIds);
         Set<String> recallResultCallIds = collectToolCallResultGetIds(messages);
@@ -602,7 +573,7 @@ public class RunContextAssembler {
         if (execRows != null) {
             for (ExecutionMessageEntity row : execRows) {
                 appendExecutionRow(
-                        row, messages, hasRecallTool, maxToolChars, seenToolResultIds, recallResultCallIds);
+                        row, messages, maxToolChars, seenToolResultIds, recallResultCallIds);
             }
         }
         appendRejectedToolPlaceholders(runId, messages, afterSequence, seenToolResultIds);
@@ -627,7 +598,6 @@ public class RunContextAssembler {
     private static void appendExecutionRow(
             ExecutionMessageEntity row,
             List<LlmMessage> messages,
-            boolean hasRecallTool,
             int maxToolChars,
             Set<String> seenToolResultIds,
             Set<String> recallResultCallIds) {
@@ -652,7 +622,7 @@ public class RunContextAssembler {
             String rawText = MessageModels.extractText(row.getParts());
             String content = recallResultCallIds.contains(callId)
                     ? rawText
-                    : ToolOutputIngressSupport.truncateForContext(callId, rawText, maxToolChars, hasRecallTool);
+                    : ToolOutputIngressSupport.truncateForContext(callId, rawText, maxToolChars);
             messages.add(LlmMessage.ofToolResult(callId, content));
         }
     }
@@ -928,7 +898,7 @@ public class RunContextAssembler {
                 largest.getId(), MessageModels.extractText(largest.getParts()));
         int nextLimit = Math.max(200, current.length() / 2);
         working.truncatedOverrides.put(
-                largest.getId(), ToolOutputIngressSupport.truncateForContext(null, current, nextLimit, true));
+                largest.getId(), ToolOutputIngressSupport.truncateForContext(null, current, nextLimit));
         return true;
     }
 
@@ -1079,8 +1049,7 @@ public class RunContextAssembler {
     private final class ContextTokenCounter {
 
         private final String encoding;
-        private final IdentityHashMap<ConversationMessageEntity, CachedMessageTokens> messageCache =
-                new IdentityHashMap<>();
+        private final IdentityHashMap<ConversationMessageEntity, CachedMessageTokens> messageCache = new IdentityHashMap<>();
         private String cachedSystemPrompt;
         private int cachedSystemPromptTokens;
         private String cachedReferenceText;
@@ -1100,8 +1069,8 @@ public class RunContextAssembler {
             if (working.referenceText != null && !working.referenceText.isBlank()) {
                 if (!Objects.equals(cachedReferenceText, working.referenceText)) {
                     cachedReferenceText = working.referenceText;
-                    cachedReferenceTextTokens =
-                            tokenCounter.countMessageTokens("user", working.referenceText, encoding);
+                    cachedReferenceTextTokens = tokenCounter.countMessageTokens("user", working.referenceText,
+                            encoding);
                 }
                 total += cachedReferenceTextTokens;
                 if (needsReferenceContextAck(flat)) {
@@ -1153,7 +1122,8 @@ public class RunContextAssembler {
             return sum;
         }
 
-        private record CachedMessageTokens(String truncatedText, int tokens) { }
+        private record CachedMessageTokens(String truncatedText, int tokens) {
+        }
     }
 
     @SuppressWarnings("null")

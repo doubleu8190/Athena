@@ -367,13 +367,11 @@ class BuiltinToolExecutorExtendedTest {
                 });
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> extractFunctionParameters(
             BuiltinCoreToolProvider provider, String functionName) {
         return provider.listTools(null, ToolOptions.DEFAULT).stream()
                 .filter(d -> functionName.equals(d.functionName()))
-                .map(d -> (Map<String, Object>) d.definition().get("function"))
-                .map(f -> (Map<String, Object>) f.get("parameters"))
+                .map(d -> d.definition().inputSchema())
                 .findFirst()
                 .orElseThrow();
     }

@@ -418,6 +418,32 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("usage") RunUsage usage);
 
         /**
+         * 使用数据库时钟将 running 状态的 Run 置为 cancelling。
+         */
+        @Update("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
+                        + "status = 'cancelling', "
+                        + "cancel_requested_at = COALESCE(runs.cancel_requested_at, db_now.ts), "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} AND runs.status = 'running'")
+        int markCancellingById(@Param("runId") String runId);
+
+        /**
+         * 使用数据库时钟将非执行中且非终态的 Run 立即置为 cancelled。
+         */
+        @Update("WITH db_now AS (SELECT clock_timestamp() AS ts) "
+                        + "UPDATE runs SET "
+                        + "status = 'cancelled', "
+                        + "cancel_requested_at = COALESCE(runs.cancel_requested_at, db_now.ts), "
+                        + "finished_at = db_now.ts, "
+                        + "updated_at = db_now.ts "
+                        + "FROM db_now "
+                        + "WHERE runs.id = #{runId} "
+                        + "AND runs.status NOT IN ('running', 'cancelling', 'completed', 'failed', 'cancelled')")
+        int markCancelledImmediatelyById(@Param("runId") String runId);
+
+        /**
          * 仅在仍持有当前租约时将 Run 置为 cancelled 终态。
          */
         @Update("UPDATE runs SET status = 'cancelled', worker_id = NULL, lease_expires_at = NULL, "

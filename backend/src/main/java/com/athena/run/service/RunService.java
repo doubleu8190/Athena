@@ -711,13 +711,7 @@ public class RunService {
             RunEntity run, String sessionId, String ownerId, boolean isRootRun, Instant now) {
         String runId = run.getId();
         run.setStatus(RunStatus.CANCELLING);
-        run.setCancelRequestedAt(now);
-        run.setUpdatedAt(now);
-        // 仅局部更新状态字段，严禁回写内存旧 event_sequence 覆盖原子递增结果
-        updateRunFields(runId, sessionId, ownerId, w -> w
-                .set("status", RunStatus.CANCELLING.value())
-                .set("cancel_requested_at", now)
-                .set("updated_at", now));
+        runMapper.markCancellingById(runId);
         eventPublisher.publish(
                 runId,
                 sessionId,
@@ -733,14 +727,7 @@ public class RunService {
             RunEntity run, String sessionId, String ownerId, boolean isRootRun, Instant now) {
         String runId = run.getId();
         run.setStatus(RunStatus.CANCELLED);
-        run.setCancelRequestedAt(now);
-        run.setFinishedAt(now);
-        run.setUpdatedAt(now);
-        updateRunFields(runId, sessionId, ownerId, w -> w
-                .set("status", RunStatus.CANCELLED.value())
-                .set("cancel_requested_at", now)
-                .set("finished_at", now)
-                .set("updated_at", now));
+        runMapper.markCancelledImmediatelyById(runId);
         runInputRequestMapper.closePendingByRunId(runId, now);
         if (isRootRun) {
             subagentRunCoordinator.cascadeCancelChildren(run, now);

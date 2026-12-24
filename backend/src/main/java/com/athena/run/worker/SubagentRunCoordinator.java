@@ -35,7 +35,6 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -719,14 +718,7 @@ public class SubagentRunCoordinator {
             return;
         }
         if (status == RunStatus.RUNNING) {
-            runMapper.update(
-                    null,
-                    new UpdateWrapper<RunEntity>()
-                            .eq("id", child.getId())
-                            .eq("status", RunStatus.RUNNING.value())
-                            .set("status", RunStatus.CANCELLING.value())
-                            .set("cancel_requested_at", now)
-                            .set("updated_at", now));
+            runMapper.markCancellingById(child.getId());
             eventPublisher.publish(
                     child.getId(),
                     child.getSessionId(),
@@ -735,14 +727,7 @@ public class SubagentRunCoordinator {
             eventPublisher.publishCancelNotification(child.getId());
             return;
         }
-        runMapper.update(
-                null,
-                new UpdateWrapper<RunEntity>()
-                        .eq("id", child.getId())
-                        .set("status", RunStatus.CANCELLED.value())
-                        .set("cancel_requested_at", now)
-                        .set("finished_at", now)
-                        .set("updated_at", now));
+        runMapper.markCancelledImmediatelyById(child.getId());
         runInputRequestMapper.closePendingByRunId(child.getId(), now);
         runToolCallMapper.cancelToolCalls(
                 runToolCallMapper.selectExecutingUserInputCalls(child.getId()), now, errorCode, summary);

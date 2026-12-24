@@ -3,6 +3,7 @@ package com.athena.run.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -733,6 +734,54 @@ class RunServiceTest {
                                                                     null)));
                     assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, badSkillEx.getStatus());
                     assertEquals("run_skill_ids_invalid", badSkillEx.getCode());
+                });
+    }
+
+    @Test
+    void cancelUsesDatabaseClockForGraceWindow() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_svc_cancel_db_clock",
+                ctx -> {
+                    Instant skewedNow = ctx.clock().instant().minusSeconds(3600);
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, skewedNow);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT-4o");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, skewedNow);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            skewedNow);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET model_profile_id = ?, worker_id = 'wrk_1', "
+                                            + "execution_epoch = 1, "
+                                            + "lease_expires_at = clock_timestamp() + interval '30 seconds', "
+                                            + "execution_deadline_at = clock_timestamp() + interval '300 seconds' "
+                                            + "WHERE id = 'run_1'",
+                                    prof.id());
+
+                    RunResponse cancelling = ctx.runService().cancelRun("ses_1", "usr_1", "run_1");
+                    assertEquals(RunStatus.CANCELLING, cancelling.status());
+                    assertNotNull(cancelling.cancelRequestedAt());
+
+                    // 即使应用节点时钟滞后 1 小时，cancel_requested_at 仍由数据库时钟写入，宽限期内可继续续租
+                    RunStatus withinGrace =
+                            ctx.runMapper().renewLeaseAndGetStatus("run_1", "wrk_1", 1L, 30, 15);
+                    assertEquals(RunStatus.CANCELLING, withinGrace);
+
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET cancel_requested_at = clock_timestamp() - interval '20 seconds' "
+                                            + "WHERE id = 'run_1'");
+                    RunStatus afterGrace =
+                            ctx.runMapper().renewLeaseAndGetStatus("run_1", "wrk_1", 1L, 30, 15);
+                    assertNull(afterGrace);
                 });
     }
 }

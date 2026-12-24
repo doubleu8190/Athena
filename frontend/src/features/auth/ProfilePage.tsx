@@ -1,4 +1,4 @@
-import { Building2, KeyRound, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Building2, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { formatDateTime } from "../../shared/lib/format";
@@ -20,12 +20,10 @@ import { validateDisplayName, validatePassword } from "./validation";
 
 function authProviderLabel(provider: AuthProvider): string {
   switch (provider) {
-    case "feishu":
-      return "飞书企业账号";
     case "mock":
       return "本地体验账号";
     case "local":
-      return "本地应急账号";
+      return "本地账号";
   }
 }
 
@@ -465,26 +463,6 @@ export function ProfilePage() {
               </div>
             </form>
           </>
-        ) : user.auth_provider === "feishu" ? (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <ShieldCheck
-                aria-hidden="true"
-                className="h-4 w-4 text-brand"
-              />
-              <h2
-                className="text-base font-semibold text-text-primary"
-                id="profile-security-title"
-              >
-                账号安全
-              </h2>
-            </div>
-            <InlineAlert
-              description="当前账号通过飞书单点登录（SSO）托管，密码与在职状态由企业统一管理，无需也不支持在此修改本地密码。"
-              title="飞书企业身份托管"
-              variant="info"
-            />
-          </div>
         ) : (
           <div className="space-y-3">
             <div className="flex items-center gap-2">

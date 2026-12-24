@@ -69,7 +69,7 @@ export function resolveUserDepartmentName(
   );
 }
 
-/** 统一计算用户安全展示名称，兼容飞书无邮箱与无显示名账号。 */
+/** 统一计算用户安全展示名称，兼容无邮箱与无显示名账号。 */
 export function getUserDisplayName(
   user:
     | Pick<User, "display_name" | "email" | "employee_no">

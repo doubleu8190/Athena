@@ -18,9 +18,7 @@ import {
 import { makeDeptAdmin, makeSuperAdmin, makeUser } from "../../test/fixtures";
 import { adminKeys } from "../admin/queryKeys";
 import { jsonResponse, renderApp } from "../../test/testUtils";
-import { buildFeishuAuthorizeUrl } from "./api";
-import { authErrorCodeMessage, authErrorMessage } from "./errorMessages";
-import { authBrowserNavigation } from "./LoginPage";
+import { authErrorMessage } from "./errorMessages";
 import {
   canManageSkills,
   getPrimaryDepartment,
@@ -45,7 +43,6 @@ const DEPT_ADMIN: User = makeDeptAdmin({
 });
 
 const LOCAL_ONLY_PROVIDERS: AuthProvidersResponse = {
-  feishu_enabled: false,
   local_login_enabled: true,
   mock_enabled: false,
 };
@@ -246,10 +243,10 @@ describe("认证领域工具与安全路径校验", () => {
     expect(
       getUserDisplayName({
         display_name: null,
-        email: "feishu@company.com",
+        email: "member@company.com",
         employee_no: "E01",
       }),
-    ).toBe("feishu");
+    ).toBe("member");
     expect(
       getUserDisplayName({
         display_name: " ",
@@ -288,45 +285,24 @@ describe("认证领域工具与安全路径校验", () => {
       "/skills?tab=mine",
     );
     expect(getSafeReturnTo(null, "?return_to=//evil.com")).toBe("/chat");
-
-    expect(buildFeishuAuthorizeUrl("/projects?view=all")).toBe(
-      "/api/v1/auth/feishu/authorize?return_to=%2Fprojects%3Fview%3Dall",
-    );
-    expect(buildFeishuAuthorizeUrl("//evil.com")).toBe(
-      "/api/v1/auth/feishu/authorize?return_to=%2Fchat",
-    );
   });
 
-  it("映射一期新增认证错误码、拦截原型属性并在未知 URL 错误码时不回显原始参数", () => {
+  it("映射认证错误码并拦截原型属性访问", () => {
     expect(authErrorMessage(new ApiError(403, "user_disabled"))).toBe(
       "该账号已被停用或已离职，无法登录。",
     );
     expect(
       authErrorMessage(new ApiError(400, "password_change_not_supported")),
-    ).toBe("企业单点登录账号由企业统一管理密码，不支持在此修改。");
-    expect(authErrorCodeMessage("invalid_oauth_state")).toBe(
-      "登录校验已失效，请重新点击飞书登录。",
-    );
-    expect(authErrorCodeMessage("mock_user_not_found")).toBe(
-      "所选体验账号不存在或已不可用。",
-    );
-    expect(authErrorCodeMessage("unknown_injected_text")).toBe(
-      "登录未能完成，请重试或联系企业 IT 管理员。",
-    );
-    // 严格防止 __proto__ / constructor / toString 等原型属性污染或导致 React 渲染崩溃。
+    ).toBe("当前账号类型不支持在此修改本地密码。");
     for (const protoKey of ["__proto__", "constructor", "toString"]) {
-      expect(authErrorCodeMessage(protoKey)).toBe(
-        "登录未能完成，请重试或联系企业 IT 管理员。",
-      );
       expect(authErrorMessage(new ApiError(400, protoKey))).toBe(
         "请求未完成，请稍后再试。",
       );
     }
-    expect(authErrorCodeMessage(null)).toBeNull();
   });
 });
 
-describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应急本地登录）", () => {
+describe("企业登录页动态状态机（Mock 快捷切换 + 本地登录）", () => {
   it("providers 加载期间显示骨架屏，失败时展示错误并支持重新加载恢复", async () => {
     const providersGate = deferred<Response>();
     let providerCalls = 0;
@@ -343,8 +319,7 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
             return providersGate.promise;
           }
           return jsonResponse({
-            feishu_enabled: true,
-            local_login_enabled: false,
+            local_login_enabled: true,
             mock_enabled: false,
           });
         }
@@ -360,9 +335,6 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
       await screen.findByRole("status", { name: "正在加载登录配置" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "使用飞书账号登录" }),
-    ).not.toBeInTheDocument();
-    expect(
       screen.queryByRole("button", { name: "使用邮箱登录" }),
     ).not.toBeInTheDocument();
 
@@ -370,102 +342,10 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
     expect(await screen.findByText("无法加载登录配置")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "重新加载" }));
-    expect(
-      await screen.findByRole("button", { name: "使用飞书账号登录" }),
-    ).toBeEnabled();
-    expect(screen.queryByLabelText("工作邮箱")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("工作邮箱")).toBeInTheDocument();
     expect(
       screen.queryByText("非生产联调 · 快捷切换角色"),
     ).not.toBeInTheDocument();
-  });
-
-  it("仅开启飞书 + 本地时默认折叠应急邮箱表单，点击展开后可登录，点击飞书安全构造授权地址", async () => {
-    const externalAssignSpy = vi
-      .spyOn(authBrowserNavigation, "assign")
-      .mockImplementation(() => undefined);
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = getRequestUrl(input);
-        if (url.endsWith("/auth/me")) {
-          return jsonResponse({ detail: "not_authenticated" }, 401);
-        }
-        if (url.endsWith("/auth/providers")) {
-          return jsonResponse({
-            feishu_enabled: true,
-            local_login_enabled: true,
-            mock_enabled: false,
-          });
-        }
-        throw new Error(`Unexpected request: ${url}`);
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderApp("/login?return_to=%2Fprojects%3Fview%3Dall");
-
-    const feishuButton = await screen.findByRole("button", {
-      name: "使用飞书账号登录",
-    });
-    expect(feishuButton).toBeEnabled();
-    // 本地应急表单默认折叠不可见。
-    expect(screen.queryByLabelText("工作邮箱")).not.toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole("button", { name: "管理员 / 应急邮箱密码登录" }),
-    );
-    expect(await screen.findByLabelText("工作邮箱")).toBeInTheDocument();
-
-    await user.click(feishuButton);
-    expect(externalAssignSpy).toHaveBeenCalledTimes(1);
-    expect(externalAssignSpy).toHaveBeenCalledWith(
-      "/api/v1/auth/feishu/authorize?return_to=%2Fprojects%3Fview%3Dall",
-    );
-    // 跳转中按钮进入 loading 禁用态防重复触发。
-    expect(feishuButton).toBeDisabled();
-    expect(feishuButton).toHaveAttribute("aria-busy", "true");
-  });
-
-  it("飞书 SSO 对恶意 ?return_to=//evil.com 强制回退至 /chat，并展示回调错误与过期横幅", async () => {
-    const externalAssignSpy = vi
-      .spyOn(authBrowserNavigation, "assign")
-      .mockImplementation(() => undefined);
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = getRequestUrl(input);
-        if (url.endsWith("/auth/me")) {
-          return jsonResponse({ detail: "not_authenticated" }, 401);
-        }
-        if (url.endsWith("/auth/providers")) {
-          return jsonResponse({
-            feishu_enabled: true,
-            local_login_enabled: false,
-            mock_enabled: false,
-          });
-        }
-        throw new Error(`Unexpected request: ${url}`);
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderApp("/login?reason=expired&error=user_disabled&return_to=//evil.com");
-
-    expect(
-      await screen.findByText("登录状态已过期或账号权限已变更，请重新登录。"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("该账号已被停用或已离职，无法登录。"),
-    ).toBeInTheDocument();
-
-    await user.click(
-      await screen.findByRole("button", { name: "使用飞书账号登录" }),
-    );
-    expect(externalAssignSpy).toHaveBeenCalledWith(
-      "/api/v1/auth/feishu/authorize?return_to=%2Fchat",
-    );
   });
 
   it("全部登录开关关闭时渲染 EmptyState 兜底提示联系 IT 管理员", async () => {
@@ -478,7 +358,6 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: false,
             mock_enabled: false,
           });
@@ -511,7 +390,6 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: true,
             mock_enabled: true,
           });
@@ -586,96 +464,6 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
     expect(within(accountMenu).getByText("部门管理员")).toBeInTheDocument();
   });
 
-  it.each(["__proto__", "constructor", "toString"])(
-    "URL ?error=%s 原型属性参数不会导致登录页白屏崩溃并展示受控中文兜底文案",
-    async (errorParam) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: RequestInfo | URL) => {
-          const url = getRequestUrl(input);
-          if (url.endsWith("/auth/me")) {
-            return jsonResponse({ detail: "not_authenticated" }, 401);
-          }
-          if (url.endsWith("/auth/providers")) {
-            return jsonResponse(LOCAL_ONLY_PROVIDERS);
-          }
-          throw new Error(`Unexpected request: ${url}`);
-        }),
-      );
-
-      renderApp(`/login?error=${encodeURIComponent(errorParam)}`);
-
-      expect(
-        await screen.findByRole("heading", { name: "登录工作台" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText("登录未能完成，请重试或联系企业 IT 管理员。"),
-      ).toBeInTheDocument();
-    },
-  );
-
-  it("飞书外跳后经 bfcache pageshow 返回，或外跳同步抛错时均自动解锁登录按钮", async () => {
-    let shouldThrow = true;
-    const externalAssignSpy = vi
-      .spyOn(authBrowserNavigation, "assign")
-      .mockImplementation(() => {
-        if (shouldThrow) {
-          throw new Error("navigation blocked");
-        }
-      });
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = getRequestUrl(input);
-        if (url.endsWith("/auth/me")) {
-          return jsonResponse({ detail: "not_authenticated" }, 401);
-        }
-        if (url.endsWith("/auth/providers")) {
-          return jsonResponse({
-            feishu_enabled: true,
-            local_login_enabled: true,
-            mock_enabled: false,
-          });
-        }
-        throw new Error(`Unexpected request: ${url}`);
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderApp("/login");
-    const feishuButton = await screen.findByRole("button", {
-      name: "使用飞书账号登录",
-    });
-
-    // 1. 同步抛错：必须立即释放锁定与 loading，展示错误提示并允许重试。
-    await user.click(feishuButton);
-    expect(
-      await screen.findByText("无法跳转至飞书登录页，请检查浏览器设置后重试。"),
-    ).toBeInTheDocument();
-    expect(feishuButton).toBeEnabled();
-    expect(feishuButton).not.toHaveAttribute("aria-busy", "true");
-
-    // 2. 正常外跳进入 loading 后，模拟浏览器后退触发 bfcache pageshow(persisted=true) 恢复按钮。
-    shouldThrow = false;
-    await user.click(feishuButton);
-    expect(feishuButton).toBeDisabled();
-    expect(feishuButton).toHaveAttribute("aria-busy", "true");
-
-    act(() => {
-      const pageShowEvent = new Event("pageshow");
-      Object.defineProperty(pageShowEvent, "persisted", { value: true });
-      window.dispatchEvent(pageShowEvent);
-    });
-
-    expect(feishuButton).toBeEnabled();
-    expect(feishuButton).not.toHaveAttribute("aria-busy", "true");
-
-    // 解锁后可再次点击触发外跳。
-    await user.click(feishuButton);
-    expect(externalAssignSpy).toHaveBeenCalledTimes(3);
-  });
-
   it("Mock 快捷登录失败时展示中文错误（含停用账号定制文案）并解除卡片禁用", async () => {
     let loginErrorDetail = "mock_user_not_found";
     let loginStatus = 404;
@@ -688,7 +476,6 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: false,
             mock_enabled: true,
           });
@@ -727,7 +514,7 @@ describe("企业登录页动态状态机（飞书 SSO + Mock 快捷切换 + 应�
   });
 });
 
-describe("认证流程与本地应急登录", () => {
+describe("认证流程与本地账号登录", () => {
   it("支持失焦校验、输入清除错误、密码显隐切换及提交聚焦首个错误字段", async () => {
     vi.stubGlobal(
       "fetch",
@@ -1647,11 +1434,6 @@ describe("认证流程与本地应急登录", () => {
 
   it.each([
     {
-      expectedHeading: "飞书企业身份托管",
-      provider: "feishu" as const,
-      title: "飞书单点登录账号仅展示只读安全说明，隐藏本地改密表单",
-    },
-    {
       expectedHeading: "非生产 Mock 体验账号",
       provider: "mock" as const,
       title: "Mock 体验账号仅展示只读安全说明，隐藏本地改密表单",
@@ -1706,7 +1488,6 @@ describe("测试环境账号选择登录", () => {
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: true,
             mock_enabled: true,
           });
@@ -1773,7 +1554,6 @@ describe("测试环境账号选择登录", () => {
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: true,
             mock_enabled: true,
           });
@@ -2155,7 +1935,6 @@ describe("全站三级角色与分级路由守卫", () => {
         }
         if (url.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: false,
             mock_enabled: true,
           });

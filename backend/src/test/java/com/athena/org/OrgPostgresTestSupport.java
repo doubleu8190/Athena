@@ -1,17 +1,10 @@
 package com.athena.org;
 
 
-import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.AuthService;
-import com.athena.config.properties.FeishuProperties;
-import com.athena.org.client.FeishuClient;
-import com.athena.org.client.FeishuClientTestFactory;
 import com.athena.org.controller.OrgController;
 import com.athena.org.enums.DepartmentStatus;
 import com.athena.org.mapper.DepartmentMapper;
@@ -70,27 +63,22 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.RestClient;
 
 /**
- * org 模块真实 PostgreSQL 隔离 Schema + Spring 事务代理 + MockRestServiceServer 集成测试支撑类（零 Mock / 零 Proxy）。
+ * org 模块真实 PostgreSQL 隔离 Schema + Spring 事务代理集成测试支撑类（零 Mock / 零 Proxy）。
  */
 public final class OrgPostgresTestSupport {
 
     public static final Instant DEFAULT_NOW = Instant.parse("2026-04-01T10:00:00Z");
-    public static final String FEISHU_TEST_BASE_URL = "https://open.feishu.cn";
 
     private static final String REQUIRE_POSTGRES_PROPERTY = "athena.it.require-postgres";
     private static final String REQUIRE_POSTGRES_ENV = "ATHENA_IT_REQUIRE_POSTGRES";
@@ -108,9 +96,6 @@ public final class OrgPostgresTestSupport {
             DeptAdminScopeMapper deptAdminScopeMapper,
             AuthSessionMapper authSessionMapper,
             AuthSessionPort authSessionPort,
-            FeishuProperties feishuProperties,
-            FeishuClient feishuClient,
-            MockRestServiceServer feishuServer,
             OrgService orgService,
             StatementCounter statementCounter) {}
 
@@ -145,8 +130,6 @@ public final class OrgPostgresTestSupport {
                 UserDepartmentMapper userDepartmentMapper,
                 DeptAdminScopeMapper deptAdminScopeMapper,
                 AuthSessionPort authSessionPort,
-                FeishuClient feishuClient,
-                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new OrgService(
                     userMapper,
@@ -154,18 +137,15 @@ public final class OrgPostgresTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    feishuClient,
-                    transactionTemplate,
                     clock);
         }
     }
 
     public static void withIsolatedSchema(String prefix, PgOrgAction action) throws Exception {
-        withIsolatedSchema(prefix, DEFAULT_NOW, false, action);
+        withIsolatedSchema(prefix, DEFAULT_NOW, action);
     }
 
-    public static void withIsolatedSchema(
-            String prefix, Instant now, boolean feishuEnabled, PgOrgAction action)
+    public static void withIsolatedSchema(String prefix, Instant now, PgOrgAction action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -225,28 +205,10 @@ public final class OrgPostgresTestSupport {
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
             Clock clock = Clock.fixed(now, ZoneOffset.UTC);
 
-            FeishuProperties feishuProps =
-                    TestProperties.feishu()
-                            .enabled(feishuEnabled)
-                            .baseUrl(FEISHU_TEST_BASE_URL)
-                            .pageSize(50)
-                            .appId("cli_org_test")
-                            .appSecret("sec_org_test")
-                            .redirectUri("http://localhost:3000/auth/feishu/callback")
-                            .build();
-
-            RestClient.Builder restBuilder = RestClient.builder().baseUrl(FEISHU_TEST_BASE_URL);
-            MockRestServiceServer feishuServer =
-                    MockRestServiceServer.bindTo(restBuilder).ignoreExpectOrder(true).build();
-            FeishuClient feishuClient =
-                    FeishuClientTestFactory.create(
-                            feishuProps, restBuilder.build(), FEISHU_TEST_BASE_URL, clock);
-
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
-                appCtx.registerBean(FeishuClient.class, () -> feishuClient);
                 appCtx.registerBean(UserMapper.class, () -> sqlSession.getMapper(UserMapper.class));
                 appCtx.registerBean(
                         DepartmentMapper.class, () -> sqlSession.getMapper(DepartmentMapper.class));
@@ -274,9 +236,6 @@ public final class OrgPostgresTestSupport {
                                 appCtx.getBean(DeptAdminScopeMapper.class),
                                 appCtx.getBean(AuthSessionMapper.class),
                                 appCtx.getBean(AuthSessionPort.class),
-                                feishuProps,
-                                feishuClient,
-                                feishuServer,
                                 appCtx.getBean(OrgService.class),
                                 statementCounter);
                 action.run(ctx);
@@ -309,8 +268,6 @@ public final class OrgPostgresTestSupport {
                 UserRole.SUPER_ADMIN,
                 UserStatus.ACTIVE,
                 AuthProvider.LOCAL,
-                null,
-                null,
                 null);
         seedActiveSession(ctx, sessionId, userId);
         Instant now = ctx.clock().instant();
@@ -337,16 +294,13 @@ public final class OrgPostgresTestSupport {
             UserRole role,
             UserStatus status,
             AuthProvider provider,
-            String employeeNo,
-            String externalUnionId,
-            String externalOpenId) {
+            String employeeNo) {
         Timestamp ts = Timestamp.from(ctx.clock().instant());
         ctx.jdbc()
                 .update(
                         "INSERT INTO users (id, email, password_hash, display_name, status, role,"
-                                + " auth_provider, employee_no, external_union_id,"
-                                + " external_open_id, created_at, updated_at)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                + " auth_provider, employee_no, created_at, updated_at)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         id,
                         email,
                         "argon2id_test_placeholder",
@@ -355,8 +309,6 @@ public final class OrgPostgresTestSupport {
                         role.value(),
                         provider.value(),
                         employeeNo,
-                        externalUnionId,
-                        externalOpenId,
                         ts,
                         ts);
     }
@@ -387,8 +339,8 @@ public final class OrgPostgresTestSupport {
         ctx.jdbc()
                 .update(
                         "INSERT INTO departments (id, external_id, parent_id, name, path,"
-                                + " sort_order, status, last_synced_at, created_at, updated_at)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                + " sort_order, status, created_at, updated_at)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         id,
                         externalId,
                         parentId,
@@ -396,7 +348,6 @@ public final class OrgPostgresTestSupport {
                         path,
                         sortOrder != null ? sortOrder : 0,
                         status.value(),
-                        ts,
                         ts,
                         ts);
     }
@@ -422,53 +373,6 @@ public final class OrgPostgresTestSupport {
                         departmentId,
                         includeSub,
                         Timestamp.from(ctx.clock().instant()));
-    }
-
-    public static void expectFeishuTenantToken(MockRestServiceServer server) {
-        server.expect(
-                        requestTo(
-                                FEISHU_TEST_BASE_URL
-                                        + "/open-apis/auth/v3/tenant_access_token/internal"))
-                .andExpect(method(HttpMethod.POST))
-                .andRespond(
-                        withSuccess(
-                                "{\"code\":0,\"tenant_access_token\":\"t_test\",\"expire\":7200}",
-                                MediaType.APPLICATION_JSON));
-    }
-
-    public static void expectFeishuDepartments(MockRestServiceServer server, String itemsJson) {
-        server.expect(
-                        requestTo(
-                                FEISHU_TEST_BASE_URL
-                                        + "/open-apis/contact/v3/departments/0/children"
-                                        + "?department_id_type=open_department_id"
-                                        + "&fetch_child=true&page_size=50"))
-                .andExpect(method(HttpMethod.GET))
-                .andRespond(
-                        withSuccess(
-                                "{\"code\":0,\"data\":{\"has_more\":false,\"items\":"
-                                        + itemsJson
-                                        + "}}",
-                                MediaType.APPLICATION_JSON));
-    }
-
-    public static void expectFeishuDepartmentUsers(
-            MockRestServiceServer server, String departmentExternalId, String itemsJson) {
-        server.expect(
-                        requestTo(
-                                FEISHU_TEST_BASE_URL
-                                        + "/open-apis/contact/v3/users/find_by_department"
-                                        + "?department_id="
-                                        + departmentExternalId
-                                        + "&department_id_type=open_department_id"
-                                        + "&user_id_type=open_id&page_size=50"))
-                .andExpect(method(HttpMethod.GET))
-                .andRespond(
-                        withSuccess(
-                                "{\"code\":0,\"data\":{\"has_more\":false,\"items\":"
-                                        + itemsJson
-                                        + "}}",
-                                MediaType.APPLICATION_JSON));
     }
 
     private static boolean ensurePostgresReachable(String url, String user, String pass) {

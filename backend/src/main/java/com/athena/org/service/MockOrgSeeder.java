@@ -183,7 +183,6 @@ public class MockOrgSeeder implements ApplicationRunner {
             dept.setPath(seed.path());
             dept.setSortOrder(seed.orderIndex());
             dept.setStatus(DepartmentStatus.ACTIVE);
-            dept.setLastSyncedAt(now);
             dept.setCreatedAt(now);
             dept.setUpdatedAt(now);
             departmentMapper.insert(dept);
@@ -205,7 +204,6 @@ public class MockOrgSeeder implements ApplicationRunner {
             user.setAuthProvider(AuthProvider.MOCK);
             user.setEmployeeNo(seed.employeeNo());
             user.setJobTitle(seed.jobTitle());
-            user.setLastSyncedAt(now);
             user.setCreatedAt(now);
             user.setUpdatedAt(now);
             userMapper.insert(user);

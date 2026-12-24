@@ -19,7 +19,6 @@ public final class AuthModels {
         }
 
         public record AuthProvidersResponse(
-                        boolean feishuEnabled,
                         boolean localLoginEnabled,
                         boolean mockEnabled) {
         }

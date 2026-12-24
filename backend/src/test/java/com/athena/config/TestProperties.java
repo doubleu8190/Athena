@@ -5,7 +5,6 @@ import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.common.enums.SandboxMode;
 import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.EvalProperties;
-import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
@@ -52,14 +51,6 @@ public final class TestProperties {
 
     public static EvalBuilder eval(EvalProperties base) {
         return new EvalBuilder(base != null ? base : EvalProperties.defaults());
-    }
-
-    public static FeishuBuilder feishu() {
-        return new FeishuBuilder(FeishuProperties.defaults());
-    }
-
-    public static FeishuBuilder feishu(FeishuProperties base) {
-        return new FeishuBuilder(base != null ? base : FeishuProperties.defaults());
     }
 
     public static GuardrailsBuilder guardrails() {
@@ -350,58 +341,6 @@ public final class TestProperties {
 
         public EvalProperties build() {
             return new EvalProperties(enabled, maxConcurrency, gradingMaxConcurrency, pollIntervalMs, reclaimIntervalMs, defaultTrialTimeoutSeconds, defaultGradingTimeoutSeconds, inputCostPer1mTokensUsd, outputCostPer1mTokensUsd, defaultToolExecutionMode);
-        }
-    }
-
-    public static final class FeishuBuilder {
-        private boolean enabled;
-        private String baseUrl;
-        private int pageSize;
-        private String appId;
-        private String appSecret;
-        private String redirectUri;
-
-        private FeishuBuilder(FeishuProperties base) {
-            this.enabled = base.enabled();
-            this.baseUrl = base.baseUrl();
-            this.pageSize = base.pageSize();
-            this.appId = base.appId();
-            this.appSecret = base.appSecret();
-            this.redirectUri = base.redirectUri();
-        }
-
-        public FeishuBuilder enabled(boolean enabled) {
-            this.enabled = enabled;
-            return this;
-        }
-
-        public FeishuBuilder baseUrl(String baseUrl) {
-            this.baseUrl = baseUrl;
-            return this;
-        }
-
-        public FeishuBuilder pageSize(int pageSize) {
-            this.pageSize = pageSize;
-            return this;
-        }
-
-        public FeishuBuilder appId(String appId) {
-            this.appId = appId;
-            return this;
-        }
-
-        public FeishuBuilder appSecret(String appSecret) {
-            this.appSecret = appSecret;
-            return this;
-        }
-
-        public FeishuBuilder redirectUri(String redirectUri) {
-            this.redirectUri = redirectUri;
-            return this;
-        }
-
-        public FeishuProperties build() {
-            return new FeishuProperties(enabled, baseUrl, pageSize, appId, appSecret, redirectUri);
         }
     }
 

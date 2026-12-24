@@ -58,7 +58,6 @@ function installShellFetch(options: ShellFetchOptions = {}) {
       }
       if (url.pathname.endsWith("/auth/providers") && method === "GET") {
         return jsonResponse({
-          feishu_enabled: false,
           local_login_enabled: true,
           mock_enabled: false,
         });

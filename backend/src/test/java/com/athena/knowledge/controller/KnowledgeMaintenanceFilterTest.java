@@ -28,8 +28,7 @@ class KnowledgeMaintenanceFilterTest {
         for (String spec : java.util.List.of(
                 "GET /api/v1/knowledge-bases/kb/search",
                 "POST /api/v1/knowledge-bases/kb/search",
-                "POST /api/v1/auth/login",
-                "GET /api/v1/auth/feishu/callback")) {
+                "POST /api/v1/auth/login")) {
             String[] parts = spec.split(" ", 2);
             var chain = new MockFilterChain();
             var request = new MockHttpServletRequest(parts[0], parts[1]);

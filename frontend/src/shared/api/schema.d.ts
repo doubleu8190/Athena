@@ -342,26 +342,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/org/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Feishu Org
-         * @description 手动触发飞书通讯录组织树同步；未启用飞书时返回 409 feishu_not_enabled。
-         */
-        post: operations["sync_feishu_org_api_v1_admin_org_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/org/users": {
         parameters: {
             query?: never;
@@ -900,46 +880,6 @@ export interface paths {
         patch: operations["batch_update_admin_tool_approval_api_v1_admin_tools_batch_approval_patch"];
         trace?: never;
     };
-    "/api/v1/auth/feishu/authorize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Feishu Authorize
-         * @description 校验站内回跳路径并写入一次性 state，302 跳转至飞书 OAuth 授权页。
-         */
-        get: operations["feishu_authorize_api_v1_auth_feishu_authorize_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/feishu/callback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Feishu Callback
-         * @description 原子消费 state、换取飞书用户身份、同步本地记录并签发同源 Cookie 后 302 跳转。
-         */
-        get: operations["feishu_callback_api_v1_auth_feishu_callback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -1113,7 +1053,7 @@ export interface paths {
         };
         /**
          * Providers
-         * @description 返回当前部署开启的认证入口（飞书 SSO、本地应急登录、非生产 Mock）。
+         * @description 返回当前部署开启的认证入口（本地账号登录、非生产 Mock）。
          */
         get: operations["providers_api_v1_auth_providers_get"];
         put?: never;
@@ -2198,17 +2138,15 @@ export interface components {
         };
         /**
          * AuthProvider
-         * @description 用户身份认证来源：本地应急账号、飞书原生 SSO 或非生产 Mock 账号。
+         * @description 用户身份认证来源：本地账号或非生产 Mock 账号。
          * @enum {string}
          */
-        AuthProvider: "local" | "feishu" | "mock";
+        AuthProvider: "local" | "mock";
         /**
          * AuthProvidersResponse
          * @description 当前部署启用的登录入口能力声明。
          */
         AuthProvidersResponse: {
-            /** Feishu Enabled */
-            feishu_enabled: boolean;
             /** Local Login Enabled */
             local_login_enabled: boolean;
             /** Mock Enabled */
@@ -2463,8 +2401,6 @@ export interface components {
             /** Path */
             path: string;
             status: components["schemas"]["DepartmentStatus"];
-            /** Last Synced At */
-            last_synced_at: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -2503,27 +2439,6 @@ export interface components {
          * @enum {string}
          */
         DocumentState: "queued" | "processing" | "ready" | "failed";
-        /**
-         * FeishuSyncResponse
-         * @description 手动触发飞书通讯录同步结果。
-         */
-        FeishuSyncResponse: {
-            /** Departments Archived */
-            departments_archived: number;
-            /** Departments Upserted */
-            departments_upserted: number;
-            /** Sessions Revoked */
-            sessions_revoked: number;
-            /**
-             * Synced At
-             * Format: date-time
-             */
-            synced_at: string;
-            /** Users Disabled */
-            users_disabled: number;
-            /** Users Upserted */
-            users_upserted: number;
-        };
         /**
          * FileRefPartResponse
          * @description 文件引用内容块。
@@ -2807,7 +2722,7 @@ export interface components {
         };
         /**
          * LoginRequest
-         * @description 本地应急账号邮箱密码登录请求。
+         * @description 本地账号邮箱密码登录请求。
          */
         LoginRequest: {
             /** Email */
@@ -3379,8 +3294,6 @@ export interface components {
             id: string;
             /** Job Title */
             job_title: string | null;
-            /** Last Synced At */
-            last_synced_at: string | null;
             /** Managed Department Ids */
             managed_department_ids: string[];
             /** Managed Departments */
@@ -5908,26 +5821,6 @@ export interface operations {
             };
         };
     };
-    sync_feishu_org_api_v1_admin_org_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeishuSyncResponse"];
-                };
-            };
-        };
-    };
     list_users_api_v1_admin_org_users_get: {
         parameters: {
             query?: {
@@ -7006,66 +6899,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminToolBatchApprovalResponse"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    feishu_authorize_api_v1_auth_feishu_authorize_get: {
-        parameters: {
-            query?: {
-                return_to?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            302: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    feishu_callback_api_v1_auth_feishu_callback_get: {
-        parameters: {
-            query?: {
-                code?: string | null;
-                error?: string | null;
-                state?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            302: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -2,8 +2,6 @@ package com.athena.org.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
-import java.util.List;
-import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -36,37 +34,4 @@ public interface UserMapper extends BaseMapper<UserEntity> {
             @Param("userId") String userId,
             @Param("sessionId") String sessionId,
             @Param("now") Instant now);
-
-    default void upsertBatch(List<UserEntity> rows) {
-        if (rows == null || rows.isEmpty()) {
-            return;
-        }
-        upsertBatchInternal(rows);
-    }
-
-    @Insert({
-            "<script>",
-            "INSERT INTO users (id, email, display_name, status, role, auth_provider,",
-            "external_union_id, external_open_id, employee_no, avatar_url, job_title,",
-            "last_synced_at, created_at, updated_at) VALUES",
-            "<foreach collection='rows' item='row' separator=','>",
-            "(#{row.id}, #{row.email}, #{row.displayName}, #{row.status}, #{row.role},",
-            "#{row.authProvider}, #{row.externalUnionId}, #{row.externalOpenId},",
-            "#{row.employeeNo}, #{row.avatarUrl}, #{row.jobTitle}, #{row.lastSyncedAt},",
-            "#{row.createdAt}, #{row.updatedAt})",
-            "</foreach>",
-            "ON CONFLICT (id) DO UPDATE SET",
-            "email = EXCLUDED.email,",
-            "display_name = EXCLUDED.display_name,",
-            "status = EXCLUDED.status,",
-            "external_union_id = EXCLUDED.external_union_id,",
-            "external_open_id = EXCLUDED.external_open_id,",
-            "employee_no = COALESCE(EXCLUDED.employee_no, users.employee_no),",
-            "avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),",
-            "job_title = COALESCE(EXCLUDED.job_title, users.job_title),",
-            "last_synced_at = EXCLUDED.last_synced_at,",
-            "updated_at = EXCLUDED.updated_at",
-            "</script>"
-    })
-    void upsertBatchInternal(@Param("rows") List<UserEntity> rows);
 }

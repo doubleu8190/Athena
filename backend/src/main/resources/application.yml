@@ -60,11 +60,6 @@ athena:
     max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:1800000}
     max-connections: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS:500}
     max-connections-per-user: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS_PER_USER:10}
-  feishu:
-    enabled: ${ATHENA_FEISHU_ENABLED:false}
-    app-id: ${ATHENA_FEISHU_APP_ID:}
-    app-secret: ${ATHENA_FEISHU_APP_SECRET:}
-    redirect-uri: ${ATHENA_FEISHU_REDIRECT_URI:}
   mcp:
     secret-key: ${ATHENA_MCP_SECRET_KEY:ckgccszE8YW/Rlgghn+30a+WcbWRoEo6AVDsmq6nyHk=}
     secret-key-version: ${ATHENA_MCP_SECRET_KEY_VERSION:1}

@@ -14,13 +14,9 @@ import com.athena.auth.controller.AuthController;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.model.AuthModels;
 import com.athena.auth.service.AuthService;
-import com.athena.auth.service.AuthService;
 import com.athena.auth.service.LoginRateLimiter;
-import com.athena.auth.service.OAuthStateStore;
 import com.athena.security.model.AuthSessionPort;
 import com.athena.config.AthenaProperties;
-import com.athena.config.properties.FeishuProperties;
-import com.athena.org.client.FeishuClient;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
@@ -126,19 +122,6 @@ class AuthPrecheckFilterPostgresIntegrationTest {
         }
 
         @Bean
-        FeishuClient feishuClient(Clock clock) {
-            return new FeishuClient(FeishuProperties.defaults(), clock);
-        }
-
-        @Bean
-        OAuthStateStore oauthStateStore(
-                ObjectProvider<StringRedisTemplate> redisProvider,
-                AthenaProperties properties,
-                Clock clock) {
-            return new OAuthStateStore(redisProvider, properties, clock);
-        }
-
-        @Bean
         LoginRateLimiter loginRateLimiter(
                 ObjectProvider<StringRedisTemplate> redisProvider,
                 AthenaProperties properties,
@@ -158,8 +141,6 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                 UserDepartmentMapper userDepartmentMapper,
                 DeptAdminScopeMapper deptAdminScopeMapper,
                 AuthSessionPort authSessionPort,
-                FeishuClient feishuClient,
-                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new OrgService(
                     userMapper,
@@ -167,8 +148,6 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    feishuClient,
-                    transactionTemplate,
                     clock);
         }
 
@@ -177,23 +156,17 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                 UserMapper userMapper,
                 AuthSessionMapper authSessionMapper,
                 OrgService orgService,
-                FeishuClient feishuClient,
-                OAuthStateStore oauthStateStore,
                 LoginRateLimiter loginRateLimiter,
                 Argon2PasswordHasher passwordHasher,
                 AthenaProperties properties,
-                TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new AuthService(
                     userMapper,
                     authSessionMapper,
                     orgService,
-                    feishuClient,
-                    oauthStateStore,
                     loginRateLimiter,
                     passwordHasher,
                     properties,
-                    transactionTemplate,
                     clock);
         }
 

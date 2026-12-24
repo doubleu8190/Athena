@@ -86,7 +86,6 @@ function installSimplePromptFetch(main: SystemPromptVersion) {
         }
         if (url.pathname.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: true,
             mock_enabled: false,
           });

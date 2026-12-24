@@ -619,7 +619,6 @@ describe("知识库目录", () => {
         parent_id: "dept-root",
         path: "/dept-root/dept-fin/",
         status: "active",
-        last_synced_at: "2026-11-24T00:00:00Z",
         updated_at: "2026-11-24T00:00:00Z",
       },
       {
@@ -631,7 +630,6 @@ describe("知识库目录", () => {
         parent_id: "dept-root",
         path: "/dept-root/dept-rd/",
         status: "active",
-        last_synced_at: "2026-11-24T00:00:00Z",
         updated_at: "2026-11-24T00:00:00Z",
       },
       {
@@ -643,7 +641,6 @@ describe("知识库目录", () => {
         parent_id: "dept-root",
         path: "/dept-root/dept-hr/",
         status: "active",
-        last_synced_at: "2026-11-24T00:00:00Z",
         updated_at: "2026-11-24T00:00:00Z",
       },
     ];
@@ -1111,7 +1108,6 @@ describe("知识库目录", () => {
                 parent_id: "dept-root",
                 path: "/dept-root/dept-fin/",
                 status: "active",
-                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
               {
@@ -1123,7 +1119,6 @@ describe("知识库目录", () => {
                 parent_id: "dept-root",
                 path: "/dept-root/dept-rd/",
                 status: "active",
-                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
             ],
@@ -1293,7 +1288,6 @@ describe("知识库目录", () => {
                 parent_id: "dept-root",
                 path: "/dept-root/dept-fin/",
                 status: "active",
-                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
               {
@@ -1305,7 +1299,6 @@ describe("知识库目录", () => {
                 parent_id: "dept-root",
                 path: "/dept-root/dept-rd/",
                 status: "active",
-                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
             ],

@@ -385,14 +385,13 @@ public final class McpPostgresTestSupport {
                 ctx.jdbc()
                                 .update(
                                                 "INSERT INTO departments (id, external_id, parent_id, name, path,"
-                                                                + " sort_order, status, last_synced_at, created_at, updated_at)"
-                                                                + " VALUES (?, ?, NULL, ?, ?, 0, ?, ?, ?, ?)",
+                                                                + " sort_order, status, created_at, updated_at)"
+                                                                + " VALUES (?, ?, NULL, ?, ?, 0, ?, ?, ?)",
                                                 id,
                                                 "ext_" + id,
                                                 name,
                                                 "/" + id + "/",
                                                 DepartmentStatus.ACTIVE.value(),
-                                                ts,
                                                 ts,
                                                 ts);
         }

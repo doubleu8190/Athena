@@ -142,7 +142,6 @@ java -jar backend/target/athena-backend-0.1.0-SNAPSHOT.jar \
 ```bash
 docker compose run --rm backend cli bootstrap-super-admin --email=admin@example.com --password-stdin
 docker compose run --rm backend cli promote-admin --email=alice@example.com
-docker compose run --rm backend cli sync-feishu-org
 docker compose run --rm backend cli file-maintenance
 ```
 

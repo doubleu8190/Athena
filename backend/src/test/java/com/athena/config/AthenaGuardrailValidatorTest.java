@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.athena.common.enums.SandboxMode;
-import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.RedisProperties;
 import com.athena.config.properties.SandboxProperties;
@@ -45,7 +44,6 @@ class AthenaGuardrailValidatorTest {
                                 validProductionProps(),
                                 GuardrailsProperties.defaults(),
                                 validRedisProps(),
-                                FeishuProperties.defaults(),
                                 localSandbox,
                                 new MockEnvironment())
                                 .validate());
@@ -61,7 +59,6 @@ class AthenaGuardrailValidatorTest {
                                 validProductionProps(),
                                 GuardrailsProperties.defaults(),
                                 validRedisProps(),
-                                FeishuProperties.defaults(),
                                 missingToken,
                                 new MockEnvironment())
                                 .validate());
@@ -72,7 +69,6 @@ class AthenaGuardrailValidatorTest {
                         validProductionProps(),
                         GuardrailsProperties.defaults(),
                         validRedisProps(),
-                        FeishuProperties.defaults(),
                         validSandboxProps(),
                         new MockEnvironment())
                         .validate());

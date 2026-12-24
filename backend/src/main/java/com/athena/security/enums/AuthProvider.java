@@ -10,7 +10,6 @@ import com.fasterxml.jackson.annotation.JsonValue;
  */
 public enum AuthProvider implements CodedEnum {
     LOCAL("local"),
-    FEISHU("feishu"),
     MOCK("mock");
 
     @EnumValue

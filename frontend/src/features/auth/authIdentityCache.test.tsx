@@ -104,7 +104,6 @@ function emptySessions(url: URL): Response {
 }
 
 const LOCAL_ONLY_PROVIDERS = {
-  feishu_enabled: false,
   local_login_enabled: true,
   mock_enabled: false,
 };
@@ -1145,7 +1144,6 @@ describe("认证身份缓存隔离", () => {
         }
         if (url.pathname.endsWith("/auth/providers")) {
           return jsonResponse({
-            feishu_enabled: false,
             local_login_enabled: false,
             mock_enabled: true,
           });

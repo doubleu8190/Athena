@@ -114,20 +114,8 @@ export async function loginThroughUi(
     page.getByRole("heading", { level: 1, name: "登录工作台" }),
   ).toBeVisible();
 
-  // 等待登录配置加载完成（出现折叠触发按钮或直接展开的邮箱输入框），避免骨架屏阶段误判。
-  const localToggle = page.getByRole("button", {
-    name: "管理员 / 应急邮箱密码登录",
-  });
   const emailInput = page.getByLabel("工作邮箱");
-  await expect(localToggle.or(emailInput)).toBeVisible();
-
-  // 当飞书 SSO 或 Mock 模式启用时，本地应急邮箱密码表单默认折叠，需先展开后再填表登录。
-  if (await localToggle.isVisible()) {
-    const expanded = await localToggle.getAttribute("aria-expanded");
-    if (expanded !== "true") {
-      await localToggle.click();
-    }
-  }
+  await expect(emailInput).toBeVisible();
 
   await emailInput.fill(account.email);
   await page.getByLabel("密码", { exact: true }).fill(account.password);

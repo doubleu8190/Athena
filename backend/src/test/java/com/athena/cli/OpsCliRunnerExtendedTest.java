@@ -1,8 +1,5 @@
 package com.athena.cli;
 
-import com.athena.config.properties.FeishuProperties;
-
-
 import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -12,7 +9,6 @@ import com.athena.auth.service.AuthService;
 import com.athena.config.AthenaProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.file.mapper.SessionFileMapper;
-import com.athena.org.client.FeishuClient;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
@@ -102,7 +98,6 @@ class OpsCliRunnerExtendedTest {
 
             OpsCliRunner runner = new OpsCliRunner(
                     ctx.authService(),
-                    ctx.orgService(),
                     new ObjectStorageService(StorageProperties.defaults()),
                     ctx.sessionFileMapper(),
                     ctx.clock(),
@@ -262,7 +257,6 @@ class OpsCliRunnerExtendedTest {
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
             OpsCliRunner runner = new OpsCliRunner(
                     ctx.authService(),
-                    ctx.orgService(),
                     storage,
                     ctx.sessionFileMapper(),
                     maintenanceClock,
@@ -336,7 +330,6 @@ class OpsCliRunnerExtendedTest {
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
             OpsCliRunner runner = new OpsCliRunner(
                     ctx.authService(),
-                    ctx.orgService(),
                     storage,
                     ctx.sessionFileMapper(),
                     maintenanceClock,
@@ -527,10 +520,8 @@ class OpsCliRunnerExtendedTest {
 
             SqlSessionFactory factory = Objects.requireNonNull(factoryBean.getObject());
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
-            TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
 
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-            FeishuClient feishuClient = new FeishuClient(FeishuProperties.defaults(), clock);
             UserMapper userMapper = sqlSession.getMapper(UserMapper.class);
             AuthSessionMapper authSessionMapper = sqlSession.getMapper(AuthSessionMapper.class);
             OrgService orgService = new OrgService(
@@ -539,19 +530,14 @@ class OpsCliRunnerExtendedTest {
                     sqlSession.getMapper(UserDepartmentMapper.class),
                     sqlSession.getMapper(DeptAdminScopeMapper.class),
                     AuthService.sessionPort(authSessionMapper),
-                    feishuClient,
-                    tx,
                     clock);
             AuthService authService = new AuthService(
                     userMapper,
                     authSessionMapper,
                     orgService,
-                    feishuClient,
-                    null,
                     null,
                     new Argon2PasswordHasher(),
                     new AthenaProperties(),
-                    tx,
                     clock);
 
             action.run(

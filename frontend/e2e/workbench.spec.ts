@@ -3,7 +3,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 const NOW = "2026-11-24T09:00:00Z";
 
 interface MockUserFixture {
-  auth_provider: "mock" | "feishu" | "local";
+  auth_provider: "mock" | "local";
   avatar_url: string | null;
   created_at: string;
   departments: Array<{
@@ -274,7 +274,6 @@ async function installWorkbenchFixtures(
 
     if (path === "/api/v1/auth/providers" && method === "GET") {
       return json(route, {
-        feishu_enabled: false,
         local_login_enabled: true,
         mock_enabled: true,
       });
@@ -1168,7 +1167,6 @@ async function installPhase3Fixtures(
       parent_id: null,
       path: "/dept-root/",
       status: "active",
-      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1180,7 +1178,6 @@ async function installPhase3Fixtures(
       parent_id: "dept-root",
       path: "/dept-root/dept-finance/",
       status: "active",
-      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1192,7 +1189,6 @@ async function installPhase3Fixtures(
       parent_id: "dept-root",
       path: "/dept-root/dept-platform/",
       status: "active",
-      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1204,7 +1200,6 @@ async function installPhase3Fixtures(
       parent_id: "dept-root",
       path: "/dept-root/dept-audit/",
       status: "active",
-      last_synced_at: NOW,
       updated_at: NOW,
     },
   ];

@@ -163,7 +163,6 @@ async function installPersonalSkillsFixtures(
 
     if (path === "/api/v1/auth/providers" && method === "GET") {
       return json(route, {
-        feishu_enabled: false,
         local_login_enabled: true,
         mock_enabled: true,
       });

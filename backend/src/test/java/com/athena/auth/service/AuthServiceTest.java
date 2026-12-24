@@ -1,15 +1,11 @@
 package com.athena.auth.service;
 
-import com.athena.config.TestProperties;
-import com.athena.config.properties.FeishuProperties;
-
 import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
 import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
 import static com.athena.auth.AuthPostgresTestSupport.seedDeptAdminScope;
 import static com.athena.auth.AuthPostgresTestSupport.seedUser;
 import static com.athena.auth.AuthPostgresTestSupport.seedUserDepartment;
 import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchema;
-import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.athena.auth.model.AuthModels;
@@ -17,9 +13,7 @@ import com.athena.auth.model.AuthModels.AuthProvidersResponse;
 import com.athena.auth.model.AuthModels.IssuedAuthResult;
 import com.athena.auth.model.AuthModels.MockUserListResponse;
 import com.athena.auth.model.AuthModels.UserResponse;
-import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
-import com.athena.org.client.FeishuClient;
 import com.athena.security.crypto.Argon2PasswordHasher;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
@@ -41,32 +35,20 @@ class AuthServiceTest {
     void providersAndOfflineInputValidationWorkWithoutDatabase() {
         AthenaProperties props = new AthenaProperties();
         props.setAuthMockEnabled(true);
-        FeishuProperties feishuProps = TestProperties.feishu()
-                .enabled(true)
-                .appId("cli_123")
-                .appSecret("sec_123")
-                .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
-                .build();
 
         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
-        FeishuClient feishuClient = new FeishuClient(feishuProps, clock);
-        OAuthStateStore stateStore = new OAuthStateStore(null, false, Duration.ofSeconds(300), clock);
         LoginRateLimiter rateLimiter = new LoginRateLimiter(null, false, clock);
         AuthService offlineService =
                 new AuthService(
                         null,
                         null,
                         null,
-                        feishuClient,
-                        stateStore,
                         rateLimiter,
                         new Argon2PasswordHasher(),
                         props,
-                        TestTransactionTemplates.passthrough(),
                         clock);
 
         AuthProvidersResponse providers = offlineService.getProviders();
-        assertThat(providers.feishuEnabled()).isTrue();
         assertThat(providers.localLoginEnabled()).isTrue();
         assertThat(providers.mockEnabled()).isTrue();
 
@@ -87,16 +69,6 @@ class AuthServiceTest {
         assertThatThrownBy(() -> offlineService.login("a@b.com", "x".repeat(129), false, "client-1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_credentials");
-
-        // 飞书回调缺参校验
-        String authorizeUrl = offlineService.buildFeishuAuthorizeUrl("/chat");
-        assertThat(authorizeUrl).contains("cli_123").contains("state=");
-        assertThatThrownBy(() -> offlineService.handleFeishuCallback(" ", "st_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_oauth_callback");
-        assertThatThrownBy(() -> offlineService.handleFeishuCallback("code1", "unknown_state"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_oauth_state");
 
         // display_name 离线边界校验
         AuthContext ctx =
@@ -151,7 +123,6 @@ class AuthServiceTest {
                     props.setSessionTtlSeconds(3600);
                     props.setRememberSessionTtlSeconds(7200);
                 },
-                null,
                 ctx -> {
                     String password = "StrongPassword123!";
                     String hash = ctx.passwordHasher().hashPassword(password);
@@ -263,7 +234,6 @@ class AuthServiceTest {
         withIsolatedSchema(
                 "auth_join_path",
                 props -> props.setSessionTtlSeconds(3600),
-                null,
                 ctx -> {
                     Instant now = ctx.clock().instant();
                     seedUser(
@@ -365,70 +335,11 @@ class AuthServiceTest {
     }
 
     @Test
-    void feishuCallbackCreatesUpdatesAndBlocksDisabledUsersViaRealHttpServer() throws Exception {
-        String feishuUserJson =
-                "{\"code\":0,\"data\":{\"union_id\":\"on_1\",\"open_id\":\"ou_1\","
-                        + "\"name\":\"Alice\\u0000\",\"enterprise_email\":\"alice@feishu.corp\","
-                        + "\"avatar_url\":\"https://avatar.example/1\","
-                        + "\"employee_no\":\"E001\",\"job_title\":\"Engineer\"}}";
-
-        withIsolatedSchemaAndFeishu(
-                "auth_feishu_cb",
-                props -> {},
-                TestProperties.feishu()
-                        .enabled(true)
-                        .appId("cli_test")
-                        .appSecret("sec_test")
-                        .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
-                        .build(),
-                feishuUserJson,
-                (ctx, feishu) -> {
-                    String state1 = ctx.oauthStateStore().issue("feishu", "/chat");
-                    AuthService.FeishuCallbackResult created =
-                            ctx.authService().handleFeishuCallback("code_1", state1);
-                    assertThat(created.returnTo()).isEqualTo("/chat");
-                    assertThat(created.issued().user().displayName()).isEqualTo("Alice");
-                    assertThat(created.issued().user().authProvider()).isEqualTo(AuthProvider.FEISHU);
-                    String feishuUserId = created.issued().user().id();
-
-                    // 再次登录更新已有飞书账号
-                    feishu.userInfoJson()
-                            .set(
-                                    "{\"code\":0,\"data\":{\"union_id\":\"on_1\",\"open_id\":\"ou_1\","
-                                            + "\"name\":\"Alice Updated\",\"enterprise_email\":\"alice@feishu.corp\","
-                                            + "\"avatar_url\":\"https://avatar.example/2\","
-                                            + "\"employee_no\":\"E001\",\"job_title\":\"Staff\"}}");
-                    String state2 = ctx.oauthStateStore().issue("feishu", "/workspace");
-                    AuthService.FeishuCallbackResult updated =
-                            ctx.authService().handleFeishuCallback("code_2", state2);
-                    assertThat(updated.issued().user().id()).isEqualTo(feishuUserId);
-                    assertThat(updated.issued().user().displayName()).isEqualTo("Alice Updated");
-
-                    // 停用该用户后再次回调应吊销所有会话并抛出 403 user_disabled
-                    ctx.jdbc()
-                            .update(
-                                    "UPDATE users SET status = 'disabled' WHERE id = ?",
-                                    feishuUserId);
-                    String state3 = ctx.oauthStateStore().issue("feishu", "/");
-                    assertThatThrownBy(
-                                    () -> ctx.authService().handleFeishuCallback("code_3", state3))
-                            .isInstanceOf(DomainException.class)
-                            .hasMessage("user_disabled")
-                            .extracting(e -> ((DomainException) e).getStatus())
-                            .isEqualTo(HttpStatus.FORBIDDEN);
-
-                    assertThat(ctx.authService().authenticate(created.issued().token())).isNull();
-                    assertThat(ctx.authService().authenticate(updated.issued().token())).isNull();
-                });
-    }
-
-    @Test
     void profileUpdateChangePasswordMockLoginBootstrapAndPromotePersistInRealPostgres()
             throws Exception {
         withIsolatedSchema(
                 "auth_profile_ops",
                 props -> props.setAuthMockEnabled(true),
-                null,
                 ctx -> {
                     String oldPass = "OldPassword123!";
                     String hash = ctx.passwordHasher().hashPassword(oldPass);
@@ -441,16 +352,6 @@ class AuthServiceTest {
                             UserRole.DEPT_ADMIN,
                             UserStatus.ACTIVE,
                             AuthProvider.LOCAL,
-                            DEFAULT_NOW);
-                    seedUser(
-                            ctx.jdbc(),
-                            "u_feishu",
-                            "feishu@corp.com",
-                            null,
-                            "Feishu User",
-                            UserRole.MEMBER,
-                            UserStatus.ACTIVE,
-                            AuthProvider.FEISHU,
                             DEFAULT_NOW);
                     seedUser(
                             ctx.jdbc(),
@@ -507,22 +408,22 @@ class AuthServiceTest {
                     assertThat(ctx.authService().authenticate(sess2.token())).isNull();
 
                     // 非本地用户不支持改密
-                    AuthContext feishuCtx =
+                    AuthContext mockCtx =
                             new AuthContext(
                                     new AuthUser(
-                                            "u_feishu",
-                                            "feishu@corp.com",
-                                            "Feishu User",
+                                            "u_mock_active",
+                                            "mock1@mock.local",
+                                            "Mock Active",
                                             UserStatus.ACTIVE,
                                             UserRole.MEMBER,
-                                            AuthProvider.FEISHU,
+                                            AuthProvider.MOCK,
                                             null,
                                             null,
                                             DEFAULT_NOW,
                                             DEFAULT_NOW),
-                                    "ses_f");
+                                    "ses_m");
                     assertThatThrownBy(
-                                    () -> ctx.authService().changePassword(feishuCtx, "any", "NewPassword123!"))
+                                    () -> ctx.authService().changePassword(mockCtx, "any", "NewPassword123!"))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("password_change_not_supported");
 
@@ -540,9 +441,9 @@ class AuthServiceTest {
                     MockUserListResponse testAccounts = ctx.authService().listTestAccounts();
                     assertThat(testAccounts.items())
                             .extracting(i -> i.id())
-                            .containsExactlyInAnyOrder("u_local", "u_feishu", "u_mock_active");
+                            .containsExactlyInAnyOrder("u_local", "u_mock_active");
                     assertThat(ctx.authService().testLogin(" u_local ").user().id()).isEqualTo("u_local");
-                    assertThat(ctx.authService().testLogin("u_feishu").user().id()).isEqualTo("u_feishu");
+                    assertThat(ctx.authService().testLogin("u_mock_active").user().id()).isEqualTo("u_mock_active");
                     assertThatThrownBy(() -> ctx.authService().testLogin("u_mock_disabled"))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("invalid_credentials");
@@ -563,7 +464,7 @@ class AuthServiceTest {
                     assertThat(resetAdmin.user().displayName()).isEqualTo("Boss");
 
                     assertThatThrownBy(
-                                    () -> ctx.authService().bootstrapSuperAdmin("feishu@corp.com", "SuperSecret456!", "X"))
+                                    () -> ctx.authService().bootstrapSuperAdmin("mock1@mock.local", "SuperSecret456!", "X"))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("admin_promotion_unavailable");
 

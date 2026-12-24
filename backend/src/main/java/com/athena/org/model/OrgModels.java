@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 组织架构、部门分权管理与飞书同步模型与 DTO 集合。
+ * 组织架构与部门分权管理模型与 DTO 集合。
  */
 public final class OrgModels {
 
@@ -28,7 +28,6 @@ public final class OrgModels {
                         int sortOrder,
                         DepartmentStatus status,
                         long userCount,
-                        Instant lastSyncedAt,
                         Instant createdAt,
                         Instant updatedAt) {
         }
@@ -65,7 +64,6 @@ public final class OrgModels {
                         String employeeNo,
                         String jobTitle,
                         String avatarUrl,
-                        Instant lastSyncedAt,
                         Instant createdAt,
                         Instant updatedAt,
                         List<UserDepartmentItem> departments,
@@ -91,44 +89,5 @@ public final class OrgModels {
         }
 
         public record UpdateUserStatusRequest(@NotNull UserStatus status) {
-        }
-
-        public record FeishuSyncResponse(
-                        int departmentsUpserted,
-                        int departmentsArchived,
-                        int usersUpserted,
-                        int usersDisabled,
-                        int sessionsRevoked,
-                        Instant syncedAt) {
-        }
-
-        public record FeishuUserIdentity(
-                        String unionId,
-                        String openId,
-                        String name,
-                        String email,
-                        String avatarUrl,
-                        String employeeNo,
-                        String jobTitle) {
-        }
-
-        public record RemoteDepartment(
-                        String externalId,
-                        String parentExternalId,
-                        String name,
-                        int orderIndex,
-                        boolean isDeleted) {
-        }
-
-        public record RemoteEmployee(
-                        String unionId,
-                        String openId,
-                        String name,
-                        String email,
-                        String employeeNo,
-                        String avatarUrl,
-                        String jobTitle,
-                        List<String> departmentExternalIds,
-                        boolean isActive) {
         }
 }

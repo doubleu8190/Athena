@@ -192,7 +192,8 @@ class ToolTruncationIntegrationTest {
                 llmProps,
                 ctx.transactionTemplate(),
                 fileService,
-                sandboxExecutor);
+                sandboxExecutor,
+                new RunExecutionControlRegistry());
     }
 
     private static RunEntity seedRunningRun(
@@ -402,7 +403,8 @@ class ToolTruncationIntegrationTest {
                             ctx.subagentRunCoordinator(),
                             assembler,
                             ctx.reasoningService(),
-                            ctx.transactionTemplate());
+                            ctx.transactionTemplate(),
+                            new RunExecutionControlRegistry());
 
                     executor.execute(run, false);
 

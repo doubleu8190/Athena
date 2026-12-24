@@ -74,6 +74,7 @@ import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
@@ -612,20 +613,32 @@ public final class EvalIntegrationTestSupport {
         }
 
         @Bean
+        RunContextSnapshotStore runContextSnapshotStore(
+                @Nullable StringRedisTemplate redisTemplate,
+                Clock clock,
+                RunWorkerProperties workerProperties) {
+            return new RunContextSnapshotStore(redisTemplate, clock, workerProperties);
+        }
+
+        @Bean
         SubagentProjectionService subagentProjectionService(
                 RunMapper runMapper,
                 RunToolCallMapper runToolCallMapper,
                 RunInputRequestMapper runInputRequestMapper,
                 ConversationMessageMapper conversationMessageMapper,
                 ToolCallProjectionHelper toolCallProjectionHelper,
-                RunSnapshotService runSnapshotService) {
+                RunSnapshotService runSnapshotService,
+                RunReasoningMapper runReasoningMapper,
+                ExecutionMessageMapper executionMessageMapper) {
             return new SubagentProjectionService(
                     runMapper,
                     runToolCallMapper,
                     runInputRequestMapper,
                     conversationMessageMapper,
                     toolCallProjectionHelper,
-                    runSnapshotService);
+                    runSnapshotService,
+                    runReasoningMapper,
+                    executionMessageMapper);
         }
 
         @Bean
@@ -642,8 +655,8 @@ public final class EvalIntegrationTestSupport {
                 Clock clock,
                 TransactionTemplate transactionTemplate,
                 RunSnapshotService runSnapshotService,
-                @Nullable RunContextSnapshotStore snapshotStore,
-                @Nullable RunWorkerProperties workerProps) {
+                RunContextSnapshotStore snapshotStore,
+                RunWorkerProperties workerProps) {
             return new SubagentRunCoordinator(
                     runMapper,
                     runToolCallMapper,
@@ -712,7 +725,8 @@ public final class EvalIntegrationTestSupport {
                 SubagentRunCoordinator subagentRunCoordinator,
                 SkillService skillService,
                 ProjectMapper projectMapper,
-                RunSnapshotService runSnapshotService) {
+                RunSnapshotService runSnapshotService,
+                RunContextSnapshotStore snapshotStore) {
             return new RunService(
                     sessionMapper,
                     runMapper,
@@ -732,7 +746,7 @@ public final class EvalIntegrationTestSupport {
                     skillService,
                     projectMapper,
                     runSnapshotService,
-                    (com.athena.run.service.RunContextSnapshotStore) null);
+                    snapshotStore);
         }
 
         @Bean
@@ -1171,6 +1185,7 @@ public final class EvalIntegrationTestSupport {
                 RunEventMapper.class,
                 RunInputRequestMapper.class,
                 RunToolCallMapper.class,
+                RunReasoningMapper.class,
                 RunSnapshotMapper.class,
                 SubagentMapper.class,
                 McpToolMapper.class,

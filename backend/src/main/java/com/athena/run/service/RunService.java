@@ -77,7 +77,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -129,7 +128,7 @@ public class RunService {
             SkillService skillService,
             ProjectMapper projectMapper,
             RunSnapshotService runSnapshotService,
-            @Nullable RunContextSnapshotStore snapshotStore) {
+            RunContextSnapshotStore snapshotStore) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
         this.runRequestMapper = runRequestMapper;
@@ -749,9 +748,7 @@ public class RunService {
                     () -> subagentRunCoordinator.onSubRunTerminal(
                             run, RunStatus.CANCELLED, null, "run_cancelled"));
         }
-        if (snapshotStore != null) {
-            CommonUtils.runAfterCommit(() -> snapshotStore.delete(runId));
-        }
+        CommonUtils.runAfterCommit(() -> snapshotStore.delete(runId));
     }
 
     private void applyToolApprovalDecision(

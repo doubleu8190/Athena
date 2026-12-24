@@ -17,7 +17,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -31,7 +30,6 @@ import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.run.service.RunStreamEpochRegistry;
-import org.springframework.lang.Nullable;
 
 /**
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
@@ -75,36 +73,8 @@ public class RunWorkerScheduler {
             TransactionTemplate transactionTemplate,
             RunToolCallMapper runToolCallMapper,
             RunInputRequestMapper runInputRequestMapper,
-            @Nullable RunContextSnapshotStore snapshotStore) {
-        this(
-                runMapper,
-                runExecutor,
-                runWorkerProperties,
-                subagentRunCoordinator,
-                streamEpochRegistry,
-                eventPublisher,
-                runSnapshotService,
-                transactionTemplate,
-                runToolCallMapper,
-                runInputRequestMapper,
-                snapshotStore,
-                new RunExecutionControlRegistry());
-    }
-
-    @Autowired
-    public RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            RunWorkerProperties runWorkerProperties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry,
-            RunEventPublisher eventPublisher,
-            RunSnapshotService runSnapshotService,
-            TransactionTemplate transactionTemplate,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            @Nullable RunContextSnapshotStore snapshotStore,
-            @Nullable RunExecutionControlRegistry controlRegistry) {
+            RunContextSnapshotStore snapshotStore,
+            RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -116,7 +86,7 @@ public class RunWorkerScheduler {
         this.runSnapshotService = runSnapshotService;
         this.transactionTemplate = transactionTemplate;
         this.snapshotStore = snapshotStore;
-        this.controlRegistry = controlRegistry != null ? controlRegistry : new RunExecutionControlRegistry();
+        this.controlRegistry = controlRegistry;
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.workerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -362,9 +332,7 @@ public class RunWorkerScheduler {
             return;
         }
         for (RunEntity reclaimed : reclaimedRuns) {
-            if (snapshotStore != null) {
-                snapshotStore.delete(reclaimed.getId());
-            }
+            snapshotStore.delete(reclaimed.getId());
             if (reclaimed.getParentRunId() == null || reclaimed.getParentRunId().isBlank()) {
                 eventPublisher.applyTerminalRetention(reclaimed.getId(), reclaimed.getExecutionEpoch());
                 continue;

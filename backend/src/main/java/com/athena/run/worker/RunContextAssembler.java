@@ -79,7 +79,6 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -180,9 +179,9 @@ public class RunContextAssembler {
             UserMapper userMapper,
             OrgService orgService,
             MemoryService memoryService,
-            @Nullable RunContextSnapshotStore snapshotStore,
-            @Nullable LlmProperties llmProperties,
-            @Nullable TransactionTemplate transactionTemplate) {
+            RunContextSnapshotStore snapshotStore,
+            LlmProperties llmProperties,
+            TransactionTemplate transactionTemplate) {
         this.projectMapper = projectMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.executionMessageMapper = executionMessageMapper;
@@ -199,7 +198,7 @@ public class RunContextAssembler {
         this.orgService = orgService;
         this.memoryService = memoryService;
         this.snapshotStore = snapshotStore;
-        this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
+        this.llmProperties = llmProperties;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -304,9 +303,6 @@ public class RunContextAssembler {
 
     private AssembledContext tryRestoreFromSnapshot(
             RunEntity run, boolean subagentRun, long currentEpoch, boolean hasRecallTool) {
-        if (snapshotStore == null) {
-            return null;
-        }
         String runId = run.getId();
         Optional<RunContextSnapshot> snapshotOpt = snapshotStore.load(runId);
         if (snapshotOpt.isEmpty()) {
@@ -1006,11 +1002,7 @@ public class RunContextAssembler {
             }
             ledgerMapper.insert(ledgerEntity);
         };
-        if (transactionTemplate != null) {
-            transactionTemplate.executeWithoutResult(status -> writeOp.run());
-        } else {
-            writeOp.run();
-        }
+        transactionTemplate.executeWithoutResult(status -> writeOp.run());
         return ledgerEntity;
     }
 

@@ -75,7 +75,10 @@ class RunWorkerSchedulerTest {
     private static final class RecordingRunExecutor extends RunExecutor {
         private final BiConsumer<RunEntity, Boolean> handler;
 
-        RecordingRunExecutor(RunContext ctx, BiConsumer<RunEntity, Boolean> handler) {
+        RecordingRunExecutor(
+                RunContext ctx,
+                RunExecutionControlRegistry controlRegistry,
+                BiConsumer<RunEntity, Boolean> handler) {
             super(
                     ctx.runMapper(),
                     ctx.runToolCallMapper(),
@@ -102,7 +105,8 @@ class RunWorkerSchedulerTest {
                             LlmProperties.defaults(),
                             ctx.transactionTemplate(),
                             null,
-                            null),
+                            null,
+                            controlRegistry),
                     ctx.eventPublisher(),
                     ctx.autoTitleService(),
                     ctx.clock(),
@@ -112,7 +116,8 @@ class RunWorkerSchedulerTest {
                     ctx.subagentRunCoordinator(),
                     ctx.contextAssembler(),
                     ctx.reasoningService(),
-                    ctx.transactionTemplate());
+                    ctx.transactionTemplate(),
+                    controlRegistry);
             this.handler = handler;
         }
 
@@ -137,10 +142,11 @@ class RunWorkerSchedulerTest {
             RunContext ctx,
             RunWorkerProperties props,
             BiConsumer<RunEntity, Boolean> executeHandler) {
+        RunExecutionControlRegistry controlRegistry = new RunExecutionControlRegistry();
         RunWorkerScheduler scheduler =
                 new RunWorkerScheduler(
                         ctx.runMapper(),
-                        new RecordingRunExecutor(ctx, executeHandler),
+                        new RecordingRunExecutor(ctx, controlRegistry, executeHandler),
                         props,
                         ctx.subagentRunCoordinator(),
                         ctx.epochRegistry(),
@@ -149,7 +155,8 @@ class RunWorkerSchedulerTest {
                         ctx.transactionTemplate(),
                         ctx.runToolCallMapper(),
                         ctx.runInputRequestMapper(),
-                        ctx.contextSnapshotStore());
+                        ctx.contextSnapshotStore(),
+                        controlRegistry);
         this.activeScheduler = scheduler;
         return scheduler;
     }

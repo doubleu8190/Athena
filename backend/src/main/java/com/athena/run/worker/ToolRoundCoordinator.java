@@ -73,7 +73,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -147,54 +146,14 @@ public class ToolRoundCoordinator {
             RunEventPublisher eventPublisher,
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
-            @Nullable RunContextSnapshotStore snapshotStore,
-            Clock clock,
-            RunWorkerProperties runWorkerProperties,
-            LlmProperties llmProperties,
-            TransactionTemplate transactionTemplate,
-            @Nullable SessionFileService sessionFileService,
-            @Nullable SandboxToolExecutor sandboxToolExecutor) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                conversationMessageMapper,
-                sessionMapper,
-                executionMessageWriter,
-                toolBridge,
-                eventPublisher,
-                subagentRunCoordinator,
-                contextAssembler,
-                snapshotStore,
-                clock,
-                runWorkerProperties,
-                llmProperties,
-                transactionTemplate,
-                sessionFileService,
-                sandboxToolExecutor,
-                null);
-    }
-
-    @Autowired
-    public ToolRoundCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            SessionMapper sessionMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            ToolExecutionBridge toolBridge,
-            RunEventPublisher eventPublisher,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler,
-            @Nullable RunContextSnapshotStore snapshotStore,
+            RunContextSnapshotStore snapshotStore,
             Clock clock,
             RunWorkerProperties runWorkerProperties,
             LlmProperties llmProperties,
             TransactionTemplate transactionTemplate,
             @Nullable SessionFileService sessionFileService,
             @Nullable SandboxToolExecutor sandboxToolExecutor,
-            @Nullable RunExecutionControlRegistry controlRegistry) {
+            RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -222,7 +181,7 @@ public class ToolRoundCoordinator {
     }
 
     private ExecutionControl resolveControl(RunEntity run) {
-        if (controlRegistry == null || run == null || run.getId() == null) {
+        if (run == null || run.getId() == null) {
             return ExecutionControl.NONE;
         }
         return controlRegistry.getOrNone(run.getId());
@@ -974,7 +933,7 @@ public class ToolRoundCoordinator {
             int executionPrefixEndIndex,
             List<LlmMessage> messages,
             MidRunCompressionState midRunState) {
-        if (snapshotStore == null || callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
+        if (callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
             return;
         }
         snapshotStore.save(

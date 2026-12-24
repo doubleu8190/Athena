@@ -31,8 +31,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -68,28 +66,9 @@ public class SubagentProjectionService {
             RunInputRequestMapper runInputRequestMapper,
             ConversationMessageMapper conversationMessageMapper,
             ToolCallProjectionHelper toolCallProjectionHelper,
-            RunSnapshotService runSnapshotService) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                conversationMessageMapper,
-                toolCallProjectionHelper,
-                runSnapshotService,
-                null,
-                null);
-    }
-
-    @Autowired
-    public SubagentProjectionService(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ToolCallProjectionHelper toolCallProjectionHelper,
             RunSnapshotService runSnapshotService,
-            @Nullable RunReasoningMapper runReasoningMapper,
-            @Nullable ExecutionMessageMapper executionMessageMapper) {
+            RunReasoningMapper runReasoningMapper,
+            ExecutionMessageMapper executionMessageMapper) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -152,8 +131,7 @@ public class SubagentProjectionService {
                 || !run.isSubagent()
                 || run.getStatus() != RunStatus.COMPLETED
                 || run.getId() == null
-                || run.getId().isBlank()
-                || executionMessageMapper == null) {
+                || run.getId().isBlank()) {
             return null;
         }
         ExecutionMessageEntity lastAssistant = executionMessageMapper.selectOne(
@@ -187,7 +165,7 @@ public class SubagentProjectionService {
     }
 
     private Set<String> loadRunIdsWithReasoning(List<String> childIds) {
-        if (childIds.isEmpty() || runReasoningMapper == null) {
+        if (childIds.isEmpty()) {
             return Set.of();
         }
         List<String> ids = runReasoningMapper.listRunIdsWithReasoning(childIds);

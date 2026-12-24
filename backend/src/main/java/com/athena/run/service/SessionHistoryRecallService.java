@@ -31,7 +31,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -80,7 +79,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             ConversationMessageMapper conversationMessageMapper,
             ExecutionMessageMapper executionMessageMapper,
             RunToolCallMapper runToolCallMapper,
-            @Nullable SessionContextEpisodeMapper episodeMapper,
+            SessionContextEpisodeMapper episodeMapper,
             ToolProperties toolProperties) {
         this(
                 sessionMapper,
@@ -99,7 +98,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             ConversationMessageMapper conversationMessageMapper,
             ExecutionMessageMapper executionMessageMapper,
             RunToolCallMapper runToolCallMapper,
-            @Nullable SessionContextEpisodeMapper episodeMapper,
+            SessionContextEpisodeMapper episodeMapper,
             ToolProperties toolProperties,
             int maxScanPages) {
         this.sessionMapper = sessionMapper;
@@ -199,7 +198,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
 
     private void collectMatchedEpisodes(
             String sessionId, String query, int limit, List<Map<String, Object>> matchedItems) {
-        if (episodeMapper == null || query == null || query.isBlank()) {
+        if (query == null || query.isBlank()) {
             return;
         }
         List<SessionContextEpisodeEntity> episodes = episodeMapper.searchByPayloadKeyword(

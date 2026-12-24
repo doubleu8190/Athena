@@ -52,6 +52,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.service.RunSnapshotService;
+import com.athena.run.mapper.SessionContextEpisodeMapper;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.RunEntityToolRunResolver;
 import com.athena.sandbox.LocalProcessSandboxClient;
@@ -552,6 +553,7 @@ public final class ToolIntegrationTestSupport {
                 ConversationMessageMapper conversationMessageMapper,
                 ExecutionMessageMapper executionMessageMapper,
                 RunToolCallMapper runToolCallMapper,
+                SessionContextEpisodeMapper episodeMapper,
                 ToolProperties toolProperties) {
             return new SessionHistoryRecallService(
                     sessionMapper,
@@ -559,7 +561,7 @@ public final class ToolIntegrationTestSupport {
                     conversationMessageMapper,
                     executionMessageMapper,
                     runToolCallMapper,
-                    (com.athena.run.mapper.SessionContextEpisodeMapper) null,
+                    episodeMapper,
                     toolProperties);
         }
 
@@ -934,6 +936,7 @@ public final class ToolIntegrationTestSupport {
                                     ConversationMessageMapper.class,
                                     ExecutionMessageMapper.class,
                                     RunToolCallMapper.class,
+                                    SessionContextEpisodeMapper.class,
                                     SkillMapper.class,
                                     SkillVersionMapper.class,
                                     SkillExecutionMapper.class,
@@ -1065,6 +1068,9 @@ public final class ToolIntegrationTestSupport {
                 () -> sqlSession.getMapper(ExecutionMessageMapper.class));
         appCtx.registerBean(
                 RunToolCallMapper.class, () -> sqlSession.getMapper(RunToolCallMapper.class));
+        appCtx.registerBean(
+                SessionContextEpisodeMapper.class,
+                () -> sqlSession.getMapper(SessionContextEpisodeMapper.class));
         appCtx.registerBean(SkillMapper.class, () -> sqlSession.getMapper(SkillMapper.class));
         appCtx.registerBean(
                 SkillVersionMapper.class, () -> sqlSession.getMapper(SkillVersionMapper.class));

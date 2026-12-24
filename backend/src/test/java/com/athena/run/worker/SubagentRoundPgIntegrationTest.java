@@ -31,8 +31,10 @@ import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.SubagentProjectionService;
@@ -319,7 +321,7 @@ class SubagentRoundPgIntegrationTest {
             configuration.setMapUnderscoreToCamelCase(true);
             List.of(
                     RunMapper.class, RunToolCallMapper.class, RunEventMapper.class,
-                    RunInputRequestMapper.class, RunSnapshotMapper.class, ExecutionMessageMapper.class,
+                    RunInputRequestMapper.class, RunReasoningMapper.class, RunSnapshotMapper.class, ExecutionMessageMapper.class,
                     SessionMapper.class, LlmModelProfileVersionMapper.class, LlmProviderMapper.class)
                     .forEach(configuration::addMapper);
             var factory = new MybatisSqlSessionFactoryBean();
@@ -336,14 +338,18 @@ class SubagentRoundPgIntegrationTest {
                     runs, sql.getMapper(RunEventMapper.class), null,
                     clock, runStreamProperties);
             var inputs = sql.getMapper(RunInputRequestMapper.class);
+            var snapshotStore = new RunContextSnapshotStore(null, clock, runWorkerProperties);
+            var controlRegistry = new RunExecutionControlRegistry();
             var coordinator = new SubagentRunCoordinator(
                     runs, calls, inputs, executions, messages,
                     null, null, null, events, clock, transactions, snapshots,
-                    null, runWorkerProperties);
+                    snapshotStore, runWorkerProperties);
             var service = new RunService(
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
-                    null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
-                    coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
+                    null, new SubagentProjectionService(
+                            runs, calls, inputs, null, null, snapshots,
+                            sql.getMapper(RunReasoningMapper.class), executions),
+                    coordinator, null, null, snapshots, snapshotStore);
             var modelProfiles = new ModelProfileService(
                     sql.getMapper(LlmModelProfileVersionMapper.class),
                     sql.getMapper(LlmProviderMapper.class),
@@ -351,23 +357,23 @@ class SubagentRoundPgIntegrationTest {
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, llmProperties, transactions);
+                    null, null, clock, null, null, null, snapshotStore, llmProperties, transactions);
             var tools = new ToolRoundCoordinator(
                     runs, calls,
                     sql.getMapper(com.athena.run.mapper.RunInputRequestMapper.class),
                     sql.getMapper(com.athena.message.mapper.ConversationMessageMapper.class),
                     sql.getMapper(SessionMapper.class),
                     messages, bridge, events, coordinator, contexts,
-                    (com.athena.run.service.RunContextSnapshotStore) null,
-                    clock, runWorkerProperties, llmProperties, transactions, null, null);
+                    snapshotStore,
+                    clock, runWorkerProperties, llmProperties, transactions, null, null, controlRegistry);
             var executor = new RunExecutor(
                     runs, calls, sql.getMapper(SessionMapper.class), null, messages, modelProfiles, null,
                     bridge, tools, events, null, clock, runWorkerProperties,
-                    llmProperties, toolProperties, coordinator, contexts, null, transactions);
+                    llmProperties, toolProperties, coordinator, contexts, null, transactions, controlRegistry);
             var scheduler = new RunWorkerScheduler(
                     runs, executor, runWorkerProperties, coordinator, null, events, snapshots, transactions,
                     calls, sql.getMapper(com.athena.run.mapper.RunInputRequestMapper.class),
-                    (com.athena.run.service.RunContextSnapshotStore) null);
+                    snapshotStore, controlRegistry);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));
         } finally {

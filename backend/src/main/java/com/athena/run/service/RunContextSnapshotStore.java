@@ -56,14 +56,13 @@ public class RunContextSnapshotStore {
     public RunContextSnapshotStore(
             @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
-            @Nullable RunWorkerProperties props) {
+            RunWorkerProperties props) {
         this(
                 redisTemplate,
                 clock,
-                (props != null ? props : RunWorkerProperties.defaults()).contextCacheEnabled(),
-                Duration.ofSeconds(
-                        Math.max(1, (props != null ? props : RunWorkerProperties.defaults()).contextCacheTtlSeconds())),
-                (props != null ? props : RunWorkerProperties.defaults()).contextCacheMaxBytes());
+                props.contextCacheEnabled(),
+                Duration.ofSeconds(Math.max(1, props.contextCacheTtlSeconds())),
+                props.contextCacheMaxBytes());
     }
 
     public RunContextSnapshotStore(

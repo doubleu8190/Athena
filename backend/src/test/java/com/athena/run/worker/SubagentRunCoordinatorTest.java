@@ -973,8 +973,8 @@ class SubagentRunCoordinatorTest {
                                             Clock.fixed(NOW, ZoneOffset.UTC),
                                             null,
                                             ctx.snapshotService(),
-                                            (com.athena.run.service.RunContextSnapshotStore) null,
-                                            (com.athena.config.properties.RunWorkerProperties) null));
+                                            ctx.contextSnapshotStore(),
+                                            RunWorkerProperties.defaults()));
                 });
     }
 }

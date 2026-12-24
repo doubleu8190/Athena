@@ -42,7 +42,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -204,8 +203,8 @@ public class SubagentRunCoordinator {
             Clock clock,
             TransactionTemplate transactionTemplate,
             RunSnapshotService runSnapshotService,
-            @Nullable RunContextSnapshotStore snapshotStore,
-            @Nullable RunWorkerProperties workerProperties) {
+            RunContextSnapshotStore snapshotStore,
+            RunWorkerProperties workerProperties) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -220,7 +219,7 @@ public class SubagentRunCoordinator {
                 transactionTemplate, "transactionTemplate must not be null");
         this.runSnapshotService = runSnapshotService;
         this.snapshotStore = snapshotStore;
-        this.workerProperties = workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
+        this.workerProperties = workerProperties;
     }
 
     /**
@@ -740,9 +739,7 @@ public class SubagentRunCoordinator {
                 child.getSessionId(),
                 RunEventType.RUN_CANCELLED,
                 Map.of("run_id", child.getId(), "status", RunStatus.CANCELLED.value()));
-        if (snapshotStore != null) {
-            CommonUtils.runAfterCommit(() -> snapshotStore.delete(child.getId()));
-        }
+        CommonUtils.runAfterCommit(() -> snapshotStore.delete(child.getId()));
     }
 
     private void sweepAndResumeWaitingParent(RunEntity parent, Instant now) {

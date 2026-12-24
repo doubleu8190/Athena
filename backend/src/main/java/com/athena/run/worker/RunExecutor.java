@@ -36,7 +36,6 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.AutoTitleService;
-import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.RunContextAssembler.AssembledContext;
@@ -60,8 +59,6 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -113,52 +110,8 @@ public class RunExecutor {
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
             RunReasoningService reasoningService,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                sessionMapper,
-                conversationMessageMapper,
-                executionMessageWriter,
-                modelProfileService,
-                llmClient,
-                toolBridge,
-                toolRoundCoordinator,
-                eventPublisher,
-                autoTitleService,
-                clock,
-                runWorkerProperties,
-                llmProperties,
-                toolProperties,
-                subagentRunCoordinator,
-                contextAssembler,
-                reasoningService,
-                transactionTemplate,
-                null);
-    }
-
-    @Autowired
-    public RunExecutor(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionMapper sessionMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            ModelProfileService modelProfileService,
-            LlmClient llmClient,
-            ToolExecutionBridge toolBridge,
-            ToolRoundCoordinator toolRoundCoordinator,
-            RunEventPublisher eventPublisher,
-            AutoTitleService autoTitleService,
-            Clock clock,
-            RunWorkerProperties runWorkerProperties,
-            LlmProperties llmProperties,
-            ToolProperties toolProperties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler,
-            RunReasoningService reasoningService,
             TransactionTemplate transactionTemplate,
-            @Nullable RunExecutionControlRegistry controlRegistry) {
+            RunExecutionControlRegistry controlRegistry) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
@@ -191,9 +144,7 @@ public class RunExecutor {
     }
 
     public void execute(RunEntity run, boolean streamAllowed, RunExecutionOptions options) {
-        ExecutionControl control = controlRegistry != null
-                ? controlRegistry.getOrNone(run.getId())
-                : ExecutionControl.NONE;
+        ExecutionControl control = controlRegistry.getOrNone(run.getId());
         ExecutionState state = ExecutionState.create(run, streamAllowed, control);
         try {
             eventPublisher.publish(
@@ -878,10 +829,7 @@ public class RunExecutor {
     }
 
     private void deleteContextSnapshotSafely(String runId) {
-        RunContextSnapshotStore store = contextAssembler.getSnapshotStore();
-        if (store != null) {
-            store.delete(runId);
-        }
+        contextAssembler.getSnapshotStore().delete(runId);
     }
 
     private int resolveStreamTotalTimeoutSeconds(

@@ -941,7 +941,7 @@ public final class RunIntegrationTestSupport {
                 ConversationMessageMapper conversationMessageMapper,
                 ExecutionMessageMapper executionMessageMapper,
                 RunToolCallMapper runToolCallMapper,
-                @Nullable SessionContextEpisodeMapper episodeMapper,
+                SessionContextEpisodeMapper episodeMapper,
                 ToolProperties toolProperties) {
             return new SessionHistoryRecallService(
                     sessionMapper,
@@ -967,8 +967,8 @@ public final class RunIntegrationTestSupport {
                 Clock clock,
                 TransactionTemplate transactionTemplate,
                 RunSnapshotService runSnapshotService,
-                @Nullable RunContextSnapshotStore snapshotStore,
-                @Nullable RunWorkerProperties workerProps) {
+                RunContextSnapshotStore snapshotStore,
+                RunWorkerProperties workerProps) {
             return new SubagentRunCoordinator(
                     runMapper,
                     runToolCallMapper,
@@ -1037,7 +1037,8 @@ public final class RunIntegrationTestSupport {
                 SubagentRunCoordinator subagentRunCoordinator,
                 SkillService skillService,
                 ProjectMapper projectMapper,
-                RunSnapshotService runSnapshotService) {
+                RunSnapshotService runSnapshotService,
+                RunContextSnapshotStore snapshotStore) {
             return new RunService(
                     sessionMapper,
                     runMapper,
@@ -1057,7 +1058,7 @@ public final class RunIntegrationTestSupport {
                     skillService,
                     projectMapper,
                     runSnapshotService,
-                    (com.athena.run.service.RunContextSnapshotStore) null);
+                    snapshotStore);
         }
 
         @Bean
@@ -1167,9 +1168,9 @@ public final class RunIntegrationTestSupport {
                 UserMapper userMapper,
                 OrgService orgService,
                 MemoryService memoryService,
-                @Nullable RunContextSnapshotStore snapshotStore,
-                @Nullable LlmProperties llmProperties,
-                @Nullable TransactionTemplate transactionTemplate) {
+                RunContextSnapshotStore snapshotStore,
+                LlmProperties llmProperties,
+                TransactionTemplate transactionTemplate) {
             return new RunContextAssembler(
                     projectMapper,
                     conversationMessageMapper,
@@ -1198,7 +1199,7 @@ public final class RunIntegrationTestSupport {
                 RunReasoningMapper runReasoningMapper,
                 ConversationMessageMapper conversationMessageMapper,
                 @Nullable StringRedisTemplate redisTemplate,
-                @Nullable RunStreamNotificationHub notificationHub,
+                RunStreamNotificationHub notificationHub,
                 RunEventPublisher eventPublisher,
                 ObjectMapper objectMapper,
                 Clock clock,

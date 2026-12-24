@@ -294,7 +294,7 @@ class RunStreamOptimizationIntegrationTest {
                         .heartbeatIntervalMs(60_000L),
                 ctx -> {
                     List<String> frames = new CopyOnWriteArrayList<>();
-                    RunStreamService fallbackService = capturingService(ctx, null, frames);
+                    RunStreamService fallbackService = capturingService(ctx, new RunStreamNotificationHub(), frames);
 
                     Instant now = ctx.clock().instant();
                     String runId = "run_fb_" + UUID.randomUUID();
@@ -678,7 +678,7 @@ class RunStreamOptimizationIntegrationTest {
 
     private static RunStreamService capturingService(
             RunIntegrationTestSupport.RunContext ctx,
-            @Nullable RunStreamNotificationHub notificationHub,
+            RunStreamNotificationHub notificationHub,
             List<String> frames) {
         RunStreamProperties props = ctx.appCtx().getBean(RunStreamProperties.class);
         return new RunStreamService(

@@ -94,6 +94,7 @@ class SubagentUserInputPgIntegrationTest {
 
     private static RunExecutor buildExecutor(RunContext ctx, ToolExecutionBridge bridge) {
         RunWorkerProperties workerProps = TestProperties.runWorker().cancelPollSeconds(0.1).toolConcurrency(2).build();
+        RunExecutionControlRegistry controlRegistry = new RunExecutionControlRegistry();
         ToolRoundCoordinator toolRoundCoordinator = new ToolRoundCoordinator(
                 ctx.runMapper(),
                 ctx.runToolCallMapper(),
@@ -111,7 +112,8 @@ class SubagentUserInputPgIntegrationTest {
                 LlmProperties.defaults(),
                 ctx.transactionTemplate(),
                 null,
-                null);
+                null,
+                controlRegistry);
         return new RunExecutor(
                 ctx.runMapper(),
                 ctx.runToolCallMapper(),
@@ -131,7 +133,8 @@ class SubagentUserInputPgIntegrationTest {
                 ctx.subagentRunCoordinator(),
                 ctx.contextAssembler(),
                 ctx.reasoningService(),
-                ctx.transactionTemplate());
+                ctx.transactionTemplate(),
+                controlRegistry);
     }
 
     private static void seedParentAndSubRun(

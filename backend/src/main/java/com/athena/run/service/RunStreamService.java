@@ -147,7 +147,7 @@ public class RunStreamService implements DisposableBean {
             RunReasoningMapper runReasoningMapper,
             ConversationMessageMapper conversationMessageMapper,
             @Nullable StringRedisTemplate redisTemplate,
-            @Nullable RunStreamNotificationHub notificationHub,
+            RunStreamNotificationHub notificationHub,
             RunEventPublisher eventPublisher,
             ObjectMapper objectMapper,
             Clock clock,
@@ -246,9 +246,7 @@ public class RunStreamService implements DisposableBean {
     @Override
     public void destroy() {
         shuttingDown.set(true);
-        if (notificationHub != null) {
-            notificationHub.wakeAll();
-        }
+        notificationHub.wakeAll();
         for (ActiveSseHandle handle : activeHandles) {
             handle.close();
             try {
@@ -433,7 +431,7 @@ public class RunStreamService implements DisposableBean {
         SseSession session = new SseSession(emitter, runId, sessionId, ownerId, 0L, 0L);
         PumpState state = new PumpState(System.currentTimeMillis() + maxConnectionDurationMs);
 
-        try (Subscription subscription = notificationHub != null ? notificationHub.register(runId) : null) {
+        try (Subscription subscription = notificationHub.register(runId)) {
             handle.bind(subscription);
             if (handle.isClosed() || shuttingDown.get()) {
                 emitter.complete();
@@ -482,7 +480,7 @@ public class RunStreamService implements DisposableBean {
     private void runEventLoop(
             SseSession session,
             PumpState state,
-            @Nullable Subscription subscription,
+            Subscription subscription,
             ActiveSseHandle handle)
             throws IOException, InterruptedException {
         while (!handle.isClosed() && !shuttingDown.get()) {
@@ -493,7 +491,7 @@ public class RunStreamService implements DisposableBean {
             if (redisAction == LoopAction.STOP) {
                 return;
             }
-            if (subscription != null && subscription.consumeEventPending()) {
+            if (subscription.consumeEventPending()) {
                 replayPersistedEvents(session, session.sessionId);
             }
             if (redisAction == LoopAction.CONTINUE_IMMEDIATELY) {
@@ -524,7 +522,7 @@ public class RunStreamService implements DisposableBean {
     private LoopAction pollRedisStep(
             SseSession session,
             PumpState state,
-            @Nullable Subscription subscription,
+            Subscription subscription,
             ActiveSseHandle handle)
             throws IOException, InterruptedException {
         if (redisTemplate == null) {
@@ -566,7 +564,7 @@ public class RunStreamService implements DisposableBean {
     }
 
     private void awaitNextNotification(
-            ActiveSseHandle handle, PumpState state, @Nullable Subscription subscription)
+            ActiveSseHandle handle, PumpState state, Subscription subscription)
             throws InterruptedException {
         if (handle.isClosed() || shuttingDown.get()) {
             return;
@@ -576,15 +574,11 @@ public class RunStreamService implements DisposableBean {
             return;
         }
         long waitMs = Math.min(readBlockMs, remainingMs);
-        if (subscription != null) {
-            subscription.await(waitMs);
-        } else {
-            Thread.sleep(waitMs);
-        }
+        subscription.await(waitMs);
     }
 
     private void notifyRedisUnavailableAndBackoff(
-            SseSession session, PumpState state, @Nullable Subscription subscription)
+            SseSession session, PumpState state, Subscription subscription)
             throws IOException, InterruptedException {
         if (!state.redisUnavailableNotified) {
             sendSseFrame(session, "stream_interrupted", Map.of("reason", "redis_unavailable"), null);
@@ -595,11 +589,7 @@ public class RunStreamService implements DisposableBean {
             return;
         }
         long sleepMs = Math.min(Math.min(reconcileIntervalMs, 2_000L), remainingMs);
-        if (subscription != null) {
-            subscription.await(sleepMs);
-        } else {
-            Thread.sleep(sleepMs);
-        }
+        subscription.await(sleepMs);
     }
 
     private boolean runPeriodicReconcile(SseSession session, PumpState state) throws IOException {
@@ -1181,9 +1171,9 @@ public class RunStreamService implements DisposableBean {
             return timeoutLogged.compareAndSet(false, true);
         }
 
-        void bind(@Nullable Subscription subscription) {
+        void bind(Subscription subscription) {
             this.subscription = subscription;
-            if (closed.get() && subscription != null) {
+            if (closed.get()) {
                 subscription.wake();
             }
         }

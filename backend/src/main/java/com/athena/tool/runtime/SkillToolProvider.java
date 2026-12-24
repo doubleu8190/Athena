@@ -184,9 +184,8 @@ public class SkillToolProvider implements ToolProvider {
                                         null, "builtin", false,
                                         ToolExecutionResult.error("tool_unavailable", "技能工具不可用。"));
                 }
-                if (isSubagentRun
-                                && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
-                                                name)) {
+                if (isSubagentRun && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
+                                name)) {
                         return ToolProvider.subagentForbidden(
                                         spec.toolId(), "builtin",
                                         fallbackSkillApprovalRequired(spec, context.ownerId()), name);

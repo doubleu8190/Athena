@@ -20,8 +20,8 @@ public record RunWorkerProperties(
         @DefaultValue("true") boolean contextCacheEnabled,
         @DefaultValue("86400") int contextCacheTtlSeconds,
         @DefaultValue("2097152") int contextCacheMaxBytes,
-        @DefaultValue("8") int subagentDefaultMaxLlmRequests,
-        @DefaultValue("120") int subagentDefaultTimeoutSeconds) {
+        @DefaultValue("30") int subagentDefaultMaxLlmRequests,
+        @DefaultValue("200") int subagentDefaultTimeoutSeconds) {
 
     public RunWorkerProperties {
         contextCacheTtlSeconds = Math.max(60, contextCacheTtlSeconds);

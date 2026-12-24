@@ -1652,6 +1652,29 @@ public final class RunIntegrationTestSupport {
                 .writeValueAsString(parts);
     }
 
+    public static void seedConversationMessage(
+            JdbcTemplate jdbc,
+            String id,
+            String sessionId,
+            String role,
+            long sequence,
+            String partsJson,
+            String runId,
+            Instant now) {
+        jdbc.update(
+                "INSERT INTO conversation_messages (id, session_id, run_id, sequence,"
+                        + " role, status, context_turn_id, parts, created_at, metadata)"
+                        + " VALUES (?, ?, ?, ?, ?, 'completed', ?, ?::jsonb, ?, '{}'::jsonb)",
+                id,
+                sessionId,
+                runId,
+                sequence,
+                role,
+                runId != null ? "turn_" + runId : null,
+                partsJson,
+                Timestamp.from(now));
+    }
+
     public static void seedExecutionMessage(
             JdbcTemplate jdbc,
             String id,

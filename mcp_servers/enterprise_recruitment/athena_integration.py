@@ -428,9 +428,10 @@ def register_profiles(
                         server.get("visibility_scope") != "restricted"
                         or current_grant_ids != sorted(allowed_users)
                     )
+                    current_url = (server.get("config") or {}).get("url") or server.get("url") or ""
                     need_url_patch = (
                         desired["transport"] == "streamable_http"
-                        and (server.get("url") or "").rstrip("/") != desired["url"].rstrip("/")
+                        and current_url.rstrip("/") != desired["url"].rstrip("/")
                     )
                     if need_visibility_patch or need_url_patch:
                         patch_body: dict[str, Any] = {
@@ -440,9 +441,9 @@ def register_profiles(
                             "visibility_grants": desired["visibility_grants"],
                         }
                         if desired["transport"] == "streamable_http":
-                            patch_body["url"] = desired["url"]
+                            patch_body["config"] = {"url": desired["url"]}
                             if desired["secrets"]:
-                                patch_body["secrets"] = desired["secrets"]
+                                patch_body["secrets_upsert"] = desired["secrets"]
                         client.request(
                             "PATCH",
                             f"/api/v1/admin/mcp/servers/{urllib.parse.quote(server['id'])}",

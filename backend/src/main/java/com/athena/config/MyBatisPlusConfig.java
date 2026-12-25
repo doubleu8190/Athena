@@ -2,6 +2,7 @@ package com.athena.config;
 
 import com.athena.config.typehandler.JsonNodeTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.StringArrayTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
@@ -33,6 +34,7 @@ public class MyBatisPlusConfig {
             registry.register(JsonbMapTypeHandler.class);
             registry.register(JsonNodeTypeHandler.class);
             registry.register(StringListJsonbTypeHandler.class);
+            registry.register(StringArrayTypeHandler.class);
         };
     }
 }

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.3</version>
+        <version>3.5.13</version>
         <relativePath/>
     </parent>
 
@@ -15,17 +15,17 @@
     <artifactId>athena-backend</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <name>athena-backend</name>
-    <description>Athena Enterprise Agent Platform Backend (Java 21 + Spring Boot 3.4)</description>
+    <description>Athena Enterprise Agent Platform Backend (Java 25 + Spring Boot 3.5)</description>
 
     <properties>
-        <java.version>21</java.version>
+        <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <mybatis-plus.version>3.5.9</mybatis-plus.version>
         <flyway.version>11.20.0</flyway.version>
         <bouncycastle.version>1.79</bouncycastle.version>
         <minio.version>8.5.14</minio.version>
         <jtokkit.version>1.1.0</jtokkit.version>
-        <springdoc.version>2.8.4</springdoc.version>
+        <springdoc.version>2.8.15</springdoc.version>
         <pdfbox.version>3.0.7</pdfbox.version>
         <poi.version>5.3.0</poi.version>
         <jieba.version>1.0.2</jieba.version>
@@ -36,8 +36,8 @@
         <anthropic-java.version>3.25.0</anthropic-java.version>
         <tika.version>3.3.0</tika.version>
         <thymeleaf.version>3.1.7.RELEASE</thymeleaf.version>
-        <archunit.version>1.3.0</archunit.version>
-        <checkstyle.version>10.21.2</checkstyle.version>
+        <archunit.version>1.4.1</archunit.version>
+        <checkstyle.version>10.26.1</checkstyle.version>
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
     </properties>
 
@@ -235,6 +235,16 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>${java.version}</release>
+                    <compilerArgs>
+                        <arg>--enable-preview</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
                 <version>${maven-checkstyle-plugin.version}</version>
                 <dependencies>
@@ -262,12 +272,12 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- 自动挂接 byte-buddy-agent，避免 Java 21+ 运行 Mockito 时出现动态代理警告或失败 -->
+            <!-- 自动挂接 byte-buddy-agent，避免 Java 25 运行 Mockito 时出现动态代理警告或失败 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-javaagent:${settings.localRepository}/net/bytebuddy/byte-buddy-agent/${byte-buddy.version}/byte-buddy-agent-${byte-buddy.version}.jar</argLine>
+                    <argLine>--enable-preview -javaagent:${settings.localRepository}/net/bytebuddy/byte-buddy-agent/${byte-buddy.version}/byte-buddy-agent-${byte-buddy.version}.jar</argLine>
                 </configuration>
             </plugin>
         </plugins>

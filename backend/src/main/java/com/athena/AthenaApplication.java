@@ -32,6 +32,7 @@ public class AthenaApplication {
                             Arrays.stream(args),
                             Stream.of(
                                     "--athena.workers.run.enabled=false",
+                                    "--athena.workers.graph.enabled=false",
                                     "--athena.workers.knowledge.enabled=false",
                                     "--athena.workers.maintenance.enabled=false"))
                     .toArray(String[]::new);

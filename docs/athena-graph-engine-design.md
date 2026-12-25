@@ -6,15 +6,15 @@
 
 Athena 当前的 Run 执行链路由 [RunWorkerScheduler.java](../backend/src/main/java/com/athena/run/worker/RunWorkerScheduler.java) 抢占 PostgreSQL 队列任务，交由 [RunExecutor.java](../backend/src/main/java/com/athena/run/worker/RunExecutor.java) 驱动过程式 ReAct 循环，并通过 [ToolRoundCoordinator.java](../backend/src/main/java/com/athena/run/worker/ToolRoundCoordinator.java) 与 [SubagentRunCoordinator.java](../backend/src/main/java/com/athena/run/worker/SubagentRunCoordinator.java) 协调工具执行、挂起恢复与子智能体异步委派。
 
-Athena Graph Engine 旨在构建一套基于 Java 21 的自研 Pregel/Superstep 图编排内核，在不引入外部 LangGraph 运行时依赖的前提下，完整落地 Checkpointer、Superstep、Subgraph、Interrupt 与 GraphStore 概念模型。核心设计决策如下：
+Athena Graph Engine 旨在构建一套基于 Java 25 的自研 Pregel/Superstep 图编排内核，在不引入外部 LangGraph 运行时依赖的前提下，完整落地 Checkpointer、Superstep、Subgraph、Interrupt 与 GraphStore 概念模型。核心设计决策如下：
 
-1. **技术形态**：Java 21 内核自研，基于 Pregel/Superstep、Checkpointer 与 Interrupt 语义，复用现有 Spring Boot 基础设施、多厂商 LLM 网关、MCP/沙盒执行器与事务机制。
-2. **双轨编排**：同时提供 Java 21 强类型 Graph DSL 与版本化声明式 JSON 图定义，统一编译为不可变运行时中间表示 `CompiledGraph`。
+1. **技术形态**：Java 25 内核自研，基于 Pregel/Superstep、Checkpointer 与 Interrupt 语义，复用现有 Spring Boot 基础设施、多厂商 LLM 网关、MCP/沙盒执行器与事务机制。
+2. **双轨编排**：同时提供 Java 25 强类型 Graph DSL 与版本化声明式 JSON 图定义，统一编译为不可变运行时中间表示 `CompiledGraph`。
 3. **统一树形 Subgraph**：所有子智能体与子工作流统一作为可嵌套 `CompiledGraph` 运行于虚拟线程中，依托分层 `checkpoint_ns` 独立落盘，原生支持 `Send` 动态扇出、`Command(goto)` 平级移交与跨层级 `interrupt()` 冒泡。
 4. **Session 级 Thread 与 CQRS**：每个会话对应一个长生命周期 `Thread`；PostgreSQL Checkpointer 保存完整 Superstep 状态树作为执行事实源，事务内同步更新面向检索与统计的读模型表。
 5. **跨角色可编辑中断与全场景时间旅行**：统一 `interrupt()` 支持审批改参、结构化表单、计划修订与跨角色审批路由；面向终端用户开放会话分支重跑，面向管理员与评测系统开放任意 Superstep 状态修改与分叉回放。
 6. **双视图 State 与跨线程 `GraphStore`**：区分轻量规范历史（大载荷存不可变 Artifact 表）与版本化工作上下文视图（随分支隔离），压缩逻辑内化为图内可插拔节点；跨会话记忆与共享知识收敛为统一 `GraphStore`。
-7. **Run 级连续推进与基础设施下沉**：单个 Worker 通过租约连续推进一次 Run 的多个 Superstep；并行分支完成即增量写入 `checkpoint_writes`；租约心跳、Fencing 条件写与取消传播通过 JDK 21 `ScopedValue` 下沉至内核层。
+7. **Run 级连续推进与基础设施下沉**：单个 Worker 通过租约连续推进一次 Run 的多个 Superstep；并行分支完成即增量写入 `checkpoint_writes`；租约心跳、Fencing 条件写与取消传播通过 JDK 25 `ScopedValue` 下沉至内核层。
 8. **节点/子图级声明式能力策略**：取消 [MainAgentToolPolicy.java](../backend/src/main/java/com/athena/tool/runtime/MainAgentToolPolicy.java) 中的硬编码二分法，采用分层 `CapabilityPolicy` 交集计算与统一拦截器洋葱管线。
 9. **全栈一体化交付**：升级多模式 SSE 协议（`messages`/`updates`/`custom`/`trace`），建设会话分支交互视图、跨角色审批待办中心（`/approvals`）、Graph Studio（`/admin/studio`）以及基于 Checkpoint 的 Eval 评测闭环。
 
@@ -23,14 +23,14 @@ Athena Graph Engine 旨在构建一套基于 Java 21 的自研 Pregel/Superstep 
 ```mermaid
 flowchart TB
     subgraph Authoring["1. 编排定义与双轨编译层"]
-        JavaDsl["Java 21 强类型 Graph DSL"]
+        JavaDsl["Java 25 强类型 Graph DSL"]
         JsonSpec["版本化声明式 JSON 图定义"]
         Compiler["GraphCompiler (Schema/类型/环路与策略校验 -> 不可变 IR)"]
         JavaDsl --> Compiler
         JsonSpec --> Compiler
     end
 
-    subgraph Runtime["2. Java 21 Pregel 运行时内核"]
+    subgraph Runtime["2. Java 25 Pregel 运行时内核"]
         Compiled["CompiledGraph (统一可执行 IR)"]
         Pregel["PregelRunner (BSP Superstep 循环 / 分层 checkpoint_ns)"]
         VThread["虚拟线程并发调度器 (Send 扇出 / Subgraph 嵌套)"]
@@ -85,7 +85,7 @@ flowchart TB
 
 ---
 
-## 2. Java 21 Pregel 图编排内核设计
+## 2. Java 25 Pregel 图编排内核设计
 
 ### 2.1 状态通道（Channel）与归约模型
 
@@ -242,11 +242,11 @@ public interface PregelRunner {
    - 同一超步内若存在并行兄弟分支，内核等待非阻塞分支在宽限窗口内落盘到 `checkpoint_writes`（并合并收集并行中断），随后原子挂起父图 Run。
    - 恢复时传入 `Command(resume = Map<interruptId, ResumeDecision>)`；内核按 `interrupt_id` 定位精确的 `checkpoint_ns` 路径，自顶向下重入挂起节点并注入恢复载荷，已完成兄弟分支直接复用 `checkpoint_writes`。
 
-### 2.5 双轨编译架构（Java 21 DSL + 声明式 JSON）
+### 2.5 双轨编译架构（Java 25 DSL + 声明式 JSON）
 
 两条编排轨道在发布与启动前均经由 `GraphCompiler` 编译为同一套不可变 `CompiledGraph`：
 
-1. **Java 21 强类型 Graph DSL**：用于沉淀平台核心高阶拓扑（内置默认主对话图、Plan-and-Execute 图、Swarm 协作图、Actor-Critic 图、Eval 评测图），提供编译期 State/Channel 类型校验。
+1. **Java 25 强类型 Graph DSL**：用于沉淀平台核心高阶拓扑（内置默认主对话图、Plan-and-Execute 图、Swarm 协作图、Actor-Critic 图、Eval 评测图），提供编译期 State/Channel 类型校验。
 2. **版本化声明式 JSON 图定义**：面向管理后台与业务团队，采用受限且可静态验证的标准化节点目录：
 
 | 节点类型（`type`） | 核心职责 | 关键配置项 |
@@ -592,10 +592,10 @@ CREATE INDEX idx_runs_thread_branch ON runs (thread_id, branch_id, created_at DE
 
 ### 7.1 `ScopedValue` 运行时作用域下沉
 
-Worker 虚拟线程启动单次 Run 时，通过 JDK 21 `ScopedValue` 绑定只读 `ExecutionRuntimeContext`：
+Worker 虚拟线程启动单次 Run 时，通过 JDK 25 `ScopedValue`（JEP 506，正式稳定 API）绑定只读 `ExecutionRuntimeContext`：
 
 - 成员：`runId`、`threadId`、`workerId`、`executionEpoch`、`CancellationToken`（聚合用户取消、租约丢失与停机排空）、`StreamSink`、`IdempotencyScope`。
-- 并发子任务通过 JDK 21 `StructuredTaskScope` 派生，自动继承父作用域的 `ScopedValue` 与取消信号；任意分支检测到 `LeaseLostException` 或 `RunCancelledException` 时协同取消同批在途 LLM/MCP/沙盒 I/O。
+- 并发子任务通过 JDK 25 `StructuredTaskScope`（JEP 505，第五次预览，使用 `StructuredTaskScope.open(Joiner)`）派生，自动继承父作用域的 `ScopedValue`（JEP 506，正式稳定 API）与取消信号；任意分支检测到 `LeaseLostException` 或 `RunCancelledException` 时协同取消同批在途 LLM/MCP/沙盒 I/O。
 - 图节点代码与工具拦截器均不接收 `workerId`、`executionEpoch` 或租约错误枚举。
 
 ### 7.2 `checkpoint_writes` 增量落盘与外部副作用幂等
@@ -704,7 +704,7 @@ $$\text{EffectivePolicy}(\text{Node}) = \text{GraphPolicy} \cap \text{SubgraphPo
 
 | 阶段 | 核心交付范围 | 验收标准 |
 | :--- | :--- | :--- |
-| **阶段 1：Pregel 内核与 Checkpointer 基座** | Java 21 `StateGraph` DSL、`CompiledGraph` IR、`PregelRunner`、分层 `checkpoint_ns`、`ScopedValue` 租约下沉、PostgreSQL Checkpointer（含 `checkpoint_blobs` 去重与 `checkpoint_writes`）及集成测试 | 线性图、循环图、并发 `Send`、多层 Subgraph、崩溃后 `checkpoint_writes` 局部重放及租约切换防脑裂的集成测试全部通过 |
+| **阶段 1：Pregel 内核与 Checkpointer 基座** | Java 25 `StateGraph` DSL、`CompiledGraph` IR、`PregelRunner`、分层 `checkpoint_ns`、`ScopedValue` 租约下沉、PostgreSQL Checkpointer（含 `checkpoint_blobs` 去重与 `checkpoint_writes`）及集成测试 | 线性图、循环图、并发 `Send`、多层 Subgraph、崩溃后 `checkpoint_writes` 局部重放及租约切换防脑裂的集成测试全部通过 |
 | **阶段 2：核心拓扑、上下文与治理接入** | 双视图 State、`ContextCompactionNode`、`GraphStore`、节点级 `CapabilityPolicy` 与拦截器管线、CQRS 投影器，以内置图替换现有 [RunExecutor.java](../backend/src/main/java/com/athena/run/worker/RunExecutor.java)、[ToolRoundCoordinator.java](../backend/src/main/java/com/athena/run/worker/ToolRoundCoordinator.java) 与 [SubagentRunCoordinator.java](../backend/src/main/java/com/athena/run/worker/SubagentRunCoordinator.java) | 现有对话、招聘/薪酬 MCP、知识库、沙盒与多子智能体场景测试通过，Prompt Cache 命中率与端到端延迟维持基线水平 |
 | **阶段 3：跨角色中断与全场景时间旅行** | `InterruptTicket` 路由与审批改参安全闭环、跨角色审批待办中心（`/approvals`）、`thread_branches` 与 `forkAndResume` API、前端会话分支切换与计划审阅交互 | 跨人审批改参、身份字段防篡改校验、分支隔离压缩及任意历史节点分叉重跑 E2E 测试通过 |
 | **阶段 4：声明式编译器与 Graph Studio** | 声明式 JSON Schema 与 `GraphCompiler`、标准节点目录、多模式 SSE `trace` 流、前端可视化画布编辑器与实时拓扑/Time-Travel 调试台 | 在 Studio 中编排并发布一条含条件路由、并发子图与跨角色人工节点的工作流，完成实时高亮观测与状态注入分叉 |

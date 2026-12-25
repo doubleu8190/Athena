@@ -1,11 +1,11 @@
 # ==============================================================================
 # Athena (Java) 后端多阶段构建 Dockerfile (athena-backend:latest)
 # ==============================================================================
-# 阶段 1：maven:3.9-eclipse-temurin-21 编译打包 Spring Boot Fat JAR
-# 阶段 2：eclipse-temurin:21-jre 精简运行时（安装 python3 与 curl 供 Skill 执行与探活）
+# 阶段 1：maven:3.9-eclipse-temurin-25 编译打包 Spring Boot Fat JAR
+# 阶段 2：eclipse-temurin:25-jre 精简运行时（安装 python3 与 curl 供 Skill 执行与探活）
 # ==============================================================================
 
-FROM maven:3.9-eclipse-temurin-21 AS builder
+FROM maven:3.9-eclipse-temurin-25 AS builder
 
 WORKDIR /build
 
@@ -22,9 +22,9 @@ RUN --mount=type=cache,target=/root/.m2 \
     cp target/athena-backend-*.jar /build/app.jar
 
 # ------------------------------------------------------------------------------
-# 阶段二：Java 21 JRE 运行时镜像
+# 阶段二：Java 25 JRE 运行时镜像
 # ------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 
 WORKDIR /app
 

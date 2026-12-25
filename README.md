@@ -1,6 +1,6 @@
 # Athena 企业级 Agent 平台
 
-Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识库。Java 21 + Spring Boot 3.4 后端在同一进程中运行 Web API、Flyway、RunWorker 和 KnowledgeWorker，也可独立以 CLI 模式启动。React 18 + TypeScript 前端在开发环境使用 Vite，在容器中由 Nginx 同源托管并代理 API 和 SSE。
+Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识库。Java 25 + Spring Boot 3.5 后端在同一进程中运行 Web API、Flyway、RunWorker 和 KnowledgeWorker，也可独立以 CLI 模式启动。React 18 + TypeScript 前端在开发环境使用 Vite，在容器中由 Nginx 同源托管并代理 API 和 SSE。
 
 ## 主要能力
 
@@ -22,7 +22,7 @@ Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识
 
 ## 本地开发
 
-需要 Docker（含 Compose 插件）、Python 3、JDK 21、Maven，以及 Node.js 22 和 npm。以下命令从仓库根目录执行。
+需要 Docker（含 Compose 插件）、Python 3、JDK 25、Maven，以及 Node.js 22 和 npm。以下命令从仓库根目录执行。
 
 ### 1. 启动基础设施并读取开发凭据
 

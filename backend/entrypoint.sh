@@ -16,7 +16,7 @@ case "${1:-}" in
     if [ $# -gt 0 ]; then
       shift
     fi
-    exec java ${JAVA_OPTS:-} -jar /app/app.jar "$@"
+    exec java --enable-preview ${JAVA_OPTS:-} -jar /app/app.jar "$@"
     ;;
   cli)
     # 离线运维 CLI 模式：自动转换为 --athena.cli=<subcommand> 并透传其余参数
@@ -28,7 +28,7 @@ case "${1:-}" in
     fi
     subcommand="$1"
     shift
-    exec java ${JAVA_OPTS:-} -jar /app/app.jar "--athena.cli=${subcommand}" "$@"
+    exec java --enable-preview ${JAVA_OPTS:-} -jar /app/app.jar "--athena.cli=${subcommand}" "$@"
     ;;
   *)
     # 允许透传任意命令（例如 bash 交互调试）

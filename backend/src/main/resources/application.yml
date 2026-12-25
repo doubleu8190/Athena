@@ -137,6 +137,16 @@ athena:
       shutdown-drain-seconds: ${ATHENA_RUN_SHUTDOWN_DRAIN_SECONDS:30.0}
       subagent-default-max-llm-requests: ${ATHENA_RUN_SUBAGENT_DEFAULT_MAX_LLM_REQUESTS:50}
       subagent-default-timeout-seconds: ${ATHENA_RUN_SUBAGENT_DEFAULT_TIMEOUT_SECONDS:150}
+    graph:
+      enabled: ${ATHENA_GRAPH_WORKER_ENABLED:false}
+      worker-concurrency: ${ATHENA_GRAPH_WORKER_CONCURRENCY:4}
+      lease-seconds: ${ATHENA_GRAPH_LEASE_SECONDS:30}
+      heartbeat-seconds: ${ATHENA_GRAPH_HEARTBEAT_SECONDS:5}
+      execution-seconds: ${ATHENA_GRAPH_EXECUTION_SECONDS:300}
+      queue-poll-millis: ${ATHENA_GRAPH_QUEUE_POLL_MILLIS:500}
+      reclaim-seconds: ${ATHENA_GRAPH_RECLAIM_SECONDS:5}
+      shutdown-drain-seconds: ${ATHENA_GRAPH_SHUTDOWN_DRAIN_SECONDS:30}
+      interrupt-grace-millis: ${ATHENA_GRAPH_INTERRUPT_GRACE_MILLIS:3000}
     knowledge:
       enabled: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:true}
       semantic-min-score: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:0.35}
@@ -196,6 +206,7 @@ logging:
     com.athena: ${ATHENA_LOG_LEVEL:INFO}
     # 后台 Worker 高频轮询 Mapper 固定为 INFO，避免开启 DEBUG 时每秒刷屏 SQL 日志
     com.athena.run.mapper: INFO
+    com.athena.graph.checkpoint.mapper: INFO
     com.athena.knowledge.mapper: INFO
 
 management:

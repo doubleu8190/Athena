@@ -41,7 +41,8 @@ public class ObjectStorageService {
             "session-artifacts/",
             "knowledge/",
             "skills/",
-            "skill-logs/");
+            "skill-logs/",
+            "graph-artifacts/");
 
     private static final Pattern BUCKET_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$");
     private static final Pattern OBJECT_KEY_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");

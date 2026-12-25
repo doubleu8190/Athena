@@ -1,6 +1,8 @@
 package com.athena.graph.projection;
 
 import com.athena.common.Ids;
+import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
+import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.graph.context.CanonicalHistoryEntry;
@@ -13,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -21,14 +25,25 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
     private final ConversationMessageViewMapper messageViewMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final RunStepMetricMapper runStepMetricMapper;
+    private final ThreadBranchMapper threadBranchMapper;
 
     public PostgresCqrsProjector(
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             RunStepMetricMapper runStepMetricMapper) {
+        this(messageViewMapper, toolCallAuditMapper, runStepMetricMapper, null);
+    }
+
+    @Autowired
+    public PostgresCqrsProjector(
+            ConversationMessageViewMapper messageViewMapper,
+            ToolCallAuditMapper toolCallAuditMapper,
+            RunStepMetricMapper runStepMetricMapper,
+            @Nullable ThreadBranchMapper threadBranchMapper) {
         this.messageViewMapper = Objects.requireNonNull(messageViewMapper, "messageViewMapper");
         this.toolCallAuditMapper = Objects.requireNonNull(toolCallAuditMapper, "toolCallAuditMapper");
         this.runStepMetricMapper = Objects.requireNonNull(runStepMetricMapper, "runStepMetricMapper");
+        this.threadBranchMapper = threadBranchMapper;
     }
 
     @Override
@@ -118,6 +133,7 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
             entity.setApprovedArguments(audit.approvedArguments());
             entity.setApprovedBy(audit.approvedBy());
             entity.setApprovedAt(audit.approvedAt());
+            entity.setTicketId(audit.ticketId());
             entity.setResultArtifactId(audit.resultArtifactId());
             entity.setSummaryText(audit.summaryText());
             entity.setOutputText(audit.outputText());
@@ -144,7 +160,15 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
         if (messages == null || messages.isEmpty()) {
             return;
         }
-        long nextSeq = messageViewMapper.selectMaxSequenceForBranch(branchId) + 1L;
+        long branchMax = messageViewMapper.selectMaxSequenceForBranch(branchId);
+        long forkBase = 0L;
+        if (threadBranchMapper != null) {
+            ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
+            if (branch != null && branch.getForkAfterSequence() != null) {
+                forkBase = branch.getForkAfterSequence();
+            }
+        }
+        long nextSeq = Math.max(branchMax, forkBase) + 1L;
         for (CanonicalHistoryEntry entry : messages) {
             String mappedRole = mapViewRole(entry);
             if (mappedRole == null) {

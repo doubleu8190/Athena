@@ -2,6 +2,8 @@ package com.athena.session.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
+import com.athena.graph.checkpoint.entity.ThreadEntity;
+import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,11 +36,20 @@ public class SessionService {
     public static final int MAX_PAGE_SIZE = 100;
 
     private final SessionMapper sessionMapper;
+    private final ThreadMapper threadMapper;
     private final Clock clock;
 
-    @Autowired
     public SessionService(SessionMapper sessionMapper, Clock clock) {
+        this(sessionMapper, null, clock);
+    }
+
+    @Autowired
+    public SessionService(
+            SessionMapper sessionMapper,
+            @Nullable ThreadMapper threadMapper,
+            Clock clock) {
         this.sessionMapper = sessionMapper;
+        this.threadMapper = threadMapper;
         this.clock = clock;
     }
 
@@ -86,7 +98,16 @@ public class SessionService {
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
-        return SessionResponse.fromEntity(entity);
+        String threadId = null;
+        String activeBranchId = null;
+        if (threadMapper != null) {
+            ThreadEntity thread = threadMapper.selectBySessionId(sid);
+            if (thread != null) {
+                threadId = thread.getId();
+                activeBranchId = thread.getActiveBranchId();
+            }
+        }
+        return SessionResponse.fromEntity(entity, threadId, activeBranchId);
     }
 
     /**

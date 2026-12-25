@@ -1,11 +1,14 @@
 package com.athena.graph.checkpoint.entity;
 
+import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.graph.checkpoint.enums.ThreadBranchStatus;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
+import java.util.Map;
 
-@TableName("thread_branches")
+@TableName(value = "thread_branches", autoResultMap = true)
 public class ThreadBranchEntity {
 
     @TableId
@@ -15,6 +18,10 @@ public class ThreadBranchEntity {
     private String baseCheckpointId;
     private String headCheckpointId;
     private String createdFromBranchId;
+    private Long forkAfterSequence;
+    private String forkReason;
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> metadata;
     private ThreadBranchStatus status;
     private Instant createdAt;
     private Instant updatedAt;
@@ -65,6 +72,30 @@ public class ThreadBranchEntity {
 
     public void setCreatedFromBranchId(String createdFromBranchId) {
         this.createdFromBranchId = createdFromBranchId;
+    }
+
+    public Long getForkAfterSequence() {
+        return forkAfterSequence;
+    }
+
+    public void setForkAfterSequence(Long forkAfterSequence) {
+        this.forkAfterSequence = forkAfterSequence;
+    }
+
+    public String getForkReason() {
+        return forkReason;
+    }
+
+    public void setForkReason(String forkReason) {
+        this.forkReason = forkReason;
+    }
+
+    public Map<String, Object> getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(Map<String, Object> metadata) {
+        this.metadata = metadata;
     }
 
     public ThreadBranchStatus getStatus() {

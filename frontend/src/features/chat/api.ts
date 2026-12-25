@@ -1,4 +1,5 @@
 import { apiGet, apiPost, type ApiSchemas } from "../../shared/api/client";
+import { submitApprovalDecision } from "../approvals/api";
 import type {
   ConversationMessagePage,
   Run,
@@ -125,39 +126,25 @@ export function retryRun(
   });
 }
 
-export function submitRunInteractions(
+export async function submitRunInteractions(
   sessionId: string,
   runId: string,
   body: ApiSchemas["RunInteractionsSubmitRequest"],
 ): Promise<Run> {
-  return apiPost(
-    "/api/v1/sessions/{session_id}/runs/{run_id}/interactions/submit",
-    {
-      body: {
-        request_id: body.request_id,
-        approvals: (body.approvals ?? []).map((item) => {
-          const normalized: ApiSchemas["ToolApprovalDecisionItem"] = {
-            call_id: item.call_id,
-            decision: item.decision,
-          };
-          if (item.expected_script_sha256 && item.expected_script_sha256.trim()) {
-            normalized.expected_script_sha256 = item.expected_script_sha256.trim();
-          }
-          return normalized;
-        }),
-        inputs: (body.inputs ?? []).map((item) => ({
-          input_request_id: item.input_request_id,
-          text: item.text,
-        })),
-      },
-      params: {
-        path: {
-          run_id: runId,
-          session_id: sessionId,
-        },
-      },
-    },
-  );
+  for (const item of body.approvals ?? []) {
+    await submitApprovalDecision(item.call_id, {
+      action: item.decision === "approve" ? "APPROVE" : "REJECT",
+      request_id: `${body.request_id}:${item.call_id}`,
+    });
+  }
+  for (const item of body.inputs ?? []) {
+    await submitApprovalDecision(item.input_request_id, {
+      action: "APPROVE",
+      answer: item.text,
+      request_id: `${body.request_id}:${item.input_request_id}`,
+    });
+  }
+  return getRun(sessionId, runId);
 }
 
 export function listRunToolCalls(

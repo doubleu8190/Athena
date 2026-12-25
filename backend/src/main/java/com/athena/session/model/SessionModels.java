@@ -80,7 +80,18 @@ public final class SessionModels {
     }
 
     public record SessionResponse(
-            String id, String title, String projectId, Instant createdAt, Instant updatedAt) {
+            String id,
+            String title,
+            String projectId,
+            Instant createdAt,
+            Instant updatedAt,
+            String threadId,
+            String activeBranchId) {
+
+        public SessionResponse(
+                String id, String title, String projectId, Instant createdAt, Instant updatedAt) {
+            this(id, title, projectId, createdAt, updatedAt, null, null);
+        }
 
         public static SessionResponse fromEntity(SessionEntity entity) {
             return new SessionResponse(
@@ -88,7 +99,21 @@ public final class SessionModels {
                     entity.getTitle(),
                     entity.getProjectId(),
                     entity.getCreatedAt(),
-                    entity.getUpdatedAt());
+                    entity.getUpdatedAt(),
+                    null,
+                    null);
+        }
+
+        public static SessionResponse fromEntity(
+                SessionEntity entity, String threadId, String activeBranchId) {
+            return new SessionResponse(
+                    entity.getId(),
+                    entity.getTitle(),
+                    entity.getProjectId(),
+                    entity.getCreatedAt(),
+                    entity.getUpdatedAt(),
+                    threadId,
+                    activeBranchId);
         }
     }
 

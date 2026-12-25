@@ -296,4 +296,17 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("workerId") String workerId,
                         @Param("epoch") long epoch,
                         @Param("errorCode") String errorCode);
+
+        @Select("SELECT * FROM graph_runs "
+                        + "WHERE thread_id = #{threadId} AND branch_id = #{branchId} "
+                        + "ORDER BY created_at DESC, id DESC")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        List<GraphRunEntity> listByThreadAndBranch(
+                        @Param("threadId") String threadId,
+                        @Param("branchId") String branchId);
+
+        @Select("SELECT COUNT(*) FROM graph_runs "
+                        + "WHERE branch_id = #{branchId} "
+                        + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")
+        int countActiveByBranchId(@Param("branchId") String branchId);
 }

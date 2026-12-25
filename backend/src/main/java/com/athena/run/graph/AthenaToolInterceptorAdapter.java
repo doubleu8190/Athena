@@ -139,8 +139,15 @@ public final class AthenaToolInterceptorAdapter {
 
     private BoundArguments bindIdentity(
             ToolRunView runView, ToolInvocation invocation, Set<String> lockedFields) {
+        Set<String> effectiveLocked = new java.util.LinkedHashSet<>();
+        if (lockedFields != null) {
+            effectiveLocked.addAll(lockedFields);
+        }
+        if (identityBinder != null) {
+            effectiveLocked.addAll(identityBinder.resolveLockedFields(invocation.inputSchema()));
+        }
         if (identityBinder == null || runView == null) {
-            return BoundArguments.ok(invocation.arguments(), lockedFields == null ? Set.of() : lockedFields);
+            return BoundArguments.ok(invocation.arguments(), Set.copyOf(effectiveLocked));
         }
         String rawJson = toJson(invocation.arguments());
         BindResult result = identityBinder.bindArgumentsJson(
@@ -153,7 +160,7 @@ public final class AthenaToolInterceptorAdapter {
             return BoundArguments.error(result.errorCode(), result.errorMessage());
         }
         Map<String, Object> boundMap = fromJson(result.effectiveArgumentsJson());
-        return BoundArguments.ok(boundMap, lockedFields == null ? Set.of() : lockedFields);
+        return BoundArguments.ok(boundMap, Set.copyOf(effectiveLocked));
     }
 
     private String validateSchema(Map<String, Object> arguments, Map<String, Object> schema) {
@@ -199,7 +206,8 @@ public final class AthenaToolInterceptorAdapter {
         try {
             return JacksonConfig.sharedJsonMapper().readValue(
                     json == null || json.isBlank() ? "{}" : json,
-                    new TypeReference<>() {});
+                    new TypeReference<>() {
+                    });
         } catch (JsonProcessingException e) {
             return Map.of();
         }

@@ -17,6 +17,7 @@ public record ToolAuditRecord(
         Map<String, Object> approvedArguments,
         String approvedBy,
         Instant approvedAt,
+        String ticketId,
         String resultArtifactId,
         String summaryText,
         String outputText,
@@ -34,6 +35,45 @@ public record ToolAuditRecord(
                 ? null
                 : Collections.unmodifiableMap(new LinkedHashMap<>(approvedArguments));
         status = status == null || status.isBlank() ? "COMPLETED" : status;
+    }
+
+    public ToolAuditRecord(
+            String auditId,
+            String checkpointNs,
+            String toolId,
+            String protocolToolCallId,
+            String functionName,
+            String toolKind,
+            long ordinal,
+            Map<String, Object> proposedArguments,
+            Map<String, Object> approvedArguments,
+            String approvedBy,
+            Instant approvedAt,
+            String resultArtifactId,
+            String summaryText,
+            String outputText,
+            String status,
+            Long durationMs,
+            String errorCode) {
+        this(
+                auditId,
+                checkpointNs,
+                toolId,
+                protocolToolCallId,
+                functionName,
+                toolKind,
+                ordinal,
+                proposedArguments,
+                approvedArguments,
+                approvedBy,
+                approvedAt,
+                null,
+                resultArtifactId,
+                summaryText,
+                outputText,
+                status,
+                durationMs,
+                errorCode);
     }
 
     public ToolAuditRecord(
@@ -60,6 +100,7 @@ public record ToolAuditRecord(
                 approvedArguments,
                 approvedBy,
                 approvedAt,
+                null,
                 resultArtifactId,
                 null,
                 null,

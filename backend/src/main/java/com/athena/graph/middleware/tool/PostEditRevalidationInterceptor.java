@@ -53,36 +53,67 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
             effective = effective.withBoundArguments(rebound.arguments(), rebound.lockedFields());
         }
 
-        String actorId = effective.nodeContext() != null && effective.nodeContext().storeAccessContext() != null
-                ? effective.nodeContext().storeAccessContext().actorId()
-                : null;
+        String actorId = resolveInitiatorActorId(effective);
         if (resourceAccessPort != null && !resourceAccessPort.canAccess(actorId, effective)) {
             return ToolInvocationResult.error(
                     "post_edit_access_denied",
                     "修订后参数超出当前发起人资源访问权限。");
         }
 
-        Optional<ApprovalOverrideRule> escalated =
-                effective.effectivePolicy().matchApprovalOverride(
-                        effective.toAccessQuery(), effective.arguments());
-        if (escalated.isPresent() && escalated.get().requireApproval() && !effective.approved()) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("reason", "post_edit_risk_escalation");
-            payload.put("tool_id", effective.toolId() == null ? "" : effective.toolId());
-            payload.put("function_name", effective.functionName());
-            payload.put("effective_arguments", effective.arguments());
-            String id = "tkt_esc_" + Hashes.sha256Hex(effective.functionName() + "|" + effective.arguments())
-                    .substring(0, 20);
-            throw new ToolApprovalInterruptException(
-                    new InterruptSpec(
-                            id,
-                            InterruptType.TOOL_APPROVAL,
-                            payload,
-                            ApprovalRoutingInterceptor.stripLockedFields(
-                                    effective.inputSchema(), effective.lockedFields()),
-                            escalated.get().routingPolicy()));
+        Optional<ApprovalOverrideRule> escalated = findEscalatedRule(effective);
+        if (escalated.isPresent()) {
+            throw buildEscalationInterrupt(effective, escalated.get());
         }
 
         return next.proceed(effective);
+    }
+
+    private static String resolveInitiatorActorId(ToolInvocation invocation) {
+        if (invocation.nodeContext() == null || invocation.nodeContext().storeAccessContext() == null) {
+            return null;
+        }
+        return invocation.nodeContext().storeAccessContext().actorId();
+    }
+
+    private static Optional<ApprovalOverrideRule> findEscalatedRule(ToolInvocation effective) {
+        Optional<ApprovalOverrideRule> originalRule =
+                effective.effectivePolicy().matchApprovalOverride(
+                        effective.toAccessQuery(), effective.proposedArguments());
+        Optional<ApprovalOverrideRule> currentRule =
+                effective.effectivePolicy().matchApprovalOverride(
+                        effective.toAccessQuery(), effective.arguments());
+        if (currentRule.isEmpty() || !currentRule.get().requireApproval()) {
+            return Optional.empty();
+        }
+        boolean escalated = !effective.approved() || isEscalatedRule(originalRule, currentRule.get());
+        return escalated ? currentRule : Optional.empty();
+    }
+
+    private static ToolApprovalInterruptException buildEscalationInterrupt(
+            ToolInvocation effective, ApprovalOverrideRule rule) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("reason", "post_edit_risk_escalation");
+        payload.put("tool_id", effective.toolId() == null ? "" : effective.toolId());
+        payload.put("function_name", effective.functionName());
+        payload.put("proposed_arguments", effective.proposedArguments());
+        payload.put("effective_arguments", effective.arguments());
+        String id = "tkt_esc_" + Hashes.sha256Hex(effective.functionName() + "|" + effective.arguments())
+                .substring(0, 20);
+        return new ToolApprovalInterruptException(
+                new InterruptSpec(
+                        id,
+                        InterruptType.TOOL_APPROVAL,
+                        payload,
+                        ApprovalRoutingInterceptor.stripLockedFields(
+                                effective.inputSchema(), effective.lockedFields()),
+                        rule.routingPolicy()));
+    }
+
+    private static boolean isEscalatedRule(
+            Optional<ApprovalOverrideRule> original, ApprovalOverrideRule current) {
+        if (original.isEmpty() || !original.get().requireApproval()) {
+            return true;
+        }
+        return !java.util.Objects.equals(original.get().routingPolicy(), current.routingPolicy());
     }
 }

@@ -29,6 +29,7 @@ public class ToolCallAuditEntity {
     private Map<String, Object> approvedArguments;
     private String approvedBy;
     private Instant approvedAt;
+    private String ticketId;
     private String resultArtifactId;
     private String summaryText;
     private String outputText;
@@ -179,6 +180,14 @@ public class ToolCallAuditEntity {
 
     public void setApprovedAt(Instant approvedAt) {
         this.approvedAt = approvedAt;
+    }
+
+    public String getTicketId() {
+        return ticketId;
+    }
+
+    public void setTicketId(String ticketId) {
+        this.ticketId = ticketId;
     }
 
     public String getResultArtifactId() {

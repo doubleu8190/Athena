@@ -302,7 +302,9 @@ public final class GraphPostgresTestSupport {
                             interruptTicketMapper,
                             tx,
                             codecRegistry,
-                            cqrsProjector);
+                            cqrsProjector,
+                            threadMapper,
+                            null);
             DefaultPregelRunner runner = new DefaultPregelRunner(workerProps);
             GraphRegistry registry = new GraphRegistry();
             GraphExecutionControlRegistry controlRegistry = new GraphExecutionControlRegistry();

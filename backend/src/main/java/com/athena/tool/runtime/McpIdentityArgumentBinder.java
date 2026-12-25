@@ -53,6 +53,17 @@ public class McpIdentityArgumentBinder {
     }
 
     /**
+     * 返回给定工具 Schema 中受后端强绑定保护的身份参数字段名集合。
+     */
+    public Set<String> resolveLockedFields(Map<String, Object> originalSchema) {
+        Map<String, String> matched = extractMatchedParams(originalSchema, resolveBoundParams());
+        if (matched.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(matched.keySet());
+    }
+
+    /**
      * 对暴露给模型的 MCP Schema 做浅拷贝投影，移除由后端自动绑定的操作人身份字段。
      */
     @SuppressWarnings("unchecked")

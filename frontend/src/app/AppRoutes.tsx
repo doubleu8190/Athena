@@ -53,6 +53,11 @@ const PersonalSkillsPage = lazy(() =>
     default: m.PersonalSkillsPage,
   })),
 );
+const ApprovalsInboxPage = lazy(() =>
+  import("../features/approvals/ApprovalsInboxPage").then((m) => ({
+    default: m.ApprovalsInboxPage,
+  })),
+);
 const AdminProvidersPage = lazy(() =>
   import("../features/admin/AdminProvidersPage").then((m) => ({
     default: m.AdminProvidersPage,
@@ -159,6 +164,11 @@ export function AppRoutes() {
               />
               <Route element={<KnowledgePage />} path="/knowledge" />
               <Route element={<PersonalSkillsPage />} path="/skills" />
+              <Route element={<ApprovalsInboxPage />} path="/approvals" />
+              <Route
+                element={<ApprovalsInboxPage />}
+                path="/approvals/:ticketId"
+              />
               <Route
                 element={<KnowledgeDetailPage />}
                 path="/knowledge/:baseId"

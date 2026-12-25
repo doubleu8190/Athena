@@ -12,7 +12,12 @@ import com.athena.graph.checkpoint.mapper.CheckpointMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointWriteMapper;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
+import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
+import com.athena.graph.checkpoint.mapper.ThreadMapper;
+import com.athena.graph.interrupt.InterruptRoutingResolver;
+import com.athena.graph.interrupt.ResolvedInterruptRoute;
+import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
@@ -52,6 +57,8 @@ public class LeasedCheckpointStore implements Checkpointer {
     private final TransactionTemplate transactionTemplate;
     private final StateCodecRegistry codecRegistry;
     private final CqrsProjectionHook projectionHook;
+    private final ThreadMapper threadMapper;
+    private final InterruptRoutingResolver routingResolver;
 
     public LeasedCheckpointStore(
             GraphRunMapper graphRunMapper,
@@ -71,7 +78,33 @@ public class LeasedCheckpointStore implements Checkpointer {
                 interruptTicketMapper,
                 transactionTemplate,
                 codecRegistry,
-                CqrsProjectionHook.NOOP);
+                CqrsProjectionHook.NOOP,
+                null,
+                null);
+    }
+
+    public LeasedCheckpointStore(
+            GraphRunMapper graphRunMapper,
+            ThreadBranchMapper threadBranchMapper,
+            CheckpointMapper checkpointMapper,
+            CheckpointBlobMapper checkpointBlobMapper,
+            CheckpointWriteMapper checkpointWriteMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            TransactionTemplate transactionTemplate,
+            StateCodecRegistry codecRegistry,
+            @Nullable CqrsProjectionHook projectionHook) {
+        this(
+                graphRunMapper,
+                threadBranchMapper,
+                checkpointMapper,
+                checkpointBlobMapper,
+                checkpointWriteMapper,
+                interruptTicketMapper,
+                transactionTemplate,
+                codecRegistry,
+                projectionHook,
+                null,
+                null);
     }
 
     @Autowired
@@ -84,7 +117,9 @@ public class LeasedCheckpointStore implements Checkpointer {
             InterruptTicketMapper interruptTicketMapper,
             TransactionTemplate transactionTemplate,
             StateCodecRegistry codecRegistry,
-            @Nullable CqrsProjectionHook projectionHook) {
+            @Nullable CqrsProjectionHook projectionHook,
+            @Nullable ThreadMapper threadMapper,
+            @Nullable InterruptRoutingResolver routingResolver) {
         this.graphRunMapper = graphRunMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.checkpointMapper = checkpointMapper;
@@ -94,6 +129,8 @@ public class LeasedCheckpointStore implements Checkpointer {
         this.transactionTemplate = transactionTemplate;
         this.codecRegistry = codecRegistry != null ? codecRegistry : new StateCodecRegistry();
         this.projectionHook = projectionHook != null ? projectionHook : CqrsProjectionHook.NOOP;
+        this.threadMapper = threadMapper;
+        this.routingResolver = routingResolver;
     }
 
     @Override
@@ -333,6 +370,12 @@ public class LeasedCheckpointStore implements Checkpointer {
 
     private void insertInterruptTicket(
             String threadId, String runId, BubbledInterrupt interrupt, Instant now) {
+        String initiatorId = resolveInitiatorId(threadId);
+        InterruptRoutingResolver resolver = routingResolver != null
+                ? routingResolver
+                : new InterruptRoutingResolver(null, null, null);
+        ResolvedInterruptRoute route = resolver.resolve(initiatorId, interrupt.spec());
+
         InterruptTicketEntity ticket = new InterruptTicketEntity();
         ticket.setId(interrupt.spec().interruptId());
         ticket.setThreadId(threadId);
@@ -340,26 +383,64 @@ public class LeasedCheckpointStore implements Checkpointer {
         ticket.setCheckpointNs(interrupt.checkpointNs());
         ticket.setCheckpointId(interrupt.checkpointId());
         ticket.setTaskId(interrupt.taskId());
+        ticket.setInitiatorId(initiatorId);
         ticket.setInterruptType(interrupt.spec().type());
         ticket.setRoutingPolicy(interrupt.spec().routingPolicy());
-        ticket.setAssignedActorIds(extractStringList(interrupt.spec().routingPolicy(), "actor_ids"));
-        ticket.setAssignedRoleIds(extractStringList(interrupt.spec().routingPolicy(), "role_ids"));
+        ticket.setAssignedActorIds(route.assignedActorIds());
+        ticket.setAssignedRoleIds(route.assignedRoleIds());
+        ticket.setApprovalMode(route.approvalMode());
+        ticket.setRequiredActorIds(route.requiredActorIds());
+        ticket.setTimeoutAction(route.timeoutAction());
+        ticket.setEscalationPolicy(route.escalationPolicy());
+        ticket.setSummaryForInitiator(route.summaryForInitiator());
         ticket.setPayload(interrupt.spec().payload());
         ticket.setEditableSchema(interrupt.spec().editableSchema());
         ticket.setStatus(InterruptTicketStatus.PENDING);
+        ticket.setExpiresAt(route.expiresAt());
         ticket.setCreatedAt(now);
+        ticket.setUpdatedAt(now);
         interruptTicketMapper.insert(ticket);
+
+        ExecutionRuntimeContext ctx = ExecutionRuntimeScope.currentOptional().orElse(null);
+        if (ctx != null && ctx.streamSink() != null) {
+            Map<String, Object> framePayload = new LinkedHashMap<>();
+            framePayload.put("ticket_id", ticket.getId());
+            framePayload.put("interrupt_type", ticket.getInterruptType().value());
+            framePayload.put("summary_for_initiator", ticket.getSummaryForInitiator() == null ? "" : ticket.getSummaryForInitiator());
+            framePayload.put("editable_schema", ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema());
+            framePayload.put("assigned_actor_ids", ticket.getAssignedActorIds());
+            framePayload.put("assigned_role_ids", ticket.getAssignedRoleIds());
+            if (ticket.getExpiresAt() != null) {
+                framePayload.put("expires_at", ticket.getExpiresAt().toString());
+            }
+            ctx.streamSink().emit(
+                    StreamMode.UPDATES,
+                    "interrupt_created",
+                    interrupt.checkpointNs(),
+                    0,
+                    "interrupt",
+                    framePayload);
+        }
     }
 
-    private List<String> extractStringList(Map<String, Object> routingPolicy, String key) {
-        if (routingPolicy == null) {
-            return List.of();
+    private String resolveInitiatorId(String threadId) {
+        if (threadMapper != null) {
+            ThreadEntity thread = threadMapper.selectById(threadId);
+            if (thread != null && thread.getOwnerId() != null && !thread.getOwnerId().isBlank()) {
+                return thread.getOwnerId();
+            }
         }
-        Object raw = routingPolicy.get(key);
-        if (raw instanceof List<?> list) {
-            return list.stream().map(String::valueOf).toList();
+        ExecutionRuntimeContext ctx = ExecutionRuntimeScope.currentOptional().orElse(null);
+        if (ctx != null && ctx.storeAccessContext() != null && ctx.storeAccessContext().actorId() != null) {
+            return ctx.storeAccessContext().actorId();
         }
-        return List.of();
+        if (ctx != null && ctx.runId() != null) {
+            var run = graphRunMapper.selectById(ctx.runId());
+            if (run != null && run.getOwnerId() != null && !run.getOwnerId().isBlank()) {
+                return run.getOwnerId();
+            }
+        }
+        return "";
     }
 
     @SuppressWarnings("unchecked")

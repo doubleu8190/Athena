@@ -1,0 +1,171 @@
+package com.athena.graph.stage3;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.athena.common.Hashes;
+import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
+import com.athena.graph.checkpoint.entity.CheckpointEntity;
+import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.enums.CheckpointStatus;
+import com.athena.graph.checkpoint.enums.GraphRunStatus;
+import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
+import com.athena.graph.checkpoint.model.BlobKey;
+import com.athena.graph.checkpoint.model.NextFrontier;
+import com.athena.graph.projection.ConversationMessageViewEntity;
+import com.athena.graph.timetravel.ForkReason;
+import com.athena.graph.timetravel.TimeTravelModels.BranchMessageItem;
+import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
+import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
+import com.athena.web.DomainException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+class TimeTravelBranchIntegrationTest {
+
+    @Test
+    void forkAncestorChainAndStatePatchIsolationWorkOnPostgres() throws Exception {
+        Stage3PostgresTestSupport.withIsolatedSchema("s3_tt", ctx -> {
+            String owner = "u_owner";
+            String threadId = "thr_1";
+            String mainBranchId = "br_main";
+            ctx.seedUser(owner, "member");
+            ctx.seedThreadAndRootBranch(threadId, mainBranchId, owner);
+
+            Instant now = Instant.now();
+            GraphRunEntity run1 = new GraphRunEntity();
+            run1.setId("run_1");
+            run1.setThreadId(threadId);
+            run1.setBranchId(mainBranchId);
+            run1.setGraphVersionId("gv_athena_conversation_v1");
+            run1.setOwnerId(owner);
+            run1.setOrigin("user");
+            run1.setTriggerType(GraphRunTriggerType.USER_MESSAGE);
+            run1.setTriggerPayload(Map.of());
+            run1.setStatus(GraphRunStatus.COMPLETED);
+            run1.setExecutionEpoch(1L);
+            run1.setMaxAttempts(3);
+            run1.setUsage(Map.of());
+            run1.setQueuedAt(now);
+            run1.setCreatedAt(now);
+            run1.setUpdatedAt(now);
+            ctx.graphRunMapper().insert(run1);
+
+            long blobVer1 = ctx.checkpointBlobMapper().nextBlobVersion();
+            byte[] bytes1 = "{\"summary\":\"main_v1\"}".getBytes(StandardCharsets.UTF_8);
+            CheckpointBlobEntity blob1 = new CheckpointBlobEntity();
+            blob1.setThreadId(threadId);
+            blob1.setCheckpointNs("");
+            blob1.setChannelName("working_context");
+            blob1.setVersion(blobVer1);
+            blob1.setCodec("jackson:java.util.Map");
+            blob1.setSchemaVersion(1);
+            blob1.setPayloadSha256(Hashes.sha256Hex(bytes1));
+            blob1.setByteSize((long) bytes1.length);
+            blob1.setPayloadBytes(bytes1);
+            blob1.setCreatedAt(now);
+            ctx.checkpointBlobMapper().insert(blob1);
+
+            CheckpointEntity ckpt1 = new CheckpointEntity();
+            ckpt1.setThreadId(threadId);
+            ckpt1.setCheckpointNs("");
+            ckpt1.setCheckpointId("ckpt_1");
+            ckpt1.setGraphVersionId("gv_athena_conversation_v1");
+            ckpt1.setRunId("run_1");
+            ckpt1.setSuperstep(1);
+            ckpt1.setStatus(CheckpointStatus.COMMITTED);
+            ckpt1.setChannelVersions(Map.of("working_context", blobVer1));
+            ckpt1.setVersionsSeen(Map.of());
+            ckpt1.setNextFrontier(NextFrontier.empty());
+            ckpt1.setMetadata(Map.of());
+            ckpt1.setCreatedAt(now);
+            ctx.checkpointMapper().insert(ckpt1);
+
+            insertMessage(ctx, "cmv_1", threadId, mainBranchId, "run_1", "ckpt_1", 1L, "USER", "问题1");
+            insertMessage(ctx, "cmv_2", threadId, mainBranchId, "run_1", "ckpt_1", 2L, "ASSISTANT", "回答1");
+            insertMessage(ctx, "cmv_3", threadId, mainBranchId, "run_1", "ckpt_2", 3L, "USER", "问题2");
+
+            // 非管理员尝试 statePatch 应抛出 403
+            DomainException denied = assertThrows(
+                    DomainException.class,
+                    () -> ctx.timeTravelService().forkAndResume(
+                            owner,
+                            false,
+                            new ForkRequest(
+                                    threadId, "ckpt_1", mainBranchId, "bad", ForkReason.ADMIN_DEBUG,
+                                    Map.of("working_context", Map.of("summary", "patched")),
+                                    null, null, false, null, false, null, Map.of())));
+            assertEquals(HttpStatus.FORBIDDEN, denied.getStatus());
+
+            // 管理员带 statePatch 分叉，原分支 working_context 不受影响
+            ForkResult forked = ctx.timeTravelService().forkAndResume(
+                    owner,
+                    true,
+                    new ForkRequest(
+                            threadId, "ckpt_1", mainBranchId, "patch-branch", ForkReason.ADMIN_DEBUG,
+                            Map.of("working_context", Map.of("summary", "branch_b_v2")),
+                            null, null, false, null, true, null, Map.of()));
+            assertEquals(2L, forked.forkAfterSequence());
+            assertNotEquals("ckpt_1", forked.headCheckpointId());
+            assertEquals(forked.branchId(), forked.activeBranchId());
+
+            insertMessage(ctx, "cmv_4", threadId, forked.branchId(), "run_1", forked.headCheckpointId(), 3L, "USER", "分支问题2");
+
+            List<BranchMessageItem> mainMsgs =
+                    ctx.timeTravelService().listBranchMessages(threadId, mainBranchId, owner, false).messages();
+            List<BranchMessageItem> forkMsgs =
+                    ctx.timeTravelService().listBranchMessages(threadId, forked.branchId(), owner, false).messages();
+
+            assertEquals(3, mainMsgs.size());
+            assertEquals(3, forkMsgs.size());
+            assertEquals("问题1", forkMsgs.get(0).parts().getFirst().get("text"));
+            assertEquals("回答1", forkMsgs.get(1).parts().getFirst().get("text"));
+            assertEquals("分支问题2", forkMsgs.get(2).parts().getFirst().get("text"));
+            assertTrue(mainMsgs.get(0).siblingBranches().size() >= 2);
+
+            CheckpointEntity patchCkpt = ctx.checkpointMapper().selectByKey(threadId, "", forked.headCheckpointId());
+            assertNotNull(patchCkpt);
+            long newBlobVer = patchCkpt.getChannelVersions().get("working_context");
+            assertNotEquals(blobVer1, newBlobVer);
+            CheckpointBlobEntity origBlob = ctx.checkpointBlobMapper()
+                    .selectByKeys(threadId, "", List.of(new BlobKey("working_context", blobVer1))).getFirst();
+            CheckpointBlobEntity patchedBlob = ctx.checkpointBlobMapper()
+                    .selectByKeys(threadId, "", List.of(new BlobKey("working_context", newBlobVer))).getFirst();
+            assertTrue(new String(origBlob.getPayloadBytes(), StandardCharsets.UTF_8).contains("main_v1"));
+            assertTrue(new String(patchedBlob.getPayloadBytes(), StandardCharsets.UTF_8).contains("branch_b_v2"));
+        });
+    }
+
+    private static void insertMessage(
+            Stage3PostgresTestSupport.Context ctx,
+            String id,
+            String threadId,
+            String branchId,
+            String runId,
+            String ckptId,
+            long seq,
+            String role,
+            String text) {
+        ConversationMessageViewEntity m = new ConversationMessageViewEntity();
+        m.setId(id);
+        m.setThreadId(threadId);
+        m.setBranchId(branchId);
+        m.setRunId(runId);
+        m.setCheckpointId(ckptId);
+        m.setSequence(seq);
+        m.setRole(role);
+        m.setStatus("COMPLETED");
+        m.setParts(List.of(Map.of("type", "text", "text", text)));
+        m.setMetadata(Map.of());
+        m.setCreatedAt(Instant.now());
+        m.setCompletedAt(Instant.now());
+        ctx.messageViewMapper().insert(m);
+    }
+}

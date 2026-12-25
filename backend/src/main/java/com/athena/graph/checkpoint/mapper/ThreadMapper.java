@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ThreadMapper extends BaseMapper<ThreadEntity> {
@@ -14,4 +15,8 @@ public interface ThreadMapper extends BaseMapper<ThreadEntity> {
 
     @Select("SELECT * FROM threads WHERE session_id = #{sessionId} FOR UPDATE")
     ThreadEntity selectBySessionIdForUpdate(@Param("sessionId") String sessionId);
+
+    @Update("UPDATE threads SET active_branch_id = #{branchId}, updated_at = clock_timestamp() "
+            + "WHERE id = #{threadId}")
+    int updateActiveBranch(@Param("threadId") String threadId, @Param("branchId") String branchId);
 }

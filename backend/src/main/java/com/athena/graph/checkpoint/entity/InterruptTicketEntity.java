@@ -21,6 +21,7 @@ public class InterruptTicketEntity {
     private String checkpointNs;
     private String checkpointId;
     private String taskId;
+    private String initiatorId;
     private InterruptType interruptType;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> routingPolicy;
@@ -28,6 +29,13 @@ public class InterruptTicketEntity {
     private List<String> assignedActorIds;
     @TableField(typeHandler = StringArrayTypeHandler.class)
     private List<String> assignedRoleIds;
+    private String approvalMode;
+    @TableField(typeHandler = StringArrayTypeHandler.class)
+    private List<String> requiredActorIds;
+    private String timeoutAction;
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> escalationPolicy;
+    private String summaryForInitiator;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> payload;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
@@ -39,6 +47,7 @@ public class InterruptTicketEntity {
     private Instant expiresAt;
     private Instant resolvedAt;
     private Instant createdAt;
+    private Instant updatedAt;
 
     public String getId() {
         return id;
@@ -182,5 +191,61 @@ public class InterruptTicketEntity {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getInitiatorId() {
+        return initiatorId;
+    }
+
+    public void setInitiatorId(String initiatorId) {
+        this.initiatorId = initiatorId;
+    }
+
+    public String getApprovalMode() {
+        return approvalMode;
+    }
+
+    public void setApprovalMode(String approvalMode) {
+        this.approvalMode = approvalMode;
+    }
+
+    public List<String> getRequiredActorIds() {
+        return requiredActorIds;
+    }
+
+    public void setRequiredActorIds(List<String> requiredActorIds) {
+        this.requiredActorIds = requiredActorIds;
+    }
+
+    public String getTimeoutAction() {
+        return timeoutAction;
+    }
+
+    public void setTimeoutAction(String timeoutAction) {
+        this.timeoutAction = timeoutAction;
+    }
+
+    public Map<String, Object> getEscalationPolicy() {
+        return escalationPolicy;
+    }
+
+    public void setEscalationPolicy(Map<String, Object> escalationPolicy) {
+        this.escalationPolicy = escalationPolicy;
+    }
+
+    public String getSummaryForInitiator() {
+        return summaryForInitiator;
+    }
+
+    public void setSummaryForInitiator(String summaryForInitiator) {
+        this.summaryForInitiator = summaryForInitiator;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

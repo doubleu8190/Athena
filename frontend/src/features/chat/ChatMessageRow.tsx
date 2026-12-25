@@ -6,8 +6,10 @@ import { Badge } from "../../shared/ui";
 import { MarkdownContent } from "../../shared/ui/MarkdownContent";
 import type { FilePreviewTarget, SessionFile } from "../files/model";
 import { AthenaAvatarMark, renderMessageParts } from "./ChatMessagePart";
+import { BranchSwitcher } from "./BranchSwitcher";
 import { messageText, type ConversationMessage } from "./model";
 import { ReasoningAccordion, type ReasoningDisclosure } from "./ReasoningAccordion";
+import type { ThreadSiblingBranchRef } from "./threadsApi";
 
 export interface ChatMessageRowProps {
   canRetryMessage: boolean;
@@ -19,8 +21,10 @@ export interface ChatMessageRowProps {
   onNodeChange: (messageId: string, node: HTMLElement | null) => void;
   onPreviewFile?: (target: FilePreviewTarget) => void;
   onRetryRun?: () => void;
+  onSelectBranch?: (branchId: string) => void;
   sessionFilesById?: ReadonlyMap<string, SessionFile>;
   sessionId: string;
+  siblingBranches?: ThreadSiblingBranchRef[];
   skillToolCallIds: ReadonlySet<string>;
   suppressReasoning?: boolean;
 }
@@ -39,8 +43,10 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   onNodeChange,
   onPreviewFile,
   onRetryRun,
+  onSelectBranch,
   sessionFilesById,
   sessionId,
+  siblingBranches,
   skillToolCallIds,
   suppressReasoning = false,
 }: ChatMessageRowProps) {
@@ -85,6 +91,12 @@ export const ChatMessageRow = memo(function ChatMessageRow({
         </div>
 
         <div className="flex items-center gap-1 pr-1 text-[11px] text-text-tertiary opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+          {siblingBranches && siblingBranches.length > 1 && onSelectBranch ? (
+            <BranchSwitcher
+              onSelectBranch={onSelectBranch}
+              siblings={siblingBranches}
+            />
+          ) : null}
           <time className="mr-1">{formattedTime}</time>
           {plainText ? (
             <button

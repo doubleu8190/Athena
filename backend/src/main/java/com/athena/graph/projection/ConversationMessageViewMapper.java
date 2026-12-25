@@ -57,4 +57,49 @@ public interface ConversationMessageViewMapper extends BaseMapper<ConversationMe
             + "ORDER BY sequence ASC")
     @ResultMap("mybatis-plus_ConversationMessageViewEntity")
     List<ConversationMessageViewEntity> listBySessionOrdered(@Param("sessionId") String sessionId);
+
+    @Select("WITH RECURSIVE branch_chain AS ("
+            + "    SELECT id, created_from_branch_id, fork_after_sequence, NULL::BIGINT AS max_seq, 0 AS depth "
+            + "    FROM thread_branches "
+            + "    WHERE id = #{branchId} AND thread_id = #{threadId} "
+            + "    UNION ALL "
+            + "    SELECT p.id, p.created_from_branch_id, p.fork_after_sequence, c.fork_after_sequence AS max_seq, c.depth + 1 "
+            + "    FROM thread_branches p "
+            + "    JOIN branch_chain c ON p.id = c.created_from_branch_id"
+            + ") "
+            + "SELECT m.* "
+            + "FROM conversation_messages_view m "
+            + "JOIN branch_chain bc ON m.branch_id = bc.id "
+            + "WHERE m.thread_id = #{threadId} "
+            + "  AND (bc.max_seq IS NULL OR m.sequence <= bc.max_seq) "
+            + "ORDER BY m.sequence ASC, m.id ASC")
+    @ResultMap("mybatis-plus_ConversationMessageViewEntity")
+    List<ConversationMessageViewEntity> listAncestorChainMessages(
+            @Param("threadId") String threadId,
+            @Param("branchId") String branchId);
+
+    @Select("WITH RECURSIVE branch_chain AS ("
+            + "    SELECT id, created_from_branch_id, fork_after_sequence, NULL::BIGINT AS max_seq, 0 AS depth "
+            + "    FROM thread_branches "
+            + "    WHERE id = #{branchId} AND thread_id = #{threadId} "
+            + "    UNION ALL "
+            + "    SELECT p.id, p.created_from_branch_id, p.fork_after_sequence, c.fork_after_sequence AS max_seq, c.depth + 1 "
+            + "    FROM thread_branches p "
+            + "    JOIN branch_chain c ON p.id = c.created_from_branch_id"
+            + ") "
+            + "SELECT COALESCE(MAX(m.sequence), 0) "
+            + "FROM conversation_messages_view m "
+            + "JOIN branch_chain bc ON m.branch_id = bc.id "
+            + "WHERE m.thread_id = #{threadId} "
+            + "  AND (bc.max_seq IS NULL OR m.sequence <= bc.max_seq)")
+    long selectMaxSequenceAlongAncestorChain(
+            @Param("threadId") String threadId,
+            @Param("branchId") String branchId);
+
+    @Select("SELECT COALESCE(MAX(sequence), 0) FROM conversation_messages_view "
+            + "WHERE thread_id = #{threadId} AND branch_id = #{branchId} AND checkpoint_id = #{checkpointId}")
+    long selectMaxSequenceAtCheckpoint(
+            @Param("threadId") String threadId,
+            @Param("branchId") String branchId,
+            @Param("checkpointId") String checkpointId);
 }

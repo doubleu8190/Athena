@@ -21,6 +21,10 @@ import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
+import com.athena.graph.timetravel.ForkReason;
+import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
+import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
+import com.athena.graph.timetravel.TimeTravelService;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.entity.RunRequestEntity;
@@ -79,7 +83,41 @@ public class RunService {
     private final GraphArtifactStore artifactStore;
     private final AutoTitleService autoTitleService;
     private final StringRedisTemplate redisTemplate;
+    private final TimeTravelService timeTravelService;
     private final Clock clock;
+
+    public RunService(
+            SessionMapper sessionMapper,
+            ThreadMapper threadMapper,
+            ThreadBranchMapper threadBranchMapper,
+            GraphRunMapper graphRunMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            ToolCallAuditMapper toolCallAuditMapper,
+            RunStepMetricMapper runStepMetricMapper,
+            RunRequestMapper runRequestMapper,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            @Nullable GraphArtifactStore artifactStore,
+            @Nullable AutoTitleService autoTitleService,
+            @Nullable StringRedisTemplate redisTemplate,
+            Clock clock) {
+        this(
+                sessionMapper,
+                threadMapper,
+                threadBranchMapper,
+                graphRunMapper,
+                interruptTicketMapper,
+                toolCallAuditMapper,
+                runStepMetricMapper,
+                runRequestMapper,
+                systemPromptSettingMapper,
+                modelProfileService,
+                artifactStore,
+                autoTitleService,
+                redisTemplate,
+                null,
+                clock);
+    }
 
     @Autowired
     public RunService(
@@ -96,6 +134,7 @@ public class RunService {
             @Nullable GraphArtifactStore artifactStore,
             @Nullable AutoTitleService autoTitleService,
             @Nullable StringRedisTemplate redisTemplate,
+            @Nullable TimeTravelService timeTravelService,
             Clock clock) {
         this.sessionMapper = sessionMapper;
         this.threadMapper = threadMapper;
@@ -110,6 +149,7 @@ public class RunService {
         this.artifactStore = artifactStore;
         this.autoTitleService = autoTitleService;
         this.redisTemplate = redisTemplate;
+        this.timeTravelService = timeTravelService;
         this.clock = clock;
     }
 
@@ -203,10 +243,15 @@ public class RunService {
         if (existingResponse != null) {
             return existingResponse;
         }
-        if (graphRunMapper.countActiveBySessionId(sessionId) > 0) {
+        Instant now = clock.instant();
+        RunResponse forkedResponse = tryForkRetry(
+                original, sessionId, ownerId, requestId, fingerprint, now);
+        if (forkedResponse != null) {
+            return forkedResponse;
+        }
+        if (graphRunMapper.countActiveByBranchId(original.getBranchId()) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
         }
-        Instant now = clock.instant();
         GraphRunTriggerType triggerType = GraphRunTriggerType.USER_MESSAGE;
         String baseCheckpointId = original.getBaseCheckpointId();
         Map<String, Object> triggerPayload =
@@ -245,6 +290,44 @@ public class RunService {
         insertIdempotencyRecord(
                 ownerId, sessionId, RunRequestOperation.RETRY, requestId, fingerprint, retry.getId(), now);
         return RunResponse.fromGraphRun(retry, List.of());
+    }
+
+    private RunResponse tryForkRetry(
+            GraphRunEntity original,
+            String sessionId,
+            String ownerId,
+            String requestId,
+            String fingerprint,
+            Instant now) {
+        if (timeTravelService == null || original.getBaseCheckpointId() == null) {
+            return null;
+        }
+        ForkResult forked = timeTravelService.forkAndResume(
+                ownerId,
+                false,
+                new ForkRequest(
+                        original.getThreadId(),
+                        original.getBaseCheckpointId(),
+                        original.getBranchId(),
+                        null,
+                        ForkReason.USER_RETRY,
+                        Map.of(),
+                        original.getModelProfileId(),
+                        null,
+                        true,
+                        original.getTriggerPayload(),
+                        true,
+                        original.getEvalTrialId(),
+                        original.getMetadata()));
+        GraphRunEntity forkedRun = graphRunMapper.selectById(forked.runId());
+        if (forkedRun == null) {
+            return null;
+        }
+        forkedRun.setRetryOfRunId(original.getId());
+        graphRunMapper.updateById(forkedRun);
+        insertIdempotencyRecord(
+                ownerId, sessionId, RunRequestOperation.RETRY, requestId, fingerprint, forkedRun.getId(), now);
+        return RunResponse.fromGraphRun(forkedRun, List.of());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -482,13 +565,12 @@ public class RunService {
         if (existingResponse != null) {
             return existingResponse;
         }
-        if (graphRunMapper.countActiveBySessionId(sessionId) > 0) {
-            throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
-        }
-
         Instant now = clock.instant();
         ThreadEntity thread = getOrCreateThread(sessionId, ownerId, now);
         ThreadBranchEntity branch = getOrCreateMainBranch(thread, now);
+        if (graphRunMapper.countActiveByBranchId(branch.getId()) > 0) {
+            throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
+        }
         ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(req.modelProfileId());
         String modelProfileId = modelSnapshot != null ? modelSnapshot.id() : req.modelProfileId();
         Map<String, Object> metadata = buildRunMetadata(req);

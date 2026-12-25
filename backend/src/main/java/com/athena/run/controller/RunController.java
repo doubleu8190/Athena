@@ -1,7 +1,6 @@
 package com.athena.run.controller;
 
 import com.athena.run.model.RunModels.RunEventListResponse;
-import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
@@ -107,17 +106,6 @@ public class RunController {
             @RequestBody RunRetryRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.retryRun(sessionId, ctx.user().id(), runId, ctx.sessionId(), body);
-    }
-
-    @PostMapping("/{run_id}/interactions/submit")
-    public RunResponse submitInteractions(
-            HttpServletRequest request,
-            @PathVariable("session_id") String sessionId,
-            @PathVariable("run_id") String runId,
-            @RequestBody RunInteractionsSubmitRequest body) {
-        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.submitInteractions(
-                sessionId, ctx.user().id(), runId, body);
     }
 
     @GetMapping("/{run_id}/events")

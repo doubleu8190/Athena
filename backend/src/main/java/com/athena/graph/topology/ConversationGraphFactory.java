@@ -53,7 +53,9 @@ import java.util.Set;
 public final class ConversationGraphFactory {
 
     public static final String FINAL_ANSWER_CHANNEL = "final_answer";
+    public static final String PLAN_CHANNEL = "execution_plan";
     public static final String REQUEST_USER_INPUT_TOOL = "request_user_input";
+    public static final String PROPOSE_PLAN_TOOL = "propose_execution_plan";
     public static final String DISPATCH_SUBAGENTS_TOOL = "dispatch_subagents";
 
     public record LlmTurnResponse(
@@ -165,6 +167,7 @@ public final class ConversationGraphFactory {
                         WorkingContextView.empty()))
                 .channel(CircuitBreakerChannel.create())
                 .channel(LastValueChannel.of(FINAL_ANSWER_CHANNEL, String.class, ""))
+                .channel(LastValueChannel.of(PLAN_CHANNEL, List.class, List.of()))
                 .defaultPolicy(config.policy())
                 .recursionLimit(config.recursionLimit())
                 .addNode("ingest_input", ConversationGraphFactory::runIngestInput)
@@ -182,10 +185,12 @@ public final class ConversationGraphFactory {
                 .addNode("llm_node", (state, ctx) -> runLlmNode(config, projector, state, ctx))
                 .addNode("tool_exec", (state, ctx) -> runSingleToolExec(config, state, ctx))
                 .addNode("human_input", ConversationGraphFactory::runHumanInputNode)
+                .addNode("plan_review", ConversationGraphFactory::runPlanReviewNode)
                 .addEdge("ingest_input", "compact_context")
                 .addEdge("compact_context", "llm_node")
                 .addEdge("tool_exec", "compact_context")
                 .addEdge("human_input", "compact_context")
+                .addEdge("plan_review", "compact_context")
                 .entryPoint("ingest_input");
 
         if (config.subagentResolver() != null) {
@@ -200,6 +205,7 @@ public final class ConversationGraphFactory {
         Set<String> llmTargets = new java.util.LinkedHashSet<>();
         llmTargets.add("tool_exec");
         llmTargets.add("human_input");
+        llmTargets.add("plan_review");
         llmTargets.add(GraphConstants.END);
         if (config.subagentResolver() != null) {
             llmTargets.add("dispatch_subagent");
@@ -311,6 +317,9 @@ public final class ConversationGraphFactory {
         if (REQUEST_USER_INPUT_TOOL.equals(name)) {
             return "human_input";
         }
+        if (PROPOSE_PLAN_TOOL.equals(name)) {
+            return "plan_review";
+        }
         if (DISPATCH_SUBAGENTS_TOOL.equals(name) && config.subagentResolver() != null) {
             return "dispatch_subagent";
         }
@@ -355,6 +364,7 @@ public final class ConversationGraphFactory {
 
         try {
             ToolInvocationResult result = config.toolInterceptorChain().execute(invocation);
+            recordResolvedApprovalAuditIfApplicable(ctx, invocation, resumeRaw, result);
             emitToolCompleted(ctx, call, result);
 
             CanonicalHistoryEntry toolEntry = new CanonicalHistoryEntry(
@@ -419,6 +429,127 @@ public final class ConversationGraphFactory {
                 null,
                 Map.of("success", true, "interaction", true));
         return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(toolEntry)));
+    }
+
+    private static NodeOutcome runPlanReviewNode(NodeStateView state, NodeContext ctx) {
+        LlmToolCall call = parseSingleCall(state.inputPayload());
+        int seq = intValue(state.inputPayload(), "tool_call_seq", 0);
+        long resultSeq = longValue(state.inputPayload(), "result_seq", nextSeq(readHistory(state)));
+        if (call == null) {
+            return StateUpdate.empty();
+        }
+        String interruptId = planReviewInterruptId(ctx, seq, call.id());
+        Object resumeRaw = ctx.resumePayloadFor(interruptId);
+        if (resumeRaw == null && call.id() != null && !call.id().isBlank()) {
+            resumeRaw = ctx.resumePayloadFor(call.id());
+        }
+        if (resumeRaw == null) {
+            Map<String, Object> args = parseJsonObject(call.argumentsJson());
+            Object steps = args.getOrDefault("plan", args.getOrDefault("steps", List.of()));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("title", args.getOrDefault("title", "执行计划审阅"));
+            payload.put("plan", steps);
+            payload.put("protocol_tool_call_id", call.id());
+            payload.put("ordinal", seq);
+            Map<String, Object> editableSchema = Map.of(
+                    "type", "object",
+                    "properties", Map.of(
+                            "plan", Map.of(
+                                    "type", "array",
+                                    "description", "可增删改与排序的执行步骤列表")));
+            InterruptSpec spec = new InterruptSpec(
+                    interruptId,
+                    InterruptType.PLAN_REVIEW,
+                    payload,
+                    editableSchema,
+                    Map.of("mode", "SESSION_OWNER"));
+            return new InterruptSignal(List.of(spec), Map.of());
+        }
+        if (isRejectedDecision(resumeRaw)) {
+            String comment = resumeRaw instanceof Map<?, ?> m && m.get("comment") instanceof String s ? s : "";
+            String text = comment.isBlank() ? "执行计划已被驳回，请重新规划。" : "执行计划已被驳回: " + comment;
+            CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
+                    resultSeq,
+                    "tool",
+                    text,
+                    call.id(),
+                    call.name(),
+                    null,
+                    Map.of("success", false, "rejected", true, "plan_review", true));
+            return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry)));
+        }
+        List<?> revisedPlan = extractRevisedPlan(resumeRaw, parseJsonObject(call.argumentsJson()));
+        String planJson;
+        try {
+            planJson = JacksonConfig.sharedJsonMapper().writeValueAsString(revisedPlan);
+        } catch (Exception e) {
+            planJson = "[]";
+        }
+        CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
+                resultSeq,
+                "tool",
+                "执行计划已确认: " + planJson,
+                call.id(),
+                call.name(),
+                null,
+                Map.of("success", true, "plan_review", true));
+        return StateUpdate.of(Map.of(
+                CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry),
+                PLAN_CHANNEL, revisedPlan));
+    }
+
+    private static List<?> extractRevisedPlan(Object resumeRaw, Map<String, Object> fallbackArgs) {
+        if (resumeRaw instanceof Map<?, ?> map) {
+            if (map.get("plan") instanceof List<?> plan) {
+                return plan;
+            }
+            if (map.get("edited_arguments") instanceof Map<?, ?> edited && edited.get("plan") instanceof List<?> plan) {
+                return plan;
+            }
+        }
+        Object fallback = fallbackArgs.getOrDefault("plan", fallbackArgs.getOrDefault("steps", List.of()));
+        return fallback instanceof List<?> list ? list : List.of();
+    }
+
+    private static String planReviewInterruptId(NodeContext ctx, int seq, String callId) {
+        String seed = (ctx == null ? "" : ctx.threadId() + "|" + ctx.checkpointNs() + "|" + ctx.taskId())
+                + "|" + seq + "|" + (callId == null ? "" : callId);
+        return "tkt_plan_" + Hashes.sha256Hex(seed).substring(0, 19);
+    }
+
+    private static void recordResolvedApprovalAuditIfApplicable(
+            NodeContext ctx, ToolInvocation invocation, Object resumeRaw, ToolInvocationResult result) {
+        if (ctx == null || !(resumeRaw instanceof Map<?, ?> map)) {
+            return;
+        }
+        StepTelemetryCollector collector = ctx.telemetryCollector();
+        if (collector == null) {
+            return;
+        }
+        String ticketId = map.get("ticket_id") instanceof String s ? s : null;
+        if (ticketId == null || ticketId.isBlank()) {
+            return;
+        }
+        collector.recordToolAudit(
+                new ToolAuditRecord(
+                        Ids.newId("aud"),
+                        ctx.checkpointNs(),
+                        invocation.toolId() == null ? invocation.functionName() : invocation.toolId(),
+                        invocation.protocolToolCallId(),
+                        invocation.functionName(),
+                        invocation.toolKind(),
+                        invocation.ordinal(),
+                        invocation.proposedArguments(),
+                        invocation.arguments(),
+                        invocation.approvedBy(),
+                        invocation.approvedAt(),
+                        ticketId,
+                        result.artifactRef() == null ? null : result.artifactRef().artifactId(),
+                        null,
+                        result.outputText(),
+                        result.success() ? "COMPLETED" : "FAILED",
+                        null,
+                        result.success() ? null : result.errorCode()));
     }
 
     private static Map<String, Object> mapDynamicSubagentOutput(

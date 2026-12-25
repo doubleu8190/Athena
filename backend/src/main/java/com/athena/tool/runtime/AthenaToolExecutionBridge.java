@@ -41,8 +41,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
         if (!run.isSubagentRun()) {
             return descriptors.stream()
-                    .filter(descriptor -> MainAgentToolPolicy.allows(
-                            descriptor.toolId(), descriptor.functionName()))
+                    .filter(descriptor -> MainAgentToolPolicy.allowsForMainAgent(
+                            descriptor.toolId(),
+                            descriptor.functionName(),
+                            descriptor.requiresApproval(),
+                            descriptor.approvalWorkflowAccess()))
                     .map(ToolDescriptor::definition)
                     .toList();
         }
@@ -74,17 +77,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         String name = context.toolName().trim();
         ToolRunView currentRun = resolveRunView(run, context.runId());
         boolean isSubagentRun = currentRun != null && currentRun.isSubagentRun();
-        if (currentRun != null
-                && !isSubagentRun
-                && !MainAgentToolPolicy.allowsName(name)) {
-            return PreparedToolCall.failed(
-                    null,
-                    "builtin",
-                    false,
-                    ToolExecutionResult.error(
-                            "main_agent_business_tool_forbidden",
-                            "主对话不能直接调用业务工具，请通过 dispatch_subagents 委派子智能体执行。"));
-        }
         if (isSubagentRun && SubagentModels.FORBIDDEN_TOOL_IDS.contains(name)) {
             return PreparedToolCall.failed(
                     SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
@@ -96,7 +88,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
         for (ToolProvider provider : providers) {
             if (provider.supports(name)) {
-                return provider.prepare(currentRun, context, isSubagentRun, subagentAllowedIds);
+                return provider.prepare(
+                        currentRun,
+                        context,
+                        isSubagentRun,
+                        subagentAllowedIds,
+                        currentRun != null);
             }
         }
         return PreparedToolCall.failed(

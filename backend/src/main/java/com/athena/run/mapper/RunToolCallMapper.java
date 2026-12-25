@@ -52,6 +52,13 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectPendingApprovals(@Param("runId") String runId);
 
+        @Select("SELECT * FROM run_tool_calls "
+                        + "WHERE run_id = #{runId} AND session_id = #{sessionId} AND status = 'pending_approval' "
+                        + "ORDER BY ordinal ASC FOR UPDATE")
+        @ResultMap("mybatis-plus_RunToolCallEntity")
+        List<RunToolCallEntity> selectPendingApprovalsForUpdate(
+                        @Param("runId") String runId, @Param("sessionId") String sessionId);
+
         @Select("SELECT COUNT(*) FROM run_tool_calls "
                         + "WHERE run_id = #{runId} AND status = 'unknown'")
         long countUnknownCalls(@Param("runId") String runId);

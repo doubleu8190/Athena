@@ -161,8 +161,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         + "finished_at = COALESCE(finished_at, #{now}), "
                         + "updated_at = #{now} "
                         + "WHERE eval_trial_id = #{evalTrialId} AND origin = 'eval' "
-                        + "AND status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
+                        + "AND status IN ('queued', 'running', 'waiting_for_user_action', "
+                        + "'waiting_for_subagents', 'cancelling')")
         int failUnfinishedEvalRuns(
                         @Param("evalTrialId") String evalTrialId,
                         @Param("errorCode") String errorCode,
@@ -211,8 +211,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         + "WHERE r.eval_trial_id = t.id "
                         + "AND r.origin = 'eval' "
                         + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
-                        + "AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
+                        + "AND r.status IN ('queued', 'running', 'waiting_for_user_action', "
+                        + "'waiting_for_subagents', 'cancelling')")
         int reclaimOrphanedEvalRuns(
                         @Param("errorCode") String errorCode, @Param("now") Instant now);
 
@@ -385,7 +385,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("now") Instant now);
 
         /**
-         * 仅在仍持有当前租约时将 Run 置为指定等待状态（waiting_for_approval / waiting_for_subagents）并释放租约。
+         * 仅在仍持有当前租约时将 Run 置为指定等待状态（waiting_for_user_action /
+         * waiting_for_subagents）并释放租约。
          */
         @Update("UPDATE runs SET status = #{status}, worker_id = NULL, "
                         + "lease_expires_at = NULL, updated_at = #{now} "

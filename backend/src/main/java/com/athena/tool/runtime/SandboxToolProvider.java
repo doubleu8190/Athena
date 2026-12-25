@@ -64,6 +64,7 @@ public class SandboxToolProvider implements ToolProvider {
                 if (!isSandboxToolEnabled()) {
                         return List.of();
                 }
+                boolean requiresApproval = sandboxProperties.toolRequiresApproval();
                 return List.of(
                                 new ToolDescriptor(
                                                 SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
@@ -71,7 +72,9 @@ public class SandboxToolProvider implements ToolProvider {
                                                 new LlmToolDefinition(
                                                                 SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                                                                 "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本（完全断网，预装 pandas/openpyxl/matplotlib/pypdf 等常用库；会话输入文件位于 /workspace/inputs/，写入 /workspace/outputs/ 的产物会自动保存为可下载的会话文件）",
-                                                                SCHEMA_SANDBOX_EXECUTE)));
+                                                                SCHEMA_SANDBOX_EXECUTE),
+                                                requiresApproval,
+                                                false));
         }
 
         @Override
@@ -85,13 +88,24 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         @Override
-        public PreparedToolCall prepare(
+                public PreparedToolCall prepare(
                         ToolRunView run,
                         ToolExecutionContext context,
                         boolean isSubagentRun,
-                        Set<String> subagentAllowedToolIds) {
+                        Set<String> subagentAllowedToolIds,
+                        boolean enforceRunPolicy) {
                 String name = context.toolName().trim();
                 boolean requiresApproval = sandboxProperties.toolRequiresApproval();
+                if (enforceRunPolicy
+                                && !isSubagentRun
+                                && !MainAgentToolPolicy.allowsForMainAgent(
+                                                SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name, requiresApproval, false)) {
+                        return ToolProvider.mainAgentForbidden(
+                                        SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
+                                        "builtin",
+                                        requiresApproval,
+                                        name);
+                }
                 if (isSubagentRun
                                 && !ToolProvider.isToolAllowedForSubagent(
                                                 subagentAllowedToolIds, SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name)) {

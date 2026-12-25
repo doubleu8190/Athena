@@ -21,12 +21,13 @@ import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
-import com.athena.run.model.RunModels.RunAnswerRequest;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunPendingToolApprovalResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
-import com.athena.run.model.RunModels.RunToolApprovalRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
+import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
+import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
@@ -140,7 +141,7 @@ class RunServiceTest {
                             "run_2",
                             "ses_2",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             now);
                     ctx.jdbc()
                             .update(
@@ -166,13 +167,15 @@ class RunServiceTest {
 
                     RunResponse resumed =
                             ctx.runService()
-                                    .approveOrRejectToolCall(
+                                    .submitInteractions(
                                             "ses_2",
                                             "usr_1",
                                             "run_2",
-                                            "call_1",
-                                            new RunToolApprovalRequest(
-                                                    "req_app_1", ApprovalDecision.APPROVE, null));
+                                            new RunInteractionsSubmitRequest(
+                                                    "req_app_1",
+                                                    List.of(new ToolApprovalDecisionItem(
+                                                            "call_1", ApprovalDecision.APPROVE, null)),
+                                                    List.of()));
                     RunToolCallEntity updatedCall = ctx.runToolCallMapper().selectById("rtc_1");
                     assertEquals(RunToolCallStatus.APPROVED, updatedCall.getStatus());
                     assertEquals(ApprovalDecision.APPROVE, updatedCall.getApprovalDecision());
@@ -210,7 +213,7 @@ class RunServiceTest {
                             "run_mcp",
                             "ses_1",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             now);
                     ctx.jdbc()
                             .update(
@@ -233,14 +236,12 @@ class RunServiceTest {
                                             + " function_name, description, input_schema,"
                                             + " output_schema, requires_approval,"
                                             + " side_effect_level, display_name, approval_summary_template,"
-                                            + " parameter_labels, result_labels, created_at)"
+                                            + " created_at)"
                                             + " VALUES ('mcptool_1', 'mcpsrv_1', 'restart_service',"
                                             + " 'restart_service', '重启服务', '{}'::jsonb,"
                                             + " '{\"type\":\"object\"}'::jsonb, true,"
                                             + " 'WRITE', '重启微服务',"
                                             + " '即将重启服务 [(${fmt(args[\"service_name\"])})]，原因：[(${fmt(args[\"reason\"])})]',"
-                                            + " '{\"service_name\":\"服务名称\",\"reason\":\"重启原因\"}'::jsonb,"
-                                            + " '{\"restarted\":\"重启结果\",\"duration_s\":\"耗时(秒)\"}'::jsonb,"
                                             + " ?)",
                                     Timestamp.from(now));
 
@@ -285,14 +286,8 @@ class RunServiceTest {
                     RunPendingToolApprovalResponse card = runResp.pendingApprovals().get(0);
                     assertEquals("重启微服务", card.displayName());
                     assertEquals("即将重启服务 payment-api，原因：内存溢出", card.approvalSummary());
-                    assertEquals(2, card.formattedArguments().size());
-                    assertTrue(
-                            card.formattedArguments().stream()
-                                    .anyMatch(
-                                            a ->
-                                                    "服务名称".equals(a.get("label"))
-                                                            && "payment-api"
-                                                                    .equals(a.get("value"))));
+                    assertTrue(card.formattedArguments().isEmpty());
+                    assertEquals(2, card.hiddenArgumentCount());
 
                     RunToolCallDetailResponse detail =
                             ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
@@ -302,17 +297,13 @@ class RunServiceTest {
                     List<Map<String, Object>> formattedResults =
                             (List<Map<String, Object>>) detail.outcome().get("formatted_results");
                     assertNotNull(formattedResults);
-                    assertEquals(2, formattedResults.size());
-                    assertTrue(formattedResults.stream()
-                            .anyMatch(
-                                    r -> "重启结果".equals(r.get("label"))
-                                            && "是".equals(r.get("value"))));
+                    assertTrue(formattedResults.isEmpty());
                     assertEquals("", detail.outcome().get("summary"));
                     assertEquals(0, detail.outcome().get("hidden_result_count"));
                     assertFalse(detail.outcome().containsKey("text"));
                     assertFalse(detail.outcome().containsKey("structured"));
 
-                    // 配置结果摘要模板后，读时按模板动态渲染并统计隐藏字段数
+                    // 配置结果摘要模板后，读时按模板动态渲染摘要且不透出未映射结果字段
                     McpToolEntity toolRow = ctx.mcpToolMapper().selectById("mcptool_1");
                     toolRow.setResultSummaryTemplate(
                             "服务重启[(${fmt(result['restarted'])})]，耗时 [(${fmt(result['duration_s'])})] 秒");
@@ -321,17 +312,21 @@ class RunServiceTest {
                     RunToolCallDetailResponse withTemplate =
                             ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
                     assertEquals("服务重启是，耗时 3 秒", withTemplate.outcome().get("summary"));
-                    assertEquals(1, withTemplate.outcome().get("hidden_result_count"));
+                    assertEquals(0, withTemplate.outcome().get("hidden_result_count"));
+                    assertFalse(withTemplate.outcome().containsKey("text"));
+                    assertFalse(withTemplate.outcome().containsKey("structured"));
 
                     // 拒绝审批后 outcome.status 写入 cancelled
                     ctx.runService()
-                            .approveOrRejectToolCall(
+                            .submitInteractions(
                                     "ses_1",
                                     "usr_1",
                                     "run_mcp",
-                                    "call_mcp_1",
-                                    new RunToolApprovalRequest(
-                                            "req_rej", ApprovalDecision.REJECT, null));
+                                    new RunInteractionsSubmitRequest(
+                                            "req_rej",
+                                            List.of(new ToolApprovalDecisionItem(
+                                                    "call_mcp_1", ApprovalDecision.REJECT, null)),
+                                            List.of()));
                     RunToolCallDetailResponse afterReject =
                             ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
                     assertEquals(RunToolCallStatus.CANCELLED, afterReject.status());
@@ -367,7 +362,7 @@ class RunServiceTest {
                             "sub_1",
                             "ses_1",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             1,
                             "run_parent",
                             null,
@@ -380,7 +375,7 @@ class RunServiceTest {
                             "sub_2",
                             "ses_1",
                             "usr_1",
-                            RunStatus.WAITING_FOR_INPUT,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             1,
                             "run_parent",
                             null,
@@ -490,23 +485,27 @@ class RunServiceTest {
 
                     // 1. 子 Run 审批放行 -> 子 Run 入队并通知父 Run
                     ctx.runService()
-                            .approveOrRejectToolCall(
+                            .submitInteractions(
                                     "ses_1",
                                     "usr_1",
                                     "sub_1",
-                                    "call_mcp_sub",
-                                    new RunToolApprovalRequest(
-                                            "req_sub_app", ApprovalDecision.APPROVE, null));
+                                    new RunInteractionsSubmitRequest(
+                                            "req_sub_app",
+                                            List.of(new ToolApprovalDecisionItem(
+                                                    "call_mcp_sub", ApprovalDecision.APPROVE, null)),
+                                            List.of()));
                     assertEquals(RunStatus.QUEUED, ctx.runMapper().selectById("sub_1").getStatus());
 
                     // 2. 子 Run 回答提问 -> 写入 execution_messages 并重新入队
                     ctx.runService()
-                            .answerInputRequest(
+                            .submitInteractions(
                                     "ses_1",
                                     "usr_1",
                                     "sub_2",
-                                    "ireq_sub_2",
-                                    new RunAnswerRequest("req_sub_ans", "main 分支", null));
+                                    new RunInteractionsSubmitRequest(
+                                            "req_sub_ans",
+                                            List.of(),
+                                            List.of(new UserInputAnswerItem("ireq_sub_2", "main 分支"))));
                     assertEquals(RunStatus.QUEUED, ctx.runMapper().selectById("sub_2").getStatus());
 
                     // 3. 取消 waiting_for_subagents 父 Run -> 级联取消所有子 Run
@@ -603,7 +602,7 @@ class RunServiceTest {
                             "run_sbx",
                             "ses_sbx",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             now);
                     ctx.jdbc()
                             .update(
@@ -686,15 +685,17 @@ class RunServiceTest {
                                     DomainException.class,
                                     () ->
                                             ctx.runService()
-                                                    .approveOrRejectToolCall(
+                                                    .submitInteractions(
                                                             "ses_sbx",
                                                             "usr_1",
                                                             "run_sbx",
-                                                            "call_sbx_1",
-                                                            new RunToolApprovalRequest(
+                                                            new RunInteractionsSubmitRequest(
                                                                     "req_sbx_missing",
-                                                                    ApprovalDecision.APPROVE,
-                                                                    null)));
+                                                                    List.of(new ToolApprovalDecisionItem(
+                                                                            "call_sbx_1",
+                                                                            ApprovalDecision.APPROVE,
+                                                                            null)),
+                                                                    List.of())));
                     assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
                     assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
 
@@ -703,15 +704,17 @@ class RunServiceTest {
                                     "python", fullScript, List.of("file_1"), null);
                     RunResponse approvedSbx =
                             ctx.runService()
-                                    .approveOrRejectToolCall(
+                                    .submitInteractions(
                                             "ses_sbx",
                                             "usr_1",
                                             "run_sbx",
-                                            "call_sbx_1",
-                                            new RunToolApprovalRequest(
+                                            new RunInteractionsSubmitRequest(
                                                     "req_sbx_ok",
-                                                    ApprovalDecision.APPROVE,
-                                                    expectedSha));
+                                                    List.of(new ToolApprovalDecisionItem(
+                                                            "call_sbx_1",
+                                                            ApprovalDecision.APPROVE,
+                                                            expectedSha)),
+                                                    List.of()));
                     assertEquals(RunStatus.QUEUED, approvedSbx.status());
 
                     // 3. 非法 skillIds 返回 422 run_skill_ids_invalid

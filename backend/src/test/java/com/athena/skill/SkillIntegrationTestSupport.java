@@ -549,19 +549,29 @@ public final class SkillIntegrationTestSupport {
                             ts,
                             ts);
                     jdbc.update(
-                            "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url,"
-                                    + " model, api_key_ciphertext, api_key_nonce,"
-                                    + " api_key_encryption_key_version, context_window_tokens,"
-                                    + " tokenizer_encoding, max_output_tokens,"
-                                    + " request_timeout_seconds, execution_timeout_seconds,"
-                                    + " max_concurrency, created_at, updated_at)"
-                                    + " VALUES (?, 'Skill Test Model', 'chat_completions',"
-                                    + " 'http://localhost', 'test-model', ?::bytea, ?::bytea, 1,"
-                                    + " 8192, 'cl100k_base', 2048, 30, 60, 4, ?, ?)"
+                            "INSERT INTO llm_providers (id, name, driver_key, base_url,"
+                                    + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
+                                    + " enabled, created_at, updated_at)"
+                                    + " VALUES ('llmprov_' || ?, 'Skill Test Provider', 'standard_openai',"
+                                    + " 'http://localhost', ?::bytea, ?::bytea, 1, true, ?, ?)"
                                     + " ON CONFLICT (id) DO NOTHING",
                             modelProfileId,
                             new byte[] {1},
-                            new byte[] {1},
+                            new byte[] {2},
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol,"
+                                    + " base_url, model, context_window_tokens,"
+                                    + " tokenizer_encoding, max_output_tokens,"
+                                    + " request_timeout_seconds, execution_timeout_seconds,"
+                                    + " max_concurrency, created_at, updated_at)"
+                                    + " VALUES (?, 'llmprov_' || ?, 'Skill Test Model', 'chat_completions',"
+                                    + " 'http://localhost', 'test-model',"
+                                    + " 8192, 'cl100k_base', 2048, 30, 60, 4, ?, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
+                            modelProfileId,
+                            modelProfileId,
                             ts,
                             ts);
                     jdbc.update(

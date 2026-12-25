@@ -16,7 +16,13 @@ public interface ToolProvider {
     record ToolDescriptor(
             String toolId,
             String functionName,
-            LlmToolDefinition definition) {
+            LlmToolDefinition definition,
+            boolean requiresApproval,
+            boolean approvalWorkflowAccess) {
+
+        public ToolDescriptor(String toolId, String functionName, LlmToolDefinition definition) {
+            this(toolId, functionName, definition, false, false);
+        }
     }
 
     int order();
@@ -25,11 +31,20 @@ public interface ToolProvider {
 
     boolean supports(String toolName);
 
+    default PreparedToolCall prepare(
+            ToolRunView run,
+            ToolExecutionContext context,
+            boolean isSubagentRun,
+            Set<String> subagentAllowedToolIds) {
+        return prepare(run, context, isSubagentRun, subagentAllowedToolIds, true);
+    }
+
     PreparedToolCall prepare(
             ToolRunView run,
             ToolExecutionContext context,
             boolean isSubagentRun,
-            Set<String> subagentAllowedToolIds);
+            Set<String> subagentAllowedToolIds,
+            boolean enforceRunPolicy);
 
     static boolean isToolAllowedForSubagent(
             Set<String> allowedIds, String toolId, String functionName) {
@@ -54,6 +69,17 @@ public interface ToolProvider {
                 requiresApproval,
                 ToolExecutionBridge.ToolExecutionResult.error(
                         "subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+    }
+
+    static PreparedToolCall mainAgentForbidden(
+            String toolId, String sourceType, boolean requiresApproval, String name) {
+        return PreparedToolCall.failed(
+                toolId,
+                sourceType,
+                requiresApproval,
+                ToolExecutionBridge.ToolExecutionResult.error(
+                        "main_agent_business_tool_forbidden",
+                        "主对话仅可直接调用需要人工审批或用户输入的工具，其余业务工具请委派子智能体执行: " + name));
     }
 
     static String truncateHint(String text, int maxLen) {

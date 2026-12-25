@@ -19,6 +19,13 @@ export type ConversationMessagePage =
 
 export type RunUsageAttempt = ApiSchemas["RunAttemptUsageResponse"];
 export type RunUsage = ApiSchemas["RunUsageResponse"];
+export type PendingInteractionType = ApiSchemas["PendingInteractionType"];
+export type PendingInputPayload = ApiSchemas["PendingInputPayloadResponse"];
+export type RunPendingInteraction = ApiSchemas["RunPendingInteractionResponse"];
+export type ToolApprovalDecisionItem = ApiSchemas["ToolApprovalDecisionItem"];
+export type UserInputAnswerItem = ApiSchemas["UserInputAnswerItem"];
+export type RunInteractionsSubmitRequest =
+  ApiSchemas["RunInteractionsSubmitRequest"];
 export type RunPendingInput = ApiSchemas["RunInputRequestResponse"];
 export type RunInputInteraction = ApiSchemas["RunInputInteractionResponse"];
 export type FormattedToolArgument = ApiSchemas["FormattedToolArgumentResponse"];
@@ -185,8 +192,7 @@ export interface RunSnapshotPayload {
 export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   "queued",
   "running",
-  "waiting_for_input",
-  "waiting_for_approval",
+  "waiting_for_user_action",
   "waiting_for_subagents",
   "cancelling",
 ]);
@@ -194,8 +200,7 @@ export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
 export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   queued: "排队中",
   running: "运行中",
-  waiting_for_input: "等待补充",
-  waiting_for_approval: "等待审批",
+  waiting_for_user_action: "等待处理",
   waiting_for_subagents: "等待子智能体",
   cancelling: "正在取消",
   completed: "已完成",

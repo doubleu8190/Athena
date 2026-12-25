@@ -168,10 +168,10 @@ class RunControllerTest {
                                     .get("id")
                                     .asText();
 
-                    // 7. POST input-requests/{id}/answer（准备一条 waiting_for_input 的 run 与 pending 请求）
+                    // 7. POST interactions/submit（用户输入单批次）
                     ctx.jdbc()
                             .update(
-                                    "UPDATE runs SET status = 'waiting_for_input' WHERE id = ?",
+                                    "UPDATE runs SET status = 'waiting_for_user_action' WHERE id = ?",
                                     retriedRunId);
                     ctx.jdbc()
                             .update(
@@ -195,19 +195,20 @@ class RunControllerTest {
                     mvc.perform(
                                     post("/api/v1/sessions/ses_1/runs/"
                                                     + retriedRunId
-                                                    + "/input-requests/ireq_1/answer")
+                                                    + "/interactions/submit")
                                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
-                                                    "{\"request_id\":\"req_ans_1\",\"text\":\"补充说明\"}"))
+                                                    "{\"request_id\":\"req_ans_1\",\"approvals\":[],"
+                                                            + "\"inputs\":[{\"input_request_id\":\"ireq_1\",\"text\":\"补充说明\"}]}"))
                             .andExpect(status().isOk())
                             .andExpect(jsonPath("$.status").value("queued"));
 
-                    // 8 & 9 & 10. tool-calls 列表、详情与审批
+                    // 8 & 9 & 10. tool-calls 列表、详情与统一交互审批提交
                     ctx.jdbc()
                             .update(
-                                    "UPDATE runs SET status = 'waiting_for_approval' WHERE id = ?",
+                                    "UPDATE runs SET status = 'waiting_for_user_action' WHERE id = ?",
                                     retriedRunId);
                     String tcParts =
                             RunIntegrationTestSupport.toPartsJson(
@@ -268,12 +269,14 @@ class RunControllerTest {
                     mvc.perform(
                                     post("/api/v1/sessions/ses_1/runs/"
                                                     + retriedRunId
-                                                    + "/tool-calls/call_1/approval")
+                                                    + "/interactions/submit")
                                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
                                             .contentType(MediaType.APPLICATION_JSON)
                                             .content(
-                                                    "{\"request_id\":\"req_app_1\",\"decision\":\"approve\"}"))
+                                                    "{\"request_id\":\"req_app_1\","
+                                                            + "\"approvals\":[{\"call_id\":\"call_1\",\"decision\":\"approve\"}],"
+                                                            + "\"inputs\":[]}"))
                             .andExpect(status().isOk())
                             .andExpect(jsonPath("$.status").value("queued"));
 

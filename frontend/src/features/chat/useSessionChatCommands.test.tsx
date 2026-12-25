@@ -12,7 +12,6 @@ import type {
   PendingSubagentInput,
   Run,
   RunListResponse,
-  RunPendingApproval,
 } from "./model";
 import { chatKeys } from "./queryKeys";
 import {
@@ -60,15 +59,12 @@ function createOptions(
     },
   };
   return {
-    activeSubagentInput: null,
     currentRunId: overrides.run?.id ?? null,
     flushReconcile: vi.fn(),
+    hasPendingInteractions: false,
     isActive: false,
     isLatestRun: true,
-    isTargetedSubagentAnswer: false,
-    isWaitingInput: false,
     latestRunsIsSuccess: true,
-    messages: [],
     run: null,
     runSnapshotRef,
     sessionId: "session-cmd",
@@ -226,7 +222,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
         },
       ],
       session_id: "session-cmd",
-      status: "waiting_for_input",
+      status: "waiting_for_user_action",
     });
     queryClient.setQueryData(chatKeys.run("session-cmd", parentRun.id), parentRun);
     queryClient.setQueryData(chatKeys.latestRun("session-cmd"), {
@@ -252,10 +248,9 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     );
 
     const options = createOptions({
-      activeSubagentInput: subInput,
       currentRunId: parentRun.id,
+      hasPendingInteractions: true,
       isActive: true,
-      isTargetedSubagentAnswer: true,
       run: parentRun,
       status: "waiting_for_subagents",
     });
@@ -263,15 +258,21 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       wrapper: createWrapper(queryClient),
     });
 
-    let ok = false;
     await act(async () => {
-      ok = await result.current.handleSubmit("2026 年");
+      await result.current.handleSubmitSubagentInteractions(
+        subInput.sub_run_id,
+        [],
+        [
+          {
+            input_request_id: subInput.input_request_id,
+            text: "2026 年",
+          },
+        ],
+      );
     });
 
-    expect(ok).toBe(true);
     // 定向子智能体回答绝不能切换父会话的 selectedRunId。
     expect(options.setSelectedRunId).not.toHaveBeenCalled();
-    expect(result.current.commandNotice).toContain("财务分析助手");
 
     const updatedParentDetail = queryClient.getQueryData<Run>(
       chatKeys.run("session-cmd", parentRun.id),
@@ -292,17 +293,20 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     });
   });
 
-  it("主任务工具审批在同决策重试复用 request_id，变更决策时签发新键并清理错误", async () => {
+  it("主任务批量交互在同决策重试复用 request_id，变更决策时签发新键并清理错误", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    const requests: Array<{ decision: string; request_id: string }> = [];
+    const requests: Array<{
+      approvals: Array<{ call_id: string; decision: string }>;
+      request_id: string;
+    }> = [];
     let attempt = 0;
     const waitingRun = makeRun({
       event_sequence: 3,
       id: "run-approve",
       session_id: "session-cmd",
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     vi.stubGlobal(
       "fetch",
@@ -310,7 +314,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
         attempt += 1;
         requests.push(
           JSON.parse(String(init?.body ?? "{}")) as {
-            decision: string;
+            approvals: Array<{ call_id: string; decision: string }>;
             request_id: string;
           },
         );
@@ -325,47 +329,43 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       }),
     );
 
-    const approval: RunPendingApproval = {
-      approval_summary: null,
-      batch_message_id: "msg-batch-1",
-      call_id: "call-1",
-      display_name: null,
-      formatted_arguments: [],
-      hidden_argument_count: 0,
-      function_name: "expense_submit",
-      ordinal: 1,
-      approval_requested_at: "2026-11-10T03:00:00Z",
-      safe_skill_projection: null,
-      tool_kind: "mcp",
-    };
     const options = createOptions({
       currentRunId: waitingRun.id,
       isActive: true,
       run: waitingRun,
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     const { result } = renderHook(() => useSessionChatCommands(options), {
       wrapper: createWrapper(queryClient),
     });
 
     await act(async () => {
-      await result.current.handleApproval(approval, "approve");
+      await result.current.handleSubmitMainInteractions(
+        [{ call_id: "call-1", decision: "approve" }],
+        [],
+      );
     });
-    expect(result.current.approvalErrors["call-1"]).toBeTruthy();
+    expect(result.current.mainInteractionsError).toBeTruthy();
 
     // 同决策重试：复用同一 request_id
     await act(async () => {
-      await result.current.handleApproval(approval, "approve");
+      await result.current.handleSubmitMainInteractions(
+        [{ call_id: "call-1", decision: "approve" }],
+        [],
+      );
     });
     expect(requests[1]?.request_id).toBe(requests[0]?.request_id);
 
     // 改为 reject：签发新 request_id，成功后清空错误
     await act(async () => {
-      await result.current.handleApproval(approval, "reject");
+      await result.current.handleSubmitMainInteractions(
+        [{ call_id: "call-1", decision: "reject" }],
+        [],
+      );
     });
-    expect(requests[2]?.decision).toBe("reject");
+    expect(requests[2]?.approvals[0]?.decision).toBe("reject");
     expect(requests[2]?.request_id).not.toBe(requests[1]?.request_id);
-    expect(result.current.approvalErrors["call-1"]).toBeUndefined();
+    expect(result.current.mainInteractionsError).toBeNull();
     expect(options.syncStreamStatus).toHaveBeenCalledWith(
       "run-approve",
       "queued",
@@ -443,12 +443,24 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     let pendingA2!: Promise<void>;
     let pendingB!: Promise<void>;
     act(() => {
-      pendingA1 = result.current.handleSubagentApproval(approvalA, "approve");
-      pendingA2 = result.current.handleSubagentApproval(approvalA, "approve");
-      pendingB = result.current.handleSubagentApproval(approvalB, "reject");
+      pendingA1 = result.current.handleSubmitSubagentInteractions(
+        approvalA.sub_run_id,
+        [{ call_id: approvalA.call_id, decision: "approve" }],
+        [],
+      );
+      pendingA2 = result.current.handleSubmitSubagentInteractions(
+        approvalA.sub_run_id,
+        [{ call_id: approvalA.call_id, decision: "approve" }],
+        [],
+      );
+      pendingB = result.current.handleSubmitSubagentInteractions(
+        approvalB.sub_run_id,
+        [{ call_id: approvalB.call_id, decision: "reject" }],
+        [],
+      );
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(result.current.busySubagentApprovalKeys.size).toBe(2);
+    expect(result.current.busySubagentRunIds.size).toBe(2);
 
     await act(async () => {
       gateA.resolve(
@@ -464,7 +476,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       await Promise.all([pendingA1, pendingA2, pendingB]);
     });
 
-    expect(result.current.busySubagentApprovalKeys.size).toBe(0);
+    expect(result.current.busySubagentRunIds.size).toBe(0);
     const updatedParent = queryClient.getQueryData<Run>(
       chatKeys.run("session-cmd", parentRun.id),
     );

@@ -38,7 +38,7 @@ class ContextEpisodeEngineIntegrationTest {
         return new RuntimeModelProfile(
                 "llmprof_comp",
                 "llmprov_comp",
-                "openai_compatible",
+                "standard_openai",
                 LlmProtocol.CHAT_COMPLETIONS,
                 "Comp",
                 baseUrl,
@@ -291,7 +291,7 @@ class ContextEpisodeEngineIntegrationTest {
         TokenCounter counter = new TokenCounter();
 
         RuntimeModelProfile shortTimeoutProfile = new RuntimeModelProfile(
-                "llmprof_to", "llmprov_to", "openai_compatible", LlmProtocol.CHAT_COMPLETIONS,
+                "llmprof_to", "llmprov_to", "standard_openai", LlmProtocol.CHAT_COMPLETIONS,
                 "Timeout", null, "gpt-4o-mini", "sk-test", 8192,
                 TokenizerEncoding.O200K_BASE, true, true, true, 512, 5, 10, 4, null, 0.0, false, 1);
 

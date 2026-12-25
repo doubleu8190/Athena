@@ -122,8 +122,8 @@ OPENAPI_SCHEMA=http://127.0.0.1:8080/openapi.json npm run generate:api
   页面会进入该 Session，保留原文与同一 `request_id`，不会再次创建 Session。
 - `/chat` 草稿不会提前创建空数据库 Session；标题保持后端原值，空标题显示
   “未命名对话”，前端不会自动生成标题。
-- Run 状态覆盖 `queued`、`running`、`waiting_for_input`、
-  `waiting_for_approval`、`cancelling`、`completed`、`failed` 和 `cancelled`。
+- Run 状态覆盖 `queued`、`running`、`waiting_for_user_action`、
+  `waiting_for_subagents`、`cancelling`、`completed`、`failed` 和 `cancelled`。
   `cancelling` 只在服务端返回终态后变为“已取消”。
 - SSE 使用原生 `EventSource`：`snapshot` 是权威覆盖，`text_delta` 只追加临时
   文本，`run_event` 触发查询对账，`heartbeat` 只保活，

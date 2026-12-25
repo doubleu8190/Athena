@@ -319,7 +319,9 @@ public class BuiltinCoreToolProvider implements ToolProvider {
               spec.functionName(),
               new LlmToolDefinition(
                   spec.functionName(), spec.description(),
-                  resolveSchema(spec))));
+                  resolveSchema(spec)),
+              spec.requiresApproval(),
+              false));
     }
     return descriptors;
   }
@@ -334,7 +336,8 @@ public class BuiltinCoreToolProvider implements ToolProvider {
       ToolRunView run,
       ToolExecutionContext context,
       boolean isSubagentRun,
-      Set<String> subagentAllowedToolIds) {
+      Set<String> subagentAllowedToolIds,
+      boolean enforceRunPolicy) {
     String name = context.toolName().trim();
     BuiltinToolSpec spec = SPECS_BY_KEY.get(name);
     if (spec == null) {
@@ -342,13 +345,18 @@ public class BuiltinCoreToolProvider implements ToolProvider {
           null, "builtin", false,
           ToolExecutionResult.error("tool_unavailable", "内置工具不可用。"));
     }
-    if (BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID.equals(spec.toolId()) && !isSubagentRun) {
-      return PreparedToolCall.failed(
-          spec.toolId(),
-          "builtin",
-          false,
-          ToolExecutionResult.error("tool_unavailable", "当前角色不允许调用 request_user_input。"));
-    }
+      if (enforceRunPolicy
+          && !isSubagentRun
+          && !MainAgentToolPolicy.allowsForMainAgent(
+              spec.toolId(), name, spec.requiresApproval(), false)) {
+        return PreparedToolCall.failed(
+            spec.toolId(),
+            "builtin",
+            spec.requiresApproval(),
+            ToolExecutionResult.error(
+                "main_agent_business_tool_forbidden",
+                "主对话仅可直接调用需要人工审批或用户输入的工具，其余业务工具请委派子智能体执行。"));
+      }
     if (isSubagentRun
         && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(), name)) {
       return ToolProvider.subagentForbidden(spec.toolId(), "builtin", spec.requiresApproval(), name);

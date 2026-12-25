@@ -133,13 +133,14 @@ class SystemPromptServiceTest {
                             .hasMessage("system_prompt_invalid");
 
                     SystemPromptVersionResponse initial = service.getCurrent(admin, "main");
-                    assertThat(initial.id()).isEqualTo("sysprompt_main_v2");
+                    assertThat(initial.id()).isEqualTo("sysprompt_main_v4");
                     assertThat(initial.kind()).isEqualTo(SystemPromptKind.MAIN);
                     assertThat(initial.content()).isNotBlank();
                     assertThat(initial.content())
                             .contains("dispatch_subagents")
-                            .contains("不直接处理业务任务")
-                            .contains("不调用业务工具");
+                            .contains("需要人工审批的工具")
+                            .contains("request_user_input")
+                            .contains("无需人工审批");
 
                     ctx.clock().setInstant(initialCreatedAt.plusSeconds(10));
                     SystemPromptVersionResponse v2 = service.save(
@@ -156,18 +157,18 @@ class SystemPromptServiceTest {
                             .hasMessage("system_prompt_page_invalid");
 
                     SystemPromptVersionListResponse page1 = service.listVersions(admin, "main", 1, 1);
-                    assertThat(page1.total()).isEqualTo(3L);
+                    assertThat(page1.total()).isEqualTo(5L);
                     assertThat(page1.items()).hasSize(1);
                     assertThat(page1.items().get(0).id()).isEqualTo(v2.id());
 
                     SystemPromptVersionListResponse page2 = service.listVersions(admin, "main", 2, 1);
-                    assertThat(page2.total()).isEqualTo(3L);
+                    assertThat(page2.total()).isEqualTo(5L);
                     assertThat(page2.items()).hasSize(1);
                     assertThat(page2.items().get(0).id()).isEqualTo(initial.id());
 
                     SystemPromptVersionListResponse page3 = service.listVersions(admin, "main", 3, 1);
                     assertThat(page3.items()).hasSize(1);
-                    assertThat(page3.items().get(0).id()).isEqualTo("sysprompt_main_initial");
+                    assertThat(page3.items().get(0).id()).isEqualTo("sysprompt_main_v3");
 
                     assertThatThrownBy(() -> service.getVersion(admin, "main", ""))
                             .isInstanceOf(DomainException.class)
@@ -232,7 +233,7 @@ class SystemPromptServiceTest {
                                             "SELECT COUNT(*) FROM system_prompt_versions"
                                                     + " WHERE kind = 'main'",
                                             Integer.class))
-                            .isEqualTo(2);
+                            .isEqualTo(4);
 
                     SystemPromptVersionResponse saved = service.save(
                             admin,
@@ -310,7 +311,7 @@ class SystemPromptServiceTest {
                                             "SELECT COUNT(*) FROM system_prompt_versions"
                                                     + " WHERE kind = 'main'",
                                             Integer.class))
-                            .isEqualTo(2);
+                            .isEqualTo(4);
                     assertThat(
                                     ctx.jdbc().queryForObject(
                                             "SELECT current_version_id FROM system_prompt_settings"
@@ -332,7 +333,7 @@ class SystemPromptServiceTest {
                                             "SELECT COUNT(*) FROM system_prompt_versions"
                                                     + " WHERE kind = 'main'",
                                             Integer.class))
-                            .isEqualTo(2);
+                            .isEqualTo(4);
                     assertThat(
                                     ctx.jdbc().queryForObject(
                                             "SELECT current_version_id FROM system_prompt_settings"

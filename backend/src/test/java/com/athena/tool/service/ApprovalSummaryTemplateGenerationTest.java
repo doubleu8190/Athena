@@ -241,7 +241,7 @@ class ApprovalSummaryTemplateGenerationTest {
                                 + " api_key_ciphertext, api_key_nonce,"
                                 + " api_key_encryption_key_version, enabled, created_at,"
                                 + " updated_at)"
-                                + " VALUES ('llmprov_gen', '审批摘要生成供应商', 'openai', ?, ?, ?, ?,"
+                                + " VALUES ('llmprov_gen', '审批摘要生成供应商', 'standard_openai', ?, ?, ?, ?,"
                                 + " true, ?, ?) ON CONFLICT (id) DO UPDATE SET base_url ="
                                 + " EXCLUDED.base_url",
                         baseUrl,

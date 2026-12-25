@@ -485,7 +485,7 @@ class RunExecutorTest {
                     buildExecutor(ctx, bridge, 1).execute(run, false);
 
                     assertEquals(
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             ctx.runMapper().selectById("run_1").getStatus());
                     List<RunToolCallEntity> calls =
                             ctx.runToolCallMapper()
@@ -1290,7 +1290,7 @@ class RunExecutorTest {
                     executor.execute(run, false);
 
                     assertEquals(
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             ctx.runMapper().selectById("run_1").getStatus());
                     assertTrue(ctx.contextSnapshotStore().load("run_1").isPresent());
 

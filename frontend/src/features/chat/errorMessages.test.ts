@@ -9,8 +9,13 @@ import {
 const ERROR_CODES = [
   "run_already_active",
   "run_request_id_conflict",
+  "run_request_conflict",
   "run_text_invalid",
-  "run_input_request_not_pending",
+  "run_interactions_batch_mismatch",
+  "run_interactions_invalid",
+  "run_interactions_empty",
+  "run_interactions_duplicate_item",
+  "run_not_waiting_for_user_action",
   "run_not_found",
   "session_not_found",
   "run_not_retryable",
@@ -59,4 +64,3 @@ describe("Run 错误映射", () => {
     ).toBe(false);
   });
 });
-

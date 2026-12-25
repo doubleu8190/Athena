@@ -28,10 +28,8 @@ export function subagentStatusBadge(status: RunStatus): {
       return { label: "执行失败", variant: "danger" };
     case "cancelled":
       return { label: "已取消", variant: "neutral" };
-    case "waiting_for_input":
-      return { label: "等待补充", variant: "info" };
-    case "waiting_for_approval":
-      return { label: "等待确认", variant: "warning" };
+    case "waiting_for_user_action":
+      return { label: "等待处理", variant: "warning" };
     case "cancelling":
       return { label: "正在停止", variant: "warning" };
     case "queued":
@@ -62,10 +60,19 @@ function resolveTaskActionLine(task: SubagentTaskSummary): string | null {
           : "正在调用工具…";
     }
   } else if (isActiveRunStatus(task.status)) {
-    if (task.status === "waiting_for_approval") {
-      actionText = "等待确认操作…";
-    } else if (task.status === "waiting_for_input") {
-      actionText = "等待补充信息…";
+    if (task.status === "waiting_for_user_action") {
+      const hasApproval = task.pending_interactions?.some(
+        (item) => item.type === "tool_approval",
+      );
+      const hasInput = task.pending_interactions?.some(
+        (item) => item.type === "user_input",
+      );
+      actionText =
+        hasApproval && hasInput
+          ? "等待确认操作与补充信息…"
+          : hasApproval
+            ? "等待确认操作…"
+            : "等待补充信息…";
     } else if (task.status === "cancelling") {
       actionText = "正在停止任务…";
     } else if (task.status === "queued") {
@@ -142,19 +149,26 @@ function SubagentTaskCard({
     task.status === "running" ||
     task.status === "queued" ||
     task.status === "cancelling";
-  const isWaitingApproval = task.status === "waiting_for_approval";
-  const isWaitingInput = task.status === "waiting_for_input";
+  const isWaitingUserAction = task.status === "waiting_for_user_action";
+  const hasPendingApproval = Boolean(
+    task.pending_interactions?.some((item) => item.type === "tool_approval"),
+  );
+  const hasPendingInput = Boolean(
+    task.pending_interactions?.some((item) => item.type === "user_input"),
+  );
+  const isPureWaitingInput =
+    isWaitingUserAction && !hasPendingApproval && hasPendingInput;
   const isFailed = task.status === "failed";
 
   const cardSurfaceClass = isSelected
     ? "border-brand bg-brand-subtle/40"
-    : isWaitingApproval
-      ? "border-warning/60 bg-warning/5"
-      : isWaitingInput
+    : isWaitingUserAction
+      ? isPureWaitingInput
         ? "border-info/60 bg-info/5"
-        : isFailed
-          ? "border-danger/60 bg-danger/5"
-          : "border-border-subtle bg-canvas";
+        : "border-warning/60 bg-warning/5"
+      : isFailed
+        ? "border-danger/60 bg-danger/5"
+        : "border-border-subtle bg-canvas";
 
   return (
     <li className={cn("rounded-lg border transition-colors", cardSurfaceClass)}>
@@ -189,7 +203,7 @@ function SubagentTaskCard({
                 aria-hidden="true"
                 className={cn(
                   "h-2 w-2 shrink-0 rounded-full",
-                  isWaitingApproval ? "bg-warning" : "bg-info",
+                  isPureWaitingInput ? "bg-info" : "bg-warning",
                 )}
               />
             )}
@@ -228,29 +242,16 @@ function SubagentTaskCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {isWaitingApproval ? (
-            <Button
-              onClick={() =>
-                scrollElementIntoViewById("subagent-approval-heading")
-              }
-              size="xs"
-              variant="outline"
-            >
-              <span>前往确认</span>
-              <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
-            </Button>
-          ) : null}
-
-          {isWaitingInput ? (
+          {isWaitingUserAction ? (
             <Button
               onClick={() => {
                 onJumpToSubagentInput?.(task.sub_run_id);
-                scrollElementIntoViewById("waiting-subagent-input-heading");
+                scrollElementIntoViewById("interaction-dock-card");
               }}
               size="xs"
               variant="outline"
             >
-              <span>前往补充</span>
+              <span>{isPureWaitingInput ? "前往补充" : "前往处理"}</span>
               <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
             </Button>
           ) : null}
@@ -317,8 +318,7 @@ export function SubagentTaskGroup({
   let completedCount = 0;
   let runningCount = 0;
   let cancellingCount = 0;
-  let waitingApprovalCount = 0;
-  let waitingInputCount = 0;
+  let waitingUserActionCount = 0;
   let failedCount = 0;
 
   for (const task of tasks) {
@@ -328,10 +328,8 @@ export function SubagentTaskGroup({
       failedCount++;
     } else if (task.status === "cancelling") {
       cancellingCount++;
-    } else if (task.status === "waiting_for_approval") {
-      waitingApprovalCount++;
-    } else if (task.status === "waiting_for_input") {
-      waitingInputCount++;
+    } else if (task.status === "waiting_for_user_action") {
+      waitingUserActionCount++;
     } else if (isActiveRunStatus(task.status)) {
       runningCount++;
     }
@@ -368,11 +366,8 @@ export function SubagentTaskGroup({
             {cancellingCount > 0 ? (
               <Badge variant="warning">{cancellingCount} 停止中</Badge>
             ) : null}
-            {waitingApprovalCount > 0 ? (
-              <Badge variant="warning">{waitingApprovalCount} 待确认</Badge>
-            ) : null}
-            {waitingInputCount > 0 ? (
-              <Badge variant="info">{waitingInputCount} 待补充</Badge>
+            {waitingUserActionCount > 0 ? (
+              <Badge variant="warning">{waitingUserActionCount} 待处理</Badge>
             ) : null}
             {failedCount > 0 ? (
               <Badge variant="danger">{failedCount} 失败</Badge>

@@ -26,7 +26,7 @@ import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { SessionComposer } from "./SessionComposer";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
-import { WaitingInputBanner } from "./WaitingInputBanner";
+import { InteractionDockCard } from "./InteractionDockCard";
 
 const REACT_MEMO_TYPE = Symbol.for("react.memo");
 
@@ -48,7 +48,7 @@ afterEach(() => {
 describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
   it("五大非流式兄弟组件均保持 React.memo 包装", () => {
     expect(isMemoComponent(ChatHeader)).toBe(true);
-    expect(isMemoComponent(WaitingInputBanner)).toBe(true);
+    expect(isMemoComponent(InteractionDockCard)).toBe(true);
     expect(isMemoComponent(SessionComposer)).toBe(true);
     expect(isMemoComponent(SessionFilesDrawer)).toBe(true);
     expect(isMemoComponent(FilePreviewDialog)).toBe(true);

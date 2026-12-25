@@ -183,6 +183,24 @@ class AutoTitleAndProjectionTest {
                             1L,
                             now.plusSeconds(60),
                             now);
+                    ctx.jdbc().update(
+                            "INSERT INTO run_snapshots (run_id, model_snapshot, tool_snapshot)"
+                                    + " VALUES (?, '{}'::jsonb, ?::jsonb)"
+                                    + " ON CONFLICT (run_id) DO UPDATE SET tool_snapshot = EXCLUDED.tool_snapshot",
+                            "run_sub_active",
+                            "{\"task_index\":2,\"task_summary\":\"分析活跃任务\"}");
+                    ctx.jdbc().update(
+                            "INSERT INTO run_snapshots (run_id, model_snapshot, tool_snapshot)"
+                                    + " VALUES (?, '{}'::jsonb, ?::jsonb)"
+                                    + " ON CONFLICT (run_id) DO UPDATE SET tool_snapshot = EXCLUDED.tool_snapshot",
+                            "run_sub_done",
+                            "{\"task_index\":3,\"task_summary\":\"已完成任务\"}");
+                    ctx.jdbc().update(
+                            "INSERT INTO run_snapshots (run_id, model_snapshot, tool_snapshot)"
+                                    + " VALUES (?, '{}'::jsonb, ?::jsonb)"
+                                    + " ON CONFLICT (run_id) DO UPDATE SET tool_snapshot = EXCLUDED.tool_snapshot",
+                            "run_sub_mcp_fallback",
+                            "{\"task_index\":1,\"task_summary\":\"兼容元数据任务\"}");
 
                     // 为 run_sub_active 写入 1 条已完成工具、2 条活跃工具及 1 轮思考记录
                     RunIntegrationTestSupport.seedToolCall(
@@ -271,6 +289,12 @@ class AutoTitleAndProjectionTest {
                     var parentRun = ctx.runMapper().selectByIdSessionOwner("run_parent", "s1", "u1");
                     var bundle = ctx.subagentProjectionService().projectForParentRun(parentRun);
                     assertThat(bundle.subagentTasks()).hasSize(3);
+                    assertThat(bundle.subagentTasks())
+                            .extracting(task -> task.subRunId())
+                            .containsExactly("run_sub_mcp_fallback", "run_sub_active", "run_sub_done");
+                    assertThat(bundle.subagentTasks())
+                            .extracting(task -> task.taskIndex())
+                            .containsExactly(1, 2, 3);
 
                     var activeTask = bundle.subagentTasks().stream()
                             .filter(t -> "run_sub_active".equals(t.subRunId()))

@@ -481,8 +481,7 @@ public class EvalTrialRunner {
             List<String> inputAnswers,
             List<InterruptDecision> decisions) {
         return clock.instant().isBefore(deadline)
-                && (current.getStatus() == RunStatus.WAITING_FOR_APPROVAL
-                        || current.getStatus() == RunStatus.WAITING_FOR_INPUT)
+                && current.getStatus() == RunStatus.WAITING_FOR_USER_ACTION
                 && interrupts.resolve(current, approvalPolicy, inputAnswers, decisions);
     }
 

@@ -33,7 +33,6 @@ import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -323,17 +322,25 @@ public final class SubagentPostgresTestSupport {
     public static void seedModelProfile(
             JdbcTemplate jdbc, String id, String name, Instant now) {
         jdbc.update(
-                "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url, model,"
-                        + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
+                "INSERT INTO llm_providers (id, name, driver_key, base_url, api_key_ciphertext,"
+                        + " api_key_nonce, api_key_encryption_key_version, enabled, created_at, updated_at)"
+                        + " VALUES (?, 'Test Provider', 'standard_openai', 'https://llm.local/v1',"
+                        + " ?::bytea, ?::bytea, 1, true, ?, ?) ON CONFLICT (id) DO NOTHING",
+                "llmprov_" + id,
+                new byte[] { 1 },
+                new byte[] { 2 },
+                Timestamp.from(now),
+                Timestamp.from(now));
+        jdbc.update(
+                "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol, base_url, model,"
                         + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
                         + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
                         + " created_at, updated_at) "
-                        + "VALUES (?, ?, 'chat_completions', 'https://llm.local/v1', 'gpt-4o',"
-                        + " ?, ?, 1, 128000, 'o200k_base', 4096, 60, 120, 4, ?, ?)",
+                        + "VALUES (?, ?, ?, 'chat_completions', 'https://llm.local/v1', 'gpt-4o',"
+                        + " 128000, 'o200k_base', 4096, 60, 120, 4, ?, ?)",
                 id,
+                "llmprov_" + id,
                 name,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "nonce1234567".getBytes(StandardCharsets.UTF_8),
                 Timestamp.from(now),
                 Timestamp.from(now));
     }
@@ -369,8 +376,10 @@ public final class SubagentPostgresTestSupport {
             Instant now) {
         jdbc.update(
                 "INSERT INTO mcp_tools (id, server_id, remote_name, function_name, description,"
-                        + " input_schema, output_schema, requires_approval, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, '{}'::jsonb, '{\"type\":\"object\"}'::jsonb, ?, ?)",
+                        + " input_schema, output_schema, requires_approval,"
+                        + " approval_summary_template, result_summary_template, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?, '{}'::jsonb, '{\"type\":\"object\"}'::jsonb, ?,"
+                        + " '测试审批摘要', '测试结果摘要', ?)",
                 id,
                 serverId,
                 functionName,

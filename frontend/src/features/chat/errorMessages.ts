@@ -5,6 +5,8 @@ const CHAT_ERROR_COPY: Record<string, string> = {
   run_already_active: "该会话已有运行中的任务，请等待完成或先停止。",
   run_request_id_conflict:
     "请求标识已被另一条内容占用，请检查内容后重新发送。",
+  run_request_conflict:
+    "请求标识已被另一条内容占用，请刷新后重新提交。",
   run_request_id_invalid: "请求标识无效，请刷新页面后重新发送。",
   run_text_invalid: "消息内容为空或超过 32,000 个字符。",
   run_skill_ids_invalid: "技能选择包含重复、空白或无效的技能 ID。",
@@ -12,8 +14,14 @@ const CHAT_ERROR_COPY: Record<string, string> = {
   run_input_file_ids_duplicate: "文件选择包含重复 ID，请刷新后重新选择。",
   run_input_file_unavailable:
     "所选文件已失效或不属于当前会话，请刷新文件列表后重试。",
-  run_input_request_not_pending:
-    "该补充输入请求已失效，正在同步最新运行状态。",
+  run_interactions_batch_mismatch:
+    "待处理事项已发生变化，请刷新页面后重新提交。",
+  run_interactions_invalid: "交互提交内容无效，请检查后重新提交。",
+  run_interactions_empty: "没有可提交的审批或补充信息。",
+  run_interactions_duplicate_item:
+    "提交内容包含重复的待处理项，请刷新页面后重试。",
+  run_not_waiting_for_user_action:
+    "当前任务已不在等待处理状态，正在同步最新运行状态。",
   run_not_found: "运行记录不存在或已被删除。",
   session_not_found: "会话不存在或已被删除。",
   run_not_retryable: "只有最新失败的任务可以重试。",

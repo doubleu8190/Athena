@@ -41,6 +41,7 @@ import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.security.model.AuthContext;
 import com.athena.session.enums.SessionOrigin;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -166,6 +167,7 @@ class EvalTrialRunnerSubagentTest {
                             seedSubagentTrial(ctx, admin.user().id(), "sub3", ApprovalPolicy.EMPTY);
 
                     Map<String, Instant> observedDeadlines = new LinkedHashMap<>();
+                    Map<String, Instant> observedStarts = new LinkedHashMap<>();
                     AtomicBoolean spawned = new AtomicBoolean(false);
                     AtomicInteger completedChildren = new AtomicInteger(0);
 
@@ -175,6 +177,8 @@ class EvalTrialRunnerSubagentTest {
                                     (claimed, stream, options) -> {
                                         observedDeadlines.put(
                                                 claimed.getId(), claimed.getExecutionDeadlineAt());
+                                        observedStarts.put(
+                                                claimed.getId(), claimed.getExecutionStartedAt());
                                         if (claimed.getParentRunId() == null) {
                                             if (spawned.compareAndSet(false, true)) {
                                                 updateRunStatus(
@@ -219,10 +223,25 @@ class EvalTrialRunnerSubagentTest {
 
                     EvalTrialEntity reloaded = ctx.evalTrialMapper().selectById(trial.getId());
                     assertEquals(EvalTrialStatus.COMPLETED, reloaded.getStatus());
-                    assertEquals(NOW.plusSeconds(10), observedDeadlines.get("run_short_child"));
-                    assertEquals(NOW.plusSeconds(120), observedDeadlines.get("run_long_child"));
+                    assertEquals(
+                            10L,
+                            Duration.between(
+                                            observedStarts.get("run_short_child"),
+                                            observedDeadlines.get("run_short_child"))
+                                    .getSeconds());
+                    assertEquals(
+                            120L,
+                            Duration.between(
+                                            observedStarts.get("run_long_child"),
+                                            observedDeadlines.get("run_long_child"))
+                                    .getSeconds());
                     String parentRunId = reloaded.getRunIds().getFirst();
-                    assertEquals(NOW.plusSeconds(120), observedDeadlines.get(parentRunId));
+                    assertEquals(
+                            120L,
+                            Duration.between(
+                                            observedStarts.get(parentRunId),
+                                            observedDeadlines.get(parentRunId))
+                                    .getSeconds());
                 });
     }
 
@@ -258,7 +277,7 @@ class EvalTrialRunnerSubagentTest {
                                             updateRunStatus(
                                                     ctx,
                                                     claimed.getId(),
-                                                    RunStatus.WAITING_FOR_APPROVAL,
+                                                    RunStatus.WAITING_FOR_USER_ACTION,
                                                     null,
                                                     null);
                                             EvalIntegrationTestSupport.seedCallExecutionMessage(
@@ -296,7 +315,7 @@ class EvalTrialRunnerSubagentTest {
                     assertNotNull(reloaded.getErrorMessage());
                     assertTrue(
                             reloaded.getErrorMessage()
-                                    .contains("run_ended_with_status:waiting_for_approval"));
+                                    .contains("run_ended_with_status:waiting_for_user_action"));
                 });
     }
 

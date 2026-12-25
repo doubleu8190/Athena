@@ -99,8 +99,19 @@ class KnowledgeJobExecutorBatchTest {
                                     .createTextDocument(
                                             "u1", kb.id(), "LargeDoc", "seed", "idem_batch_1");
 
-                    ClaimedJob claimed = ctx.workerScheduler().claimNextJob();
-                    assertThat(claimed).isNotNull();
+                    ClaimedJob claimed = null;
+                    long claimDeadline = System.nanoTime() + 2_000_000_000L;
+                    while (claimed == null && System.nanoTime() < claimDeadline) {
+                        claimed = ctx.workerScheduler().claimNextJob();
+                    }
+                    assertThat(claimed)
+                            .as(
+                                    "待调度任务应在数据库时钟到达 next_attempt_at 后可认领：%s",
+                                    ctx.jdbc()
+                                            .queryForList(
+                                                    "SELECT id, owner_id, kind, status, next_attempt_at,"
+                                                            + " lease_expires_at FROM knowledge_jobs"))
+                            .isNotNull();
 
                     int totalChunks = KnowledgeJobExecutor.STAGE_WRITE_BATCH_SIZE * 2 + 50;
                     List<ChunkPiece> chunks = new ArrayList<>(totalChunks);

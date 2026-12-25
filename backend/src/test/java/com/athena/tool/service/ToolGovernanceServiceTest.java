@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.common.enums.ToolSideEffectLevel;
-import com.athena.config.typehandler.JsonbStringMapTypeHandler;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
@@ -36,7 +35,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.mapping.ResultMap;
-import org.apache.ibatis.mapping.ResultMapping;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -86,6 +84,8 @@ class ToolGovernanceServiceTest {
         tool.setOutputSchema(Map.of("type", "object"));
         tool.setRequiresApproval(requiresApproval);
         tool.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
+        tool.setApprovalSummaryTemplate("测试审批摘要");
+        tool.setResultSummaryTemplate("测试结果摘要");
         tool.setCreatedAt(now);
         ctx.mcpToolMapper().insert(tool);
         return tool;
@@ -233,7 +233,7 @@ class ToolGovernanceServiceTest {
                     assertNull(persisted.getDisplayName());
                     assertEquals("关键词：[(${fmt(args['q'])})]", persisted.getApprovalSummaryTemplate());
 
-                    // 验证 result_summary_template 保存、清空与语法校验
+                    // 验证 result_summary_template 保存、必填约束与语法校验
                     String validResultTpl = "单号：[(${fmt(result['order_no'])})]";
                     AdminToolResponse savedResultTpl =
                             ctx.toolGovernanceService()
@@ -250,18 +250,24 @@ class ToolGovernanceServiceTest {
                             validResultTpl,
                             ctx.mcpToolMapper().selectById("tool_1").getResultSummaryTemplate());
 
-                    AdminToolResponse clearedResultTpl =
-                            ctx.toolGovernanceService()
-                                    .updateToolMetadata(
-                                            admin,
-                                            "tool_1",
-                                            ToolMetadataPatch.fromJsonNode(
-                                                    MAPPER.valueToTree(
-                                                            Map.of(
-                                                                    "result_summary_template",
-                                                                    "   "))));
-                    assertNull(clearedResultTpl.resultSummaryTemplate());
-                    assertNull(ctx.mcpToolMapper().selectById("tool_1").getResultSummaryTemplate());
+                    DomainException clearedResultTpl =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            ctx.toolGovernanceService()
+                                                    .updateToolMetadata(
+                                                            admin,
+                                                            "tool_1",
+                                                            ToolMetadataPatch.fromJsonNode(
+                                                                    MAPPER.valueToTree(
+                                                                            Map.of(
+                                                                                    "result_summary_template",
+                                                                                    "   ")))));
+                    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, clearedResultTpl.getStatus());
+                    assertEquals("mcp_tool_summary_template_required", clearedResultTpl.getCode());
+                    assertEquals(
+                            validResultTpl,
+                            ctx.mcpToolMapper().selectById("tool_1").getResultSummaryTemplate());
 
                     DomainException invalidResultTpl =
                             assertThrows(
@@ -452,12 +458,6 @@ class ToolGovernanceServiceTest {
                             ctx.clock().instant());
                     seedServer(ctx, "mcp_1", "HR", VisibilityScope.COMPANY, true);
 
-                    Map<String, String> paramLabels = new LinkedHashMap<>();
-                    paramLabels.put("employee", "员工");
-                    paramLabels.put("days", "天数");
-                    Map<String, String> resultLabels = new LinkedHashMap<>();
-                    resultLabels.put("ticket_id", "工单号");
-
                     McpToolEntity entity =
                             seedTool(ctx, "tool_jsonb", "mcp_1", "r1", "mcp__j1", "标签测试", "d", false);
                     entity.setApprovalSummaryTemplate("测试参数");
@@ -495,19 +495,17 @@ class ToolGovernanceServiceTest {
                         .getResultMaps()
                         .get(0)
                         .getId();
-        for (String stmtName : List.of("selectActiveByIdForUpdate", "selectActiveByIdsForUpdate")) {
+        for (String stmtName : List.of("selectActiveByIdForUpdate", "selectActiveByIdsForUpdateInternal")) {
             MappedStatement ms =
                     configuration.getMappedStatement(McpToolMapper.class.getName() + "." + stmtName);
             assertFalse(ms.getResultMaps().isEmpty(), stmtName);
             ResultMap rm = ms.getResultMaps().get(0);
             assertEquals(expectedMapId, rm.getId(), stmtName);
-            for (String prop : List.of("parameterLabels", "resultLabels")) {
-                ResultMapping mapping =
+            for (String prop : List.of("approvalSummaryTemplate", "resultSummaryTemplate")) {
+                assertTrue(
                         rm.getResultMappings().stream()
-                                .filter(m -> prop.equals(m.getProperty()))
-                                .findFirst()
-                                .orElseThrow();
-                assertTrue(mapping.getTypeHandler() instanceof JsonbStringMapTypeHandler, prop);
+                                .anyMatch(mapping -> prop.equals(mapping.getProperty())),
+                        prop);
             }
         }
     }

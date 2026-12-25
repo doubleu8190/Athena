@@ -34,19 +34,22 @@ import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.DecodedCursor;
-import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunEventResponse;
 import com.athena.run.model.RunModels.RunInputInteractionResponse;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunListResponse;
+import com.athena.run.model.RunModels.RunPendingInteractionResponse;
 import com.athena.run.model.RunModels.RunPendingToolApprovalResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
-import com.athena.run.model.RunModels.RunToolApprovalRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.run.model.RunModels.RunToolCallSummaryResponse;
+import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
+import com.athena.run.model.RunModels.UserInputAnswerItem;
+import com.athena.message.model.MessageModels;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
@@ -310,91 +313,61 @@ public class RunService {
     }
 
     /**
-     * 回答 Run 的补充输入请求并重新入队恢复执行。
+     * 统一批量提交当前批次的全部工具审批决策与用户输入应答，单事务原子校验落库并一次性将 Run 置为 QUEUED。
      */
     @Transactional(rollbackFor = Exception.class)
-    public RunResponse answerInputRequest(
+    public RunResponse submitInteractions(
             String sessionId,
             String ownerId,
             String runId,
-            String inputRequestId,
-            RunAnswerRequest req) {
-        validateAnswerRequest(req);
+            RunInteractionsSubmitRequest req) {
+        ValidatedInteractions validated = validateInteractionsRequest(req);
 
         SessionEntity session = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
         if (session == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        String fingerprint = Hashes.sha256Hex("answer|" + runId + "|" + inputRequestId + "|" + req.text());
+        String fingerprint = buildInteractionsFingerprint(runId, validated);
         RunResponse replay = findIdempotentReplay(
-                ownerId, sessionId, RunRequestOperation.ANSWER, req.requestId(), fingerprint, runId);
+                ownerId,
+                sessionId,
+                RunRequestOperation.SUBMIT_INTERACTIONS,
+                req.requestId(),
+                fingerprint,
+                runId);
         if (replay != null) {
             return replay;
         }
 
         RunEntity run = requireRunInStatusForUpdate(
-                runId, sessionId, ownerId, RunStatus.WAITING_FOR_INPUT, "run_not_waiting_for_input");
-        RunInputRequestEntity inputReq = runInputRequestMapper.selectByIdAndRunForUpdate(
-                inputRequestId, runId, sessionId);
-        if (inputReq == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "input_request_not_found");
-        }
-        if (inputReq.getStatus() != RunInputRequestStatus.PENDING) {
-            throw new DomainException(HttpStatus.CONFLICT, "input_request_not_pending");
-        }
+                runId,
+                sessionId,
+                ownerId,
+                RunStatus.WAITING_FOR_USER_ACTION,
+                "run_not_waiting_for_user_action");
+
+        List<RunToolCallEntity> pendingApprovals = runToolCallMapper.selectPendingApprovalsForUpdate(runId, sessionId);
+        List<RunInputRequestEntity> pendingInputs = runInputRequestMapper.listPendingByRunIdForUpdate(runId, sessionId);
+        verifyInteractionsBatchCoverage(pendingApprovals, pendingInputs, validated);
 
         Instant now = clock.instant();
-        AppendedUserMessage answerMsg = appendSessionUserMessage(
-                session,
-                runId,
-                req.text(),
-                inputReq.getQuestionMessageId(),
-                run.getTriggerMessageId(),
-                now);
-        String answerMsgId = answerMsg.messageId();
+        applyBatchApprovals(run, pendingApprovals, validated.approvalsByCallId(), now);
+        Long nextContextCutoff = applyBatchInputs(session, run, pendingInputs, validated.inputsById(), now);
 
-        inputReq.setStatus(RunInputRequestStatus.ANSWERED);
-        inputReq.setAnswerMessageId(answerMsgId);
-        inputReq.setAnsweredAt(now);
-        runInputRequestMapper.updateById(inputReq);
-
-        boolean isSubagent = run.isSubagent();
-        if (isSubagent) {
-            String protocolToolCallId = inputReq.getProtocolToolCallId();
-            if (protocolToolCallId != null && !protocolToolCallId.isBlank()) {
-                String resultMsgId = executionMessageWriter.writeToolResult(
-                        null, sessionId, runId, protocolToolCallId, req.text(), now);
-                RunToolCallEntity inputCall = runToolCallMapper.selectByRunAndCallIdForUpdate(
-                        runId, sessionId, protocolToolCallId);
-                if (inputCall != null) {
-                    String summary = req.text().length() > 300 ? req.text().substring(0, 300) : req.text();
-                    inputCall.setStatus(RunToolCallStatus.COMPLETED);
-                    inputCall.setFinishedAt(now);
-                    inputCall.setResultMessageId(resultMsgId);
-                    inputCall.setOutcome(Map.of("status", "ok", "summary", summary, "truncated", false));
-                    runToolCallMapper.updateById(inputCall);
-                }
-            } else {
-                executionMessageWriter.writeParts(
-                        null, sessionId, runId, ExecutionMessageRole.USER, answerMsg.parts(), null, answerMsgId, now);
-            }
-        }
-
-        // 仅局部更新入队字段，避免全字段 updateById 覆盖 event_sequence；子 Run 不覆盖父上下文截断序号
         updateRunFields(runId, sessionId, ownerId, w -> {
             w.set("status", RunStatus.QUEUED.value())
                     .set("queued_at", now)
                     .set("updated_at", now);
-            if (!isSubagent) {
-                w.set("context_cutoff_sequence", answerMsg.sequence());
+            if (nextContextCutoff != null) {
+                w.set("context_cutoff_sequence", nextContextCutoff);
             }
         });
 
         recordRunRequest(
                 ownerId,
                 sessionId,
-                RunRequestOperation.ANSWER,
+                RunRequestOperation.SUBMIT_INTERACTIONS,
                 req.requestId(),
                 fingerprint,
                 Map.of("run_id", runId),
@@ -402,19 +375,190 @@ public class RunService {
         eventPublisher.publish(
                 runId,
                 sessionId,
-                RunEventType.INPUT_REQUEST_ANSWERED,
-                Map.of("input_request_id", inputRequestId, "answer_message_id", answerMsgId));
-        eventPublisher.publish(
-                runId,
-                sessionId,
                 RunEventType.RUN_QUEUED,
                 Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
-        if (isSubagent && run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
+        if (run.isSubagent() && run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
             CommonUtils.runAfterCommit(
                     () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(run, RunStatus.QUEUED));
         }
 
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
+    }
+
+    private void verifyInteractionsBatchCoverage(
+            List<RunToolCallEntity> pendingApprovals,
+            List<RunInputRequestEntity> pendingInputs,
+            ValidatedInteractions validated) {
+        Set<String> expectedApprovalIds = pendingApprovals.stream()
+                .map(RunToolCallEntity::getProtocolToolCallId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<String> expectedInputIds = pendingInputs.stream()
+                .map(RunInputRequestEntity::getId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (!expectedApprovalIds.equals(validated.approvalsByCallId().keySet())
+                || !expectedInputIds.equals(validated.inputsById().keySet())) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_batch_mismatch");
+        }
+    }
+
+    private void applyBatchApprovals(
+            RunEntity run,
+            List<RunToolCallEntity> pendingApprovals,
+            Map<String, ToolApprovalDecisionItem> approvalsByCallId,
+            Instant now) {
+        for (RunToolCallEntity call : pendingApprovals) {
+            ToolApprovalDecisionItem decisionItem = approvalsByCallId.get(call.getProtocolToolCallId());
+            String expectedScriptSha = decisionItem.expectedScriptSha256() != null
+                    ? decisionItem.expectedScriptSha256().trim().toLowerCase(Locale.ROOT)
+                    : "";
+            applyToolApprovalDecision(run, call, decisionItem.decision(), expectedScriptSha, now);
+            eventPublisher.publish(
+                    run.getId(),
+                    run.getSessionId(),
+                    RunEventType.TOOL_APPROVAL_DECIDED,
+                    Map.of(
+                            "call_id", call.getProtocolToolCallId(),
+                            "decision", decisionItem.decision().value()));
+        }
+    }
+
+    private Long applyBatchInputs(
+            SessionEntity session,
+            RunEntity run,
+            List<RunInputRequestEntity> pendingInputs,
+            Map<String, UserInputAnswerItem> inputsById,
+            Instant now) {
+        boolean isSubagent = run.isSubagent();
+        Long nextContextCutoff = null;
+        for (RunInputRequestEntity inputReq : pendingInputs) {
+            UserInputAnswerItem answerItem = inputsById.get(inputReq.getId());
+            AppendedUserMessage answerMsg = appendSessionUserMessage(
+                    session,
+                    run.getId(),
+                    answerItem.text(),
+                    inputReq.getQuestionMessageId(),
+                    run.getTriggerMessageId(),
+                    now);
+            String answerMsgId = answerMsg.messageId();
+            inputReq.setStatus(RunInputRequestStatus.ANSWERED);
+            inputReq.setAnswerMessageId(answerMsgId);
+            inputReq.setAnsweredAt(now);
+            runInputRequestMapper.updateById(inputReq);
+
+            completeInputToolCall(run, inputReq, answerMsg, answerItem.text(), now);
+            if (!isSubagent) {
+                nextContextCutoff = answerMsg.sequence();
+            }
+            eventPublisher.publish(
+                    run.getId(),
+                    run.getSessionId(),
+                    RunEventType.INPUT_REQUEST_ANSWERED,
+                    Map.of("input_request_id", inputReq.getId(), "answer_message_id", answerMsgId));
+        }
+        return nextContextCutoff;
+    }
+
+    private void completeInputToolCall(
+            RunEntity run,
+            RunInputRequestEntity inputReq,
+            AppendedUserMessage answerMsg,
+            String answerText,
+            Instant now) {
+        String protocolToolCallId = inputReq.getProtocolToolCallId();
+        if (protocolToolCallId != null && !protocolToolCallId.isBlank()) {
+            String resultMsgId = executionMessageWriter.writeToolResult(
+                    null, run.getSessionId(), run.getId(), protocolToolCallId, answerText, now);
+            RunToolCallEntity inputCall = runToolCallMapper.selectByRunAndCallIdForUpdate(
+                    run.getId(), run.getSessionId(), protocolToolCallId);
+            if (inputCall != null) {
+                String summary = answerText.length() > 300 ? answerText.substring(0, 300) : answerText;
+                inputCall.setStatus(RunToolCallStatus.COMPLETED);
+                inputCall.setFinishedAt(now);
+                inputCall.setResultMessageId(resultMsgId);
+                inputCall.setOutcome(Map.of("status", "ok", "summary", summary, "truncated", false));
+                runToolCallMapper.updateById(inputCall);
+            }
+            return;
+        }
+        if (run.isSubagent()) {
+            executionMessageWriter.writeParts(
+                    null, run.getSessionId(), run.getId(), ExecutionMessageRole.USER,
+                    answerMsg.parts(), null, answerMsg.messageId(), now);
+        }
+    }
+
+    private record ValidatedInteractions(
+            Map<String, ToolApprovalDecisionItem> approvalsByCallId,
+            Map<String, UserInputAnswerItem> inputsById) {
+    }
+
+    private static ValidatedInteractions validateInteractionsRequest(RunInteractionsSubmitRequest req) {
+        if (req == null
+                || req.requestId() == null
+                || req.requestId().isBlank()
+                || req.requestId().length() > 128) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_invalid");
+        }
+        List<ToolApprovalDecisionItem> approvals = req.approvals() != null ? req.approvals() : List.of();
+        List<UserInputAnswerItem> inputs = req.inputs() != null ? req.inputs() : List.of();
+        if (approvals.isEmpty() && inputs.isEmpty()) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_empty");
+        }
+        return new ValidatedInteractions(
+                validateApprovalItems(approvals),
+                validateInputItems(inputs));
+    }
+
+    private static Map<String, ToolApprovalDecisionItem> validateApprovalItems(
+            List<ToolApprovalDecisionItem> approvals) {
+        Map<String, ToolApprovalDecisionItem> approvalsByCallId = new LinkedHashMap<>();
+        for (ToolApprovalDecisionItem item : approvals) {
+            if (item == null || item.callId() == null || item.callId().isBlank() || item.decision() == null) {
+                throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_invalid");
+            }
+            if (approvalsByCallId.put(item.callId().trim(), item) != null) {
+                throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_duplicate_item");
+            }
+        }
+        return approvalsByCallId;
+    }
+
+    private static Map<String, UserInputAnswerItem> validateInputItems(List<UserInputAnswerItem> inputs) {
+        Map<String, UserInputAnswerItem> inputsById = new LinkedHashMap<>();
+        for (UserInputAnswerItem item : inputs) {
+            if (item == null
+                    || item.inputRequestId() == null
+                    || item.inputRequestId().isBlank()
+                    || item.text() == null
+                    || item.text().isBlank()
+                    || item.text().length() > RunModels.MAX_TEXT_LENGTH) {
+                throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_invalid");
+            }
+            if (inputsById.put(item.inputRequestId().trim(), item) != null) {
+                throw new DomainException(HttpStatus.BAD_REQUEST, "run_interactions_duplicate_item");
+            }
+        }
+        return inputsById;
+    }
+
+    private static String buildInteractionsFingerprint(String runId, ValidatedInteractions validated) {
+        StringBuilder sb = new StringBuilder("interactions|").append(runId);
+        validated.approvalsByCallId().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> {
+                    ToolApprovalDecisionItem item = entry.getValue();
+                    String sha = item.expectedScriptSha256() != null
+                            ? item.expectedScriptSha256().trim().toLowerCase(Locale.ROOT)
+                            : "";
+                    sb.append("|apv:").append(entry.getKey()).append('=').append(item.decision().value());
+                    if (!sha.isEmpty()) {
+                        sb.append(':').append(sha);
+                    }
+                });
+        validated.inputsById().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> sb.append("|inp:").append(entry.getKey()).append('=').append(entry.getValue().text()));
+        return Hashes.sha256Hex(sb.toString());
     }
 
     /**
@@ -472,76 +616,7 @@ public class RunService {
         return projectToolCallDetail(run, call);
     }
 
-    /**
-     * 提交工具调用审批决定（approve / reject），全部待审批完成后自动恢复 Run 入队执行。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public RunResponse approveOrRejectToolCall(
-            String sessionId,
-            String ownerId,
-            String runId,
-            String callId,
-            RunToolApprovalRequest req) {
-        if (req == null || req.requestId() == null || req.requestId().isBlank() || req.decision() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_approval_invalid");
-        }
 
-        String expectedScriptSha = req.expectedScriptSha256() != null
-                ? req.expectedScriptSha256().trim().toLowerCase(Locale.ROOT)
-                : "";
-        String fingerprint = Hashes.sha256Hex(
-                "approval|"
-                        + runId
-                        + "|"
-                        + callId
-                        + "|"
-                        + req.decision().value()
-                        + (expectedScriptSha.isEmpty() ? "" : "|" + expectedScriptSha));
-        RunResponse replay = findIdempotentReplay(
-                ownerId,
-                sessionId,
-                RunRequestOperation.DECIDE_TOOL_APPROVAL,
-                req.requestId(),
-                fingerprint,
-                runId);
-        if (replay != null) {
-            return replay;
-        }
-
-        RunEntity run = requireRunInStatusForUpdate(
-                runId, sessionId, ownerId, RunStatus.WAITING_FOR_APPROVAL, "run_not_waiting_for_approval");
-        RunToolCallEntity call = requirePendingToolCallForUpdate(runId, sessionId, callId);
-
-        Instant now = clock.instant();
-        applyToolApprovalDecision(run, call, req.decision(), expectedScriptSha, now);
-        recordRunRequest(
-                ownerId,
-                sessionId,
-                RunRequestOperation.DECIDE_TOOL_APPROVAL,
-                req.requestId(),
-                fingerprint,
-                Map.of("run_id", runId, "call_id", callId),
-                now);
-        eventPublisher.publish(
-                runId,
-                sessionId,
-                RunEventType.TOOL_APPROVAL_DECIDED,
-                Map.of("call_id", callId, "decision", req.decision().value()));
-
-        List<RunToolCallEntity> remaining = runToolCallMapper.selectPendingApprovals(runId);
-        if (remaining.isEmpty()) {
-            requeueAfterAllApprovalsDecided(run, sessionId, ownerId, now);
-        }
-        if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
-            RunStatus nextChildStatus = remaining.isEmpty()
-                    ? RunStatus.QUEUED
-                    : RunStatus.WAITING_FOR_APPROVAL;
-            CommonUtils.runAfterCommit(
-                    () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(run, nextChildStatus));
-        }
-
-        return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
-    }
 
     private RunResponse createRunInternal(
             String sessionId,
@@ -635,16 +710,7 @@ public class RunService {
         }
     }
 
-    private static void validateAnswerRequest(RunAnswerRequest req) {
-        if (req == null
-                || req.requestId() == null
-                || req.requestId().isBlank()
-                || req.text() == null
-                || req.text().isBlank()
-                || req.text().length() > RunModels.MAX_TEXT_LENGTH) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_input_invalid");
-        }
-    }
+
 
     private static String buildSubmitFingerprint(RunSubmitRequest req, List<String> requestedSkillIds) {
         StringBuilder fpRaw = new StringBuilder("submit|")
@@ -694,17 +760,7 @@ public class RunService {
         return run;
     }
 
-    private RunToolCallEntity requirePendingToolCallForUpdate(
-            String runId, String sessionId, String callId) {
-        RunToolCallEntity call = runToolCallMapper.selectByRunAndCallIdForUpdate(runId, sessionId, callId);
-        if (call == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
-        }
-        if (call.getStatus() != RunToolCallStatus.PENDING_APPROVAL) {
-            throw new DomainException(HttpStatus.CONFLICT, "tool_call_not_pending_approval");
-        }
-        return call;
-    }
+
 
     private void markRunCancelling(
             RunEntity run, String sessionId, String ownerId, boolean isRootRun, Instant now) {
@@ -781,24 +837,7 @@ public class RunService {
         runToolCallMapper.updateById(call);
     }
 
-    private void requeueAfterAllApprovalsDecided(
-            RunEntity run, String sessionId, String ownerId, Instant now) {
-        String runId = run.getId();
-        run.setStatus(RunStatus.QUEUED);
-        run.setQueuedAt(now);
-        run.setUpdatedAt(now);
-        // 仅局部更新状态与入队时间，严禁在 eventPublisher.publish 之后调用 updateById(run) 回退
-        // event_sequence
-        updateRunFields(runId, sessionId, ownerId, w -> w
-                .set("status", RunStatus.QUEUED.value())
-                .set("queued_at", now)
-                .set("updated_at", now));
-        eventPublisher.publish(
-                runId,
-                sessionId,
-                RunEventType.RUN_QUEUED,
-                Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
-    }
+
 
     private RunResponse findIdempotentReplay(
             String ownerId,
@@ -1006,13 +1045,25 @@ public class RunService {
         if (run != null && run.getModelSnapshot() == null) {
             runSnapshotService.hydrate(run);
         }
-        RunInputRequestEntity pendingInput = runInputRequestMapper.selectPendingByRunId(run.getId());
-        List<RunToolCallEntity> pendingApprovals = run.getStatus() == RunStatus.WAITING_FOR_APPROVAL
+        boolean waitingUserAction = run.getStatus() == RunStatus.WAITING_FOR_USER_ACTION;
+        List<RunInputRequestEntity> pendingInputs = waitingUserAction
+                ? runInputRequestMapper.listPendingByRunId(run.getId())
+                : List.of();
+        RunInputRequestEntity pendingInput = !pendingInputs.isEmpty() ? pendingInputs.get(0) : null;
+        List<RunToolCallEntity> pendingApprovals = waitingUserAction
                 ? runToolCallMapper.selectPendingApprovals(run.getId())
                 : List.of();
         List<RunPendingToolApprovalResponse> projected = pendingApprovals.stream()
                 .map(call -> projectPendingApproval(run, call))
                 .toList();
+        List<RunPendingInteractionResponse> pendingInteractions = new ArrayList<>(projected.size() + pendingInputs.size());
+        for (RunPendingToolApprovalResponse approval : projected) {
+            pendingInteractions.add(RunPendingInteractionResponse.forToolApproval(approval));
+        }
+        for (RunInputRequestEntity inputReq : pendingInputs) {
+            String questionText = extractConversationMessageText(inputReq.getQuestionMessageId());
+            pendingInteractions.add(RunPendingInteractionResponse.forUserInput(inputReq, questionText));
+        }
         SubagentProjectionBundle subagentBundle = subagentProjectionService.projectForParentRun(run);
         List<RunInputInteractionResponse> inputInteractions = subagentProjectionService
                 .projectInputInteractions(run.getId());
@@ -1021,12 +1072,21 @@ public class RunService {
                 run,
                 pendingInput,
                 projected,
+                pendingInteractions,
                 subagentBundle.subagentTasks(),
                 subagentBundle.pendingSubagentInputs(),
                 subagentBundle.pendingSubagentApprovals(),
                 inputInteractions,
                 replayed,
                 finalOutputText);
+    }
+
+    private String extractConversationMessageText(String messageId) {
+        if (messageId == null || messageId.isBlank()) {
+            return "";
+        }
+        ConversationMessageEntity msg = conversationMessageMapper.selectById(messageId);
+        return msg != null ? MessageModels.extractText(msg.getParts()) : "";
     }
 
     /**

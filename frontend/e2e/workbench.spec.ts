@@ -124,6 +124,7 @@ async function installWorkbenchFixtures(
     currentUser: options.user ?? MOCK_MEMBER,
     deletedProjectRequests: [] as string[],
     lastSubmittedRunBody: null as Record<string, unknown> | null,
+    lastInteractionsBody: null as Record<string, unknown> | null,
     memories: [
       {
         content: "周报金额统一按万元展示并保留两位小数。",
@@ -247,7 +248,7 @@ async function installWorkbenchFixtures(
       error_code: null,
       session_id: sessionId,
       skill_snapshot: null,
-      status: approved ? "completed" : "waiting_for_approval",
+      status: approved ? "completed" : "waiting_for_user_action",
       subagent_name: null,
       subagent_profile_id: null,
       subagent_slug: null,
@@ -653,7 +654,7 @@ async function installWorkbenchFixtures(
             started_at: NOW,
             status: state.activeRunApproved
               ? "completed"
-              : "waiting_for_approval",
+              : "pending_approval",
             protocol_tool_call_id: "call-travel-1",
             tool_id: "tool-oa-travel",
             tool_kind: "mcp",
@@ -665,10 +666,14 @@ async function installWorkbenchFixtures(
     }
 
     const approvalMatch =
-      /^\/api\/v1\/sessions\/([^/]+)\/runs\/([^/]+)\/tool-calls\/([^/]+)\/approval$/.exec(
+      /^\/api\/v1\/sessions\/([^/]+)\/runs\/([^/]+)\/interactions\/submit$/.exec(
         path,
       );
     if (approvalMatch && method === "POST") {
+      state.lastInteractionsBody = request.postDataJSON() as Record<
+        string,
+        unknown
+      >;
       state.activeRunApproved = true;
       return json(route, buildRun(decodeURIComponent(approvalMatch[1])));
     }
@@ -801,11 +806,10 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
       model_profile_id: "model-analysis",
     });
 
-    // 验证业务化审批卡片（中文名称、业务摘要、2 列中文键值表，不裸抛原始 JSON）。
-    const approvalCard = page.getByRole("article", {
-      name: "操作确认：发起差旅审批单",
-    });
+    // 验证停靠审批卡片（中文名称、业务摘要、2 列中文键值表，不裸抛原始 JSON）。
+    const approvalCard = page.getByRole("region", { name: "待处理交互" });
     await expect(approvalCard).toBeVisible();
+    await expect(approvalCard).toContainText("发起差旅审批单");
     await expect(approvalCard).toContainText(
       "将为林致远提交 2026 年 11 月上海出差审批单，预计费用 4,800 元。",
     );
@@ -815,8 +819,20 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
     await expect(approvalCard).toContainText("4,800 元");
     await expect(approvalCard).not.toContainText('{"destination"');
 
-    // 点击「确认执行」完成审批，核验折叠式执行进度条与最终回复。
-    await approvalCard.getByRole("button", { name: "确认执行" }).click();
+    // 先选「确认执行」再点击「提交」完成审批，核验折叠式执行进度条与最终回复。
+    await approvalCard.getByRole("button", { name: /确认执行/ }).click();
+    await approvalCard.getByRole("button", { name: "提交" }).click();
+    await expect
+      .poll(() => state.lastInteractionsBody)
+      .toMatchObject({
+        approvals: [
+          {
+            call_id: "call-travel-1",
+            decision: "approve",
+          },
+        ],
+        inputs: [],
+      });
     await expect(approvalCard).toBeHidden();
     await expect(page.getByText(/TR-20261124-01/)).toBeVisible();
 

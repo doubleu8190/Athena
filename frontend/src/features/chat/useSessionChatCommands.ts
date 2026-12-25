@@ -11,28 +11,24 @@ import {
 
 import type { PendingSessionUpload } from "../files/model";
 import {
-  answerRunInput,
   cancelRun,
-  decideRunToolApproval,
   retryRun,
   submitRun,
+  submitRunInteractions,
 } from "./api";
 import type { ChatAutoScrollRequest } from "./ChatMessageList";
 import { useDraftHandoffs } from "./DraftChatContext";
 import { chatErrorMessage, requestIdCanBeReused } from "./errorMessages";
 import {
   runResultIsStale,
-  type ConversationMessage,
-  type PendingSubagentApproval,
-  type PendingSubagentInput,
   type Run,
   type RunListResponse,
-  type RunPendingApproval,
   type RunStatus,
+  type ToolApprovalDecisionItem,
+  type UserInputAnswerItem,
 } from "./model";
 import { chatKeys } from "./queryKeys";
 import { newRequestId } from "../../shared/lib/requestId";
-import { subagentApprovalKey } from "./SubagentHitlPanels";
 
 interface FailedComposerCommand {
   fileIds: string[];
@@ -46,7 +42,12 @@ interface FailedComposerCommand {
   text: string;
 }
 
-type RunCommandKind = "answer" | "approval" | "cancel" | "retry" | "submit";
+type RunCommandKind =
+  | "answer"
+  | "interactions"
+  | "cancel"
+  | "retry"
+  | "submit";
 
 interface ActiveRunCommand {
   kind: RunCommandKind;
@@ -54,11 +55,10 @@ interface ActiveRunCommand {
   token: number;
 }
 
-type ApprovalRequestCache = Record<
+type InteractionsRequestCache = Record<
   string,
   {
-    decision: "approve" | "reject";
-    expectedScriptSha256: string | null;
+    fingerprint: string;
     requestId: string;
   }
 >;
@@ -71,15 +71,12 @@ export interface RunSnapshotRefValue {
 }
 
 export interface UseSessionChatCommandsOptions {
-  activeSubagentInput: PendingSubagentInput | null;
   currentRunId: string | null;
   flushReconcile: () => void;
+  hasPendingInteractions: boolean;
   isActive: boolean;
   isLatestRun: boolean;
-  isTargetedSubagentAnswer: boolean;
-  isWaitingInput: boolean;
   latestRunsIsSuccess: boolean;
-  messages: ConversationMessage[];
   run: Run | null;
   runSnapshotRef: RefObject<RunSnapshotRefValue>;
   sessionId: string;
@@ -167,20 +164,31 @@ function canReuseFailedComposerCommand(
   );
 }
 
-/** 相同决策重试时复用原 request_id，变更审批决策时签发全新幂等键。 */
-function resolveApprovalRequestId(
-  cache: ApprovalRequestCache,
+function buildInteractionsFingerprint(
+  approvals: readonly ToolApprovalDecisionItem[],
+  inputs: readonly UserInputAnswerItem[],
+): string {
+  const sortedApprovals = [...approvals]
+    .sort((a, b) => a.call_id.localeCompare(b.call_id))
+    .map((a) => `${a.call_id}:${a.decision}:${a.expected_script_sha256 ?? ""}`);
+  const sortedInputs = [...inputs]
+    .sort((a, b) => a.input_request_id.localeCompare(b.input_request_id))
+    .map((i) => `${i.input_request_id}:${i.text}`);
+  return `${sortedApprovals.join("|")}##${sortedInputs.join("|")}`;
+}
+
+/** 相同批量交互决策重试时复用原 request_id，变更任一决策或回答时签发全新幂等键。 */
+function resolveInteractionsRequestId(
+  cache: InteractionsRequestCache,
   key: string,
-  decision: "approve" | "reject",
-  expectedScriptSha256: string | null = null,
+  fingerprint: string,
 ): string {
   const previous = cache[key];
   const requestId =
-    previous?.decision === decision &&
-    previous.expectedScriptSha256 === expectedScriptSha256
+    previous?.fingerprint === fingerprint
       ? previous.requestId
       : newRequestId();
-  cache[key] = { decision, expectedScriptSha256, requestId };
+  cache[key] = { fingerprint, requestId };
   return requestId;
 }
 
@@ -206,20 +214,17 @@ function selectNewestCachedRun(candidates: readonly Run[]): Run | null {
 }
 
 /**
- * 会话工作台命令与审批子 Hook：
- * 集中封装共享命令锁、提交/回答幂等指纹缓存（failedCommand）、主任务工具审批、
- * 子智能体并行审批与定向回答乐观缓存补丁、失败重试弹窗及草稿交接输入器状态。
+ * 会话工作台命令与交互提交子 Hook：
+ * 集中封装共享命令锁、提交/回答幂等指纹缓存（failedCommand）、主任务批量交互提交、
+ * 子智能体独立批量交互提交与乐观缓存补丁、失败重试弹窗及草稿交接输入器状态。
  */
 export function useSessionChatCommands({
-  activeSubagentInput,
   currentRunId,
   flushReconcile,
+  hasPendingInteractions,
   isActive,
   isLatestRun,
-  isTargetedSubagentAnswer,
-  isWaitingInput,
   latestRunsIsSuccess,
-  messages,
   run,
   runSnapshotRef,
   sessionId,
@@ -274,16 +279,13 @@ export function useSessionChatCommands({
   const [activeCommand, setActiveCommand] = useState<RunCommandKind | null>(
     null,
   );
-  const [busyApprovalIds, setBusyApprovalIds] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
-  const [approvalErrors, setApprovalErrors] = useState<Record<string, string>>(
-    {},
-  );
-  const [busySubagentApprovalKeys, setBusySubagentApprovalKeys] = useState<
+  const [mainInteractionsError, setMainInteractionsError] = useState<
+    string | null
+  >(null);
+  const [busySubagentRunIds, setBusySubagentRunIds] = useState<
     ReadonlySet<string>
   >(new Set());
-  const [subagentApprovalErrors, setSubagentApprovalErrors] = useState<
+  const [subagentInteractionsErrors, setSubagentInteractionsErrors] = useState<
     Record<string, string>
   >({});
   const [retryOpen, setRetryOpen] = useState(false);
@@ -293,14 +295,13 @@ export function useSessionChatCommands({
 
   const commandLockRef = useRef<ActiveRunCommand | null>(null);
   const commandTokenRef = useRef(0);
-  const approvalRequestsRef = useRef<ApprovalRequestCache>({});
-  const busySubagentApprovalKeysRef = useRef<Set<string>>(new Set());
-  const subagentApprovalRequestsRef = useRef<ApprovalRequestCache>({});
+  const mainInteractionsRequestRef = useRef<InteractionsRequestCache>({});
+  const busySubagentRunIdsRef = useRef<Set<string>>(new Set());
+  const subagentInteractionsRequestRef = useRef<InteractionsRequestCache>({});
   const retryRequestRef = useRef<{ requestId: string; runId: string } | null>(
     null,
   );
 
-  // 同一 Run 的所有用户命令共享一个显式锁；ref 在事件入口同步生效，activeCommand 驱动 UI 禁用态。
   const beginRunCommand = useCallback(
     (kind: RunCommandKind, runId: string | null): number | null => {
       if (commandLockRef.current) {
@@ -331,7 +332,6 @@ export function useSessionChatCommands({
 
   const applyRunResult = useCallback(
     (nextRun: Run, commandToken: number): boolean => {
-      // 结果只允许发起它的当前命令应用，防止迟到异步链覆盖后续命令状态。
       if (!isCurrentRunCommand(commandToken)) {
         flushReconcile();
         return false;
@@ -340,7 +340,7 @@ export function useSessionChatCommands({
       if (
         locked?.runId &&
         (locked.kind === "answer" ||
-          locked.kind === "approval" ||
+          locked.kind === "interactions" ||
           locked.kind === "cancel") &&
         locked.runId !== nextRun.id
       ) {
@@ -406,7 +406,6 @@ export function useSessionChatCommands({
     ],
   );
 
-  // 稳定提交回调引用，避免高频流式 text_delta 导致 memo 化的 SessionComposer 无效重渲染。
   const handleSubmit = useCallback(
     async (submittedDraft: string): Promise<boolean> => {
       const text = submittedDraft.trim();
@@ -419,48 +418,26 @@ export function useSessionChatCommands({
         );
         return false;
       }
-      if (isWaitingInput && !run?.pending_input) {
-        setCommandError("服务端尚未返回可回答的输入请求，正在同步状态。");
-        flushReconcile();
-        return false;
-      }
-      if (isActive && !isWaitingInput && !isTargetedSubagentAnswer) {
+      if (isActive || hasPendingInteractions) {
         return false;
       }
       if (!run && !latestRunsIsSuccess) {
         return false;
       }
 
-      const inputRequestId = activeSubagentInput
-        ? activeSubagentInput.input_request_id
-        : isWaitingInput
-          ? run?.pending_input?.id
-          : undefined;
-      const targetRunId = activeSubagentInput
-        ? activeSubagentInput.sub_run_id
-        : (run?.id ?? null);
-      const sequenceAtSubmit = messages.reduce(
-        (latestSequence, message) => Math.max(latestSequence, message.sequence),
-        0,
-      );
-      const isAnswering = isWaitingInput || isTargetedSubagentAnswer;
-      const submittedSkillIds = isAnswering ? [] : [...selectedSkillIds];
+      const targetRunId = run?.id ?? null;
+      const submittedSkillIds = [...selectedSkillIds];
       const submittedFileIds = [...selectedFileIds];
-      const submittedKnowledgeBaseIds = isAnswering
-        ? null
-        : knowledgeBaseIds === null
-          ? null
-          : [...knowledgeBaseIds];
-      const submittedModelProfileId = isAnswering ? null : modelProfileId;
-      const commandKind: RunCommandKind = isAnswering ? "answer" : "submit";
-      const commandToken = beginRunCommand(commandKind, targetRunId);
+      const submittedKnowledgeBaseIds =
+        knowledgeBaseIds === null ? null : [...knowledgeBaseIds];
+      const submittedModelProfileId = modelProfileId;
+      const commandToken = beginRunCommand("submit", targetRunId);
       if (commandToken === null) {
         return false;
       }
       const requestId = canReuseFailedComposerCommand(failedCommand, {
         fileIds: submittedFileIds,
-        inputRequestId,
-        isAnswering,
+        isAnswering: false,
         knowledgeBaseIds: submittedKnowledgeBaseIds,
         modelProfileId: submittedModelProfileId,
         skillIds: submittedSkillIds,
@@ -471,93 +448,18 @@ export function useSessionChatCommands({
 
       setCommandError(null);
       try {
-        const nextRun =
-          activeSubagentInput && inputRequestId
-            ? await answerRunInput(
-                sessionId,
-                activeSubagentInput.sub_run_id,
-                inputRequestId,
-                requestId,
-                text,
-                submittedFileIds,
-              )
-            : isWaitingInput && run && inputRequestId
-              ? await answerRunInput(
-                  sessionId,
-                  run.id,
-                  inputRequestId,
-                  requestId,
-                  text,
-                  submittedFileIds,
-                )
-              : await submitRun(
-                  sessionId,
-                  requestId,
-                  text,
-                  submittedSkillIds,
-                  submittedFileIds,
-                  {
-                    knowledgeBaseIds: submittedKnowledgeBaseIds,
-                    modelProfileId: submittedModelProfileId,
-                  },
-                );
-
-        if (activeSubagentInput) {
-          // 子智能体定向回答返回的是子 Run，不能切换 selectedRunId；
-          // 若回答接口未携带完整 input_interactions，则乐观保留并更新已缓存的提问记录再刷新详情。
-          queryClient.setQueryData<Run>(
-            chatKeys.run(sessionId, nextRun.id),
-            (existing) => {
-              if (
-                !nextRun.input_interactions?.length &&
-                existing?.input_interactions?.length
-              ) {
-                return {
-                  ...nextRun,
-                  input_interactions: existing.input_interactions.map((item) =>
-                    item.input_request_id ===
-                    activeSubagentInput.input_request_id
-                      ? {
-                          ...item,
-                          answer_text: text,
-                          answered_at:
-                            item.answered_at ?? new Date().toISOString(),
-                          status: "answered",
-                        }
-                      : item,
-                  ),
-                };
-              }
-              return nextRun;
-            },
-          );
-          void queryClient.invalidateQueries({
-            queryKey: chatKeys.run(sessionId, nextRun.id),
-          });
-          void queryClient.invalidateQueries({
-            queryKey: chatKeys.toolCalls(sessionId, nextRun.id),
-          });
-          if (currentRunId) {
-            patchCachedRunProjection(
-              queryClient,
-              sessionId,
-              currentRunId,
-              (existing) => ({
-                ...existing,
-                pending_subagent_inputs: (
-                  existing.pending_subagent_inputs ?? []
-                ).filter(
-                  (item) =>
-                    item.input_request_id !==
-                    activeSubagentInput.input_request_id,
-                ),
-              }),
-            );
-          }
-          flushReconcile();
-        } else {
-          applyRunResult(nextRun, commandToken);
-        }
+        const nextRun = await submitRun(
+          sessionId,
+          requestId,
+          text,
+          submittedSkillIds,
+          submittedFileIds,
+          {
+            knowledgeBaseIds: submittedKnowledgeBaseIds,
+            modelProfileId: submittedModelProfileId,
+          },
+        );
+        applyRunResult(nextRun, commandToken);
 
         if (isCurrentRunCommand(commandToken)) {
           setFailedCommand(null);
@@ -565,27 +467,11 @@ export function useSessionChatCommands({
           setSelectedSkillIds([]);
           setHandoffUploads([]);
           clearSessionHandoff(sessionId);
-          if (!activeSubagentInput) {
-            setAutoScrollRequest(
-              isAnswering
-                ? {
-                    afterSequence: sequenceAtSubmit,
-                    key: `${commandToken}:${requestId}`,
-                    text,
-                  }
-                : {
-                    key: `${commandToken}:${requestId}`,
-                    messageId: nextRun.trigger_message_id,
-                  },
-            );
-          }
-          setCommandNotice(
-            activeSubagentInput
-              ? `已向「${activeSubagentInput.subagent_name}」提交回复，正在继续处理。`
-              : isWaitingInput
-                ? "补充回答已提交，正在按服务端最新运行状态同步。"
-                : "消息已提交，正在按服务端最新运行状态同步。",
-          );
+          setAutoScrollRequest({
+            key: `${commandToken}:${requestId}`,
+            messageId: nextRun.trigger_message_id,
+          });
+          setCommandNotice("消息已提交，正在按服务端最新运行状态同步。");
           return true;
         }
         return false;
@@ -593,8 +479,7 @@ export function useSessionChatCommands({
         if (isCurrentRunCommand(commandToken)) {
           setFailedCommand({
             fileIds: submittedFileIds,
-            inputRequestId,
-            kind: isAnswering ? "answer" : "submit",
+            kind: "submit",
             knowledgeBaseIds: submittedKnowledgeBaseIds,
             modelProfileId: submittedModelProfileId,
             requestId,
@@ -612,25 +497,20 @@ export function useSessionChatCommands({
       }
     },
     [
-      activeSubagentInput,
       applyRunResult,
       beginRunCommand,
       clearSessionHandoff,
-      currentRunId,
       endRunCommand,
       failedCommand,
       flushReconcile,
       handoffUploads.length,
       hasBlockingUploads,
+      hasPendingInteractions,
       isActive,
       isCurrentRunCommand,
-      isTargetedSubagentAnswer,
-      isWaitingInput,
       knowledgeBaseIds,
       latestRunsIsSuccess,
-      messages,
       modelProfileId,
-      queryClient,
       run,
       selectedFileIds,
       selectedSkillIds,
@@ -670,74 +550,41 @@ export function useSessionChatCommands({
 
   const activeRunId = run?.id ?? null;
 
-  const handleApproval = useCallback(
+  const handleSubmitMainInteractions = useCallback(
     async (
-      approval: RunPendingApproval,
-      decision: "approve" | "reject",
+      approvals: ToolApprovalDecisionItem[],
+      inputs: UserInputAnswerItem[],
     ) => {
       if (!activeRunId || commandLockRef.current) {
         return;
       }
-      const commandToken = beginRunCommand("approval", activeRunId);
+      const commandToken = beginRunCommand("interactions", activeRunId);
       if (commandToken === null) {
         return;
       }
-      // 审批响应包含整份 Run 投影；串行提交避免较早响应迟到后覆盖最后一次决定产生的 queued 状态。
-      const expectedScriptSha256 =
-        decision === "approve"
-          ? (approval.safe_sandbox_projection?.script_sha256 ?? null)
-          : null;
-      const requestId = resolveApprovalRequestId(
-        approvalRequestsRef.current,
-        approval.call_id,
-        decision,
-        expectedScriptSha256,
+      const fingerprint = buildInteractionsFingerprint(approvals, inputs);
+      const requestId = resolveInteractionsRequestId(
+        mainInteractionsRequestRef.current,
+        activeRunId,
+        fingerprint,
       );
-      setApprovalErrors((current) => {
-        if (!(approval.call_id in current)) {
-          return current;
-        }
-        const next = { ...current };
-        delete next[approval.call_id];
-        return next;
-      });
-      setBusyApprovalIds((current) => new Set([...current, approval.call_id]));
+      setMainInteractionsError(null);
       try {
-        const nextRun = await decideRunToolApproval(
-          sessionId,
-          activeRunId,
-          approval.call_id,
-          requestId,
-          decision,
-          expectedScriptSha256,
-        );
-        delete approvalRequestsRef.current[approval.call_id];
-        setApprovalErrors((current) => {
-          if (!(approval.call_id in current)) {
-            return current;
-          }
-          const next = { ...current };
-          delete next[approval.call_id];
-          return next;
+        const nextRun = await submitRunInteractions(sessionId, activeRunId, {
+          request_id: requestId,
+          approvals,
+          inputs,
         });
+        delete mainInteractionsRequestRef.current[activeRunId];
+        setMainInteractionsError(null);
         setCommandError(null);
         applyRunResult(nextRun, commandToken);
       } catch (error) {
         if (isCurrentRunCommand(commandToken)) {
-          setApprovalErrors((current) => ({
-            ...current,
-            [approval.call_id]: chatErrorMessage(error),
-          }));
+          setMainInteractionsError(chatErrorMessage(error));
           flushReconcile();
         }
       } finally {
-        if (isCurrentRunCommand(commandToken)) {
-          setBusyApprovalIds((current) => {
-            const next = new Set(current);
-            next.delete(approval.call_id);
-            return next;
-          });
-        }
         endRunCommand(commandToken);
       }
     },
@@ -752,51 +599,76 @@ export function useSessionChatCommands({
     ],
   );
 
-  const handleSubagentApproval = useCallback(
+  const handleSubmitSubagentInteractions = useCallback(
     async (
-      approval: PendingSubagentApproval,
-      decision: "approve" | "reject",
+      subRunId: string,
+      approvals: ToolApprovalDecisionItem[],
+      inputs: UserInputAnswerItem[],
     ) => {
-      const key = subagentApprovalKey(approval);
-      // 同步 ref 锁防止同一渲染帧内连点触发重复审批请求，同时避免依赖 state 集合破坏记忆化。
-      if (busySubagentApprovalKeysRef.current.has(key)) {
+      if (busySubagentRunIdsRef.current.has(subRunId)) {
         return;
       }
-      busySubagentApprovalKeysRef.current.add(key);
-      const expectedScriptSha256 =
-        decision === "approve"
-          ? (approval.safe_sandbox_projection?.script_sha256 ?? null)
-          : null;
-      const requestId = resolveApprovalRequestId(
-        subagentApprovalRequestsRef.current,
-        key,
-        decision,
-        expectedScriptSha256,
+      busySubagentRunIdsRef.current.add(subRunId);
+      const fingerprint = buildInteractionsFingerprint(approvals, inputs);
+      const requestId = resolveInteractionsRequestId(
+        subagentInteractionsRequestRef.current,
+        subRunId,
+        fingerprint,
       );
-      setSubagentApprovalErrors((current) => {
-        if (!(key in current)) {
+      setSubagentInteractionsErrors((current) => {
+        if (!(subRunId in current)) {
           return current;
         }
         const next = { ...current };
-        delete next[key];
+        delete next[subRunId];
         return next;
       });
-      setBusySubagentApprovalKeys((current) => new Set([...current, key]));
+      setBusySubagentRunIds((current) => new Set([...current, subRunId]));
       try {
-        // 子智能体工具审批精确路由至对应 sub_run_id，各子智能体之间互不阻塞。
-        const nextSubRun = await decideRunToolApproval(
-          sessionId,
-          approval.sub_run_id,
-          approval.call_id,
-          requestId,
-          decision,
-          expectedScriptSha256,
+        const nextSubRun = await submitRunInteractions(sessionId, subRunId, {
+          request_id: requestId,
+          approvals,
+          inputs,
+        });
+        delete subagentInteractionsRequestRef.current[subRunId];
+        const answersByRequestId = new Map(
+          inputs.map((item) => [item.input_request_id, item.text]),
         );
-        delete subagentApprovalRequestsRef.current[key];
-        queryClient.setQueryData(
+        queryClient.setQueryData<Run>(
           chatKeys.run(sessionId, nextSubRun.id),
-          nextSubRun,
+          (existing) => {
+            if (
+              !nextSubRun.input_interactions?.length &&
+              existing?.input_interactions?.length &&
+              answersByRequestId.size > 0
+            ) {
+              return {
+                ...nextSubRun,
+                input_interactions: existing.input_interactions.map((item) => {
+                  const answerText = answersByRequestId.get(
+                    item.input_request_id,
+                  );
+                  return answerText !== undefined
+                    ? {
+                        ...item,
+                        answer_text: answerText,
+                        answered_at:
+                          item.answered_at ?? new Date().toISOString(),
+                        status: "answered",
+                      }
+                    : item;
+                }),
+              };
+            }
+            return nextSubRun;
+          },
         );
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.run(sessionId, nextSubRun.id),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.toolCalls(sessionId, nextSubRun.id),
+        });
         if (currentRunId) {
           patchCachedRunProjection(
             queryClient,
@@ -806,28 +678,34 @@ export function useSessionChatCommands({
               ...existing,
               pending_subagent_approvals: (
                 existing.pending_subagent_approvals ?? []
-              ).filter(
-                (item) =>
-                  !(
-                    item.sub_run_id === approval.sub_run_id &&
-                    item.call_id === approval.call_id
-                  ),
+              ).filter((item) => item.sub_run_id !== subRunId),
+              pending_subagent_inputs: (
+                existing.pending_subagent_inputs ?? []
+              ).filter((item) => item.sub_run_id !== subRunId),
+              subagent_tasks: (existing.subagent_tasks ?? []).map((task) =>
+                task.sub_run_id === subRunId
+                  ? {
+                      ...task,
+                      pending_interactions: [],
+                      status: nextSubRun.status,
+                    }
+                  : task,
               ),
             }),
           );
         }
         flushReconcile();
       } catch (error) {
-        setSubagentApprovalErrors((current) => ({
+        setSubagentInteractionsErrors((current) => ({
           ...current,
-          [key]: chatErrorMessage(error),
+          [subRunId]: chatErrorMessage(error),
         }));
         flushReconcile();
       } finally {
-        busySubagentApprovalKeysRef.current.delete(key);
-        setBusySubagentApprovalKeys((current) => {
+        busySubagentRunIdsRef.current.delete(subRunId);
+        setBusySubagentRunIds((current) => {
           const next = new Set(current);
-          next.delete(key);
+          next.delete(subRunId);
           return next;
         });
       }
@@ -871,7 +749,6 @@ export function useSessionChatCommands({
       setCommandError(null);
       clearSessionHandoff(sessionId);
       if (!applyRunResult(nextRun, commandToken)) {
-        // 投影被旧查询守卫拒绝时，释放旧选中 Run，由最新 Run 查询接续。
         setSelectedRunId(null);
       }
     } catch (error) {
@@ -896,139 +773,36 @@ export function useSessionChatCommands({
     status,
   ]);
 
-  const handleQuickSubagentAnswer = useCallback(
-    async (text: string): Promise<boolean> => {
-      const trimmed = text.trim();
-      if (!activeSubagentInput || !trimmed) {
-        return false;
-      }
-      const targetInput = activeSubagentInput;
-      const commandToken = beginRunCommand("answer", targetInput.sub_run_id);
-      if (commandToken === null) {
-        return false;
-      }
-      const requestId = newRequestId();
-      setCommandError(null);
-      try {
-        const nextRun = await answerRunInput(
-          sessionId,
-          targetInput.sub_run_id,
-          targetInput.input_request_id,
-          requestId,
-          trimmed,
-          [],
-        );
-        queryClient.setQueryData<Run>(
-          chatKeys.run(sessionId, nextRun.id),
-          (existing) => {
-            if (
-              !nextRun.input_interactions?.length &&
-              existing?.input_interactions?.length
-            ) {
-              return {
-                ...nextRun,
-                input_interactions: existing.input_interactions.map((item) =>
-                  item.input_request_id === targetInput.input_request_id
-                    ? {
-                        ...item,
-                        answer_text: trimmed,
-                        answered_at:
-                          item.answered_at ?? new Date().toISOString(),
-                        status: "answered",
-                      }
-                    : item,
-                ),
-              };
-            }
-            return nextRun;
-          },
-        );
-        void queryClient.invalidateQueries({
-          queryKey: chatKeys.run(sessionId, nextRun.id),
-        });
-        void queryClient.invalidateQueries({
-          queryKey: chatKeys.toolCalls(sessionId, nextRun.id),
-        });
-        if (currentRunId) {
-          patchCachedRunProjection(
-            queryClient,
-            sessionId,
-            currentRunId,
-            (existing) => ({
-              ...existing,
-              pending_subagent_inputs: (
-                existing.pending_subagent_inputs ?? []
-              ).filter(
-                (item) =>
-                  item.input_request_id !== targetInput.input_request_id,
-              ),
-            }),
-          );
-        }
-        flushReconcile();
-        if (isCurrentRunCommand(commandToken)) {
-          setFailedCommand(null);
-          setCommandNotice(
-            `已向「${targetInput.subagent_name}」提交回复，正在继续处理。`,
-          );
-          return true;
-        }
-        return false;
-      } catch (error) {
-        if (isCurrentRunCommand(commandToken)) {
-          setCommandNotice(null);
-          setCommandError(chatErrorMessage(error));
-          flushReconcile();
-        }
-        return false;
-      } finally {
-        endRunCommand(commandToken);
-      }
-    },
-    [
-      activeSubagentInput,
-      beginRunCommand,
-      currentRunId,
-      endRunCommand,
-      flushReconcile,
-      isCurrentRunCommand,
-      queryClient,
-      sessionId,
-    ],
-  );
-
   const sending = activeCommand === "submit" || activeCommand === "answer";
+  const submittingMainInteractions = activeCommand === "interactions";
   const stopping = activeCommand === "cancel";
   const retrying = activeCommand === "retry";
   const commandPending = activeCommand !== null;
-  // 仍有上传中或上传失败的附件时阻止提交，避免静默漏掉用户选择的资料。
   const canSendWithoutDraft =
     !commandPending &&
     !hasBlockingUploads &&
     handoffUploads.length === 0 &&
-    (isTargetedSubagentAnswer ||
-      (isWaitingInput && Boolean(run?.pending_input)) ||
-      (!isActive && Boolean(run || latestRunsIsSuccess)));
+    !isActive &&
+    !hasPendingInteractions &&
+    Boolean(run || latestRunsIsSuccess);
 
   return {
-    approvalErrors,
     autoScrollRequest,
-    busyApprovalIds,
-    busySubagentApprovalKeys,
+    busySubagentRunIds,
     canSendWithoutDraft,
     closeRetryDialog,
     commandError,
     commandNotice,
     commandPending,
-    handleApproval,
     handleCancel,
-    handleQuickSubagentAnswer,
     handleRetry,
-    handleSubagentApproval,
     handleSubmit,
+    handleSubmitMainInteractions,
+    handleSubmitSubagentInteractions,
     handoffUploads,
     initialDraft: initialHandoff?.draft ?? "",
     knowledgeBaseIds,
+    mainInteractionsError,
     modelProfileId,
     openRetryDialog,
     retryError,
@@ -1044,6 +818,7 @@ export function useSessionChatCommands({
     setSelectedFileIds,
     setSelectedSkillIds,
     stopping,
-    subagentApprovalErrors,
+    subagentInteractionsErrors,
+    submittingMainInteractions,
   };
 }

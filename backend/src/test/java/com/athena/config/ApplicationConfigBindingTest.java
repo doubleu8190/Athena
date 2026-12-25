@@ -258,7 +258,17 @@ class ApplicationConfigBindingTest {
 
     private static StandardEnvironment loadEnvironmentWithApplicationYml(
             Map<String, Object> envOverrides) throws IOException {
-        StandardEnvironment env = new StandardEnvironment();
+        StandardEnvironment env = new StandardEnvironment() {
+            @Override
+            public Map<String, Object> getSystemEnvironment() {
+                return Map.of();
+            }
+
+            @Override
+            public Map<String, Object> getSystemProperties() {
+                return Map.of();
+            }
+        };
         if (!envOverrides.isEmpty()) {
             env.getPropertySources().addFirst(new MapPropertySource("testEnv", envOverrides));
         }

@@ -72,6 +72,8 @@ function roleLabel(roleId: string): string {
 }
 
 export interface VisibilityGrantsEditorProps {
+  /** 非超管是否允许选择「指定用户」授权；默认允许。 */
+  allowUserTarget?: boolean;
   /** department 模式下需传入 ownerDepartmentId；restricted 模式下无需归属部门。 */
   mode?: "department" | "restricted";
   ownerDepartmentId?: string;
@@ -103,6 +105,7 @@ export interface VisibilityGrantsEditorProps {
  *   不渲染角色授权入口且默认不开启「包含下级子部门」（有子树权限者可按需勾选）。
  */
 export function VisibilityGrantsEditor({
+  allowUserTarget = true,
   className,
   defaultIncludeSubdepartments,
   departments,
@@ -661,41 +664,45 @@ export function VisibilityGrantsEditor({
       {/* 新增附加授权交互区：按角色动态裁剪权限边界 */}
       <div className="mt-3 border-t border-border-subtle pt-3">
         <div className="flex flex-wrap items-end gap-2">
-          <div className="flex min-w-[120px] flex-col gap-1">
-            <label
-              className="text-[11px] font-medium text-text-secondary"
-              htmlFor={targetTypeId}
-            >
-              授权类型
-            </label>
-            <Select
-              disabled={disabled}
-              onValueChange={(value) => {
-                const nextType = value as VisibilityGrantTargetType;
-                setNewTargetType(nextType);
-                setNewTargetId("");
-                setUserSearchQuery("");
-                setDuplicateNotice(null);
-                setInputError(null);
-              }}
-              value={newTargetType}
-            >
-              <SelectTrigger
-                aria-label="附加授权类型"
-                className="h-8 px-2.5 text-xs"
-                id={targetTypeId}
+          {superAdmin || isRestrictedMode || allowUserTarget ? (
+            <div className="flex min-w-[120px] flex-col gap-1">
+              <label
+                className="text-[11px] font-medium text-text-secondary"
+                htmlFor={targetTypeId}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="user">指定用户</SelectItem>
-                <SelectItem value="department">指定部门</SelectItem>
-                {superAdmin ? (
-                  <SelectItem value="role">指定角色</SelectItem>
-                ) : null}
-              </SelectContent>
-            </Select>
-          </div>
+                授权类型
+              </label>
+              <Select
+                disabled={disabled}
+                onValueChange={(value) => {
+                  const nextType = value as VisibilityGrantTargetType;
+                  setNewTargetType(nextType);
+                  setNewTargetId("");
+                  setUserSearchQuery("");
+                  setDuplicateNotice(null);
+                  setInputError(null);
+                }}
+                value={newTargetType}
+              >
+                <SelectTrigger
+                  aria-label="附加授权类型"
+                  className="h-8 px-2.5 text-xs"
+                  id={targetTypeId}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {allowUserTarget ? (
+                    <SelectItem value="user">指定用户</SelectItem>
+                  ) : null}
+                  <SelectItem value="department">指定部门</SelectItem>
+                  {superAdmin ? (
+                    <SelectItem value="role">指定角色</SelectItem>
+                  ) : null}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
 
           <div className="flex min-w-[200px] flex-1 flex-col gap-1">
             {newTargetType === "user" ? (

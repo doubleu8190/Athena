@@ -35,10 +35,16 @@ import { chatKeys } from "./queryKeys";
 interface M25FetchOptions {
   files?: SessionFile[];
   messages?: ReturnType<typeof makeMessage>[];
-  onApproval?: (
+  onSubmitInteractions?: (
     runId: string,
-    callId: string,
-    body: { decision: "approve" | "reject"; request_id: string },
+    body: {
+      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+      inputs?: Array<{
+        input_request_id: string;
+        text: string;
+      }>;
+      request_id: string;
+    },
   ) => Response;
   onDeleteSession?: (sessionId: string) => Response;
   onPatchSession?: (
@@ -222,18 +228,21 @@ function installM25Fetch(options: M25FetchOptions = {}) {
           ? jsonResponse(detail)
           : jsonResponse({ detail: "run_not_found" }, 404);
       }
-      const approvalMatch = new RegExp(
-        `^/api/v1/sessions/${targetSessionId}/runs/([^/]+)/tool-calls/([^/]+)/approval$`,
+      const submitMatch = new RegExp(
+        `^/api/v1/sessions/${targetSessionId}/runs/([^/]+)/interactions/submit$`,
       ).exec(url.pathname);
-      if (approvalMatch && method === "POST") {
-        const runId = decodeURIComponent(approvalMatch[1]);
-        const callId = decodeURIComponent(approvalMatch[2]);
+      if (submitMatch && method === "POST") {
+        const runId = decodeURIComponent(submitMatch[1]);
         const body = JSON.parse(String(init?.body)) as {
-          decision: "approve" | "reject";
+          approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+          inputs?: Array<{
+            input_request_id: string;
+            text: string;
+          }>;
           request_id: string;
         };
-        if (options.onApproval) {
-          return options.onApproval(runId, callId, body);
+        if (options.onSubmitInteractions) {
+          return options.onSubmitInteractions(runId, body);
         }
         return jsonResponse(
           makeRun({ id: runId, session_id: targetSessionId, status: "queued" }),
@@ -661,7 +670,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     ).toBeInTheDocument();
   });
 
-  it("业务化审批卡片直接渲染 display_name / approval_summary / formatted_arguments，不请求原始详情，并支持 Skill can_approve=false 门禁", async () => {
+  it("业务化审批卡片渲染安全投影并在全部选择后单次提交，Skill can_approve=false 仅允许拒绝", async () => {
     const blockedSkillProjection: SafeSkillApprovalProjection = {
       call_id: "call-skill-blocked",
       can_approve: false,
@@ -735,7 +744,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         },
       ],
       session_id: "session-m25",
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
 
     const recordedDecisions: Array<{
@@ -743,18 +752,40 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
       decision: string;
       runId: string;
     }> = [];
+    const submittedBodies: Array<{
+      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+      inputs?: Array<{
+        input_request_id: string;
+        text: string;
+      }>;
+      request_id: string;
+    }> = [];
 
     const fetchMock = installM25Fetch({
-      onApproval: (runId, callId, body) => {
-        recordedDecisions.push({ callId, decision: body.decision, runId });
-        if (callId === "call-erp-1") {
+      onSubmitInteractions: (runId, body) => {
+        submittedBodies.push(body);
+        if (runId === "run-business-approval") {
+          for (const approval of body.approvals ?? []) {
+            recordedDecisions.push({
+              callId: approval.call_id,
+              decision: approval.decision,
+              runId,
+            });
+          }
           currentRun = {
             ...currentRun,
-            pending_approvals: currentRun.pending_approvals.filter(
-              (item) => item.call_id !== callId,
-            ),
+            pending_approvals: [],
+            pending_interactions: [],
+            status: "queued",
           };
           return jsonResponse(currentRun);
+        }
+        for (const approval of body.approvals ?? []) {
+          recordedDecisions.push({
+            callId: approval.call_id,
+            decision: approval.decision,
+            runId,
+          });
         }
         return jsonResponse(
           makeRun({ id: runId, session_id: "session-m25", status: "queued" }),
@@ -775,29 +806,26 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     renderApp("/chat/session-m25");
 
     // 1. 验证主 Run 业务审批卡片渲染业务名、摘要、格式化键值表，且无英文眉标和工程文案
-    const mainApprovalRegion = await screen.findByRole("region", {
-      name: "等待工具审批",
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
     });
     expect(screen.queryByText("Approval required")).not.toBeInTheDocument();
     expect(screen.queryByText(/Run 会重新排队/)).not.toBeInTheDocument();
 
-    const erpCard = within(mainApprovalRegion).getByRole("article", {
-      name: "操作确认：提交费用报销单",
-    });
-    expect(within(erpCard).getByText("1 / 2")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("1 / 3")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("提交费用报销单")).toBeInTheDocument();
     expect(
-      within(erpCard).getByText(
+      within(dockRegion).getByText(
         "为 财务员工 提交 1280 元报销单（科目：差旅费）",
       ),
     ).toBeInTheDocument();
-    expect(within(erpCard).getByText("申请人")).toBeInTheDocument();
-    expect(within(erpCard).getByText("财务员工")).toBeInTheDocument();
-    expect(within(erpCard).getByText("报销金额")).toBeInTheDocument();
-    expect(within(erpCard).getByText("1280")).toBeInTheDocument();
-    expect(within(erpCard).getByText("CC-2026")).toBeInTheDocument();
-    // 已下发 formatted_arguments 时不得展示兜底「查看参数」或拉取原始 tool-call detail
+    expect(within(dockRegion).getByText("申请人")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("财务员工")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("报销金额")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("1280")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("CC-2026")).toBeInTheDocument();
     expect(
-      within(erpCard).queryByRole("button", { name: "查看参数" }),
+      within(dockRegion).queryByRole("button", { name: "查看参数" }),
     ).not.toBeInTheDocument();
     expect(
       fetchMock.mock.calls.some(([input]) =>
@@ -807,51 +835,70 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
       ),
     ).toBe(false);
 
+    // 选择第 1 项批准后点击「下一项」进入第 2 项 Skill 审批
+    await user.click(
+      within(dockRegion).getByRole("button", { name: /确认执行/ }),
+    );
+    expect(submittedBodies).toHaveLength(0);
+    await user.click(within(dockRegion).getByRole("button", { name: "下一项" }));
+
     // 2. 验证 Skill 审批遵循 SafeSkillProjection 与 can_approve=false 阻断
-    const skillCard = within(mainApprovalRegion).getByRole("article", {
-      name: "操作确认：执行技能脚本",
-    });
-    expect(within(skillCard).getByText("预算导出技能")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("2 / 3")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("执行技能脚本")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("预算导出技能")).toBeInTheDocument();
     expect(
-      within(skillCard).getByText(
+      within(dockRegion).getByText(
         "技能版本已下线，无法确认执行，请拒绝本次调用。",
       ),
     ).toBeInTheDocument();
     expect(
-      within(skillCard).getByRole("button", { name: "安全投影缺失，不可批准" }),
+      within(dockRegion).getByRole("button", {
+        name: /确认执行（安全投影缺失，不可批准）/,
+      }),
     ).toBeDisabled();
-    expect(
-      within(skillCard).getByRole("button", { name: "拒绝" }),
-    ).toBeEnabled();
-
-    // 3. 验证子智能体业务审批卡片展示「来自：财务合规专员」徽标与参数表
-    const subApprovalRegion = screen.getByRole("region", {
-      name: "协作任务操作审批（1）",
-    });
-    expect(
-      within(subApprovalRegion).getByText("来自：财务合规专员"),
-    ).toBeInTheDocument();
-    expect(
-      within(subApprovalRegion).getByText("向审批人发送合规复核通知"),
-    ).toBeInTheDocument();
-    expect(within(subApprovalRegion).getByText("接收人")).toBeInTheDocument();
-    expect(within(subApprovalRegion).getByText("财务主管")).toBeInTheDocument();
-
-    // 4. 确认主 Run 报销工具 & 拒绝子智能体通知工具，验证闭环路由
     await user.click(
-      within(erpCard).getByRole("button", { name: "确认执行" }),
+      within(dockRegion).getByRole("button", { name: /拒绝执行/ }),
     );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
+
     await waitFor(() => {
-      expect(recordedDecisions).toContainEqual({
-        callId: "call-erp-1",
-        decision: "approve",
-        runId: "run-business-approval",
-      });
+      expect(recordedDecisions).toEqual([
+        {
+          callId: "call-erp-1",
+          decision: "approve",
+          runId: "run-business-approval",
+        },
+        {
+          callId: "call-skill-blocked",
+          decision: "reject",
+          runId: "run-business-approval",
+        },
+      ]);
     });
+    expect(submittedBodies).toHaveLength(1);
+    expect(submittedBodies[0].approvals).toEqual([
+      { call_id: "call-erp-1", decision: "approve" },
+      { call_id: "call-skill-blocked", decision: "reject" },
+    ]);
+    expect(submittedBodies[0].inputs).toEqual([]);
+    expect(typeof submittedBodies[0].request_id).toBe("string");
+
+    // 3. 验证子智能体业务审批卡片展示「来自：财务合规专员」徽标与参数表并独立拒绝提交
+    await waitFor(() => {
+      expect(
+        within(dockRegion).getByText(/来自：.*财务合规专员/),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(dockRegion).getByText("向审批人发送合规复核通知"),
+    ).toBeInTheDocument();
+    expect(within(dockRegion).getByText("接收人")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("财务主管")).toBeInTheDocument();
 
     await user.click(
-      within(subApprovalRegion).getByRole("button", { name: "拒绝" }),
+      within(dockRegion).getByRole("button", { name: /拒绝执行/ }),
     );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
     await waitFor(() => {
       expect(recordedDecisions).toContainEqual({
         callId: "sub-call-notify",
@@ -859,6 +906,10 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         runId: "sub-run-compliance",
       });
     });
+    expect(submittedBodies).toHaveLength(2);
+    expect(submittedBodies[1].approvals).toEqual([
+      { call_id: "sub-call-notify", decision: "reject" },
+    ]);
   });
 
   it("首轮 Run 完成后（title === null）按有界退避静默刷新自动标题，标题到达后立即停止轮询并在卸载时清理定时器", async () => {
@@ -1081,7 +1132,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     ).toBeInTheDocument();
   });
 
-  it("审批卡片对缺失投影或 can_approve=false 的技能严格阻断，且无 formatted_arguments 的工具不拉取原始参数并优雅渲染", async () => {
+  it("批量审批卡片对缺失投影或 can_approve=false 的技能严格阻断，且无 formatted_arguments 的工具不拉取原始参数并优雅渲染", async () => {
     const blockedDetailProjection: SafeSkillApprovalProjection = {
       call_id: "call-skill-blocked-proj",
       can_approve: false,
@@ -1141,7 +1192,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         },
       ],
       session_id: "session-m25",
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
 
     let toolDetailRequests = 0;
@@ -1154,50 +1205,56 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     });
 
     renderApp("/chat/session-m25");
+    const user = userEvent.setup();
 
     // 1. 技能调用缺失 safe_skill_projection：直接展示阻断告警并禁用批准，仅允许拒绝
-    const noProjCard = await screen.findByRole("article", {
-      name: "操作确认：外部自动化脚本",
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
     });
+    expect(within(dockRegion).getByText("外部自动化脚本")).toBeInTheDocument();
     expect(
-      within(noProjCard).getByText(/服务端没有返回可审批的安全投影/),
+      within(dockRegion).getByText(/服务端没有返回可审批的安全投影/),
     ).toBeInTheDocument();
     expect(
-      within(noProjCard).queryByRole("button", { name: "查看参数" }),
+      within(dockRegion).queryByRole("button", { name: "查看参数" }),
     ).not.toBeInTheDocument();
     expect(
-      within(noProjCard).getByRole("button", { name: "安全投影缺失，不可批准" }),
-    ).toBeDisabled();
-    expect(within(noProjCard).getByRole("button", { name: "拒绝" })).toBeEnabled();
-
-    // 2. 技能调用返回 safe_skill_projection(can_approve=false)：展示安全投影且禁用批准
-    const blockedProjCard = screen.getByRole("article", {
-      name: "操作确认：财务凭证脚本",
-    });
-    expect(
-      within(blockedProjCard).getByText("合规凭证技能"),
-    ).toBeInTheDocument();
-    expect(
-      within(blockedProjCard).getByText("技能已停用，禁止继续执行。"),
-    ).toBeInTheDocument();
-    expect(
-      within(blockedProjCard).getByRole("button", {
-        name: "安全投影缺失，不可批准",
+      within(dockRegion).getByRole("button", {
+        name: /确认执行（安全投影缺失，不可批准）/,
       }),
     ).toBeDisabled();
     expect(
-      within(blockedProjCard).getByRole("button", { name: "拒绝" }),
+      within(dockRegion).getByRole("button", { name: /拒绝执行/ }),
     ).toBeEnabled();
 
-    // 3. 普通工具无 approval_summary 且 formatted_arguments 为空：优雅渲染，不展示「查看参数」也不拉取 /tool-calls/{id}
-    const noArgsCard = screen.getByRole("article", {
-      name: "操作确认：同步组织状态",
-    });
+    // 2. 切换至第 2 项：技能调用返回 safe_skill_projection(can_approve=false)
+    await user.click(
+      within(dockRegion).getByRole("button", { name: "下一项切换" }),
+    );
+    expect(within(dockRegion).getByText("财务凭证脚本")).toBeInTheDocument();
+    expect(within(dockRegion).getByText("合规凭证技能")).toBeInTheDocument();
     expect(
-      within(noArgsCard).queryByRole("button", { name: "查看参数" }),
+      within(dockRegion).getByText("技能已停用，禁止继续执行。"),
+    ).toBeInTheDocument();
+    expect(
+      within(dockRegion).getByRole("button", {
+        name: /确认执行（安全投影缺失，不可批准）/,
+      }),
+    ).toBeDisabled();
+    expect(
+      within(dockRegion).getByRole("button", { name: /拒绝执行/ }),
+    ).toBeEnabled();
+
+    // 3. 切换至第 3 项：普通工具无 approval_summary 且 formatted_arguments 为空
+    await user.click(
+      within(dockRegion).getByRole("button", { name: "下一项切换" }),
+    );
+    expect(within(dockRegion).getByText("同步组织状态")).toBeInTheDocument();
+    expect(
+      within(dockRegion).queryByRole("button", { name: "查看参数" }),
     ).not.toBeInTheDocument();
     expect(
-      within(noArgsCard).getByRole("button", { name: "确认执行" }),
+      within(dockRegion).getByRole("button", { name: /确认执行/ }),
     ).toBeEnabled();
     expect(toolDetailRequests).toBe(0);
   });
@@ -1560,7 +1617,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         },
       ],
       session_id: "session-m25",
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
 
     installM25Fetch({
@@ -1568,28 +1625,26 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     });
 
     renderApp("/chat/session-m25");
+    const user = userEvent.setup();
 
     const region = await screen.findByRole("region", {
-      name: "等待工具审批",
+      name: "待处理交互",
     });
     // 无别名 MCP 审批卡绝不暴露 mcp__internal_ledger_reconcile
     expect(
       screen.queryByText(/mcp__internal_ledger_reconcile/),
     ).not.toBeInTheDocument();
-    const anonCard = within(region).getByRole("article", {
-      name: "操作确认：业务工具操作",
-    });
-    expect(within(anonCard).getByText("核算月份")).toBeInTheDocument();
-    expect(within(anonCard).getByText("2026-11")).toBeInTheDocument();
+    expect(within(region).getByText("业务工具操作")).toBeInTheDocument();
+    expect(within(region).getByText("核算月份")).toBeInTheDocument();
+    expect(within(region).getByText("2026-11")).toBeInTheDocument();
     expect(
-      within(anonCard).getByText("另有 3 个内部参数未向普通用户展示。"),
+      within(region).getByText("另有 3 个内部参数未向普通用户展示。"),
     ).toBeInTheDocument();
 
-    const hiddenOnlyCard = within(region).getByRole("article", {
-      name: "操作确认：同步凭证状态",
-    });
+    await user.click(within(region).getByRole("button", { name: "下一项切换" }));
+    expect(within(region).getByText("同步凭证状态")).toBeInTheDocument();
     expect(
-      within(hiddenOnlyCard).getByText("另有 2 个内部参数未向普通用户展示。"),
+      within(region).getByText("另有 2 个内部参数未向普通用户展示。"),
     ).toBeInTheDocument();
   });
 

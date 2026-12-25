@@ -39,20 +39,20 @@ import { SessionFileDownloadButton } from "../files/SessionFileDownloadButton";
 import { usePublicSkills } from "../skills/hooks";
 import { ChatComposer, type ChatComposerProps } from "./ChatComposer";
 import type { ComposerSkillChip } from "./ComposerAttachmentBar";
-import type { PendingSubagentInput, RunStatus } from "./model";
+import type { RunStatus } from "./model";
 import { useSessionUploadQueue } from "./useSessionUploadQueue";
 
 export { ChatComposer, type ChatComposerProps };
 
 function resolveComposerHint({
   failedUploadCount,
+  hasPendingInteractions,
   status,
-  targetedSubagentName,
   uploadingCount,
 }: {
   failedUploadCount: number;
+  hasPendingInteractions: boolean;
   status: RunStatus | null;
-  targetedSubagentName: string | null;
   uploadingCount: number;
 }): string {
   if (uploadingCount > 0) {
@@ -61,8 +61,8 @@ function resolveComposerHint({
   if (failedUploadCount > 0) {
     return "有附件上传失败，请先重试或移除后再发送。";
   }
-  if (targetedSubagentName) {
-    return `正在回复「${targetedSubagentName}」的提问，提交后将自动继续。`;
+  if (hasPendingInteractions || status === "waiting_for_user_action") {
+    return "请先完成上方的待处理事项（确认操作或补充信息），提交后将自动继续。";
   }
   if (status === "queued") {
     return "任务排队中，完成后可继续对话。";
@@ -72,12 +72,6 @@ function resolveComposerHint({
   }
   if (status === "waiting_for_subagents") {
     return "正在等待子智能体完成任务，完成后将自动继续回复；您可随时点击停止以取消任务";
-  }
-  if (status === "waiting_for_input") {
-    return "请补充相关信息后提交，助手将继续处理。";
-  }
-  if (status === "waiting_for_approval") {
-    return "请先确认上方的操作审批，全部处理后将自动继续。";
   }
   if (status === "cancelling") {
     return "正在停止当前任务，请稍候…";
@@ -91,16 +85,14 @@ export interface SessionComposerHandle {
 }
 
 export interface SessionComposerProps {
-  activeSubagentInput: PendingSubagentInput | null;
   canSendWithoutDraft: boolean;
   commandPending: boolean;
+  hasPendingInteractions?: boolean;
   hasProjectContext?: boolean;
   hasRun: boolean;
   initialDraft: string;
   initialPendingUploads?: PendingSessionUpload[];
   isActive: boolean;
-  isTargetedSubagentAnswer: boolean;
-  isWaitingInput: boolean;
   isWaitingSubagents: boolean;
   knowledgeBaseIds: string[] | null;
   modelProfileId: string | null;
@@ -134,16 +126,14 @@ export const SessionComposer = memo(
   forwardRef<SessionComposerHandle, SessionComposerProps>(
     function SessionComposer(
       {
-        activeSubagentInput,
         canSendWithoutDraft,
         commandPending,
+        hasPendingInteractions = false,
         hasProjectContext = false,
         hasRun,
         initialDraft,
         initialPendingUploads = [],
         isActive,
-        isTargetedSubagentAnswer,
-        isWaitingInput,
         isWaitingSubagents,
         knowledgeBaseIds,
         modelProfileId,
@@ -193,8 +183,7 @@ export const SessionComposer = memo(
       );
 
       const attachmentsDisabled =
-        commandPending ||
-        (isActive && !isWaitingInput && !isTargetedSubagentAnswer);
+        commandPending || isActive || hasPendingInteractions;
 
       const {
         attachmentChips,
@@ -483,43 +472,26 @@ export const SessionComposer = memo(
         </>
       );
 
-      const textareaLabel = activeSubagentInput
-        ? `正在回答子智能体「${activeSubagentInput.subagent_name}」的提问`
-        : isWaitingInput
-          ? "补充信息"
-          : "对话草稿";
+      const isLocked = isActive || hasPendingInteractions;
+      const textareaLabel = "对话草稿";
 
-      const contextBanner = activeSubagentInput ? (
-        <span className="font-medium text-brand">
-          正在回复子智能体「{activeSubagentInput.subagent_name}」的提问
-        </span>
-      ) : isWaitingInput ? (
-        <span className="font-medium text-brand">
-          请补充信息以继续当前任务
-        </span>
-      ) : null;
+      const contextBanner = null;
 
-      const placeholder = activeSubagentInput
-        ? `输入对「${activeSubagentInput.subagent_name}」的回答…`
-        : isWaitingInput
-          ? "请输入补充信息…"
-          : isWaitingSubagents
-            ? "正在等待子任务完成…"
-            : "继续提问、粘贴截图或拖入资料…";
+      const placeholder = hasPendingInteractions
+        ? "请先完成上方的待处理事项…"
+        : isWaitingSubagents
+          ? "正在等待子任务完成…"
+          : "继续提问、粘贴截图或拖入资料…";
 
       const submitButtonLabel = sending
-        ? isWaitingInput || isTargetedSubagentAnswer
-          ? "正在提交回答…"
-          : "正在发送…"
-        : activeSubagentInput
-          ? `提交给「${activeSubagentInput.subagent_name}」`
-          : isWaitingInput
-            ? "提交回答"
-            : isWaitingSubagents
-              ? "等待子智能体完成…"
-              : isActive
-                ? "运行中，暂不可发送"
-                : "发送消息";
+        ? "正在发送…"
+        : hasPendingInteractions
+          ? "请先完成待处理项"
+          : isWaitingSubagents
+            ? "等待子智能体完成…"
+            : isActive
+              ? "运行中，暂不可发送"
+              : "发送消息";
 
       const cancelButtonLabel = stopping
         ? "正在停止…"
@@ -529,20 +501,14 @@ export const SessionComposer = memo(
 
       const footerHint = resolveComposerHint({
         failedUploadCount,
+        hasPendingInteractions,
         status,
-        targetedSubagentName: activeSubagentInput?.subagent_name ?? null,
         uploadingCount,
       });
 
       return (
         <ChatComposer
-          ariaLabel={
-            activeSubagentInput
-              ? `正在回答子智能体「${activeSubagentInput.subagent_name}」的提问`
-              : isWaitingInput
-                ? "补充信息输入区"
-                : "消息输入区"
-          }
+          ariaLabel="消息输入区"
           attachmentControl={attachmentControl}
           attachments={attachmentChips}
           attachmentsDisabled={attachmentsDisabled}
@@ -557,7 +523,7 @@ export const SessionComposer = memo(
           hasImageAttachment={hasImageAttachment}
           imageAttachmentCount={imageAttachmentCount}
           hasProjectContext={hasProjectContext}
-          isLocked={isActive && !isTargetedSubagentAnswer && !isWaitingInput}
+          isLocked={isLocked}
           knowledgeBaseIds={knowledgeBaseIds}
           modelProfileId={modelProfileId}
           onAddFiles={handleAddFiles}

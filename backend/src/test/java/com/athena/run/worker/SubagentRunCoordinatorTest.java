@@ -602,7 +602,7 @@ class SubagentRunCoordinatorTest {
                             "sub_app",
                             "ses_1",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             1,
                             "run_parent",
                             null,

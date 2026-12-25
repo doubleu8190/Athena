@@ -223,11 +223,18 @@ export const SubagentDetailDrawer = memo(function SubagentDetailDrawer({
     if (detail.id !== selectedTask.sub_run_id) {
       return;
     }
-    const nextFinishedAt = detail.finished_at ?? null;
+    if (
+      detail.status === selectedTask.status &&
+      !isTerminalRunStatus(detail.status)
+    ) {
+      return;
+    }
+    const nextFinishedAt = detail.finished_at ?? selectedTask.finished_at ?? null;
     const prevFinishedAt = selectedTask.finished_at ?? null;
-    const nextStartedAt = detail.first_started_at ?? null;
+    const nextStartedAt =
+      detail.first_started_at ?? selectedTask.first_started_at ?? null;
     const prevStartedAt = selectedTask.first_started_at ?? null;
-    const nextErrorCode = detail.error_code ?? null;
+    const nextErrorCode = detail.error_code ?? selectedTask.error_code ?? null;
     const prevErrorCode = selectedTask.error_code ?? null;
     if (
       detail.status === selectedTask.status &&
@@ -352,33 +359,38 @@ export const SubagentDetailDrawer = memo(function SubagentDetailDrawer({
     detailQuery.data?.subagent_name ??
     "协作任务详情";
 
-  const handleJumpApproval = () => {
-    onOpenChange(false);
-    window.setTimeout(() => {
-      scrollElementIntoViewById("subagent-approval-heading");
-    }, 60);
-  };
+  const selectedPendingInteractions =
+    detailQuery.data?.pending_interactions ??
+    selectedTask?.pending_interactions ??
+    [];
+  const selectedHasApproval = selectedPendingInteractions.some(
+    (item) => item.type === "tool_approval",
+  );
+  const selectedHasInput = selectedPendingInteractions.some(
+    (item) => item.type === "user_input",
+  );
+  const selectedIsPureInput = !selectedHasApproval && selectedHasInput;
 
-  const handleJumpInput = () => {
+  const handleJumpUserAction = () => {
     if (!selectedSubRunId) {
       return;
     }
     onJumpToSubagentInput?.(selectedSubRunId);
     onOpenChange(false);
     window.setTimeout(() => {
-      scrollElementIntoViewById("waiting-subagent-input-heading");
+      scrollElementIntoViewById("interaction-dock-card");
     }, 60);
   };
 
-  return (
-    <Sheet onOpenChange={onOpenChange} open={open}>
+    return (
+      <Sheet onOpenChange={onOpenChange} open={open}>
       <SheetContent
-        aria-label="协作任务详情"
         className="w-full sm:max-w-xl"
         side="right"
       >
         <SheetHeader>
           <SheetTitle className="flex flex-wrap items-center gap-2 pr-6">
+            <span className="sr-only">协作任务详情：</span>
             <Layers
               aria-hidden="true"
               className="h-4 w-4 shrink-0 text-text-secondary"
@@ -414,13 +426,11 @@ export const SubagentDetailDrawer = memo(function SubagentDetailDrawer({
                     ? "bg-success"
                     : task.status === "failed"
                       ? "bg-danger"
-                      : task.status === "waiting_for_approval"
+                      : task.status === "waiting_for_user_action"
                         ? "bg-warning"
-                        : task.status === "waiting_for_input"
-                          ? "bg-info"
-                          : isActiveRunStatus(task.status)
-                            ? "bg-brand-hover animate-pulse motion-reduce:animate-none"
-                            : "bg-text-tertiary";
+                        : isActiveRunStatus(task.status)
+                          ? "bg-brand-hover animate-pulse motion-reduce:animate-none"
+                          : "bg-text-tertiary";
                 return (
                   <button
                     aria-pressed={isSelected}
@@ -451,33 +461,26 @@ export const SubagentDetailDrawer = memo(function SubagentDetailDrawer({
         </SheetHeader>
 
         <SheetBody className="space-y-4 text-xs">
-          {effectiveStatus === "waiting_for_approval" ? (
+          {effectiveStatus === "waiting_for_user_action" ? (
             <InlineAlert
               action={
                 <Button
-                  onClick={handleJumpApproval}
+                  onClick={handleJumpUserAction}
                   size="xs"
                   variant="outline"
                 >
-                  <span>前往确认</span>
+                  <span>{selectedIsPureInput ? "前往补充" : "前往处理"}</span>
                   <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
                 </Button>
               }
-              description="该协作任务正在等待您确认敏感工具操作。"
-              variant="warning"
-            />
-          ) : null}
-
-          {effectiveStatus === "waiting_for_input" ? (
-            <InlineAlert
-              action={
-                <Button onClick={handleJumpInput} size="xs" variant="outline">
-                  <span>前往补充</span>
-                  <ArrowUpRight aria-hidden="true" className="h-3 w-3" />
-                </Button>
+              description={
+                selectedHasApproval && selectedHasInput
+                  ? "该协作任务正在等待您确认工具操作并补充信息。"
+                  : selectedHasApproval
+                    ? "该协作任务正在等待您确认敏感工具操作。"
+                    : "该协作任务需要您补充信息后才能继续执行。"
               }
-              description="该协作任务需要您补充信息后才能继续执行。"
-              variant="info"
+              variant={selectedIsPureInput ? "info" : "warning"}
             />
           ) : null}
 

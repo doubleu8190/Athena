@@ -236,7 +236,7 @@ function installFetch(options: SessionFetchOptions) {
           : jsonResponse({ detail: "run_not_found" }, 404);
       }
       const answerMatch = new RegExp(
-        `^/api/v1/sessions/${SESSION.id}/runs/([^/]+)/input-requests/([^/]+)/answer$`,
+        `^/api/v1/sessions/${SESSION.id}/runs/([^/]+)/interactions/submit$`,
       ).exec(url.pathname);
       if (answerMatch && method === "POST") {
         const body = JSON.parse(String(init?.body)) as Record<
@@ -401,7 +401,7 @@ describe("聊天技能选择与会话文件", () => {
     );
   });
 
-  it("补充回答前附件上传未完成或失败时禁用回答且不会提交 Run 输入", async () => {
+  it("等待补充信息时主输入框保持待命不可发送并禁用附件，在停靠卡片内完成提交", async () => {
     const waiting = makeRun({
       id: "run-waiting-pending-upload",
       pending_input: {
@@ -411,9 +411,10 @@ describe("聊天技能选择与会话文件", () => {
         status: "pending",
       },
       session_id: SESSION.id,
-      status: "waiting_for_input",
+      status: "waiting_for_user_action",
     });
-    const fetchMock = installFetch({
+    let submittedBody: Record<string, unknown> | null = null;
+    installFetch({
       messages: () => [
         makeMessage({
           id: "question-pending-upload",
@@ -427,38 +428,45 @@ describe("聊天技能选择与会话文件", () => {
           session_id: SESSION.id,
         }),
       ],
-      onUpload: () =>
-        jsonResponse({ detail: "file_storage_unavailable" }, 503),
+      onAnswer: (body) => {
+        submittedBody = body;
+        return jsonResponse({
+          ...waiting,
+          pending_input: null,
+          status: "queued",
+        });
+      },
       runs: () => [waiting],
     });
     const user = userEvent.setup();
 
     renderApp(`/chat/${SESSION.id}`);
 
-    await user.type(
-      await screen.findByLabelText("补充信息"),
-      "使用稍后上传的文件",
-    );
-    await user.upload(
-      screen.getByLabelText("选择会话文件"),
-      new File(["draft"], "answer-pending.txt", {
-        type: "text/plain",
-      }),
-    );
-
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
+    });
     expect(
-      await screen.findByText(/有附件上传失败，请先重试或移除后再发送/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "提交回答" }),
+      screen.getByRole("button", { name: "添加附件" }),
     ).toBeDisabled();
     expect(
-      fetchMock.mock.calls.some(([input, init]) =>
-        requestUrl(input).pathname.endsWith(
-          "/input-requests/input-pending-upload/answer",
-        ) && init?.method === "POST",
-      ),
-    ).toBe(false);
+      screen.getByRole("button", { name: "请先完成待处理项" }),
+    ).toBeDisabled();
+
+    await user.type(
+      within(dockRegion).getByPlaceholderText("请输入你的回答…"),
+      "请使用最新销售明细表",
+    );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
+    await waitFor(() => expect(submittedBody).not.toBeNull());
+    expect(submittedBody).toMatchObject({
+      approvals: [],
+      inputs: [
+        {
+          input_request_id: "input-pending-upload",
+          text: "请使用最新销售明细表",
+        },
+      ],
+    });
   });
 
   it("上传失败后进入已创建会话并保留文字、技能选择和待上传文件", async () => {
@@ -535,7 +543,7 @@ describe("聊天技能选择与会话文件", () => {
     expect(screen.queryByText("待上传 1 个文件")).not.toBeInTheDocument();
   });
 
-  it("补充回答只携带新文件 ID，不重新绑定技能", async () => {
+  it("补充回答在停靠卡片内提交且不重新绑定技能", async () => {
     const waiting = makeRun({
       id: "run-waiting-input",
       pending_input: {
@@ -545,7 +553,7 @@ describe("聊天技能选择与会话文件", () => {
         status: "pending",
       },
       session_id: SESSION.id,
-      status: "waiting_for_input",
+      status: "waiting_for_user_action",
     });
     let answerBody: Record<string, unknown> | null = null;
     let runs: Run[] = [waiting];
@@ -587,23 +595,27 @@ describe("聊天技能选择与会话文件", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    await user.click(await screen.findByRole("button", { name: "添加附件" }));
-    await user.click(
-      await screen.findByRole("checkbox", { name: /sales.csv/ }),
-    );
-    await user.keyboard("{Escape}");
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
+    });
+    expect(
+      screen.getByRole("button", { name: "添加附件" }),
+    ).toBeDisabled();
     await user.type(
-      screen.getByLabelText("补充信息"),
+      within(dockRegion).getByPlaceholderText("请输入你的回答…"),
       "使用这份文件",
     );
-    await user.click(
-      screen.getByRole("button", { name: "提交回答" }),
-    );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
 
     await waitFor(() => expect(answerBody).not.toBeNull());
     expect(answerBody).toMatchObject({
-      input_file_ids: ["file-existing"],
-      text: "使用这份文件",
+      approvals: [],
+      inputs: [
+        {
+          input_request_id: "input-1",
+          text: "使用这份文件",
+        },
+      ],
     });
     expect(answerBody).not.toHaveProperty("skill_ids");
     expect(
@@ -727,7 +739,7 @@ describe("安全技能审批与多文件交付", () => {
         ],
         version: 1,
       },
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     const artifacts = [
       makeArtifact({ file_id: "file-report" }),
@@ -818,7 +830,7 @@ describe("安全技能审批与多文件交付", () => {
     renderApp(`/chat/${SESSION.id}`);
 
     const approval = await screen.findByRole("region", {
-      name: "等待工具审批",
+      name: "待处理交互",
     });
     expect(within(approval).getByText("销售报表")).toBeInTheDocument();
     expect(within(approval).getByText("v1")).toBeInTheDocument();
@@ -905,7 +917,7 @@ describe("安全技能审批与多文件交付", () => {
         },
       ],
       session_id: SESSION.id,
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     const fetchMock = installFetch({
       runs: () => [run],
@@ -925,7 +937,7 @@ describe("安全技能审批与多文件交付", () => {
     renderApp(`/chat/${SESSION.id}`);
 
     const approval = await screen.findByRole("region", {
-      name: "等待工具审批",
+      name: "待处理交互",
     });
     expect(
       within(approval).getByText(/没有返回可审批的安全投影/),
@@ -935,7 +947,7 @@ describe("安全技能审批与多文件交付", () => {
     ).not.toBeInTheDocument();
     expect(
       within(approval).getByRole("button", {
-        name: "安全投影缺失，不可批准",
+        name: /确认执行（安全投影缺失，不可批准）/,
       }),
     ).toBeDisabled();
     expect(

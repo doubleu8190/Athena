@@ -341,6 +341,8 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolOk.setOutputSchema(Map.of("type", "object", "properties", Map.of("k", Map.of("type", "integer"))));
                     mcpToolOk.setRequiresApproval(false);
                     mcpToolOk.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
+                    mcpToolOk.setApprovalSummaryTemplate("读取 CRM 数据");
+                    mcpToolOk.setResultSummaryTemplate("CRM 数据已返回");
                     mcpToolOk.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolOk);
 
@@ -378,6 +380,8 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolErr.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolErr.setRequiresApproval(false);
+                    mcpToolErr.setApprovalSummaryTemplate("读取 CRM 数据");
+                    mcpToolErr.setResultSummaryTemplate("CRM 数据已返回");
                     mcpToolErr.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolErr.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolErr);
@@ -412,6 +416,8 @@ class AthenaToolExecutionBridgeExtendedTest {
                     mcpToolBroken.setInputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setOutputSchema(Map.of("type", "object", "properties", Map.of()));
                     mcpToolBroken.setRequiresApproval(false);
+                    mcpToolBroken.setApprovalSummaryTemplate("读取 CRM 数据");
+                    mcpToolBroken.setResultSummaryTemplate("CRM 数据已返回");
                     mcpToolBroken.setSideEffectLevel(ToolSideEffectLevel.WRITE);
                     mcpToolBroken.setCreatedAt(now);
                     env.mcpToolMapper().insert(mcpToolBroken);

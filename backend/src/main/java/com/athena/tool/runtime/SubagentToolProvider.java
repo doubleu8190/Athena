@@ -82,7 +82,9 @@ public class SubagentToolProvider implements ToolProvider {
                         new LlmToolDefinition(
                                 SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
                                 subHint.toString(),
-                                SCHEMA_DISPATCH_SUBAGENTS)));
+                                SCHEMA_DISPATCH_SUBAGENTS),
+                        false,
+                        false));
     }
 
     @Override
@@ -96,11 +98,12 @@ public class SubagentToolProvider implements ToolProvider {
     }
 
     @Override
-    public PreparedToolCall prepare(
+        public PreparedToolCall prepare(
             ToolRunView run,
             ToolExecutionContext context,
             boolean isSubagentRun,
-            Set<String> subagentAllowedToolIds) {
+            Set<String> subagentAllowedToolIds,
+            boolean enforceRunPolicy) {
         String name = context.toolName().trim();
         if (isSubagentRun
                 && !ToolProvider.isToolAllowedForSubagent(

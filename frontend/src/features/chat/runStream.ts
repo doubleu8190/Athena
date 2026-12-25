@@ -122,12 +122,9 @@ function eventStatus(type: string): RunStatus | null {
     case "started":
     case "run_started":
       return "running";
-    case "waiting_for_input":
-    case "run_waiting_for_input":
-      return "waiting_for_input";
-    case "waiting_for_approval":
-    case "run_waiting_for_approval":
-      return "waiting_for_approval";
+    case "waiting_for_user_action":
+    case "run_waiting_for_user_action":
+      return "waiting_for_user_action";
     case "waiting_for_subagents":
       return "waiting_for_subagents";
     case "cancel_requested":
@@ -379,8 +376,7 @@ export function runStreamReducer(
           : !terminalSnapshot && cacheComplete,
         cacheComplete,
         connection:
-          authoritativeStatus === "waiting_for_input" ||
-          authoritativeStatus === "waiting_for_approval" ||
+          authoritativeStatus === "waiting_for_user_action" ||
           terminalSnapshot
             ? "closed"
             : "open",
@@ -443,10 +439,7 @@ export function runStreamMode(
   ) {
     return "live";
   }
-  if (
-    status === "waiting_for_input" ||
-    status === "waiting_for_approval"
-  ) {
+  if (status === "waiting_for_user_action") {
     return "waiting";
   }
   return null;

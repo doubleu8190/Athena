@@ -18,6 +18,7 @@ import {
   type Run,
   type RunListResponse,
   type RunEvent,
+  type RunPendingInteraction,
   type RunSnapshotPayload,
   type RunStreamMessage,
   type RunStatus,
@@ -34,7 +35,7 @@ import {
   toConversationMessageFromSnapshot,
   type TerminalTargetMatcher,
 } from "./runStream";
-import { subagentInputKey } from "./SubagentHitlPanels";
+import type { InteractionDockGroup } from "./InteractionDockCard";
 import {
   useRunStream,
   type RunStreamReconcileContext,
@@ -48,6 +49,13 @@ import {
 export interface TerminalMessageFailure {
   kind: "not_found" | "sync_failed";
   runId: string;
+}
+
+export interface SubagentPendingInteractionGroup {
+  interactions: RunPendingInteraction[];
+  subRunId: string;
+  subagentName: string;
+  taskSummary: string;
 }
 
 type MessageInfiniteData = InfiniteData<
@@ -224,9 +232,7 @@ export function useSessionChatController({
 }: UseSessionChatControllerOptions) {
   const queryClient = useQueryClient();
 
-  const [selectedSubagentInputKey, setSelectedSubagentInputKey] = useState<
-    string | null
-  >(null);
+  const [focusedDockRunId, setFocusedDockRunId] = useState<string | null>(null);
   const [terminalMessageFailure, setTerminalMessageFailure] =
     useState<TerminalMessageFailure | null>(null);
   const [terminalMessageRetry, setTerminalMessageRetry] = useState(0);
@@ -465,10 +471,9 @@ export function useSessionChatController({
           : existing,
       );
 
-      // 等待人工输入/审批或取消态快照随后会关闭 SSE，立即刷新完整对账并同步失效已展开子任务缓存。
+      // 等待人工处理或取消态快照随后会关闭 SSE，立即刷新完整对账并同步失效已展开子任务缓存。
       if (
-        snapshot.status === "waiting_for_input" ||
-        snapshot.status === "waiting_for_approval" ||
+        snapshot.status === "waiting_for_user_action" ||
         snapshot.status === "cancelled"
       ) {
         suppressNextScheduledReconcileRef.current = true;
@@ -665,8 +670,7 @@ export function useSessionChatController({
     streamStatus: stream.state.status,
   });
   const isActive = isActiveRunStatus(status);
-  const isWaitingInput = status === "waiting_for_input";
-  const isWaitingApproval = status === "waiting_for_approval";
+  const isWaitingUserAction = status === "waiting_for_user_action";
   const isWaitingSubagents = status === "waiting_for_subagents";
 
   const subagentTasks = useMemo(
@@ -741,21 +745,142 @@ export function useSessionChatController({
     ],
   );
 
-  const activeSubagentInput = useMemo(() => {
-    if (pendingSubagentInputs.length === 0) {
-      return null;
+  const subagentDockGroups = useMemo<InteractionDockGroup[]>(() => {
+    const groupMap = new Map<
+      string,
+      {
+        interactions: RunPendingInteraction[];
+        subRunId: string;
+        subagentName: string;
+        taskIndex: number;
+        taskSummary: string;
+      }
+    >();
+    const taskIndexByRunId = new Map<string, number>();
+    for (const task of subagentTasks) {
+      taskIndexByRunId.set(task.sub_run_id, task.task_index);
     }
-    if (selectedSubagentInputKey) {
-      const matched = pendingSubagentInputs.find(
-        (item) => subagentInputKey(item) === selectedSubagentInputKey,
-      );
-      if (matched) {
-        return matched;
+    const ensureGroup = (
+      subRunId: string,
+      subagentName: string,
+      taskSummary: string,
+      taskIndex?: number,
+    ) => {
+      let group = groupMap.get(subRunId);
+      if (!group) {
+        group = {
+          interactions: [],
+          subRunId,
+          subagentName,
+          taskIndex: taskIndex ?? taskIndexByRunId.get(subRunId) ?? 0,
+          taskSummary,
+        };
+        groupMap.set(subRunId, group);
+      }
+      return group;
+    };
+
+    for (const task of subagentTasks) {
+      if (task.pending_interactions && task.pending_interactions.length > 0) {
+        const group = ensureGroup(
+          task.sub_run_id,
+          task.subagent_name,
+          task.task_summary,
+          task.task_index,
+        );
+        for (const interaction of task.pending_interactions) {
+          if (!group.interactions.some((existing) => existing.id === interaction.id)) {
+            group.interactions.push(interaction);
+          }
+        }
       }
     }
-    return pendingSubagentInputs[0];
-  }, [pendingSubagentInputs, selectedSubagentInputKey]);
-  const isTargetedSubagentAnswer = Boolean(activeSubagentInput);
+
+    for (const approval of pendingSubagentApprovals) {
+      const group = ensureGroup(
+        approval.sub_run_id,
+        approval.subagent_name,
+        approval.task_summary,
+        approval.task_index,
+      );
+      if (
+        !group.interactions.some(
+          (existing) =>
+            existing.type === "tool_approval" &&
+            existing.approval_payload?.call_id === approval.call_id,
+        )
+      ) {
+        group.interactions.push({
+          id: approval.call_id,
+          type: "tool_approval",
+          protocol_tool_call_id: null,
+          tool_name: approval.function_name,
+          approval_payload: {
+            approval_requested_at: approval.approval_requested_at,
+            approval_summary: approval.approval_summary,
+            batch_message_id: approval.batch_message_id,
+            call_id: approval.call_id,
+            display_name: approval.display_name,
+            formatted_arguments: approval.formatted_arguments,
+            function_name: approval.function_name,
+            hidden_argument_count: approval.hidden_argument_count,
+            ordinal: approval.ordinal,
+            safe_sandbox_projection: approval.safe_sandbox_projection ?? null,
+            safe_skill_projection: approval.safe_skill_projection,
+            tool_kind: approval.tool_kind,
+          },
+          input_payload: null,
+        });
+      }
+    }
+
+    for (const input of pendingSubagentInputs) {
+      const group = ensureGroup(
+        input.sub_run_id,
+        input.subagent_name,
+        input.task_summary,
+        input.task_index,
+      );
+      if (
+        !group.interactions.some(
+          (existing) =>
+            existing.type === "user_input" &&
+            existing.input_payload?.input_request_id === input.input_request_id,
+        )
+      ) {
+        group.interactions.push({
+          id: input.input_request_id,
+          type: "user_input",
+          protocol_tool_call_id: null,
+          tool_name: "request_user_input",
+          approval_payload: null,
+          input_payload: {
+            allow_multiple: Boolean(input.allow_multiple),
+            created_at: input.created_at,
+            input_request_id: input.input_request_id,
+            options: input.options ?? [],
+            question_message_id: input.question_message_id,
+            question_text: input.question_text,
+          },
+        });
+      }
+    }
+
+    return Array.from(groupMap.values())
+      .filter((group) => group.interactions.length > 0)
+      .sort((a, b) => a.taskIndex - b.taskIndex)
+      .map((group) => ({
+        error: null,
+        interactions: group.interactions,
+        runId: group.subRunId,
+        sourceKind: "subagent" as const,
+        subagentName: group.subagentName,
+        subagentTaskSummary: group.taskSummary,
+        submitting: false,
+        taskIndex: group.taskIndex > 0 ? group.taskIndex : undefined,
+      }));
+  }, [pendingSubagentApprovals, pendingSubagentInputs, subagentTasks]);
+
   const isLatestRun = Boolean(run && latestRun?.id === run.id);
 
   runSnapshotRef.current = {
@@ -852,6 +977,10 @@ export function useSessionChatController({
   // 5 节点无障碍状态通告：仅在开始生成 / 等待工具审批 / 等待补充信息 / 生成完成 / 执行失败变化时更新，绝不按流式 Token 刷屏。
   const hasPendingSubagentApprovals = pendingSubagentApprovals.length > 0;
   const hasPendingSubagentInputs = pendingSubagentInputs.length > 0;
+  const hasMainPendingApprovals = Boolean(
+    run?.pending_interactions?.some((item) => item.type === "tool_approval") ||
+      (run?.pending_approvals?.length ?? 0) > 0,
+  );
   useEffect(() => {
     if (!currentRunId || !status) {
       return;
@@ -862,10 +991,16 @@ export function useSessionChatController({
 
     let phase: LiveAnnouncementPhase | null = null;
     let message = "";
-    if (status === "waiting_for_approval" || hasPendingSubagentApprovals) {
+    if (
+      (status === "waiting_for_user_action" && hasMainPendingApprovals) ||
+      hasPendingSubagentApprovals
+    ) {
       phase = "waiting_approval";
       message = "等待工具审批，请确认操作";
-    } else if (status === "waiting_for_input" || hasPendingSubagentInputs) {
+    } else if (
+      status === "waiting_for_user_action" ||
+      hasPendingSubagentInputs
+    ) {
       phase = "waiting_input";
       message = "等待补充信息，请回复后继续";
     } else if (
@@ -900,6 +1035,7 @@ export function useSessionChatController({
     setLiveAnnouncement(message);
   }, [
     currentRunId,
+    hasMainPendingApprovals,
     hasPendingSubagentApprovals,
     hasPendingSubagentInputs,
     status,
@@ -1157,22 +1293,68 @@ export function useSessionChatController({
   );
 
   const questionText = useMemo(() => {
+    const fromInteraction = run?.pending_interactions?.find(
+      (item) => item.type === "user_input" && item.input_payload,
+    )?.input_payload?.question_text;
+    if (fromInteraction) {
+      return fromInteraction;
+    }
     const questionMessageId = run?.pending_input?.question_message_id;
     return questionMessageId
       ? findQuestionText(messages, questionMessageId)
       : null;
-  }, [messages, run?.pending_input?.question_message_id]);
+  }, [messages, run?.pending_input?.question_message_id, run?.pending_interactions]);
+
+  const mainPendingInteractions = useMemo<RunPendingInteraction[]>(() => {
+    if (!isWaitingUserAction || !run) {
+      return [];
+    }
+    if (run.pending_interactions && run.pending_interactions.length > 0) {
+      return run.pending_interactions;
+    }
+    const synthesized: RunPendingInteraction[] = [];
+    for (const approval of run.pending_approvals ?? []) {
+      synthesized.push({
+        id: approval.call_id,
+        type: "tool_approval",
+        protocol_tool_call_id: null,
+        tool_name: approval.function_name,
+        approval_payload: approval,
+        input_payload: null,
+      });
+    }
+    if (run.pending_input) {
+      synthesized.push({
+        id: run.pending_input.id,
+        type: "user_input",
+        protocol_tool_call_id: null,
+        tool_name: "request_user_input",
+        approval_payload: null,
+        input_payload: {
+          allow_multiple: false,
+          created_at: run.pending_input.created_at,
+          input_request_id: run.pending_input.id,
+          options: [],
+          question_message_id: run.pending_input.question_message_id,
+          question_text: questionText ?? "",
+        },
+      });
+    }
+    return synthesized;
+  }, [isWaitingUserAction, questionText, run]);
+
+  const hasMainPendingInteractions =
+    isWaitingUserAction && mainPendingInteractions.length > 0;
+  const hasPendingInteractions =
+    hasMainPendingInteractions || subagentDockGroups.length > 0;
 
   const commands = useSessionChatCommands({
-    activeSubagentInput,
     currentRunId,
     flushReconcile,
+    hasPendingInteractions,
     isActive,
     isLatestRun,
-    isTargetedSubagentAnswer,
-    isWaitingInput,
     latestRunsIsSuccess,
-    messages,
     run,
     runSnapshotRef,
     sessionId,
@@ -1180,6 +1362,37 @@ export function useSessionChatController({
     status,
     syncStreamStatus,
   });
+
+  const interactionDockGroups = useMemo<InteractionDockGroup[]>(() => {
+    const groups: InteractionDockGroup[] = [];
+    if (hasMainPendingInteractions && run) {
+      groups.push({
+        error: commands.mainInteractionsError,
+        interactions: mainPendingInteractions,
+        runId: run.id,
+        sourceKind: "main",
+        submitting: commands.submittingMainInteractions || commands.commandPending,
+      });
+    }
+    for (const group of subagentDockGroups) {
+      groups.push({
+        ...group,
+        error: commands.subagentInteractionsErrors[group.runId] ?? null,
+        submitting: commands.busySubagentRunIds.has(group.runId),
+      });
+    }
+    return groups;
+  }, [
+    commands.busySubagentRunIds,
+    commands.commandPending,
+    commands.mainInteractionsError,
+    commands.subagentInteractionsErrors,
+    commands.submittingMainInteractions,
+    hasMainPendingInteractions,
+    mainPendingInteractions,
+    run,
+    subagentDockGroups,
+  ]);
 
   const streamNotice = streamMatchesRun ? stream.state.notice : null;
   const transientUnfinished =
@@ -1191,19 +1404,20 @@ export function useSessionChatController({
 
   return {
     ...commands,
-    activeSubagentInput,
     currentRunId,
     currentRunModelLabel,
+    focusedDockRunId,
     handleLoadMoreMessages,
     handleRetryMessages,
+    hasPendingInteractions,
+    interactionDockGroups,
     isActive,
     isLatestRun,
-    isTargetedSubagentAnswer,
-    isWaitingApproval,
-    isWaitingInput,
     isWaitingSubagents,
+    isWaitingUserAction,
     latestRunsIsError,
     liveAnnouncement,
+    mainPendingInteractions,
     messages,
     messagesQuery,
     pendingSubagentApprovals,
@@ -1214,7 +1428,7 @@ export function useSessionChatController({
     retryTerminalReconcile,
     run,
     runDetailsIsError,
-    setSelectedSubagentInputKey,
+    setFocusedDockRunId,
     status,
     streamEvents,
     streamNotice,

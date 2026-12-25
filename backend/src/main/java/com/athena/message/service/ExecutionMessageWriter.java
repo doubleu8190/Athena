@@ -120,6 +120,7 @@ public class ExecutionMessageWriter {
 
     private void insertInternal(ExecutionMessageEntity entity) {
         if (entity.getSessionId() != null) {
+            executionMessageMapper.lockSessionForExecutionSequence(entity.getSessionId());
             executionMessageMapper.advisoryLockSessionExecutionSequence(
                     "exec_seq:" + entity.getSessionId());
             long nextSeq = executionMessageMapper.selectMaxSequenceBySessionId(entity.getSessionId()) + 1L;

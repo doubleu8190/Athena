@@ -6,12 +6,14 @@ import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunModels.RunAnswerRequest;
-import com.athena.run.model.RunModels.RunToolApprovalRequest;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
+import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
+import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.run.service.RunService;
 import com.athena.run.service.ToolCallProjectionHelper;
 import java.util.ArrayList;
@@ -43,62 +45,59 @@ class EvalInterruptHandler {
             ApprovalPolicy policy,
             List<String> answers,
             List<InterruptDecision> decisions) {
-        ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
-        if (run.getStatus() == RunStatus.WAITING_FOR_INPUT) {
-            var input = inputs.selectPendingByRunId(run.getId());
-            String answer = answers.isEmpty()
-                    ? Objects.toString(safePolicy.defaultInputAnswer(), "")
-                    : answers.removeFirst();
-            if (input == null || answer.isBlank()) {
-                return false;
-            }
-            runs.answerInputRequest(
-                    run.getSessionId(),
-                    run.getOwnerId(),
-                    run.getId(),
-                    input.getId(),
-                    new RunAnswerRequest(Ids.newId("ereq"), answer, List.of()));
-            decisions.add(InterruptDecision.inputAnswer(run.getId(), input.getId()));
-            return true;
-        }
-
-        List<RunToolCallEntity> pending = calls.selectPendingApprovals(run.getId());
-        if (pending.isEmpty()) {
+        if (run == null || run.getStatus() != RunStatus.WAITING_FOR_USER_ACTION) {
             return false;
         }
-        List<ApprovalDecision> resolvedDecisions = new ArrayList<>(pending.size());
-        for (RunToolCallEntity call : pending) {
+        ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
+        List<RunToolCallEntity> pendingApprovals = calls.selectPendingApprovals(run.getId());
+        List<RunInputRequestEntity> pendingInputs = inputs.listPendingByRunId(run.getId());
+        if (pendingApprovals.isEmpty() && pendingInputs.isEmpty()) {
+            return false;
+        }
+
+        List<ToolApprovalDecisionItem> approvalItems = new ArrayList<>(pendingApprovals.size());
+        List<InterruptDecision> stagedDecisions = new ArrayList<>(pendingApprovals.size() + pendingInputs.size());
+        for (RunToolCallEntity call : pendingApprovals) {
             ApprovalDecision decision = approvalDecision(safePolicy, call.getFunctionName());
             if (decision.action() != EvalApprovalAction.APPROVE
                     && decision.action() != EvalApprovalAction.REJECT) {
                 decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getProtocolToolCallId()));
                 return false;
             }
-            resolvedDecisions.add(decision);
-        }
-        for (int index = 0; index < pending.size(); index++) {
-            RunToolCallEntity call = pending.get(index);
-            ApprovalDecision decision = resolvedDecisions.get(index);
             String sha = decision.action() == EvalApprovalAction.APPROVE
                     && ToolCallProjectionHelper.isSandboxExecuteCall(call)
                             ? projections.computeExpectedSandboxApprovalHash(run, call)
                             : null;
-            runs.approveOrRejectToolCall(
-                    run.getSessionId(),
-                    run.getOwnerId(),
-                    run.getId(),
+            approvalItems.add(new ToolApprovalDecisionItem(
                     call.getProtocolToolCallId(),
-                    new RunToolApprovalRequest(
-                            Ids.newId("ereq"),
-                            com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
-                            sha));
-            decisions.add(
+                    com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
+                    sha));
+            stagedDecisions.add(
                     InterruptDecision.toolApproval(
                             run.getId(),
                             call.getProtocolToolCallId(),
                             decision.action().value(),
                             decision.comment()));
         }
+
+        List<UserInputAnswerItem> inputItems = new ArrayList<>(pendingInputs.size());
+        for (RunInputRequestEntity input : pendingInputs) {
+            String answer = answers.isEmpty()
+                    ? Objects.toString(safePolicy.defaultInputAnswer(), "")
+                    : answers.removeFirst();
+            if (answer.isBlank()) {
+                return false;
+            }
+            inputItems.add(new UserInputAnswerItem(input.getId(), answer));
+            stagedDecisions.add(InterruptDecision.inputAnswer(run.getId(), input.getId()));
+        }
+
+        runs.submitInteractions(
+                run.getSessionId(),
+                run.getOwnerId(),
+                run.getId(),
+                new RunInteractionsSubmitRequest(Ids.newId("ereq"), approvalItems, inputItems));
+        decisions.addAll(stagedDecisions);
         return true;
     }
 

@@ -148,10 +148,7 @@ function dispatchWireEvent(
     handlers.flushPendingText();
     dispatch({ epoch, payload: snapshot, type: "snapshot" });
     handlers.onSnapshot?.(snapshot);
-    if (
-      snapshot.status === "waiting_for_input" ||
-      snapshot.status === "waiting_for_approval"
-    ) {
+    if (snapshot.status === "waiting_for_user_action") {
       return { kind: "snapshot_waiting" };
     }
     if (
@@ -218,12 +215,12 @@ function dispatchWireEvent(
     if (event) {
       dispatch({ event, type: "run_event" });
     }
+    const rawSubRunId =
+      event?.type === "subagent_status_changed" && typeof event.payload.sub_run_id === "string"
+        ? event.payload.sub_run_id.trim()
+        : "";
     const subRunId =
-      event?.type === "subagent_status_changed" &&
-      typeof event.payload.sub_run_id === "string" &&
-      event.payload.sub_run_id
-        ? event.payload.sub_run_id
-        : undefined;
+      rawSubRunId.length > 0 ? rawSubRunId : undefined;
     return {
       eventRunId: event?.run_id,
       eventType: event?.type,
@@ -697,8 +694,7 @@ export function useRunStream({
           if (isReset) {
             inBootstrapRef.current =
               !isTerminal &&
-              snapshot.status !== "waiting_for_input" &&
-              snapshot.status !== "waiting_for_approval" &&
+              snapshot.status !== "waiting_for_user_action" &&
               snapshot.cache_complete !== false;
             lastAppliedDeltaSeqRef.current = 0;
             connection?.confirmEventId(null);

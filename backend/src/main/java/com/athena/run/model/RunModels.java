@@ -13,6 +13,7 @@ import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.PendingInteractionType;
 import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunInputRequestStatus;
 import com.athena.run.enums.RunStatus;
@@ -23,6 +24,7 @@ import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
@@ -49,16 +51,27 @@ public final class RunModels {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunAnswerRequest(String requestId, String text, List<String> inputFileIds) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunRetryRequest(String requestId, Boolean confirmUnknown) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunToolApprovalRequest(
-            String requestId, ApprovalDecision decision, String expectedScriptSha256) {
+    public record ToolApprovalDecisionItem(
+            String callId,
+            ApprovalDecision decision,
+            @JsonAlias("expected_script_sha") String expectedScriptSha256) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = false)
+    public record UserInputAnswerItem(
+            String inputRequestId,
+            String text) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = false)
+    public record RunInteractionsSubmitRequest(
+            String requestId,
+            List<ToolApprovalDecisionItem> approvals,
+            List<UserInputAnswerItem> inputs) {
     }
 
     public record RunModelSnapshotResponse(
@@ -166,6 +179,57 @@ public final class RunModels {
         }
     }
 
+    public record PendingInputPayload(
+            String inputRequestId,
+            String questionMessageId,
+            String questionText,
+            List<String> options,
+            boolean allowMultiple,
+            Instant createdAt) {
+
+        public PendingInputPayload {
+            options = options != null ? List.copyOf(options) : List.of();
+        }
+    }
+
+    public record RunPendingInteractionResponse(
+            String id,
+            PendingInteractionType type,
+            String protocolToolCallId,
+            String toolName,
+            RunPendingToolApprovalResponse approvalPayload,
+            PendingInputPayload inputPayload) {
+
+        public static RunPendingInteractionResponse forToolApproval(
+                RunPendingToolApprovalResponse approval) {
+            return new RunPendingInteractionResponse(
+                    approval.callId(),
+                    PendingInteractionType.TOOL_APPROVAL,
+                    approval.callId(),
+                    approval.functionName(),
+                    approval,
+                    null);
+        }
+
+        public static RunPendingInteractionResponse forUserInput(
+                RunInputRequestEntity req, String questionText) {
+            PendingInputPayload payload = new PendingInputPayload(
+                    req.getId(),
+                    req.getQuestionMessageId(),
+                    questionText != null ? questionText : "",
+                    req.getOptions() != null ? List.copyOf(req.getOptions()) : List.of(),
+                    Boolean.TRUE.equals(req.getAllowMultiple()),
+                    req.getCreatedAt() != null ? req.getCreatedAt() : Instant.EPOCH);
+            return new RunPendingInteractionResponse(
+                    req.getId(),
+                    PendingInteractionType.USER_INPUT,
+                    req.getProtocolToolCallId(),
+                    "request_user_input",
+                    null,
+                    payload);
+        }
+    }
+
     public record SubagentTaskResponse(
             String subRunId,
             String parentProtocolToolCallId,
@@ -183,7 +247,12 @@ public final class RunModels {
             int totalToolCount,
             String activeToolDisplayName,
             int activeToolCount,
-            boolean hasReasoning) {
+            boolean hasReasoning,
+            List<RunPendingInteractionResponse> pendingInteractions) {
+
+        public SubagentTaskResponse {
+            pendingInteractions = pendingInteractions != null ? List.copyOf(pendingInteractions) : List.of();
+        }
     }
 
     public record PendingSubagentInputResponse(
@@ -259,6 +328,7 @@ public final class RunModels {
             List<String> knowledgeBaseIds,
             RunInputRequestResponse pendingInput,
             List<RunPendingToolApprovalResponse> pendingApprovals,
+            List<RunPendingInteractionResponse> pendingInteractions,
             String parentRunId,
             String rootRunId,
             String parentProtocolToolCallId,
@@ -279,6 +349,7 @@ public final class RunModels {
                 RunEntity row,
                 RunInputRequestEntity pendingInput,
                 List<RunPendingToolApprovalResponse> pendingApprovals,
+                List<RunPendingInteractionResponse> pendingInteractions,
                 List<SubagentTaskResponse> subagentTasks,
                 List<PendingSubagentInputResponse> pendingSubagentInputs,
                 List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
@@ -313,6 +384,7 @@ public final class RunModels {
                     row.getKnowledgeBaseIds(),
                     RunInputRequestResponse.fromEntity(pendingInput),
                     pendingApprovals != null ? pendingApprovals : List.of(),
+                    pendingInteractions != null ? List.copyOf(pendingInteractions) : List.of(),
                     row.getParentRunId(),
                     row.getRootRunId(),
                     row.getParentProtocolToolCallId(),

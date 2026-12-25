@@ -1,12 +1,11 @@
 package com.athena.run.controller;
 
-import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunEventListResponse;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
-import com.athena.run.model.RunModels.RunToolApprovalRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.security.model.AuthContext;
@@ -110,16 +109,15 @@ public class RunController {
         return runService.retryRun(sessionId, ctx.user().id(), runId, ctx.sessionId(), body);
     }
 
-    @PostMapping("/{run_id}/input-requests/{input_request_id}/answer")
-    public RunResponse answerInputRequest(
+    @PostMapping("/{run_id}/interactions/submit")
+    public RunResponse submitInteractions(
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
-            @PathVariable("input_request_id") String inputRequestId,
-            @RequestBody RunAnswerRequest body) {
+            @RequestBody RunInteractionsSubmitRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.answerInputRequest(
-                sessionId, ctx.user().id(), runId, inputRequestId, body);
+        return runService.submitInteractions(
+                sessionId, ctx.user().id(), runId, body);
     }
 
     @GetMapping("/{run_id}/events")
@@ -154,17 +152,7 @@ public class RunController {
         return runService.getToolCall(sessionId, ctx.user().id(), runId, callId);
     }
 
-    @PostMapping("/{run_id}/tool-calls/{call_id}/approval")
-    public RunResponse approveOrRejectToolCall(
-            HttpServletRequest request,
-            @PathVariable("session_id") String sessionId,
-            @PathVariable("run_id") String runId,
-            @PathVariable("call_id") String callId,
-            @RequestBody RunToolApprovalRequest body) {
-        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.approveOrRejectToolCall(
-                sessionId, ctx.user().id(), runId, callId, body);
-    }
+
 
     @GetMapping(value = "/{run_id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> streamRun(

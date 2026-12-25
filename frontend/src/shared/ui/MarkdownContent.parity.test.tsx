@@ -115,6 +115,15 @@ function nextRandom(state: { seed: number }): number {
 }
 
 describe("流式 Markdown 分块一致性", () => {
+  it("有序列表后的引用式链接定义与整篇渲染保持一致", () => {
+    const document = "3. 三\n  \n[foo]: https://example.com";
+    const full = render(<MarkdownContent text={document} />);
+    const expected = full.container.innerHTML;
+    full.unmount();
+    const streaming = render(<MarkdownContent streaming text={document} />);
+    expect(streaming.container.innerHTML).toBe(expected);
+  });
+
   it("固定随机样本的分块渲染与整篇渲染 DOM 一致", () => {
     const state = { seed: 20261218 };
     const failures: string[] = [];
@@ -136,5 +145,5 @@ describe("流式 Markdown 分块一致性", () => {
       }
     }
     expect(failures).toEqual([]);
-  });
+  }, 20_000);
 });

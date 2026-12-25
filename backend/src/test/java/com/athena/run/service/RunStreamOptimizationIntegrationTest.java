@@ -403,20 +403,21 @@ class RunStreamOptimizationIntegrationTest {
                     Instant now = ctx.clock().instant();
                     RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
                     RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_2", "usr_1", null, now);
                     RunIntegrationTestSupport.seedRun(
                             ctx.transactionTemplate(), ctx.jdbc(), "run_1", "ses_1", "usr_1",
                             RunStatus.RUNNING, now);
                     RunIntegrationTestSupport.seedRun(
-                            ctx.transactionTemplate(), ctx.jdbc(), "run_2", "ses_1", "usr_1",
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_2", "ses_2", "usr_1",
                             RunStatus.RUNNING, now);
 
                     SseEmitter e1 = ctx.runStreamService().streamRun("ses_1", "usr_1", "run_1", null);
-                    SseEmitter e2 = ctx.runStreamService().streamRun("ses_1", "usr_1", "run_2", null);
+                    SseEmitter e2 = ctx.runStreamService().streamRun("ses_2", "usr_1", "run_2", null);
                     assertThat(e1).isNotNull();
                     assertThat(e2).isNotNull();
 
                     assertThatThrownBy(
-                                    () -> ctx.runStreamService().streamRun("ses_1", "usr_1", "run_2", null))
+                                    () -> ctx.runStreamService().streamRun("ses_2", "usr_1", "run_2", null))
                             .isInstanceOf(DomainException.class)
                             .satisfies(ex -> {
                                 DomainException de = (DomainException) ex;
@@ -431,7 +432,7 @@ class RunStreamOptimizationIntegrationTest {
                     assertThat(ctx.runStreamService().activeConnectionCountForOwner("usr_1"))
                             .isEqualTo(1);
 
-                    SseEmitter e3 = ctx.runStreamService().streamRun("ses_1", "usr_1", "run_2", null);
+                    SseEmitter e3 = ctx.runStreamService().streamRun("ses_2", "usr_1", "run_2", null);
                     assertThat(e3).isNotNull();
                     assertThat(ctx.runStreamService().activeConnectionCount()).isEqualTo(2);
                     assertThat(ctx.runStreamService().activeConnectionCountForOwner("usr_1"))

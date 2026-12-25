@@ -245,15 +245,23 @@ class SessionPurgeServiceTest {
             String episodeId,
             Timestamp ts) {
         jdbc.update(
-                "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url, model,"
-                        + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
+                "INSERT INTO llm_providers (id, name, driver_key, base_url, api_key_ciphertext,"
+                        + " api_key_nonce, api_key_encryption_key_version, enabled, created_at, updated_at)"
+                        + " VALUES ('llmprov_purge', 'Purge Test Provider', 'standard_openai',"
+                        + " 'http://localhost/v1', ?::bytea, ?::bytea, 1, true, ?, ?)"
+                        + " ON CONFLICT (id) DO NOTHING",
+                new byte[] {1},
+                new byte[] {2},
+                ts,
+                ts);
+        jdbc.update(
+                "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol, base_url, model,"
                         + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
                         + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
-                        + " created_at, updated_at) VALUES ('prof_purge', 'P', 'chat_completions',"
-                        + " 'http://localhost/v1', 'm', ?, ?, 1, 128000, 'o200k_base', 4096,"
-                        + " 60, 180, 4, ?, ?) ON CONFLICT (id) DO NOTHING",
-                new byte[] {1, 2, 3, 4},
-                new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+                        + " created_at, updated_at) VALUES ('prof_purge', 'llmprov_purge', 'P',"
+                        + " 'chat_completions', 'http://localhost/v1', 'm', 128000, 'o200k_base',"
+                        + " 4096, 60, 180, 4, ?, ?)"
+                        + " ON CONFLICT (id) DO NOTHING",
                 ts,
                 ts);
         jdbc.update(

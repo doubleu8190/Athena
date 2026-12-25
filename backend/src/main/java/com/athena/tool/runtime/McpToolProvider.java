@@ -87,9 +87,6 @@ public class McpToolProvider implements ToolProvider {
 
     @Override
     public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
-        if (!run.isSubagentRun()) {
-            return List.of();
-        }
         List<McpToolEntity> mcpTools = listReadableEnabledMcpTools(run.ownerId());
         List<ToolDescriptor> descriptors = new ArrayList<>();
         for (McpToolEntity mcpTool : mcpTools) {
@@ -111,7 +108,9 @@ public class McpToolProvider implements ToolProvider {
                             new LlmToolDefinition(
                                     mcpTool.getFunctionName(),
                                     descriptionWithOutput,
-                                    schema)));
+                                    schema),
+                            Boolean.TRUE.equals(mcpTool.getRequiresApproval()),
+                            false));
         }
         return descriptors;
     }
@@ -126,12 +125,19 @@ public class McpToolProvider implements ToolProvider {
             ToolRunView run,
             ToolExecutionContext context,
             boolean isSubagentRun,
-            Set<String> subagentAllowedToolIds) {
+            Set<String> subagentAllowedToolIds,
+            boolean enforceRunPolicy) {
         String name = context.toolName().trim();
         McpToolEntity mcpTool = findReadableEnabledMcpToolByFunctionName(context.ownerId(), name);
         String mcpToolId = mcpTool != null ? mcpTool.getId() : null;
         String toolKind = mcpTool != null ? "mcp" : "builtin";
         boolean mcpApproval = mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
+        if (enforceRunPolicy
+                && !isSubagentRun
+                && !MainAgentToolPolicy.allowsForMainAgent(
+                        mcpToolId, name, mcpApproval, false)) {
+            return ToolProvider.mainAgentForbidden(mcpToolId, toolKind, mcpApproval, name);
+        }
         if (isSubagentRun
                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, mcpToolId, name)) {
             return ToolProvider.subagentForbidden(mcpToolId, toolKind, mcpApproval, name);

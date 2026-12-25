@@ -7,12 +7,13 @@ import java.util.Set;
 /**
  * 主对话 Run 的工具边界。
  *
- * <p>主对话只负责对话、长期记忆、会话上下文与子智能体调度；MCP、知识库、企业技能和沙盒执行均属于子智能体职责，不得下发给主对话。
+ * <p>主对话负责对话、长期记忆、会话上下文与子智能体调度，并直接调用需要人工审批的工具与用户输入工具；其余业务工具仍由子智能体执行。
  */
 public final class MainAgentToolPolicy {
 
     private static final Set<String> ALLOWED_TOOL_IDS = Set.of(
             SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+            BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID,
             BuiltinToolIds.MEMORY_SEARCH_TOOL_ID,
             BuiltinToolIds.MEMORY_SAVE_TOOL_ID,
             BuiltinToolIds.MEMORY_UPDATE_TOOL_ID,
@@ -24,6 +25,7 @@ public final class MainAgentToolPolicy {
 
     private static final Set<String> ALLOWED_FUNCTION_NAMES = Set.of(
             SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME,
+            BuiltinToolIds.REQUEST_USER_INPUT_FUNCTION_NAME,
             "memory_search",
             "memory_save",
             "memory_update",
@@ -39,6 +41,14 @@ public final class MainAgentToolPolicy {
     public static boolean allows(String toolId, String functionName) {
         return (toolId != null && ALLOWED_TOOL_IDS.contains(toolId))
                 || (functionName != null && ALLOWED_FUNCTION_NAMES.contains(functionName));
+    }
+
+    public static boolean allowsForMainAgent(
+            String toolId,
+            String functionName,
+            boolean requiresApproval,
+            boolean approvalWorkflowAccess) {
+        return allows(toolId, functionName) || requiresApproval || approvalWorkflowAccess;
     }
 
     public static boolean allowsName(String toolName) {

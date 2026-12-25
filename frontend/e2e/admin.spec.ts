@@ -57,8 +57,9 @@ test("模型创建表单提交真实字段并更新列表", async ({ page }) => 
   const dialog = page.getByRole("dialog", { name: "创建模型版本" });
   await dialog.getByLabel("版本名称").fill("端到端模型");
   await dialog.getByLabel("模型标识").fill("atlas-e2e");
-  await dialog.getByLabel("HTTPS Base URL").fill("https://llm.example/v1");
-  await dialog.getByLabel("API Key").fill("test-secret-key");
+  await expect(dialog.getByLabel("所属供应商")).toContainText(
+    "端到端供应商",
+  );
 
   const requestPromise = page.waitForRequest(
     (request) =>
@@ -71,10 +72,10 @@ test("模型创建表单提交真实字段并更新列表", async ({ page }) => 
     .click();
   const request = await requestPromise;
   expect(request.postDataJSON()).toMatchObject({
-    api_key: "test-secret-key",
-    base_url: "https://llm.example/v1",
     model: "atlas-e2e",
     name: "端到端模型",
+    protocol: "chat_completions",
+    provider_id: "provider-e2e",
   });
   await expect(dialog).toBeHidden();
   await expect(page.getByText("端到端模型")).toBeVisible();
@@ -204,16 +205,10 @@ test("工具管理页支持按 MCP 服务筛选并更新列表与查询参数", 
   await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
   await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeHidden();
 
-  const allRequestPromise = page.waitForRequest(
-    (request) =>
-      request.method() === "GET" &&
-      new URL(request.url()).pathname === "/api/v1/admin/tools" &&
-      new URL(request.url()).searchParams.get("server_id") === null,
-  );
   await filterSelect.click();
   await page.getByRole("option", { name: "全部 MCP 服务" }).click();
-  await allRequestPromise;
 
+  await expect(page).not.toHaveURL(/server_id=/);
   await expect(page.getByText("后端返回 2 个工具")).toBeVisible();
   await expect(page.getByText("mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")).toBeVisible();
   await expect(page.getByText("mcp__cccccccccccccccccccccccccccccccc")).toBeVisible();
@@ -225,7 +220,7 @@ test("编辑审批摘要模板提交 Thymeleaf 条件与循环表达式", async 
     .getByRole("button", { name: /编辑业务展示：/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
-  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const templateField = dialog.getByLabel("参数摘要模板（必填）");
   await expect(templateField).toHaveValue(
     "将检索「[(${fmt(args['query'])})]」对应的企业知识条目",
   );
@@ -256,7 +251,7 @@ test("工具业务展示弹窗可智能生成审批摘要模板并随保存提�
     .getByRole("button", { name: /编辑业务展示：/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
-  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const templateField = dialog.getByLabel("参数摘要模板（必填）");
   await templateField.fill("");
   const generatedTemplate = "查询 [(${fmt(args['query'])})] 的知识条目";
   let generateCount = 0;
@@ -280,7 +275,7 @@ test("工具业务展示弹窗可智能生成审批摘要模板并随保存提�
         "/api/v1/admin/tools/tool-e2e/generate-approval-summary-template",
   );
   await dialog
-    .getByRole("button", { name: "智能生成" })
+    .getByRole("button", { name: "智能生成参数摘要模板" })
     .click();
   const generateRequest = await generatePromise;
   expect(generateRequest.postData()).toBeNull();
@@ -311,7 +306,7 @@ test("已有模板时智能生成需确认，取消与 Escape 保留原内容", 
     .getByRole("button", { name: /编辑业务展示：/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
-  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const templateField = dialog.getByLabel("参数摘要模板（必填）");
   const originalTemplate = await templateField.inputValue();
   let generateCount = 0;
 
@@ -331,7 +326,7 @@ test("已有模板时智能生成需确认，取消与 Escape 保留原内容", 
     name: "覆盖已有审批摘要模板",
   });
   await dialog
-    .getByRole("button", { name: "智能生成" })
+    .getByRole("button", { name: "智能生成参数摘要模板" })
     .click();
   await expect(confirm).toBeVisible();
   await confirm
@@ -342,7 +337,7 @@ test("已有模板时智能生成需确认，取消与 Escape 保留原内容", 
   expect(generateCount).toBe(0);
 
   await dialog
-    .getByRole("button", { name: "智能生成" })
+    .getByRole("button", { name: "智能生成参数摘要模板" })
     .click();
   await expect(confirm).toBeVisible();
   await page.keyboard.press("Escape");
@@ -352,7 +347,7 @@ test("已有模板时智能生成需确认，取消与 Escape 保留原内容", 
   expect(generateCount).toBe(0);
 
   await dialog
-    .getByRole("button", { name: "智能生成" })
+    .getByRole("button", { name: "智能生成参数摘要模板" })
     .click();
   await expect(confirm).toBeVisible();
   await confirm
@@ -368,7 +363,7 @@ test("智能生成接口失败时展示错误且不覆盖已有模板", async ({
     .getByRole("button", { name: /编辑业务展示：/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "编辑工具业务展示" });
-  const templateField = dialog.getByLabel("审批摘要模板（可选）");
+  const templateField = dialog.getByLabel("参数摘要模板（必填）");
   const originalTemplate = await templateField.inputValue();
 
   await page.route(
@@ -385,7 +380,7 @@ test("智能生成接口失败时展示错误且不覆盖已有模板", async ({
   );
 
   await dialog
-    .getByRole("button", { name: "智能生成" })
+    .getByRole("button", { name: "智能生成参数摘要模板" })
     .click();
   const confirm = page.getByRole("alertdialog", {
     name: "覆盖已有审批摘要模板",

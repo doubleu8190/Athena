@@ -21,6 +21,7 @@ import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.enums.ExecutionMessageRole;
+import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
@@ -85,7 +86,7 @@ class SubagentRoundPgIntegrationTest {
     void timeoutRollsBackAndCanRetryWhenChildCleanupFails() throws Exception {
         withDatabase(fixture -> {
             String childId = dispatch(fixture).subRunIds().getFirst();
-            fixture.jdbc().update("UPDATE runs SET status = 'waiting_for_approval' WHERE id = ?", childId);
+            fixture.jdbc().update("UPDATE runs SET status = 'waiting_for_user_action' WHERE id = ?", childId);
             fixture.jdbc().update(
                     "UPDATE runs SET execution_deadline_at = clock_timestamp() - INTERVAL '1 second' WHERE id = 'parent'");
             fixture.jdbc().execute("""
@@ -95,7 +96,7 @@ class SubagentRoundPgIntegrationTest {
             assertThatThrownBy(() -> fixture.scheduler().failTimedOutRuns())
                     .isInstanceOf(org.springframework.dao.DataAccessException.class);
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.RUNNING);
-            assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.WAITING_FOR_APPROVAL);
+            assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.WAITING_FOR_USER_ACTION);
             assertThat(fixture.calls().selectById("dispatch").getStatus()).isEqualTo(RunToolCallStatus.EXECUTING);
 
             fixture.jdbc().execute("ALTER TABLE runs DROP CONSTRAINT test_child_cancellation");
@@ -198,7 +199,7 @@ class SubagentRoundPgIntegrationTest {
             assertThat(fixture.tools().executeRound(
                     parent, round, new ArrayList<>(), 0, ToolOptions.DEFAULT,
                     ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults())))
-                    .isEqualTo(ToolRoundOutcome.WAITING_FOR_APPROVAL);
+                    .isEqualTo(ToolRoundOutcome.WAITING_FOR_USER_ACTION);
             assertThat(fixture.calls().selectApprovedCalls("parent"))
                     .extracting(RunToolCallEntity::getProtocolToolCallId).containsExactly("regular");
             assertThat(fixture.calls().selectPendingApprovals("parent"))
@@ -250,7 +251,7 @@ class SubagentRoundPgIntegrationTest {
     private static PreDispatchOutcome dispatch(Fixture fixture) {
         RunEntity parent = fixture.runs().claimNextQueuedRun("worker_old", 1, 60);
         ModelSnapshot snapshot = new ModelSnapshot(
-                "profile", "provider", "openai_compatible", LlmProtocol.CHAT_COMPLETIONS,
+                "profile", "provider", "standard_openai", LlmProtocol.CHAT_COMPLETIONS,
                 "测试配置", "test-model", "测试", false, 1, 8192,
                 TokenizerEncoding.CL100K_BASE, true, true, false, 512, 10, 60, 1, 0.0);
         parent.setModelSnapshot(snapshot);
@@ -322,6 +323,7 @@ class SubagentRoundPgIntegrationTest {
             List.of(
                     RunMapper.class, RunToolCallMapper.class, RunEventMapper.class,
                     RunInputRequestMapper.class, RunReasoningMapper.class, RunSnapshotMapper.class, ExecutionMessageMapper.class,
+                    ConversationMessageMapper.class,
                     SessionMapper.class, LlmModelProfileVersionMapper.class, LlmProviderMapper.class)
                     .forEach(configuration::addMapper);
             var factory = new MybatisSqlSessionFactoryBean();
@@ -390,14 +392,14 @@ class SubagentRoundPgIntegrationTest {
                     INSERT INTO llm_providers(
                         id,name,driver_key,base_url,api_key_ciphertext,api_key_nonce,
                         api_key_encryption_key_version,enabled,created_at,updated_at)
-                    VALUES('provider','测试供应商','openai_compatible','http://localhost',?,?,?,true,now(),now())
+                    VALUES('provider','测试供应商','standard_openai','http://localhost',?,?,?,true,now(),now())
                     """, secrets.ciphertext(), secrets.nonce(), secrets.keyVersion());
             jdbc.update("""
                     INSERT INTO llm_model_profile_versions(
-                        id,provider_id,name,protocol,model,context_window_tokens,tokenizer_encoding,
+                        id,provider_id,name,protocol,base_url,model,context_window_tokens,tokenizer_encoding,
                         max_output_tokens,request_timeout_seconds,execution_timeout_seconds,max_concurrency,
                         created_at,updated_at)
-                    VALUES('profile','provider','测试','chat_completions','test-model',
+                    VALUES('profile','provider','测试','chat_completions','http://localhost','test-model',
                            8192,'cl100k_base',512,10,60,1,now(),now())
                     """);
             jdbc.update("""
@@ -446,7 +448,11 @@ class SubagentRoundPgIntegrationTest {
 
         @Override
         public PreparedToolCall prepare(
-                ToolRunView run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
+                ToolRunView run,
+                ToolExecutionContext context,
+                boolean subagent,
+                Set<String> allowedTools,
+                boolean enforceRunPolicy) {
             return PreparedToolCall.ready(
                     context.toolName(), "test_tool", "builtin", "memory_delete".equals(context.toolName()), false,
                     ToolExecutionBridge.ToolInterceptTarget.BUILTIN, Map.of(), null,

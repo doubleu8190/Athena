@@ -107,7 +107,7 @@ class RunStreamServiceTest {
                             "sub_1",
                             "ses_1",
                             "usr_1",
-                            RunStatus.WAITING_FOR_APPROVAL,
+                            RunStatus.WAITING_FOR_USER_ACTION,
                             1,
                             "run_parent",
                             null,
@@ -197,7 +197,7 @@ class RunStreamServiceTest {
     }
 
     @Test
-    void streamBatchEmitsDeltasWithVersionedCursorsAndReplaysPersistedEventsInDbOrder()
+    void streamBatchEmitsCurrentEpochDeltasAndIgnoresStaleOrLegacyEventRecords()
             throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_sse_xread",
@@ -260,13 +260,12 @@ class RunStreamServiceTest {
                                             session, List.of(textRec, staleRec, eventRec));
                     assertFalse(result.needRebootstrap());
                     assertFalse(result.hasMore());
-                    assertEquals(2, frames.size());
-                    assertEquals(4L, session.cursor);
+                    assertEquals(1, frames.size());
+                    assertEquals(3L, session.cursor);
                     assertEquals("102-0", session.lastRedisId);
                     assertTrue(frames.get(0).contains("v1:strminst_1:100-0"));
                     assertTrue(frames.get(0).contains("\"delta_sequence\":1"));
-                    assertTrue(frames.get(1).contains("event:run_event"));
-                    assertTrue(frames.get(1).contains("\"sequence\":4"));
+                    assertTrue(frames.get(0).contains("你好"));
                 });
     }
 
@@ -341,7 +340,7 @@ class RunStreamServiceTest {
     }
 
     @Test
-    void streamBatchSkipsDuplicateRunEventReplayWhenCursorAlreadyAdvanced() throws Exception {
+    void streamBatchLeavesPersistedEventCursorToDatabaseReplay() throws Exception {
         RunIntegrationTestSupport.withIsolatedPg(
                 "run_sse_dedup",
                 ctx -> {
@@ -389,8 +388,8 @@ class RunStreamServiceTest {
                                     .processStreamBatch(session, List.of(eventRec4, eventRec5));
                     assertFalse(result.needRebootstrap());
                     assertFalse(result.hasMore());
-                    assertEquals(2, frames.size());
-                    assertEquals(5L, session.cursor);
+                    assertEquals(0, frames.size());
+                    assertEquals(3L, session.cursor);
                 });
     }
 
@@ -468,7 +467,7 @@ class RunStreamServiceTest {
                             "msg_main_1",
                             "ses_1",
                             "user",
-                            1L,
+                            3L,
                             "[{\"type\":\"text\",\"text\":\"主会话消息不应泄露到子流快照\"}]",
                             "run_parent",
                             now);

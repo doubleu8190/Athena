@@ -22,7 +22,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 class RunEventPublisherTest {
 
     @Test
-    void publish_insertsEventAndAppendsToStreamOrDefersUntilAfterCommit() throws Exception {
+    void publish_persistsEventsInDatabaseWithoutAppendingLegacyStreamEntries() throws Exception {
         RunIntegrationTestSupport.withIsolatedPgAndRedis(
                 "run_evt_pub",
                 ctx -> {
@@ -55,8 +55,7 @@ class RunEventPublisherTest {
                             ctx.redis()
                                     .opsForStream()
                                     .range(RunStreamProtocol.streamKey(runId), Range.unbounded());
-                    assertThat(entries1).hasSize(1);
-                    assertThat(entries1.get(0).getValue().get("sequence")).isEqualTo("1");
+                    assertThat(entries1).isEmpty();
 
                     // 活跃事务内发布：提交前 Redis Stream 不增加，提交后追加
                     ctx.transactionTemplate()
@@ -77,15 +76,17 @@ class RunEventPublisherTest {
                                                         .range(
                                                                 RunStreamProtocol.streamKey(runId),
                                                                 Range.unbounded());
-                                        assertThat(midEntries).hasSize(1);
+                                        assertThat(midEntries).isEmpty();
                                     });
 
                     List<MapRecord<String, Object, Object>> entries2 =
                             ctx.redis()
                                     .opsForStream()
                                     .range(RunStreamProtocol.streamKey(runId), Range.unbounded());
-                    assertThat(entries2).hasSize(2);
-                    assertThat(entries2.get(1).getValue().get("sequence")).isEqualTo("2");
+                    assertThat(entries2).isEmpty();
+                    assertThat(ctx.runEventMapper().listAfterSequence(runId, "sess_1", 0L, 10))
+                            .extracting(RunEventEntity::getSequence)
+                            .containsExactly(1L, 2L);
                 });
     }
 

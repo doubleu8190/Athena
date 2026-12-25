@@ -24,9 +24,10 @@ const ADMIN = {
 };
 
 interface ModelFixture {
-  base_url: string;
+  base_url: string | null;
   context_window_tokens: number;
   created_at: string;
+  driver_key: string;
   enabled: boolean;
   execution_timeout_seconds: number;
   id: string;
@@ -35,6 +36,9 @@ interface ModelFixture {
   model: string;
   name: string;
   protocol: string;
+  provider_enabled: boolean;
+  provider_id: string;
+  provider_name: string;
   request_timeout_seconds: number;
   scenario_description: string | null;
   scenario_label: string | null;
@@ -47,6 +51,24 @@ interface ModelFixture {
   updated_at: string;
   version: number;
   visible_to_users: boolean;
+}
+
+interface ProviderFixture {
+  base_url: string | null;
+  catalog_base_url: string | null;
+  created_at: string;
+  driver_display_name: string;
+  driver_key: string;
+  enabled: boolean;
+  enabled_models: number;
+  id: string;
+  last_sync_error: string | null;
+  last_sync_status: string | null;
+  last_synced_at: string | null;
+  name: string;
+  total_models: number;
+  updated_at: string;
+  version: number;
 }
 
 interface McpFixture {
@@ -73,10 +95,9 @@ interface ToolFixture {
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown>;
   function_name: string;
-  parameter_labels: Record<string, string>;
   remote_name: string;
   requires_approval: boolean;
-  result_labels: Record<string, string>;
+  result_summary_template: string | null;
   server_id: string;
   tool_id: string;
 }
@@ -104,6 +125,7 @@ interface SubagentFixture {
 interface FixtureState {
   mcpServers: McpFixture[];
   models: ModelFixture[];
+  providers: ProviderFixture[];
   subagents: SubagentFixture[];
   tools: ToolFixture[];
 }
@@ -117,13 +139,19 @@ function json(route: Route, body: unknown, status = 200) {
 }
 
 function makeModel(body: Record<string, unknown>): ModelFixture {
+  const providerId = String(body.provider_id ?? "provider-e2e");
   return {
     ...(body as Omit<
       ModelFixture,
+      | "base_url"
       | "created_at"
+      | "driver_key"
       | "enabled"
       | "id"
       | "protocol"
+      | "provider_enabled"
+      | "provider_id"
+      | "provider_name"
       | "scenario_description"
       | "scenario_label"
       | "supports_vision"
@@ -131,10 +159,15 @@ function makeModel(body: Record<string, unknown>): ModelFixture {
       | "version"
       | "visible_to_users"
     >),
+    base_url: "https://llm.example.com/v1",
     created_at: NOW,
+    driver_key: "standard_openai",
     enabled: true,
     id: "model-e2e",
     protocol: "chat_completions",
+    provider_enabled: true,
+    provider_id: providerId,
+    provider_name: "端到端供应商",
     scenario_description:
       (body.scenario_description as string | null | undefined) ??
       "日常公文起草与通用企业问答",
@@ -157,6 +190,25 @@ export async function installAdminFixtures(
   const state: FixtureState = {
     mcpServers: [],
     models: [],
+    providers: [
+      {
+        base_url: "https://llm.example.com/v1",
+        catalog_base_url: null,
+        created_at: NOW,
+        driver_display_name: "OpenAI 标准协议",
+        driver_key: "standard_openai",
+        enabled: true,
+        enabled_models: 0,
+        id: "provider-e2e",
+        last_sync_error: null,
+        last_sync_status: null,
+        last_synced_at: null,
+        name: "端到端供应商",
+        total_models: 0,
+        updated_at: NOW,
+        version: 1,
+      },
+    ],
     subagents: [
       {
         allowed_tool_ids: ["tool-e2e"],
@@ -188,10 +240,9 @@ export async function installAdminFixtures(
         input_schema: { type: "object" },
         output_schema: { type: "object" },
         function_name: "mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-        parameter_labels: { query: "检索关键词" },
         remote_name: "knowledge_search",
         requires_approval: false,
-        result_labels: {},
+        result_summary_template: "已返回企业知识检索结果",
         server_id: "mcp-e2e",
         tool_id: "tool-e2e",
       },
@@ -258,6 +309,28 @@ export async function installAdminFixtures(
           },
         ],
       });
+    }
+    if (
+      path === "/api/v1/admin/llm/provider-drivers" &&
+      method === "GET"
+    ) {
+      return json(route, {
+        items: [
+          {
+            auth_hint: "使用供应商提供的 API Key。",
+            default_base_urls: {},
+            default_catalog_base_url: null,
+            default_protocol: "chat_completions",
+            display_name: "OpenAI 标准协议",
+            key: "standard_openai",
+            requires_base_url: true,
+            supported_protocols: ["chat_completions"],
+          },
+        ],
+      });
+    }
+    if (path === "/api/v1/admin/llm/providers" && method === "GET") {
+      return json(route, { items: state.providers });
     }
     if (
       path === "/api/v1/admin/llm/model-profiles" &&
@@ -360,6 +433,20 @@ export async function installAdminFixtures(
         page_size: Number(url.searchParams.get("page_size") ?? 20),
         total: filtered.length,
       });
+    }
+    if (
+      path ===
+        "/api/v1/admin/tools/tool-e2e/generate-approval-summary-template" &&
+      method === "POST"
+    ) {
+      return json(route, { template: "查询 [(${fmt(args['query'])})]" });
+    }
+    if (
+      path ===
+        "/api/v1/admin/tools/tool-e2e/generate-result-summary-template" &&
+      method === "POST"
+    ) {
+      return json(route, { template: "查询结果：[(${fmt(result['total'])})]" });
     }
     if (
       path === "/api/v1/admin/subagents/available-tools" &&

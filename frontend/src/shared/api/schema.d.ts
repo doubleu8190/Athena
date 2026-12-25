@@ -1837,7 +1837,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{session_id}/runs/{run_id}/input-requests/{input_request_id}/answer": {
+    "/api/v1/sessions/{session_id}/runs/{run_id}/interactions/submit": {
         parameters: {
             query?: never;
             header?: never;
@@ -1847,10 +1847,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Answer Input
-         * @description 回答指定输入请求；命令幂等键与输入请求 ID 分开传递。
+         * Submit Interactions
+         * @description 一次性原子提交当前挂起轮次的全部用户交互决策（工具审批与补充输入）。
          */
-        post: operations["answer_input_api_v1_sessions__session_id__runs__run_id__input_requests__input_request_id__answer_post"];
+        post: operations["submit_interactions_api_v1_sessions__session_id__runs__run_id__interactions_submit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1937,26 +1937,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decide Tool Approval
-         * @description Approve or reject one persisted call without resubmitting arguments.
-         */
-        post: operations["decide_tool_approval_api_v1_sessions__session_id__runs__run_id__tool_calls__call_id__approval_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
+
     "/api/v1/skills": {
         parameters: {
             query?: never;
@@ -3439,14 +3420,68 @@ export interface components {
             /** Name */
             name?: string | null;
         };
-        /** RunAnswerRequest */
-        RunAnswerRequest: {
-            /** Input File Ids */
-            input_file_ids?: string[];
-            /** Request Id */
-            request_id: string;
+        /**
+         * PendingInteractionType
+         * @enum {string}
+         */
+        PendingInteractionType: "tool_approval" | "user_input";
+        /** PendingInputPayloadResponse */
+        PendingInputPayloadResponse: {
+            /** Input Request Id */
+            input_request_id: string;
+            /** Question Message Id */
+            question_message_id: string;
+            /** Question Text */
+            question_text: string;
+            /** Options */
+            options: string[];
+            /** Allow Multiple */
+            allow_multiple: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** RunPendingInteractionResponse */
+        RunPendingInteractionResponse: {
+            /** Id */
+            id: string;
+            type: components["schemas"]["PendingInteractionType"];
+            /** Protocol Tool Call Id */
+            protocol_tool_call_id: string | null;
+            /** Tool Name */
+            tool_name: string;
+            approval_payload: components["schemas"]["RunPendingToolApprovalResponse"] | null;
+            input_payload: components["schemas"]["PendingInputPayloadResponse"] | null;
+        };
+        /** ToolApprovalDecisionItem */
+        ToolApprovalDecisionItem: {
+            /** Call Id */
+            call_id: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /** Expected Script Sha256 */
+            expected_script_sha256?: string | null;
+        };
+        /** UserInputAnswerItem */
+        UserInputAnswerItem: {
+            /** Input Request Id */
+            input_request_id: string;
             /** Text */
             text: string;
+        };
+        /** RunInteractionsSubmitRequest */
+        RunInteractionsSubmitRequest: {
+            /** Request Id */
+            request_id: string;
+            /** Approvals */
+            approvals?: components["schemas"]["ToolApprovalDecisionItem"][];
+            /** Inputs */
+            inputs?: components["schemas"]["UserInputAnswerItem"][];
         };
         /** RunAttemptUsageResponse */
         RunAttemptUsageResponse: {
@@ -3634,6 +3669,8 @@ export interface components {
             parent_run_id: string | null;
             /** Parent Protocol Tool Call Id */
             parent_protocol_tool_call_id: string | null;
+            /** Pending Interactions */
+            pending_interactions: components["schemas"]["RunPendingInteractionResponse"][];
             /** Pending Approvals */
             pending_approvals: components["schemas"]["RunPendingToolApprovalResponse"][];
             pending_input: components["schemas"]["RunInputRequestResponse"] | null;
@@ -3725,7 +3762,7 @@ export interface components {
          * @description Run 生命周期状态。
          * @enum {string}
          */
-        RunStatus: "queued" | "running" | "waiting_for_input" | "waiting_for_approval" | "waiting_for_subagents" | "cancelling" | "completed" | "failed" | "cancelled";
+        RunStatus: "queued" | "running" | "waiting_for_user_action" | "waiting_for_subagents" | "cancelling" | "completed" | "failed" | "cancelled";
         /** RunSubmitRequest */
         RunSubmitRequest: {
             /** Input File Ids */
@@ -3740,18 +3777,6 @@ export interface components {
             skill_ids?: string[];
             /** Text */
             text: string;
-        };
-        /** RunToolApprovalRequest */
-        RunToolApprovalRequest: {
-            /**
-             * Decision
-             * @enum {string}
-             */
-            decision: "approve" | "reject";
-            /** Expected Script Sha256 */
-            expected_script_sha256?: string | null;
-            /** Request Id */
-            request_id: string;
         };
         /** SafeSandboxApprovalProjectionResponse */
         SafeSandboxApprovalProjectionResponse: {
@@ -4576,6 +4601,8 @@ export interface components {
             task_summary: string;
             /** Total Tool Count */
             total_tool_count?: number;
+            /** Pending Interactions */
+            pending_interactions?: components["schemas"]["RunPendingInteractionResponse"][];
         };
         /**
          * SubagentUpdateRequest
@@ -9049,12 +9076,11 @@ export interface operations {
             };
         };
     };
-    answer_input_api_v1_sessions__session_id__runs__run_id__input_requests__input_request_id__answer_post: {
+    submit_interactions_api_v1_sessions__session_id__runs__run_id__interactions_submit_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                input_request_id: string;
                 run_id: string;
                 session_id: string;
             };
@@ -9062,7 +9088,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunAnswerRequest"];
+                "application/json": components["schemas"]["RunInteractionsSubmitRequest"];
             };
         };
         responses: {
@@ -9222,43 +9248,7 @@ export interface operations {
             };
         };
     };
-    decide_tool_approval_api_v1_sessions__session_id__runs__run_id__tool_calls__call_id__approval_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                call_id: string;
-                run_id: string;
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunToolApprovalRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
+
     list_skills_api_v1_skills_get: {
         parameters: {
             query?: never;

@@ -27,17 +27,18 @@ import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { useRunToolCalls } from "./hooks";
 import { useLiveReasoning } from "./LiveReasoningContext";
-import { messageText, type PendingSubagentInput } from "./model";
+import { messageText, type ToolApprovalDecisionItem, type UserInputAnswerItem } from "./model";
 import {
   SessionComposer,
   type SessionComposerHandle,
 } from "./SessionComposer";
+import {
+  InteractionDockCard,
+  type InteractionDockGroup,
+} from "./InteractionDockCard";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
 import { SubagentDetailDrawer } from "./SubagentDetailDrawer";
-import { SubagentApprovalPanel, subagentInputKey } from "./SubagentHitlPanels";
-import { ToolApprovalPanel } from "./ToolApprovalPanel";
 import { useSessionChatController } from "./useSessionChatController";
-import { WaitingInputBanner } from "./WaitingInputBanner";
 
 interface SessionWorkbenchProps {
   session: Session | null;
@@ -170,11 +171,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   });
 
   const {
-    activeSubagentInput,
-    approvalErrors,
     autoScrollRequest,
-    busyApprovalIds,
-    busySubagentApprovalKeys,
     canSendWithoutDraft,
     closeRetryDialog,
     commandError,
@@ -182,21 +179,20 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     commandPending,
     currentRunId,
     currentRunModelLabel,
-    handleApproval,
+    focusedDockRunId,
     handleCancel,
     handleLoadMoreMessages,
-    handleQuickSubagentAnswer,
     handleRetry,
     handleRetryMessages,
-    handleSubagentApproval,
     handleSubmit,
+    handleSubmitMainInteractions,
+    handleSubmitSubagentInteractions,
     handoffUploads,
+    hasPendingInteractions,
     initialDraft,
+    interactionDockGroups,
     isActive,
     isLatestRun,
-    isTargetedSubagentAnswer,
-    isWaitingApproval,
-    isWaitingInput,
     isWaitingSubagents,
     knowledgeBaseIds,
     latestRunsIsError,
@@ -205,9 +201,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     messagesQuery,
     modelProfileId,
     openRetryDialog,
-    pendingSubagentApprovals,
-    pendingSubagentInputs,
-    questionText,
     refetchLatestRuns,
     refetchRunDetails,
     retryError,
@@ -218,19 +211,18 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     runDetailsIsError,
     selectedFileIds,
     selectedSkillIds,
-    streamEvents,
     sending,
+    setFocusedDockRunId,
     setHasBlockingUploads,
     setHandoffUploads,
     setKnowledgeBaseIds,
     setModelProfileId,
     setSelectedFileIds,
     setSelectedSkillIds,
-    setSelectedSubagentInputKey,
     status,
     stopping,
+    streamEvents,
     streamNotice,
-    subagentApprovalErrors,
     subagentTasks,
     terminalMessageFailure,
     transientText,
@@ -247,30 +239,34 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     return triggerMessage ? messageText(triggerMessage).trim() || null : null;
   }, [messages, run?.trigger_message_id]);
 
-  // 稳定回调保证 ChatMessageList、WaitingInputBanner 与历史 MessageRow 保持记忆化隔离。
+  // 稳定回调保证 ChatMessageList、InteractionDockCard 与历史 MessageRow 保持记忆化隔离。
   const handleEditResend = useCallback((text: string) => {
     composerRef.current?.fillDraft(text);
   }, []);
 
-  const handleSelectSubagentInput = useCallback(
-    (item: PendingSubagentInput) => {
-      setSelectedSubagentInputKey(subagentInputKey(item));
-    },
-    [setSelectedSubagentInputKey],
-  );
-
-  const pendingSubagentInputsRef = useRef(pendingSubagentInputs);
-  pendingSubagentInputsRef.current = pendingSubagentInputs;
   const handleJumpToSubagentInput = useCallback(
     (subRunId: string) => {
-      const matched = pendingSubagentInputsRef.current.find(
-        (item) => item.sub_run_id === subRunId,
-      );
-      if (matched) {
-        setSelectedSubagentInputKey(subagentInputKey(matched));
-      }
+      setFocusedDockRunId(subRunId);
     },
-    [setSelectedSubagentInputKey],
+    [setFocusedDockRunId],
+  );
+
+  const handleDockFocusConsumed = useCallback(() => {
+    setFocusedDockRunId(null);
+  }, [setFocusedDockRunId]);
+
+  const handleSubmitDockGroup = useCallback(
+    (
+      group: InteractionDockGroup,
+      approvals: ToolApprovalDecisionItem[],
+      inputs: UserInputAnswerItem[],
+    ) => {
+      if (group.sourceKind === "main") {
+        return handleSubmitMainInteractions(approvals, inputs);
+      }
+      return handleSubmitSubagentInteractions(group.runId, approvals, inputs);
+    },
+    [handleSubmitMainInteractions, handleSubmitSubagentInteractions],
   );
 
   // 仅当最新一轮失败，或已取消且当前消息分页包含触发提问文本时，助手消息才展示「重新执行」快捷操作。
@@ -447,20 +443,12 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   ]);
 
   const footerSlot = useMemo(() => {
-    const showMainApprovals = isWaitingApproval && Boolean(run);
-    const showSubagentApprovals = pendingSubagentApprovals.length > 0;
     const showFailedCard = status === "failed" && Boolean(run);
     const showCancelledCard = status === "cancelled" && Boolean(run);
     const showActiveRetryWarning =
       !showFailedCard && Boolean(run?.retry_warning?.trim());
 
-    if (
-      !showMainApprovals &&
-      !showSubagentApprovals &&
-      !showFailedCard &&
-      !showCancelledCard &&
-      !showActiveRetryWarning
-    ) {
+    if (!showFailedCard && !showCancelledCard && !showActiveRetryWarning) {
       return null;
     }
 
@@ -472,27 +460,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
             description={run.retry_warning.trim()}
             role="note"
             variant="warning"
-          />
-        ) : null}
-
-        {showSubagentApprovals ? (
-          <SubagentApprovalPanel
-            approvals={pendingSubagentApprovals}
-            busyKeys={busySubagentApprovalKeys}
-            errors={subagentApprovalErrors}
-            onDecision={handleSubagentApproval}
-            sessionId={sessionId}
-          />
-        ) : null}
-
-        {showMainApprovals && run ? (
-          <ToolApprovalPanel
-            approvals={run.pending_approvals}
-            busyCallIds={busyApprovalIds}
-            decisionPending={commandPending}
-            errors={approvalErrors}
-            onDecision={handleApproval}
-            sessionId={sessionId}
           />
         ) : null}
 
@@ -533,23 +500,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         ) : null}
       </div>
     );
-  }, [
-    approvalErrors,
-    busyApprovalIds,
-    busySubagentApprovalKeys,
-    commandPending,
-    handleApproval,
-    handleSubagentApproval,
-    isLatestRun,
-    isWaitingApproval,
-    openRetryDialog,
-    pendingSubagentApprovals,
-    run,
-    sessionId,
-    status,
-    subagentApprovalErrors,
-    triggerMessageText,
-  ]);
+  }, [commandPending, isLatestRun, openRetryDialog, run, status, triggerMessageText]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
@@ -598,17 +549,15 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         transientUnfinished={transientUnfinished}
       />
 
-      {/* 底部固定吸底区：澄清问答引导条 + 命令反馈 + 一体化输入器。 */}
+      {/* 底部固定吸底区：统一停靠交互卡片（审批/用户输入） + 命令反馈 + 一体化输入器。 */}
       <div className="shrink-0 bg-canvas">
         <div className="mx-auto w-full max-w-[780px] px-4 pt-1 pb-3 sm:px-6">
-          <WaitingInputBanner
-            activeSubagentInput={activeSubagentInput}
-            isWaitingMainInput={isWaitingInput && Boolean(run)}
-            mainQuestionText={questionText}
-            onSelectSubagentInput={handleSelectSubagentInput}
-            onSubmitSubagentAnswer={handleQuickSubagentAnswer}
-            pendingSubagentInputs={pendingSubagentInputs}
-            submitting={sending || commandPending}
+          <InteractionDockCard
+            focusedRunId={focusedDockRunId}
+            groups={interactionDockGroups}
+            onFocusConsumed={handleDockFocusConsumed}
+            onSubmitGroup={handleSubmitDockGroup}
+            sessionId={sessionId}
           />
 
           {commandNotice ? (
@@ -624,16 +573,14 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
           ) : null}
 
           <SessionComposer
-            activeSubagentInput={activeSubagentInput}
             canSendWithoutDraft={canSendWithoutDraft}
             commandPending={commandPending}
+            hasPendingInteractions={hasPendingInteractions}
             hasProjectContext={Boolean(session?.project_id)}
             hasRun={Boolean(run)}
             initialDraft={initialDraft}
             initialPendingUploads={handoffUploads}
             isActive={isActive}
-            isTargetedSubagentAnswer={isTargetedSubagentAnswer}
-            isWaitingInput={isWaitingInput}
             isWaitingSubagents={isWaitingSubagents}
             knowledgeBaseIds={knowledgeBaseIds}
             modelProfileId={modelProfileId}

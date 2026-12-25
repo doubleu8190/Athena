@@ -453,6 +453,7 @@ export function AdminSkillMarkdownMetaFields({
             </div>
           ) : scope === "department" && ownerDepartmentId.trim() ? (
             <VisibilityGrantsEditor
+              allowUserTarget={superAdmin}
               defaultIncludeSubdepartments={defaultOwnerIncludeSub}
               departments={superAdmin ? activeOrgDepartments : undefined}
               departmentsError={superAdmin ? orgDepartmentsError : false}

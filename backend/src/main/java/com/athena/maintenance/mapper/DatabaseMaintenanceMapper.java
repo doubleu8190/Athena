@@ -61,8 +61,8 @@ public interface DatabaseMaintenanceMapper {
                         + "  AND NOT EXISTS ("
                         + "      SELECT 1 FROM runs r "
                         + "      WHERE r.session_id = s.id "
-                        + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
+                        + "        AND r.status IN ('queued', 'running', 'waiting_for_user_action', "
+                        + "'waiting_for_subagents', 'cancelling')"
                         + "  ) "
                         + "ORDER BY s.deleted_at ASC "
                         + "LIMIT #{limit}")
@@ -78,8 +78,8 @@ public interface DatabaseMaintenanceMapper {
                         + "  AND NOT EXISTS ("
                         + "      SELECT 1 FROM runs r "
                         + "      WHERE r.session_id = s.id "
-                        + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
+                        + "        AND r.status IN ('queued', 'running', 'waiting_for_user_action', "
+                        + "'waiting_for_subagents', 'cancelling')"
                         + "  ) "
                         + "ORDER BY s.created_at ASC "
                         + "LIMIT #{limit}")

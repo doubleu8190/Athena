@@ -21,15 +21,32 @@ class MainAgentToolPolicyTest {
                 "builtin_tool_call_result_get", "get_tool_call_result"));
         assertTrue(MainAgentToolPolicy.allows("builtin_dispatch_subagents", "dispatch_subagents"));
         assertTrue(MainAgentToolPolicy.allowsName("dispatch_subagents"));
+        assertTrue(MainAgentToolPolicy.allows(
+                "builtin_request_user_input", "request_user_input"));
+        assertTrue(MainAgentToolPolicy.allowsName("request_user_input"));
     }
 
     @Test
-    void rejectsBusinessToolsAndUnknownTools() {
+    void allowsApprovalAndInteractionToolsWithoutOpeningOrdinaryBusinessTools() {
+        assertTrue(MainAgentToolPolicy.allowsForMainAgent(
+                "builtin_sandbox_execute", "sandbox_execute", true, false));
+        assertTrue(MainAgentToolPolicy.allowsForMainAgent(
+                "mcp_tool_1", "mcp__crm_update_customer", true, false));
+        assertTrue(MainAgentToolPolicy.allowsForMainAgent(
+                "builtin_skill_load", "skill_load", false, true));
+        assertTrue(MainAgentToolPolicy.allowsForMainAgent(
+                "builtin_skill_execute", "skill_execute", true, true));
+        assertFalse(MainAgentToolPolicy.allowsForMainAgent(
+                "builtin_sandbox_execute", "sandbox_execute", false, false));
+        assertFalse(MainAgentToolPolicy.allowsForMainAgent(
+                "mcp_tool_1", "mcp__crm_query_customer", false, false));
         assertFalse(MainAgentToolPolicy.allows("builtin_knowledge_search", "knowledge_search"));
         assertFalse(MainAgentToolPolicy.allows("builtin_skill_load", "skill_load"));
         assertFalse(MainAgentToolPolicy.allows("builtin_skill_read_resource", "skill_read_resource"));
         assertFalse(MainAgentToolPolicy.allows("builtin_skill_execute", "skill_execute"));
         assertFalse(MainAgentToolPolicy.allows("builtin_sandbox_execute", "sandbox_execute"));
+        assertFalse(MainAgentToolPolicy.allowsForMainAgent(
+                "builtin_knowledge_search", "knowledge_search", false, false));
         assertFalse(MainAgentToolPolicy.allows("tool_1", "mcp__crm_query_customer"));
         assertFalse(MainAgentToolPolicy.allowsName("mcp__crm_query_customer"));
         assertFalse(MainAgentToolPolicy.allowsName("unknown_tool"));

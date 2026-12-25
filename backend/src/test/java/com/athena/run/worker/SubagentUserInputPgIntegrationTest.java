@@ -26,16 +26,24 @@ import com.athena.run.RunIntegrationTestSupport.RunContext;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.athena.run.entity.RunEventEntity;
 import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.PendingInteractionType;
+import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunInputRequestStatus;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels.PendingSubagentInputResponse;
-import com.athena.run.model.RunModels.RunAnswerRequest;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
-import com.athena.run.model.RunModels.RunToolApprovalRequest;
+import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
+import com.athena.run.model.RunModels.UserInputAnswerItem;
+import com.athena.web.DomainException;
+import org.springframework.http.HttpStatus;
 import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
@@ -225,7 +233,7 @@ class SubagentUserInputPgIntegrationTest {
 
     @Test
     void subagentRequestUserInputSuspendsWithOptionsAndResumesViaSnapshotAndToolResult() throws Exception {
-        assertFalse(MainAgentToolPolicy.allows(
+        assertTrue(MainAgentToolPolicy.allows(
                 BuiltinToolIds.REQUEST_USER_INPUT_TOOL_ID, BuiltinToolIds.REQUEST_USER_INPUT_FUNCTION_NAME));
 
         RunIntegrationTestSupport.withIsolatedPgAndRedis("sub_uinput_e2e", ctx -> {
@@ -250,7 +258,7 @@ class SubagentUserInputPgIntegrationTest {
             executor.execute(ctx.runMapper().selectById("sub_1"), false);
 
             RunEntity waitingSub = ctx.runMapper().selectById("sub_1");
-            assertEquals(RunStatus.WAITING_FOR_INPUT, waitingSub.getStatus());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, waitingSub.getStatus());
 
             RunInputRequestEntity req = ctx.runInputRequestMapper().selectPendingByRunId("sub_1");
             assertNotNull(req);
@@ -272,9 +280,12 @@ class SubagentUserInputPgIntegrationTest {
             assertTrue(mainMessages.stream().noneMatch(m -> m.getId().equals(req.getQuestionMessageId())));
             assertTrue(ctx.contextSnapshotStore().load("sub_1").isPresent());
 
-            ctx.runService().answerInputRequest(
-                    "ses_1", "usr_1", "sub_1", req.getId(),
-                    new RunAnswerRequest("req_ans_1", "Q1、Q2", List.of()));
+            ctx.runService().submitInteractions(
+                    "ses_1", "usr_1", "sub_1",
+                    new RunInteractionsSubmitRequest(
+                            "req_ans_1",
+                            List.of(),
+                            List.of(new UserInputAnswerItem(req.getId(), "Q1、Q2"))));
 
             RunEntity queuedSub = ctx.runMapper().selectById("sub_1");
             assertEquals(RunStatus.QUEUED, queuedSub.getStatus());
@@ -321,6 +332,123 @@ class SubagentUserInputPgIntegrationTest {
     }
 
     @Test
+    void mainRunDirectMixedInteractionSuspendsAndResumesAtomically() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis("main_direct_interactions", ctx -> {
+            AuthContext admin = RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+            RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+            ModelProfileResponse profile = RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+
+            RunResponse created = ctx.runService().createRun(
+                    "ses_1", "usr_1", "auth_main_direct",
+                    new RunSubmitRequest(
+                            "req_main_direct_create", "请直接确认写入并选择周期",
+                            List.of(), List.of(), null, profile.id()));
+            String runId = created.id();
+            ctx.trackRunRedisKeys(runId);
+            RunEntity claimed = ctx.runMapper().claimNextQueuedRun("wrk_1", 30, 120);
+            assertNotNull(claimed);
+            assertEquals(runId, claimed.getId());
+
+            FlexibleToolBridge bridge = defaultUserInputBridge();
+            ctx.openAiServer().enqueue(ResponseSpec.toolCalls(
+                    List.of(), List.of(),
+                    List.of(
+                            new ToolCallSpec(
+                                    "tc_main_ask",
+                                    "request_user_input",
+                                    "{\"question\":\"请选择分析周期\",\"options\":[\"Q1\",\"Q2\"],\"allow_multiple\":true}"),
+                            new ToolCallSpec(
+                                    "tc_main_report",
+                                    "write_report",
+                                    "{\"title\":\"主对话直接审批\"}"),
+                            new ToolCallSpec(
+                                    "tc_main_read",
+                                    "knowledge_search",
+                                    "{\"query\":\"周期口径\"}")),
+                    10, 10));
+
+            RunExecutor executor = buildExecutor(ctx, bridge);
+            executor.execute(claimed, false);
+
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById(runId).getStatus());
+            RunInputRequestEntity req = ctx.runInputRequestMapper().selectPendingByRunId(runId);
+            assertNotNull(req);
+            assertEquals("tc_main_ask", req.getProtocolToolCallId());
+            assertEquals(List.of("Q1", "Q2"), req.getOptions());
+            assertTrue(Boolean.TRUE.equals(req.getAllowMultiple()));
+            assertEquals(RunInputRequestStatus.PENDING, req.getStatus());
+            assertEquals(
+                    RunToolCallStatus.PENDING_APPROVAL,
+                    ctx.runToolCallMapper().selectByRunAndCallId(runId, "ses_1", "tc_main_report").getStatus());
+            assertEquals(
+                    RunToolCallStatus.APPROVED,
+                    ctx.runToolCallMapper().selectByRunAndCallId(runId, "ses_1", "tc_main_read").getStatus());
+            assertTrue(bridge.executedCallIds.isEmpty());
+
+            RunResponse waiting = ctx.runService().getRun("ses_1", "usr_1", runId);
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, waiting.status());
+            assertEquals(2, waiting.pendingInteractions().size());
+            assertTrue(waiting.pendingInteractions().stream()
+                    .anyMatch(item -> item.type() == PendingInteractionType.TOOL_APPROVAL
+                            && "tc_main_report".equals(item.id())));
+            assertTrue(waiting.pendingInteractions().stream()
+                    .anyMatch(item -> item.type() == PendingInteractionType.USER_INPUT
+                            && req.getId().equals(item.id())));
+            assertEquals(1L, ctx.runEventMapper().listAfterSequence(runId, "ses_1", 0L, 20).stream()
+                    .filter(e -> e.getType() == RunEventType.RUN_WAITING_FOR_USER_ACTION)
+                    .count());
+
+            RunResponse submitted = ctx.runService().submitInteractions(
+                    "ses_1", "usr_1", runId,
+                    new RunInteractionsSubmitRequest(
+                            "req_main_direct_submit",
+                            List.of(new ToolApprovalDecisionItem(
+                                    "tc_main_report", ApprovalDecision.APPROVE, null)),
+                            List.of(new UserInputAnswerItem(req.getId(), "Q1、Q2"))));
+            assertEquals(RunStatus.QUEUED, submitted.status());
+            assertFalse(submitted.replayed());
+            assertTrue(submitted.pendingInteractions().isEmpty());
+            RunEntity queued = ctx.runMapper().selectById(runId);
+            assertEquals(RunStatus.QUEUED, queued.getStatus());
+            RunInputRequestEntity answered = ctx.runInputRequestMapper().selectById(req.getId());
+            assertEquals(RunInputRequestStatus.ANSWERED, answered.getStatus());
+            assertNotNull(answered.getAnswerMessageId());
+            ConversationMessageEntity answerMessage =
+                    ctx.conversationMessageMapper().selectById(answered.getAnswerMessageId());
+            assertNotNull(answerMessage);
+            assertEquals(queued.getContextCutoffSequence(), answerMessage.getSequence());
+            assertEquals(
+                    RunToolCallStatus.COMPLETED,
+                    ctx.runToolCallMapper().selectByRunAndCallId(runId, "ses_1", "tc_main_ask").getStatus());
+            assertEquals(
+                    RunToolCallStatus.APPROVED,
+                    ctx.runToolCallMapper().selectByRunAndCallId(runId, "ses_1", "tc_main_report").getStatus());
+
+            ctx.jdbc().update(
+                    "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
+                            + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
+                            + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' WHERE id = ?",
+                    runId);
+            ctx.openAiServer().enqueue(ResponseSpec.text("已按 Q1、Q2 完成写入与读取。"));
+            executor.execute(ctx.runMapper().selectById(runId), false);
+
+            assertEquals(RunStatus.COMPLETED, ctx.runMapper().selectById(runId).getStatus());
+            assertTrue(bridge.executedCallIds.contains("tc_main_report"));
+            assertTrue(bridge.executedCallIds.contains("tc_main_read"));
+            assertFalse(bridge.executedCallIds.contains("tc_main_ask"));
+            assertEquals(
+                    RunToolCallStatus.COMPLETED,
+                    ctx.runToolCallMapper().selectByRunAndCallId(runId, "ses_1", "tc_main_report").getStatus());
+            assertEquals(
+                    1L,
+                    ctx.runEventMapper().listAfterSequence(runId, "ses_1", 0L, 50).stream()
+                            .filter(e -> e.getType() == RunEventType.RUN_WAITING_FOR_USER_ACTION)
+                            .count());
+        });
+    }
+
+    @Test
     void subagentMixedRoundSupportsDuplicateRejectionDeferredToolAndApprovalFirst() throws Exception {
         RunIntegrationTestSupport.withIsolatedPg("sub_uinput_mixed", ctx -> {
             AuthContext admin = RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
@@ -343,7 +471,7 @@ class SubagentUserInputPgIntegrationTest {
             RunExecutor executor = buildExecutor(ctx, bridge);
             executor.execute(ctx.runMapper().selectById("sub_dup"), false);
 
-            assertEquals(RunStatus.WAITING_FOR_INPUT, ctx.runMapper().selectById("sub_dup").getStatus());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById("sub_dup").getStatus());
             RunToolCallEntity dupCall = ctx.runToolCallMapper().selectByRunAndCallId("sub_dup", "ses_1", "tc_ask_2");
             assertEquals(RunToolCallStatus.FAILED, dupCall.getStatus());
             assertEquals("single_user_input_per_round", dupCall.getErrorCode());
@@ -351,9 +479,12 @@ class SubagentUserInputPgIntegrationTest {
             assertEquals(RunToolCallStatus.APPROVED, deferredRead.getStatus());
 
             RunInputRequestEntity req = ctx.runInputRequestMapper().selectPendingByRunId("sub_dup");
-            ctx.runService().answerInputRequest(
-                    "ses_1", "usr_1", "sub_dup", req.getId(),
-                    new RunAnswerRequest("req_ans_dup", "答案1", List.of()));
+            ctx.runService().submitInteractions(
+                    "ses_1", "usr_1", "sub_dup",
+                    new RunInteractionsSubmitRequest(
+                            "req_ans_dup",
+                            List.of(),
+                            List.of(new UserInputAnswerItem(req.getId(), "答案1"))));
             ctx.jdbc().update(
                     "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
                             + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
@@ -364,34 +495,209 @@ class SubagentUserInputPgIntegrationTest {
             assertTrue(bridge.executedCallIds.contains("tc_read_1"));
             assertEquals(RunStatus.COMPLETED, ctx.runMapper().selectById("sub_dup").getStatus());
 
+            // 混合批次：同轮同时包含待审批工具 + request_user_input + 普通工具，一次性挂起与单次批量提交
             seedParentAndSubRun(ctx, profile, "sub_apv", "call_sub_mix", 1L);
             ctx.openAiServer().enqueue(ResponseSpec.toolCalls(
                     List.of(), List.of(),
                     List.of(
                             new ToolCallSpec("tc_apv_1", "write_report", "{}"),
-                            new ToolCallSpec("tc_apv_ask", "request_user_input", "{\"question\":\"审批后确认\"}")),
+                            new ToolCallSpec("tc_apv_ask", "request_user_input", "{\"question\":\"审批后确认\"}"),
+                            new ToolCallSpec("tc_apv_read", "knowledge_search", "{\"query\":\"y\"}")),
                     10, 10));
             executor.execute(ctx.runMapper().selectById("sub_apv"), false);
 
-            assertEquals(RunStatus.WAITING_FOR_APPROVAL, ctx.runMapper().selectById("sub_apv").getStatus());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById("sub_apv").getStatus());
+            assertEquals(
+                    RunToolCallStatus.PENDING_APPROVAL,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_1").getStatus());
+            assertEquals(
+                    RunToolCallStatus.EXECUTING,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_ask").getStatus());
             assertEquals(
                     RunToolCallStatus.APPROVED,
-                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_ask").getStatus());
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_read").getStatus());
+            RunInputRequestEntity mixedInputReq = ctx.runInputRequestMapper().selectPendingByRunId("sub_apv");
+            assertNotNull(mixedInputReq);
+            assertEquals(RunInputRequestStatus.PENDING, mixedInputReq.getStatus());
 
-            ctx.runService().approveOrRejectToolCall(
-                    "ses_1", "usr_1", "sub_apv", "tc_apv_1",
-                    new RunToolApprovalRequest("req_apv_1", ApprovalDecision.APPROVE, null));
+            List<RunEventEntity> suspendEvents = ctx.runEventMapper().listAfterSequence("sub_apv", "ses_1", 0L, 20);
+            long waitingEventCount = suspendEvents.stream()
+                    .filter(e -> e.getType() == RunEventType.RUN_WAITING_FOR_USER_ACTION)
+                    .count();
+            assertEquals(1L, waitingEventCount);
+
+            // 父 Run 投影同时透出该子 Run 的审批与输入待处理项
+            RunResponse subApi = ctx.runService().getRun("ses_1", "usr_1", "sub_apv");
+            assertEquals(2, subApi.pendingInteractions().size());
+            assertTrue(subApi.pendingInteractions().stream()
+                    .anyMatch(item -> item.type() == PendingInteractionType.TOOL_APPROVAL
+                            && "tc_apv_1".equals(item.id())));
+            assertTrue(subApi.pendingInteractions().stream()
+                    .anyMatch(item -> item.type() == PendingInteractionType.USER_INPUT
+                            && mixedInputReq.getId().equals(item.id())));
+            RunResponse parentMixApi = ctx.runService().getRun("ses_1", "usr_1", "run_parent");
+            assertTrue(parentMixApi.subagentTasks().stream()
+                    .anyMatch(t -> "sub_apv".equals(t.subRunId()) && t.pendingInteractions().size() == 2));
+
+            // 完整性校验：缺少输入项时返回 400 且状态保持 WAITING_FOR_USER_ACTION
+            DomainException incompleteEx = assertThrows(
+                    DomainException.class,
+                    () -> ctx.runService().submitInteractions(
+                            "ses_1", "usr_1", "sub_apv",
+                            new RunInteractionsSubmitRequest(
+                                    "req_mix_incomplete",
+                                    List.of(new ToolApprovalDecisionItem("tc_apv_1", ApprovalDecision.APPROVE, null)),
+                                    List.of())));
+            assertEquals(HttpStatus.BAD_REQUEST, incompleteEx.getStatus());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById("sub_apv").getStatus());
+
+            // 单次批量提交全部决策与输入应答
+            RunInteractionsSubmitRequest fullSubmit = new RunInteractionsSubmitRequest(
+                    "req_mix_full",
+                    List.of(new ToolApprovalDecisionItem("tc_apv_1", ApprovalDecision.APPROVE, null)),
+                    List.of(new UserInputAnswerItem(mixedInputReq.getId(), "确认执行")));
+            RunResponse submitted = ctx.runService().submitInteractions("ses_1", "usr_1", "sub_apv", fullSubmit);
+            assertEquals(RunStatus.QUEUED, submitted.status());
+            assertFalse(submitted.replayed());
+
+            // 重复 request_id 幂等重放
+            RunResponse replayed = ctx.runService().submitInteractions("ses_1", "usr_1", "sub_apv", fullSubmit);
+            assertTrue(replayed.replayed());
+            assertEquals(RunStatus.QUEUED, replayed.status());
+
+            // 恢复执行：PREPARE 直接执行已审批工具与普通工具，不再二次挂起 WAITING_FOR_INPUT
             ctx.jdbc().update(
                     "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
                             + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
                             + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' WHERE id = 'sub_apv'");
+            ctx.openAiServer().enqueue(ResponseSpec.text("混合批次全部执行完毕"));
             executor.execute(ctx.runMapper().selectById("sub_apv"), false);
 
-            assertEquals(RunStatus.WAITING_FOR_INPUT, ctx.runMapper().selectById("sub_apv").getStatus());
-            assertNotNull(ctx.runInputRequestMapper().selectPendingByRunId("sub_apv"));
+            assertEquals(RunStatus.COMPLETED, ctx.runMapper().selectById("sub_apv").getStatus());
+            assertTrue(bridge.executedCallIds.contains("tc_apv_1"));
+            assertTrue(bridge.executedCallIds.contains("tc_apv_read"));
+            assertEquals(
+                    RunToolCallStatus.COMPLETED,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_ask").getStatus());
+        });
+    }
+
+    @Test
+    void pureApprovalBatchSuspendsOnceAndExecutesApprovedToolsOnPrepare() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg("sub_approval_batch", ctx -> {
+            AuthContext admin = RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+            RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+            ModelProfileResponse profile = RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
+
+            seedParentWaiting(ctx, "call_sub_approval_batch");
+            seedParentAndSubRun(ctx, profile, "sub_approval_batch", "call_sub_approval_batch", 1L);
+
+            FlexibleToolBridge bridge = defaultUserInputBridge();
+            ctx.openAiServer().enqueue(ResponseSpec.toolCalls(
+                    List.of(), List.of(),
+                    List.of(
+                            new ToolCallSpec("tc_appr_1", "write_report", "{\"title\":\"周报\"}"),
+                            new ToolCallSpec("tc_appr_2", "write_report", "{\"title\":\"月报\"}"),
+                            new ToolCallSpec("tc_normal_1", "knowledge_search", "{\"query\":\"制度\"}")),
+                    10, 10));
+
+            RunExecutor executor = buildExecutor(ctx, bridge);
+            executor.execute(ctx.runMapper().selectById("sub_approval_batch"), false);
+
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById("sub_approval_batch").getStatus());
+            assertEquals(
+                    RunToolCallStatus.PENDING_APPROVAL,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_appr_1").getStatus());
+            assertEquals(
+                    RunToolCallStatus.PENDING_APPROVAL,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_appr_2").getStatus());
             assertEquals(
                     RunToolCallStatus.APPROVED,
-                    ctx.runToolCallMapper().selectByRunAndCallId("sub_apv", "ses_1", "tc_apv_1").getStatus());
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_normal_1").getStatus());
+            assertTrue(ctx.runInputRequestMapper().listPendingByRunId("sub_approval_batch").isEmpty());
+            assertTrue(bridge.executedCallIds.isEmpty());
+
+            List<RunEventEntity> suspendEvents =
+                    ctx.runEventMapper().listAfterSequence("sub_approval_batch", "ses_1", 0L, 50);
+            assertEquals(
+                    1L,
+                    suspendEvents.stream()
+                            .filter(e -> e.getType() == RunEventType.RUN_WAITING_FOR_USER_ACTION)
+                            .count());
+            RunResponse waitingApi = ctx.runService().getRun("ses_1", "usr_1", "sub_approval_batch");
+            assertEquals(2, waitingApi.pendingInteractions().size());
+            assertTrue(waitingApi.pendingInteractions().stream()
+                    .allMatch(item -> item.type() == PendingInteractionType.TOOL_APPROVAL));
+
+            // 完整性校验：缺少任一审批项时整批拒绝，Run 与工具调用保持等待态
+            DomainException incompleteEx = assertThrows(
+                    DomainException.class,
+                    () -> ctx.runService().submitInteractions(
+                            "ses_1", "usr_1", "sub_approval_batch",
+                            new RunInteractionsSubmitRequest(
+                                    "req_pure_incomplete",
+                                    List.of(new ToolApprovalDecisionItem("tc_appr_1", ApprovalDecision.APPROVE, null)),
+                                    List.of())));
+            assertEquals(HttpStatus.BAD_REQUEST, incompleteEx.getStatus());
+            assertEquals("run_interactions_batch_mismatch", incompleteEx.getCode());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById("sub_approval_batch").getStatus());
+            assertEquals(
+                    RunToolCallStatus.PENDING_APPROVAL,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_appr_1").getStatus());
+
+            RunInteractionsSubmitRequest fullSubmit = new RunInteractionsSubmitRequest(
+                    "req_pure_full",
+                    List.of(
+                            new ToolApprovalDecisionItem("tc_appr_1", ApprovalDecision.APPROVE, null),
+                            new ToolApprovalDecisionItem("tc_appr_2", ApprovalDecision.APPROVE, null)),
+                    List.of());
+            RunResponse submitted = ctx.runService().submitInteractions(
+                    "ses_1", "usr_1", "sub_approval_batch", fullSubmit);
+            assertEquals(RunStatus.QUEUED, submitted.status());
+            assertFalse(submitted.replayed());
+            assertTrue(submitted.pendingInteractions().isEmpty());
+            assertTrue(bridge.executedCallIds.isEmpty());
+            RunResponse replayed =
+                    ctx.runService().submitInteractions("ses_1", "usr_1", "sub_approval_batch", fullSubmit);
+            assertTrue(replayed.replayed());
+            assertEquals(RunStatus.QUEUED, replayed.status());
+
+            ctx.jdbc().update(
+                    "UPDATE runs SET status = 'running', worker_id = 'wrk_1', execution_epoch = 2, "
+                            + "lease_expires_at = clock_timestamp() + INTERVAL '120 seconds', "
+                            + "execution_deadline_at = clock_timestamp() + INTERVAL '120 seconds' "
+                            + "WHERE id = 'sub_approval_batch'");
+            ctx.openAiServer().enqueue(ResponseSpec.text("纯审批批次执行完毕"));
+            executor.execute(ctx.runMapper().selectById("sub_approval_batch"), false);
+
+            assertEquals(RunStatus.COMPLETED, ctx.runMapper().selectById("sub_approval_batch").getStatus());
+            assertTrue(bridge.executedCallIds.contains("tc_appr_1"));
+            assertTrue(bridge.executedCallIds.contains("tc_appr_2"));
+            assertTrue(bridge.executedCallIds.contains("tc_normal_1"));
+            assertEquals(
+                    RunToolCallStatus.COMPLETED,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_appr_1").getStatus());
+            assertEquals(
+                    RunToolCallStatus.COMPLETED,
+                    ctx.runToolCallMapper().selectByRunAndCallId("sub_approval_batch", "ses_1", "tc_appr_2").getStatus());
+            List<RunEventEntity> finalEvents =
+                    ctx.runEventMapper().listAfterSequence("sub_approval_batch", "ses_1", 0L, 100);
+            assertEquals(
+                    1L,
+                    finalEvents.stream()
+                            .filter(e -> e.getType() == RunEventType.RUN_WAITING_FOR_USER_ACTION)
+                            .count());
+            assertEquals(
+                    2L,
+                    finalEvents.stream()
+                            .filter(e -> e.getType() == RunEventType.TOOL_APPROVAL_DECIDED)
+                            .count());
+            assertEquals(
+                    1L,
+                    finalEvents.stream()
+                            .filter(e -> e.getType() == RunEventType.RUN_QUEUED)
+                            .count());
         });
     }
 
@@ -540,7 +846,7 @@ class SubagentUserInputPgIntegrationTest {
                             "{\"question\":\"请选择分析周期\",\"options\":[\"Q1\",\"Q2\"],\"allow_multiple\":true}")),
                     10, 10));
             executor.execute(claimedSub1, false);
-            assertEquals(RunStatus.WAITING_FOR_INPUT, ctx.runMapper().selectById(subRunId).getStatus());
+            assertEquals(RunStatus.WAITING_FOR_USER_ACTION, ctx.runMapper().selectById(subRunId).getStatus());
 
             // 3. 通过 RunService.getRun 校验父 Run 投影与主对话隔离
             RunResponse parentApi = ctx.runService().getRun("ses_1", "usr_1", parentRunId);
@@ -556,9 +862,12 @@ class SubagentUserInputPgIntegrationTest {
             assertEquals("user", mainDuringWait.get(0).getRole().value());
 
             // 4. 提交用户回答：验证工具闭合、子 Run 不覆盖 context_cutoff_sequence 且重新入队
-            ctx.runService().answerInputRequest(
-                    "ses_1", "usr_1", subRunId, pending.inputRequestId(),
-                    new RunAnswerRequest("req_ans_e2e", "Q1、Q2", List.of()));
+            ctx.runService().submitInteractions(
+                    "ses_1", "usr_1", subRunId,
+                    new RunInteractionsSubmitRequest(
+                            "req_ans_e2e",
+                            List.of(),
+                            List.of(new UserInputAnswerItem(pending.inputRequestId(), "Q1、Q2"))));
             RunEntity subQueued = ctx.runMapper().selectById(subRunId);
             assertEquals(RunStatus.QUEUED, subQueued.getStatus());
             assertEquals(parentCutoff, subQueued.getContextCutoffSequence());

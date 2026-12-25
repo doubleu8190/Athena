@@ -303,22 +303,28 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     if (status === "cancelling") {
       summaryText = "正在停止当前任务…";
     } else if (
-      status === "waiting_for_approval" ||
-      (run.pending_subagent_approvals?.length ?? 0) > 0
+      status === "waiting_for_user_action" ||
+      (run.pending_subagent_approvals?.length ?? 0) > 0 ||
+      (run.pending_subagent_inputs?.length ?? 0) > 0
     ) {
       const firstApproval =
         run.pending_approvals[0] ?? run.pending_subagent_approvals?.[0];
+      const hasInputs =
+        Boolean(run.pending_input) ||
+        (run.pending_interactions?.some((item) => item.type === "user_input") ??
+          false) ||
+        (run.pending_subagent_inputs?.length ?? 0) > 0;
       const approvalName = firstApproval
         ? resolveToolDisplayName(firstApproval)
         : null;
-      summaryText = approvalName
-        ? `等待确认操作「${approvalName}」`
-        : "等待确认操作…";
-    } else if (
-      status === "waiting_for_input" ||
-      (run.pending_subagent_inputs?.length ?? 0) > 0
-    ) {
-      summaryText = "等待补充信息…";
+      summaryText =
+        approvalName && hasInputs
+          ? `等待确认操作「${approvalName}」并补充信息…`
+          : approvalName
+            ? `等待确认操作「${approvalName}」`
+            : hasInputs
+              ? "等待补充信息…"
+              : "等待处理…";
     } else if (
       status === "waiting_for_subagents" ||
       subagentTasks.some((task) => isActiveRunStatus(task.status))
@@ -429,13 +435,11 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                   aria-hidden="true"
                   className={cn(
                     "h-2 w-2 shrink-0 rounded-full animate-pulse motion-reduce:animate-none",
-                    status === "waiting_for_approval" ||
-                      (run.pending_subagent_approvals?.length ?? 0) > 0
+                    status === "waiting_for_user_action" ||
+                      (run.pending_subagent_approvals?.length ?? 0) > 0 ||
+                      (run.pending_subagent_inputs?.length ?? 0) > 0
                       ? "bg-warning"
-                      : status === "waiting_for_input" ||
-                          (run.pending_subagent_inputs?.length ?? 0) > 0
-                        ? "bg-info"
-                        : "bg-brand-hover",
+                      : "bg-brand-hover",
                   )}
                 />
               ) : status === "completed" ? (

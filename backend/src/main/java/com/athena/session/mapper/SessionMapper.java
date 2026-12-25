@@ -71,8 +71,8 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
                         + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>"
                         + "#{sid}"
                         + "</foreach>"
-                        + " AND status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
+                        + " AND status IN ('queued', 'running', 'waiting_for_user_action', "
+                        + "'waiting_for_subagents', 'cancelling')"
                         + "</script>")
         long countActiveRunsBySessionIds(@Param("sessionIds") List<String> sessionIds);
 

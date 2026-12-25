@@ -4,9 +4,13 @@ import type {
   FormattedToolArgument,
   MessageRole,
   MessageStatus,
+  PendingInputPayload,
+  PendingInteractionType,
   PendingSubagentApproval,
   PendingSubagentInput,
   RunEvent,
+  RunPendingApproval,
+  RunPendingInteraction,
   RunSnapshotPayload,
   RunStatus,
   RunStreamMessage,
@@ -24,13 +28,16 @@ type JsonRecord = Record<string, unknown>;
 const RUN_STATUSES: readonly RunStatus[] = [
   "queued",
   "running",
-  "waiting_for_input",
-  "waiting_for_approval",
+  "waiting_for_user_action",
   "waiting_for_subagents",
   "cancelling",
   "completed",
   "failed",
   "cancelled",
+];
+const PENDING_INTERACTION_TYPES: readonly PendingInteractionType[] = [
+  "tool_approval",
+  "user_input",
 ];
 const MESSAGE_ROLES: readonly MessageRole[] = ["user", "assistant"];
 const MESSAGE_STATUSES: readonly MessageStatus[] = [
@@ -278,6 +285,56 @@ function parseSubagentBase(record: JsonRecord) {
   };
 }
 
+function parseRunPendingToolApproval(value: unknown): RunPendingApproval | null {
+  if (!isRecord(value)) return null;
+  const fields = reqStrings(value, ["batch_message_id", "call_id", "function_name", "approval_requested_at"]);
+  const ordinal = num(value, "ordinal");
+  if (!fields || ordinal === null) return null;
+  return {
+    ...fields,
+    approval_summary: str(value, "approval_summary"),
+    display_name: str(value, "display_name"),
+    formatted_arguments: parseFilteredArray(value.formatted_arguments, parseFormattedToolArgument),
+    hidden_argument_count: numOr(value, "hidden_argument_count", 0),
+    ordinal,
+    safe_sandbox_projection: value.safe_sandbox_projection != null
+      ? parseSafeSandboxApprovalProjection(value.safe_sandbox_projection)
+      : null,
+    safe_skill_projection: value.safe_skill_projection != null
+      ? parseSafeSkillApprovalProjection(value.safe_skill_projection)
+      : null,
+    tool_kind: readEnum(value.tool_kind, TOOL_KINDS),
+  };
+}
+
+function parsePendingInputPayload(value: unknown): PendingInputPayload | null {
+  if (!isRecord(value)) return null;
+  const fields = reqStrings(value, ["created_at", "input_request_id", "question_message_id", "question_text"]);
+  if (!fields) return null;
+  const options = Array.isArray(value.options)
+    ? value.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  return { ...fields, options, allow_multiple: value.allow_multiple === true };
+}
+
+function parseRunPendingInteraction(value: unknown): RunPendingInteraction | null {
+  if (!isRecord(value)) return null;
+  const fields = reqStrings(value, ["id", "tool_name"]);
+  const type = readEnum(value.type, PENDING_INTERACTION_TYPES);
+  if (!fields || !type) return null;
+  return {
+    ...fields,
+    type,
+    protocol_tool_call_id: str(value, "protocol_tool_call_id"),
+    approval_payload: value.approval_payload != null
+      ? parseRunPendingToolApproval(value.approval_payload)
+      : null,
+    input_payload: value.input_payload != null
+      ? parsePendingInputPayload(value.input_payload)
+      : null,
+  };
+}
+
 function parseSubagentTaskSummary(value: unknown): SubagentTaskSummary | null {
   if (!isRecord(value)) return null;
   const base = parseSubagentBase(value);
@@ -294,6 +351,7 @@ function parseSubagentTaskSummary(value: unknown): SubagentTaskSummary | null {
     first_started_at: str(value, "first_started_at"),
     has_reasoning: boolOr(value, "has_reasoning", false),
     error_code: str(value, "error_code"),
+    pending_interactions: parseFilteredArray(value.pending_interactions, parseRunPendingInteraction),
     status,
     subagent_profile_id: str(value, "subagent_profile_id"),
     total_tool_count: Math.max(0, Math.trunc(numOr(value, "total_tool_count", 0))),

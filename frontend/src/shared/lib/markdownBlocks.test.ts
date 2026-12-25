@@ -163,4 +163,10 @@ describe("流式 Markdown 分块", () => {
       mismatchedTickLength,
     ]);
   });
+
+  it("有序列表后的引用定义前置后不保留块尾空白换行", () => {
+    expect(prepareMarkdownBlocks("3. 三\n  \n[foo]: https://example.com")).toEqual([
+      "[foo]: https://example.com\n\n3. 三",
+    ]);
+  });
 });

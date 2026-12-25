@@ -12,7 +12,8 @@ public enum RunRequestOperation implements CodedEnum {
     SUBMIT("submit"),
     ANSWER("answer"),
     RETRY("retry"),
-    DECIDE_TOOL_APPROVAL("decide_tool_approval");
+    DECIDE_TOOL_APPROVAL("decide_tool_approval"),
+    SUBMIT_INTERACTIONS("submit_interactions");
 
     @EnumValue
     private final String value;

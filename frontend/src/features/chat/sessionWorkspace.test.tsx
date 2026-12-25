@@ -614,7 +614,7 @@ describe("Run 命令与真实状态", () => {
       id: "run-pending-detail",
       pending_approvals: [],
       session_id: SESSION.id,
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     const detail = { ...latest, pending_approvals: [pending] };
     installWorkspaceFetch({
@@ -629,7 +629,7 @@ describe("Run 命令与真实状态", () => {
     renderApp(`/chat/${SESSION.id}`);
 
     const approval = await screen.findByRole("region", {
-      name: "等待工具审批",
+      name: "待处理交互",
     });
     expect(
       within(approval).getByText(/approval_tool/),
@@ -2235,7 +2235,7 @@ describe("Run 命令与真实状态", () => {
           status: "pending",
         },
         session_id: SESSION.id,
-        status: "waiting_for_input",
+        status: "waiting_for_user_action",
       }),
     ];
     let answerCalls = 0;
@@ -2243,7 +2243,7 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (pathname.endsWith("/input-requests/input-lock/answer")) {
+        if (pathname.endsWith("/interactions/submit")) {
           answerCalls += 1;
           answerStarted.resolve();
           await answerGate.promise;
@@ -2279,9 +2279,11 @@ describe("Run 命令与真实状态", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    const answerInput = await screen.findByLabelText("补充信息");
+    const answerInput = await screen.findByLabelText(
+      "回答：请补充执行范围。",
+    );
     await user.type(answerInput, "范围保持不变");
-    const answerButton = screen.getByRole("button", { name: "提交回答" });
+    const answerButton = screen.getByRole("button", { name: "提交" });
     act(() => {
       // 同一事件循环内快速触发两次，验证程序入口也会被同步 ref 拦住。
       answerButton.click();
@@ -2290,7 +2292,9 @@ describe("Run 命令与真实状态", () => {
     await answerStarted.promise;
 
     expect(answerCalls).toBe(1);
-    expect(answerButton).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "正在提交…" }),
+    ).toBeDisabled();
     const stopButton = screen.getByRole("button", { name: "停止任务" });
     expect(stopButton).toBeDisabled();
     await user.click(stopButton);
@@ -2313,7 +2317,7 @@ describe("Run 命令与真实状态", () => {
     expect(cancelCalls).toBe(0);
   });
 
-  it("回答 HTTP 成功但响应投影过期时仍清空原始回答并确认成功", async () => {
+  it("回答 HTTP 成功但响应投影过期时不报错且不回退已完成状态", async () => {
     const answerGate = deferred<Response>();
     const answerStarted = deferred<void>();
     const waiting = makeRun({
@@ -2326,7 +2330,7 @@ describe("Run 命令与真实状态", () => {
         status: "pending",
       },
       session_id: SESSION.id,
-      status: "waiting_for_input",
+      status: "waiting_for_user_action",
     });
     const responseRun = {
       ...waiting,
@@ -2345,17 +2349,13 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (
-          pathname.endsWith(
-            "/input-requests/input-stale-success/answer",
-          )
-        ) {
+        if (pathname.endsWith("/interactions/submit")) {
           const body = JSON.parse(String(init?.body)) as {
             request_id: string;
-            text: string;
+            inputs: Array<{ text: string }>;
           };
           requestIds.push(body.request_id);
-          expect(body.text).toBe("原始补充回答");
+          expect(body.inputs[0]?.text).toBe("原始补充回答");
           answerStarted.resolve();
           await answerGate.promise;
           return jsonResponse(responseRun);
@@ -2377,9 +2377,9 @@ describe("Run 命令与真实状态", () => {
     const user = userEvent.setup();
     const { client } = renderApp(`/chat/${SESSION.id}`);
 
-    const answerInput = await screen.findByLabelText("补充信息");
+    const answerInput = await screen.findByLabelText("回答：请补充回答。");
     await user.type(answerInput, "原始补充回答");
-    await user.click(screen.getByRole("button", { name: "提交回答" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
     await answerStarted.promise;
 
     act(() => {
@@ -2395,7 +2395,7 @@ describe("Run 命令与真实状态", () => {
     });
     await waitFor(() => {
       expect(
-        screen.queryByRole("button", { name: "提交回答" }),
+        screen.queryByRole("button", { name: "提交" }),
       ).not.toBeInTheDocument();
     });
 
@@ -2404,21 +2404,22 @@ describe("Run 命令与真实状态", () => {
       await answerGate.promise;
     });
 
-    expect(
-      await screen.findByText(
-        "补充回答已提交，正在按服务端最新运行状态同步。",
-      ),
-    ).toBeInTheDocument();
-    expect(answerInput).toHaveValue("");
-    expect(
-      screen.getByRole("button", { name: "发送消息" }),
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "提交" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(answerInput).not.toBeInTheDocument();
+    expect(screen.getByLabelText("对话草稿")).toBeEnabled();
     expect(
       screen.queryByText("任务排队中，即将开始处理…"),
     ).not.toBeInTheDocument();
     expect(requestIds).toHaveLength(1);
     expect(
       screen.queryByText("无法连接服务器，请检查网络后重试。"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("运行操作未完成，请稍后重试。"),
     ).not.toBeInTheDocument();
   });
 
@@ -2486,7 +2487,7 @@ describe("Run 命令与真实状态", () => {
           status: "pending",
         },
         session_id: SESSION.id,
-        status: "waiting_for_input",
+        status: "waiting_for_user_action",
       }),
     ];
     let answerAttempt = 0;
@@ -2494,14 +2495,14 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (pathname.endsWith("/input-requests/input-1/answer")) {
+        if (pathname.endsWith("/interactions/submit")) {
           answerAttempt += 1;
           const body = JSON.parse(String(init?.body)) as {
             request_id: string;
-            text: string;
+            inputs: Array<{ text: string }>;
           };
           requestIds.push(body.request_id);
-          expect(body.text).toBe("季度口径按自然季度");
+          expect(body.inputs[0]?.text).toBe("季度口径按自然季度");
           if (answerAttempt === 1) {
             throw new TypeError("Failed to fetch");
           }
@@ -2535,26 +2536,26 @@ describe("Run 命令与真实状态", () => {
     const questions = await screen.findAllByText("请确认季度统计口径？");
     expect(questions.length).toBeGreaterThan(0);
     expect(FakeSseStream.instances).toHaveLength(0);
-    const answerInput = screen.getByLabelText("补充信息");
+    const answerInput = screen.getByLabelText("回答：请确认季度统计口径？");
     await user.type(answerInput, "季度口径按自然季度");
-    await user.click(screen.getByRole("button", { name: "提交回答" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
     expect(
       await screen.findByText("无法连接服务器，请检查网络后重试。"),
     ).toBeInTheDocument();
     expect(answerInput).toHaveValue("季度口径按自然季度");
 
-    await user.click(screen.getByRole("button", { name: "提交回答" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
     expect(
       await screen.findByText("任务排队中，即将开始处理…"),
     ).toBeInTheDocument();
     expect(requestIds[0]).toBe(requestIds[1]);
-    expect(answerInput).toHaveValue("");
+    expect(answerInput).not.toBeInTheDocument();
     await waitFor(() => {
       expect(FakeSseStream.instances).toHaveLength(1);
     });
   });
 
-  it("补充输入请求失效时保留原文并重新同步服务端活跃状态", async () => {
+  it("补充输入请求失效时重新同步服务端活跃状态并关闭失效卡片", async () => {
     let runs = [
       makeRun({
         id: "run-stale-input",
@@ -2565,17 +2566,13 @@ describe("Run 命令与真实状态", () => {
           status: "pending",
         },
         session_id: SESSION.id,
-        status: "waiting_for_input",
+        status: "waiting_for_user_action",
       }),
     ];
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (
-          pathname.endsWith(
-            "/input-requests/input-stale/answer",
-          )
-        ) {
+        if (pathname.endsWith("/interactions/submit")) {
           runs = [
             {
               ...runs[0],
@@ -2584,7 +2581,7 @@ describe("Run 命令与真实状态", () => {
             },
           ];
           return jsonResponse(
-            { detail: "run_input_request_not_pending" },
+            { detail: "run_not_waiting_for_user_action" },
             409,
           );
         }
@@ -2606,24 +2603,23 @@ describe("Run 命令与真实状态", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    const answerInput = await screen.findByLabelText("补充信息");
+    const answerInput = await screen.findByLabelText(
+      "回答：这个提问已经失效。",
+    );
     await user.type(answerInput, "不能丢的补充回答");
-    await user.click(screen.getByRole("button", { name: "提交回答" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
 
-    expect(
-      await screen.findByText(
-        "该补充输入请求已失效，正在同步最新运行状态。",
-      ),
-    ).toBeInTheDocument();
     expect(
       await screen.findByRole("button", { name: "运行中，暂不可发送" }),
     ).toBeDisabled();
-    expect(answerInput).toHaveValue("不能丢的补充回答");
+    expect(
+      screen.queryByRole("region", { name: "待处理交互" }),
+    ).not.toBeInTheDocument();
   });
 });
 
 describe("审批与失败重试", () => {
-  it("展示真实审批字段与参数，并逐项 approve/reject", async () => {
+  it("展示真实审批字段与参数，全部选择后单次批量提交 approve/reject", async () => {
     const pendingOne: RunPendingApproval = {
       approval_summary: "即将更新 CRM 客户记录",
       batch_message_id: "batch-1",
@@ -2657,39 +2653,41 @@ describe("审批与失败重试", () => {
         id: "run-approval",
         pending_approvals: [pendingOne, pendingTwo],
         session_id: SESSION.id,
-        status: "waiting_for_approval",
+        status: "waiting_for_user_action",
       }),
     ];
-    const decisions: Array<{ decision: string; requestId: string }> = [];
+    const submissions: Array<{
+      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+      inputs?: Array<{
+        input_request_id: string;
+        text: string;
+      }>;
+      request_id: string;
+    }> = [];
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        const match = /tool-calls\/([^/]+)\/approval$/.exec(pathname);
-        if (match) {
+        if (pathname.endsWith("/interactions/submit")) {
           const body = JSON.parse(String(init?.body)) as {
-            decision: "approve" | "reject";
+            approvals?: Array<{
+              call_id: string;
+              decision: "approve" | "reject";
+            }>;
+            inputs?: Array<{
+              input_request_id: string;
+              text: string;
+            }>;
             request_id: string;
           };
-          decisions.push({
-            decision: body.decision,
-            requestId: body.request_id,
-          });
-          if (body.decision === "approve") {
-            runs = [
-              {
-                ...runs[0],
-                pending_approvals: [pendingTwo],
-              },
-            ];
-          } else {
-            runs = [
-              {
-                ...runs[0],
-                pending_approvals: [],
-                status: "queued",
-              },
-            ];
-          }
+          submissions.push(body);
+          runs = [
+            {
+              ...runs[0],
+              pending_approvals: [],
+              pending_interactions: [],
+              status: "queued",
+            },
+          ];
           return jsonResponse(runs[0]);
         }
         throw new Error(`Unexpected write: ${pathname}`);
@@ -2700,25 +2698,46 @@ describe("审批与失败重试", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    expect(await screen.findByText("等待工具审批")).toBeInTheDocument();
+    const dock = await screen.findByRole("region", { name: "待处理交互" });
+    expect(within(dock).getByText("更新 CRM 客户记录")).toBeInTheDocument();
     expect(FakeSseStream.instances).toHaveLength(0);
-    expect(screen.getByText("更新 CRM 客户记录")).toBeInTheDocument();
-    expect(screen.getByText("发送通知邮件")).toBeInTheDocument();
-    expect(screen.getByText("1 / 2")).toBeInTheDocument();
-    expect(screen.getByText("2 / 2")).toBeInTheDocument();
-    expect(screen.getByText("查询条件")).toBeInTheDocument();
-    expect(screen.getByText("真实参数")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "查看参数" }),
+      within(dock).queryByText("发送通知邮件"),
+    ).not.toBeInTheDocument();
+    expect(within(dock).getByText("1 / 2")).toBeInTheDocument();
+    expect(within(dock).getByText("本批次已完成 0 / 2")).toBeInTheDocument();
+    expect(within(dock).getByText("查询条件")).toBeInTheDocument();
+    expect(within(dock).getByText("真实参数")).toBeInTheDocument();
+    expect(
+      within(dock).queryByRole("button", { name: "查看参数" }),
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getAllByRole("button", { name: "确认执行" })[0]);
-    await waitFor(() => expect(decisions).toHaveLength(1));
-    expect(decisions[0].decision).toBe("approve");
-
-    await user.click(await screen.findByRole("button", { name: "拒绝" }));
-    await waitFor(() => expect(decisions).toHaveLength(2));
-    expect(decisions[1].decision).toBe("reject");
+    const submit = within(dock).getByRole("button", { name: "提交" });
+    expect(submit).toBeDisabled();
+    const approve = within(dock).getByRole("button", { name: "确认执行" });
+    await user.click(approve);
+    expect(approve).toHaveAttribute("aria-pressed", "true");
+    expect(within(dock).getByText("本批次已完成 1 / 2")).toBeInTheDocument();
+    expect(submissions).toHaveLength(0);
+    await user.click(within(dock).getByRole("button", { name: "下一项" }));
+    expect(within(dock).getByText("2 / 2")).toBeInTheDocument();
+    expect(within(dock).getByText("发送通知邮件")).toBeInTheDocument();
+    expect(
+      within(dock).queryByText("更新 CRM 客户记录"),
+    ).not.toBeInTheDocument();
+    const reject = within(dock).getByRole("button", { name: "拒绝执行" });
+    await user.click(reject);
+    expect(reject).toHaveAttribute("aria-pressed", "true");
+    expect(within(dock).getByText("本批次已完成 2 / 2")).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0].approvals).toEqual([
+      { call_id: "call-record-1", decision: "approve" },
+      { call_id: "call-record-2", decision: "reject" },
+    ]);
+    expect(submissions[0].inputs).toEqual([]);
+    expect(typeof submissions[0].request_id).toBe("string");
     expect(
       await screen.findByText("任务排队中，即将开始处理…"),
     ).toBeInTheDocument();
@@ -2727,7 +2746,7 @@ describe("审批与失败重试", () => {
     });
   });
 
-  it("审批请求串行提交，延迟响应不会覆盖最后的 queued 状态", async () => {
+  it("批量提交进行中锁定交互入口，延迟响应完成后仅入队一次", async () => {
     const pendingOne: RunPendingApproval = {
       approval_summary: null,
       batch_message_id: "batch-serial",
@@ -2759,34 +2778,29 @@ describe("审批与失败重试", () => {
         id: "run-approval-serial",
         pending_approvals: [pendingOne, pendingTwo],
         session_id: SESSION.id,
-        status: "waiting_for_approval",
+        status: "waiting_for_user_action",
       }),
     ];
-    const firstDecision = deferred<Response>();
-    const decisions: string[] = [];
+    const submissionGate = deferred<Response>();
+    const submissions: Array<{
+      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+      request_id: string;
+    }> = [];
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        const match = /tool-calls\/([^/]+)\/approval$/.exec(pathname);
-        if (!match) {
+        if (!pathname.endsWith("/interactions/submit")) {
           throw new Error(`Unexpected write: ${pathname}`);
         }
-        const callId = decodeURIComponent(match[1]);
         const body = JSON.parse(String(init?.body)) as {
-          decision: "approve" | "reject";
+          approvals?: Array<{
+            call_id: string;
+            decision: "approve" | "reject";
+          }>;
+          request_id: string;
         };
-        decisions.push(`${callId}:${body.decision}`);
-        if (decisions.length === 1) {
-          return firstDecision.promise;
-        }
-        runs = [
-          {
-            ...runs[0],
-            pending_approvals: [],
-            status: "queued",
-          },
-        ];
-        return jsonResponse(runs[0]);
+        submissions.push(body);
+        return submissionGate.promise;
       },
       messages: () => ({ items: [], next_before_sequence: null }),
     });
@@ -2794,51 +2808,59 @@ describe("审批与失败重试", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    await screen.findByText("等待工具审批");
-    await user.click(screen.getAllByRole("button", { name: "确认执行" })[0]);
-    await waitFor(() => expect(decisions).toHaveLength(1));
+    const dock = await screen.findByRole("region", { name: "待处理交互" });
+    await user.click(within(dock).getByRole("button", { name: "确认执行" }));
+    expect(within(dock).getByText("本批次已完成 1 / 2")).toBeInTheDocument();
+    await user.click(within(dock).getByRole("button", { name: "下一项" }));
+    expect(within(dock).getByText("发送通知邮件")).toBeInTheDocument();
+    await user.click(within(dock).getByRole("button", { name: "确认执行" }));
+    expect(within(dock).getByText("本批次已完成 2 / 2")).toBeInTheDocument();
+    const submit = within(dock).getByRole("button", { name: "提交" });
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0].approvals).toEqual([
+      { call_id: "call-serial-1", decision: "approve" },
+      { call_id: "call-serial-2", decision: "approve" },
+    ]);
+    expect(typeof submissions[0].request_id).toBe("string");
 
     expect(
       screen.getByRole("button", { name: "正在提交…" }),
     ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "等待其他审批…" }),
-    ).toBeDisabled();
     screen
-      .getAllByRole("button", { name: "拒绝" })
+      .getAllByRole("button", { name: "确认执行" })
+      .forEach((button) => expect(button).toBeDisabled());
+    screen
+      .getAllByRole("button", { name: "拒绝执行" })
       .forEach((button) => expect(button).toBeDisabled());
     const stopButton = screen.getByRole("button", { name: "停止任务" });
     expect(stopButton).toBeDisabled();
 
-    await user.click(
-      screen.getByRole("button", { name: "等待其他审批…" }),
-    );
+    await user.click(screen.getByRole("button", { name: "正在提交…" }));
     await user.click(stopButton);
-    expect(decisions).toHaveLength(1);
+    expect(submissions).toHaveLength(1);
 
     runs = [
       {
         ...runs[0],
-        pending_approvals: [pendingTwo],
+        pending_approvals: [],
+        pending_interactions: [],
+        status: "queued",
       },
     ];
     await act(async () => {
-      // 第一项决定延迟返回；期间第二项无法发出请求，因此不存在可倒退覆盖的迟到响应。
-      firstDecision.resolve(jsonResponse(runs[0]));
-      await firstDecision.promise;
+      submissionGate.resolve(jsonResponse(runs[0]));
+      await submissionGate.promise;
     });
 
-    expect(await screen.findByText("发送通知邮件")).toBeInTheDocument();
-    expect(screen.queryByText("更新 CRM 客户记录")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "确认执行" }));
-    await waitFor(() => expect(decisions).toHaveLength(2));
-    expect(decisions).toEqual([
-      "call-serial-1:approve",
-      "call-serial-2:approve",
-    ]);
     expect(
       await screen.findByText("任务排队中，即将开始处理…"),
     ).toBeInTheDocument();
+    expect(submissions).toHaveLength(1);
+    expect(
+      screen.queryByRole("region", { name: "待处理交互" }),
+    ).not.toBeInTheDocument();
   });
 
   it("审批响应迟到时不能回退先完成的取消状态", async () => {
@@ -2860,7 +2882,7 @@ describe("审批与失败重试", () => {
       id: "run-stale-approval",
       pending_approvals: [pending],
       session_id: SESSION.id,
-      status: "waiting_for_approval",
+      status: "waiting_for_user_action",
     });
     const cancelling = {
       ...waiting,
@@ -2876,7 +2898,7 @@ describe("审批与失败重试", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (/tool-calls\/[^/]+\/approval$/.test(pathname)) {
+        if (pathname.endsWith("/interactions/submit")) {
           approvalCalls += 1;
           approvalStarted.resolve();
           return approvalGate.promise;
@@ -2888,8 +2910,9 @@ describe("审批与失败重试", () => {
     const user = userEvent.setup();
     const { client } = renderApp(`/chat/${SESSION.id}`);
 
-    expect(await screen.findByText("等待工具审批")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "确认执行" }));
+    const dock = await screen.findByRole("region", { name: "待处理交互" });
+    await user.click(within(dock).getByRole("button", { name: "确认执行" }));
+    await user.click(within(dock).getByRole("button", { name: "提交" }));
     await approvalStarted.promise;
 
     act(() => {
@@ -2913,7 +2936,9 @@ describe("审批与失败重试", () => {
     await waitFor(() => {
       expect(screen.getByText("正在停止当前任务…")).toBeInTheDocument();
     });
-    expect(screen.queryByText("等待工具审批")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "待处理交互" }),
+    ).not.toBeInTheDocument();
     expect(approvalCalls).toBe(1);
   });
 
@@ -2936,7 +2961,7 @@ describe("审批与失败重试", () => {
         id: "run-cancel-lock",
         pending_approvals: [pending],
         session_id: SESSION.id,
-        status: "waiting_for_approval",
+        status: "waiting_for_user_action",
       }),
     ];
     const cancelGate = deferred<Response>();
@@ -2951,7 +2976,7 @@ describe("审批与失败重试", () => {
           runs = [{ ...runs[0], status: "cancelled" }];
           return jsonResponse(runs[0]);
         }
-        if (/tool-calls\/[^/]+\/approval$/.test(pathname)) {
+        if (pathname.endsWith("/interactions/submit")) {
           approvalCalls += 1;
           return jsonResponse(runs[0]);
         }
@@ -2963,14 +2988,15 @@ describe("审批与失败重试", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    await screen.findByText("等待工具审批");
+    const dock = await screen.findByRole("region", { name: "待处理交互" });
     await user.click(screen.getByRole("button", { name: "停止任务" }));
     await cancelStarted.promise;
-    const approve = screen.getByRole("button", {
-      name: "等待其他审批…",
-    });
+    const approve = within(dock).getByRole("button", { name: "确认执行" });
     expect(approve).toBeDisabled();
     await user.click(approve);
+    const submit = screen.getByRole("button", { name: "正在提交…" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
     expect(approvalCalls).toBe(0);
 
     await act(async () => {
@@ -3709,7 +3735,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
             },
             run_id: running.id,
             sequence: 12,
-            type: "waiting_for_input",
+            type: "waiting_for_user_action",
           },
         },
       });
@@ -4588,4 +4614,3 @@ describe("会话文件抽屉与顶层预览弹窗互斥层叠与焦点归还", (
     });
   });
 });
-

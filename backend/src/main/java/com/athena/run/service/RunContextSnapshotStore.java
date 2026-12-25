@@ -5,6 +5,7 @@ import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.client.LlmMessage;
 import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -33,7 +34,9 @@ public class RunContextSnapshotStore {
     public static final int SCHEMA_VERSION = 2;
     public static final String KEY_PREFIX = "athena:run:ctx:";
     static final String FIELD_PAYLOAD = "payload";
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper()
+            .copy()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     private static final DefaultRedisScript<Long> SAVE_WITH_EPOCH_GUARD_SCRIPT = new DefaultRedisScript<>(
             "local current = redis.call('HGET', KEYS[1], 'epoch') "

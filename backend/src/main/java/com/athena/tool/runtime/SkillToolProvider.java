@@ -148,6 +148,7 @@ public class SkillToolProvider implements ToolProvider {
                 StringBuilder skillHint = new StringBuilder("加载已启用技能的操作指南。可用技能: ");
                 boolean hasPackage = false;
                 boolean hasScripts = false;
+                boolean hasApprovalScripts = false;
                 for (int i = 0; i < visibleSkills.size(); i++) {
                         SkillEntity skill = visibleSkills.get(i);
                         if (i > 0) {
@@ -161,10 +162,13 @@ public class SkillToolProvider implements ToolProvider {
                                 hasPackage = true;
                                 if (manifest != null && !manifest.scripts().isEmpty()) {
                                         hasScripts = true;
+                                        if (Boolean.TRUE.equals(skill.getScriptRequiresApproval())) {
+                                                hasApprovalScripts = true;
+                                        }
                                 }
                         }
                 }
-                return buildSkillDescriptors(skillHint.toString(), hasPackage, hasScripts);
+                return buildSkillDescriptors(skillHint.toString(), hasPackage, hasScripts, hasApprovalScripts);
         }
 
         @Override
@@ -177,13 +181,20 @@ public class SkillToolProvider implements ToolProvider {
                         ToolRunView run,
                         ToolExecutionContext context,
                         boolean isSubagentRun,
-                        Set<String> subagentAllowedToolIds) {
+                        Set<String> subagentAllowedToolIds,
+                        boolean enforceRunPolicy) {
                 String name = context.toolName().trim();
                 SkillToolSpec spec = SPECS_BY_KEY.get(name);
                 if (spec == null) {
                         return PreparedToolCall.failed(
                                         null, "builtin", false,
                                         ToolExecutionResult.error("tool_unavailable", "技能工具不可用。"));
+                }
+                if (enforceRunPolicy
+                                && !isSubagentRun
+                                && !"skill_execute".equals(spec.functionName())
+                                && !hasApprovalRequiredSkill(context.ownerId())) {
+                        return ToolProvider.mainAgentForbidden(spec.toolId(), "builtin", false, name);
                 }
                 if (isSubagentRun && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
                                 name)) {
@@ -200,7 +211,13 @@ public class SkillToolProvider implements ToolProvider {
                                         fallbackSkillApprovalRequired(spec, context.ownerId()),
                                         ToolExecutionResult.error("tool_arguments_invalid", validation.errorMessage()));
                 }
-                return prepareResolvedSkillCall(run, context, name, spec, validation.arguments());
+                return prepareResolvedSkillCall(
+                                run,
+                                context,
+                                name,
+                                spec,
+                                validation.arguments(),
+                                enforceRunPolicy && !isSubagentRun);
         }
 
         private PreparedToolCall prepareResolvedSkillCall(
@@ -208,7 +225,8 @@ public class SkillToolProvider implements ToolProvider {
                         ToolExecutionContext context,
                         String name,
                         SkillToolSpec spec,
-                        Map<String, Object> args) {
+                        Map<String, Object> args,
+                        boolean mainAgentRestricted) {
                 SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
                 if (skill == null || !context.options().allowsSkill(skill.getId())) {
                         return PreparedToolCall.failed(
@@ -219,6 +237,9 @@ public class SkillToolProvider implements ToolProvider {
                 }
                 boolean skillApproval = "skill_execute".equals(spec.functionName())
                                 && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
+                if (mainAgentRestricted && "skill_execute".equals(spec.functionName()) && !skillApproval) {
+                        return ToolProvider.mainAgentForbidden(spec.toolId(), "builtin", false, name);
+                }
                 SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
                 if (version == null) {
                         return PreparedToolCall.failed(
@@ -401,14 +422,16 @@ public class SkillToolProvider implements ToolProvider {
         }
 
         private static List<ToolDescriptor> buildSkillDescriptors(
-                        String skillHint, boolean hasPackage, boolean hasScripts) {
+                        String skillHint, boolean hasPackage, boolean hasScripts, boolean hasApprovalScripts) {
                 List<ToolDescriptor> descriptors = new ArrayList<>(3);
                 descriptors.add(
                                 new ToolDescriptor(
                                                 SkillModels.SKILL_LOAD_TOOL_ID,
                                                 "skill_load",
                                                 new LlmToolDefinition("skill_load", skillHint,
-                                                                SCHEMA_SKILL_LOAD)));
+                                                                SCHEMA_SKILL_LOAD),
+                                                false,
+                                                hasApprovalScripts));
                 if (hasPackage) {
                         descriptors.add(
                                         new ToolDescriptor(
@@ -417,7 +440,9 @@ public class SkillToolProvider implements ToolProvider {
                                                         new LlmToolDefinition(
                                                                         "skill_read_resource",
                                                                         "读取技能包内的模板或参考文件",
-                                                                        SCHEMA_SKILL_READ_RESOURCE)));
+                                                                        SCHEMA_SKILL_READ_RESOURCE),
+                                                        false,
+                                                        hasApprovalScripts));
                 }
                 if (hasScripts) {
                         descriptors.add(
@@ -427,13 +452,22 @@ public class SkillToolProvider implements ToolProvider {
                                                         new LlmToolDefinition(
                                                                         "skill_execute",
                                                                         "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
-                                                                        SCHEMA_SKILL_EXECUTE)));
+                                                                        SCHEMA_SKILL_EXECUTE),
+                                                        hasApprovalScripts,
+                                                        false));
                 }
                 return descriptors;
         }
 
         private boolean fallbackSkillApprovalRequired(SkillToolSpec spec, String ownerId) {
                 if (!"skill_execute".equals(spec.functionName()) || ownerId == null) {
+                        return false;
+                }
+                return hasApprovalRequiredSkill(ownerId);
+        }
+
+        private boolean hasApprovalRequiredSkill(String ownerId) {
+                if (ownerId == null) {
                         return false;
                 }
                 return skillService.listEnabledSkillsForUser(ownerId).stream()

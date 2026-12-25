@@ -125,55 +125,36 @@ export function retryRun(
   });
 }
 
-export function answerRunInput(
+export function submitRunInteractions(
   sessionId: string,
   runId: string,
-  inputRequestId: string,
-  requestId: string,
-  text: string,
-  inputFileIds: string[] = [],
+  body: ApiSchemas["RunInteractionsSubmitRequest"],
 ): Promise<Run> {
   return apiPost(
-    "/api/v1/sessions/{session_id}/runs/{run_id}/input-requests/{input_request_id}/answer",
+    "/api/v1/sessions/{session_id}/runs/{run_id}/interactions/submit",
     {
       body: {
-        input_file_ids: inputFileIds,
-        request_id: requestId,
-        text,
+        request_id: body.request_id,
+        approvals: (body.approvals ?? []).map((item) => {
+          const normalized: ApiSchemas["ToolApprovalDecisionItem"] = {
+            call_id: item.call_id,
+            decision: item.decision,
+          };
+          if (item.expected_script_sha256 && item.expected_script_sha256.trim()) {
+            normalized.expected_script_sha256 = item.expected_script_sha256.trim();
+          }
+          return normalized;
+        }),
+        inputs: (body.inputs ?? []).map((item) => ({
+          input_request_id: item.input_request_id,
+          text: item.text,
+        })),
       },
       params: {
         path: {
-          input_request_id: inputRequestId,
           run_id: runId,
           session_id: sessionId,
         },
-      },
-    },
-  );
-}
-
-export function decideRunToolApproval(
-  sessionId: string,
-  runId: string,
-  callId: string,
-  requestId: string,
-  decision: "approve" | "reject",
-  expectedScriptSha256?: string | null,
-): Promise<Run> {
-  const body: {
-    decision: "approve" | "reject";
-    expected_script_sha256?: string;
-    request_id: string;
-  } = { decision, request_id: requestId };
-  if (expectedScriptSha256 && expectedScriptSha256.trim()) {
-    body.expected_script_sha256 = expectedScriptSha256.trim();
-  }
-  return apiPost(
-    "/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval",
-    {
-      body,
-      params: {
-        path: { call_id: callId, run_id: runId, session_id: sessionId },
       },
     },
   );

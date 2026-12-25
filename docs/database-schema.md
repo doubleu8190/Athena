@@ -1121,7 +1121,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `owner_id` | `VARCHAR(128)` | NO | - | 复合 FK `(session_id, owner_id)` → `sessions` `ON DELETE CASCADE` |
 | `session_id` | `VARCHAR(64)` | NO | - | 会话 ID |
-| `operation` | `VARCHAR(32)` | NO | - | `submit` / `answer` / `retry` / `decide_tool_approval` |
+| `operation` | `VARCHAR(32)` | NO | - | `submit` / `answer` / `retry` / `decide_tool_approval` / `submit_interactions`（`answer`、`decide_tool_approval` 仅兼容历史记录） |
 | `idempotency_key` | `VARCHAR(128)` | NO | - | 客户端幂等键 |
 | `request_fingerprint` | `VARCHAR(64)` | NO | - | 请求参数指纹 |
 | `result` | `JSONB` | NO | - | 缓存响应体 |
@@ -1138,7 +1138,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `session_id` | `VARCHAR(64)` | NO | - | 复合 FK `(session_id, owner_id)` → `sessions` `ON DELETE CASCADE` |
 | `owner_id` | `VARCHAR(128)` | NO | - | 所有者 ID |
-| `status` | `VARCHAR(32)` | NO | - | `queued` / `running` / `waiting_for_input` / `waiting_for_approval` / `waiting_for_subagents` / `cancelling` / `completed` / `failed` / `cancelled` |
+| `status` | `VARCHAR(32)` | NO | - | `queued` / `running` / `waiting_for_user_action` / `waiting_for_subagents` / `cancelling` / `completed` / `failed` / `cancelled` |
 | `trigger_message_id` | `VARCHAR(64)` | NO | - | 延迟复合 FK → `conversation_messages` |
 | `context_cutoff_sequence` | `BIGINT` | NO | - | 上下文截断序号（>=0） |
 | `retry_of_run_id` | `VARCHAR(128)` | YES | - | 复合 FK `(retry_of_run_id, session_id)` → `runs` `ON DELETE RESTRICT` |

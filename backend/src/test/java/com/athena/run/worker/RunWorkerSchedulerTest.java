@@ -519,7 +519,7 @@ class RunWorkerSchedulerTest {
                             .update(
                                     "INSERT INTO conversation_messages("
                                             + "id,session_id,role,status,sequence,parts,run_id,context_turn_id,created_at,completed_at,metadata)"
-                                            + " VALUES('cmsg_q','ses_1','assistant','completed',2,'[]'::jsonb,'run_can_main','cmsg_q',?,?,'{}'::jsonb)",
+                                            + " VALUES('cmsg_q','ses_1','assistant','completed',3,'[]'::jsonb,'run_can_main','cmsg_q',?,?,'{}'::jsonb)",
                                     Timestamp.from(past),
                                     Timestamp.from(past));
 

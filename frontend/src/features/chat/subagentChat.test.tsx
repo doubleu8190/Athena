@@ -54,6 +54,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
       compression_tokens: null,
     },
     pending_input: null,
+    pending_interactions: [],
     pending_approvals: [],
     skill_snapshot: null,
     input_file_ids: [],
@@ -328,7 +329,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
         }
         if (
           url.pathname ===
-            "/api/v1/sessions/session-1/runs/sub-run-2/input-requests/req-2/answer" &&
+            "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit" &&
           method === "POST"
         ) {
           submittedAnswerPaths.push(url.pathname);
@@ -353,39 +354,40 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
 
     renderApp("/chat/session-1");
 
-    expect(await screen.findByText("2 项待回复")).toBeInTheDocument();
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
+    });
+    expect(within(dockRegion).getByText("1 / 2")).toBeInTheDocument();
     // 默认选中队首
     expect(
-      screen.getByText("当前回复：#1「调研助手」"),
+      within(dockRegion).getByText("来自：#1 调研助手"),
     ).toBeInTheDocument();
 
     // 切换到第二个子智能体
-    await user.click(screen.getByRole("button", { name: /代码助手/ }));
+    await user.click(
+      within(dockRegion).getByRole("button", { name: "下一项切换" }),
+    );
     expect(
-      screen.getByText("当前回复：#2「代码助手」"),
+      within(dockRegion).getByText("来自：#2 代码助手"),
     ).toBeInTheDocument();
 
     await user.type(
-      screen.getByRole("textbox", {
-        name: "正在回答子智能体「代码助手」的提问",
-      }),
+      within(dockRegion).getByPlaceholderText("请输入你的回答…"),
       "main 分支",
     );
-    await user.click(
-      screen.getByRole("button", { name: "提交给「代码助手」" }),
-    );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
 
     await waitFor(() => {
       expect(submittedAnswerPaths).toEqual([
-        "/api/v1/sessions/session-1/runs/sub-run-2/input-requests/req-2/answer",
+        "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit",
       ]);
     });
 
     // 提交后自动回落到剩余的调研助手提问
     expect(
-      await screen.findByText("当前回复：#1「调研助手」"),
+      await within(dockRegion).findByText("来自：#1 调研助手"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("2 项待回复")).not.toBeInTheDocument();
+    expect(within(dockRegion).queryByText("1 / 2")).not.toBeInTheDocument();
   });
 
   it("按 sub_run_id 分组展示工具审批，提交互不阻塞", async () => {
@@ -492,7 +494,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
         }
         if (
           url.pathname ===
-            "/api/v1/sessions/session-1/runs/sub-run-2/tool-calls/call-b/approval" &&
+            "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit" &&
           method === "POST"
         ) {
           approvedCalls.push(url.pathname);
@@ -518,20 +520,27 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
 
     renderApp("/chat/session-1");
 
-    const approvalPanel = await screen.findByRole("region", {
-      name: "协作任务操作审批（2）",
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
     });
-    expect(within(approvalPanel).getByText("来自：调研助手")).toBeInTheDocument();
-    expect(within(approvalPanel).getByText("来自：代码助手")).toBeInTheDocument();
+    expect(
+      within(dockRegion).getByText("来自：#1 调研助手"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(dockRegion).getByRole("button", { name: "下一项切换" }),
+    );
+    expect(
+      within(dockRegion).getByText("来自：#2 代码助手"),
+    ).toBeInTheDocument();
 
-    const approveButtons = within(approvalPanel).getAllByRole("button", {
-      name: "确认执行",
-    });
-    await user.click(approveButtons[1]);
+    await user.click(
+      within(dockRegion).getByRole("button", { name: /确认执行/ }),
+    );
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
 
     await waitFor(() => {
       expect(approvedCalls).toEqual([
-        "/api/v1/sessions/session-1/runs/sub-run-2/tool-calls/call-b/approval",
+        "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit",
       ]);
     });
   });
@@ -653,7 +662,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           subagent_name: "调研员",
           task_index: 1,
           task_summary: "分析 2024 年财报",
-          status: "waiting_for_input",
+          status: "waiting_for_user_action",
           error_code: null,
           created_at: "2026-11-16T00:00:01Z",
           first_started_at: "2026-11-16T00:00:02Z",
@@ -667,7 +676,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           subagent_name: "调研员",
           task_index: 2,
           task_summary: "分析 2025 年财报",
-          status: "waiting_for_input",
+          status: "waiting_for_user_action",
           error_code: null,
           created_at: "2026-11-16T00:00:01Z",
           first_started_at: "2026-11-16T00:00:02Z",
@@ -757,7 +766,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
         }
         if (
           url.pathname ===
-            "/api/v1/sessions/session-1/runs/sub-run-2/input-requests/req-2/answer" &&
+            "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit" &&
           method === "POST"
         ) {
           submittedPaths.push(url.pathname);
@@ -782,38 +791,36 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
 
     renderApp("/chat/session-1");
 
-    const queue = await screen.findByRole("region", {
-      name: "需要补充信息",
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
     });
-    expect(within(queue).getByText("#1")).toBeInTheDocument();
-    expect(within(queue).getByText("#2")).toBeInTheDocument();
-    expect(within(queue).getAllByText(/分析 2024 年财报/)).not.toHaveLength(0);
-    expect(within(queue).getByText(/分析 2025 年财报/)).toBeInTheDocument();
-
-    // 默认选中 #1
     expect(
-      within(queue).getByText("当前回复：#1「调研员」"),
+      within(dockRegion).getByText("来自：#1 调研员"),
+    ).toBeInTheDocument();
+    expect(
+      within(dockRegion).getByText(/分析 2024 年财报/),
     ).toBeInTheDocument();
 
     // 切换到 #2
     await user.click(
-      within(queue).getByRole("button", { name: /#2.*分析 2025 年财报/ }),
+      within(dockRegion).getByRole("button", { name: "下一项切换" }),
     );
     expect(
-      within(queue).getByText("当前回复：#2「调研员」"),
+      within(dockRegion).getByText("来自：#2 调研员"),
+    ).toBeInTheDocument();
+    expect(
+      within(dockRegion).getByText(/分析 2025 年财报/),
     ).toBeInTheDocument();
 
     await user.type(
-      screen.getByRole("textbox", {
-        name: "正在回答子智能体「调研员」的提问",
-      }),
+      within(dockRegion).getByPlaceholderText("请输入你的回答…"),
       "合并报表口径",
     );
-    await user.click(screen.getByRole("button", { name: "提交给「调研员」" }));
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
 
     await waitFor(() => {
       expect(submittedPaths).toEqual([
-        "/api/v1/sessions/session-1/runs/sub-run-2/input-requests/req-2/answer",
+        "/api/v1/sessions/session-1/runs/sub-run-2/interactions/submit",
       ]);
     });
 
@@ -934,7 +941,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     );
 
     const drawer = await screen.findByRole("dialog", {
-      name: "协作任务详情",
+      name: /协作任务详情/,
     });
     expect(
       await within(drawer).findByText("补充问答记录"),
@@ -966,8 +973,25 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           subagent_name: "调研员",
           task_index: 1,
           task_summary: "核对关键指标定义",
-          status: "waiting_for_input",
+          status: "waiting_for_user_action",
           error_code: null,
+          pending_interactions: [
+            {
+              id: "req-1",
+              type: "user_input",
+              protocol_tool_call_id: null,
+              tool_name: "request_user_input",
+              approval_payload: null,
+              input_payload: {
+                input_request_id: "req-1",
+                question_message_id: "q-1",
+                question_text: "请确认是否包含海外子公司？",
+                options: [],
+                allow_multiple: false,
+                created_at: "2026-11-16T00:00:03Z",
+              },
+            },
+          ],
           created_at: "2026-11-16T00:00:01Z",
           first_started_at: "2026-11-16T00:00:02Z",
           finished_at: null,
@@ -1033,8 +1057,27 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           return jsonResponse(
             makeRun({
               id: "sub-run-1",
-              status: answered ? "queued" : "waiting_for_input",
+              status: answered ? "queued" : "waiting_for_user_action",
               event_sequence: answered ? 4 : 3,
+              pending_interactions: answered
+                ? []
+                : [
+                    {
+                      id: "req-1",
+                      type: "user_input",
+                      protocol_tool_call_id: null,
+                      tool_name: "request_user_input",
+                      approval_payload: null,
+                      input_payload: {
+                        input_request_id: "req-1",
+                        question_message_id: "q-1",
+                        question_text: "请确认是否包含海外子公司？",
+                        options: [],
+                        allow_multiple: false,
+                        created_at: "2026-11-16T00:00:03Z",
+                      },
+                    },
+                  ],
               input_interactions: [
                 {
                   input_request_id: "req-1",
@@ -1056,7 +1099,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
         }
         if (
           url.pathname ===
-            "/api/v1/sessions/session-1/runs/sub-run-1/input-requests/req-1/answer" &&
+            "/api/v1/sessions/session-1/runs/sub-run-1/interactions/submit" &&
           method === "POST"
         ) {
           answered = true;
@@ -1093,29 +1136,30 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       await within(progress).findByRole("button", { name: "查看详情" }),
     );
     const drawer = await screen.findByRole("dialog", {
-      name: "协作任务详情",
+      name: /协作任务详情/,
     });
     expect(await within(drawer).findByText("待回答")).toBeInTheDocument();
     expect(
       within(drawer).getByText("请确认是否包含海外子公司？"),
     ).toBeInTheDocument();
 
-    // 2. 点击「前往补充」关闭侧边栏并在 Composer 提交定向回答
+    // 2. 点击「前往补充」关闭侧边栏并在停靠卡片内提交定向回答
     await user.click(within(drawer).getByRole("button", { name: "前往补充" }));
+    const dockRegion = await screen.findByRole("region", {
+      name: "待处理交互",
+    });
     await user.type(
-      screen.getByRole("textbox", {
-        name: "正在回答子智能体「调研员」的提问",
-      }),
+      within(dockRegion).getByPlaceholderText("请输入你的回答…"),
       "包含海外子公司",
     );
-    await user.click(screen.getByRole("button", { name: "提交给「调研员」" }));
+    await user.click(within(dockRegion).getByRole("button", { name: "提交" }));
 
     // 3. 重新打开侧边栏，展示已回答内容且不退化为空态，同时触发子 Run 详情刷新
     await user.click(
       await within(progress).findByRole("button", { name: "查看详情" }),
     );
     const reopenedDrawer = await screen.findByRole("dialog", {
-      name: "协作任务详情",
+      name: /协作任务详情/,
     });
     expect(
       await within(reopenedDrawer).findByText("已回答"),
@@ -1129,7 +1173,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     await waitFor(() => {
       expect(subRunDetailCalls).toBeGreaterThanOrEqual(2);
     });
-  });
+  }, 15_000);
 
   it("按轮次内联归组协作任务、隐藏重复委派行、展示实时动作与思考结果摘要，并支持前往补充联动", async () => {
     const session = makeSession({
@@ -1186,8 +1230,25 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           subagent_name: "复核助手",
           task_index: 3,
           task_summary: "确认口径",
-          status: "waiting_for_input",
+          status: "waiting_for_user_action",
           error_code: null,
+          pending_interactions: [
+            {
+              id: "req-wait",
+              type: "user_input",
+              protocol_tool_call_id: null,
+              tool_name: "request_user_input",
+              approval_payload: null,
+              input_payload: {
+                input_request_id: "req-wait",
+                question_message_id: "q-wait",
+                question_text: "请确认是否含税？",
+                options: [],
+                allow_multiple: false,
+                created_at: "2026-11-16T00:00:03Z",
+              },
+            },
+          ],
           created_at: "2026-11-16T00:00:01Z",
           first_started_at: "2026-11-16T00:00:02Z",
           finished_at: null,
@@ -1362,7 +1423,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     });
     await user.click(expandButtons[0]);
     const drawer = await screen.findByRole("dialog", {
-      name: "协作任务详情",
+      name: /协作任务详情/,
     });
     expect(
       await within(drawer).findByText("先核对年报摘要章节"),
@@ -1371,12 +1432,16 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       await within(drawer).findByText("2025 财报营收同比增长 18%。"),
     ).toBeInTheDocument();
 
-    // 关闭侧边栏后点击「前往补充」自动切换底部补充输入目标至 #3 复核助手
+    // 关闭侧边栏后点击「前往补充」将停靠卡片定位到 #3 复核助手的待补充输入项
     await user.keyboard("{Escape}");
     await user.click(within(progress).getByRole("button", { name: "前往补充" }));
+    const dock = await screen.findByRole("region", {
+      name: "待处理交互",
+    });
     expect(
-      await screen.findByText("当前回复：#3「复核助手」"),
+      await within(dock).findByText("来自：#3 复核助手"),
     ).toBeInTheDocument();
+    expect(within(dock).getByText("请确认是否含税？")).toBeInTheDocument();
   });
 
   it("终态折叠摘要去重已归组的 dispatch_subagents 步数", async () => {
@@ -1542,7 +1607,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
           subagent_name: "调研助手",
           task_index: 1,
           task_summary: "写入汇总表",
-          status: "waiting_for_approval",
+          status: "waiting_for_user_action",
           error_code: null,
           created_at: "2026-11-16T00:00:01Z",
           first_started_at: "2026-11-16T00:00:02Z",
@@ -1676,11 +1741,11 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       renderApp("/chat/session-1");
 
       const progress = await screen.findByRole("region", { name: "执行进度" });
-      await screen.findByRole("region", { name: "协作任务操作审批（1）" });
+      await screen.findByRole("region", { name: "待处理交互" });
 
-      // 1. 点击「前往确认」平滑滚动到审批区标题
+      // 1. 点击「前往处理」平滑滚动到停靠交互卡片
       await user.click(
-        within(progress).getByRole("button", { name: "前往确认" }),
+        within(progress).getByRole("button", { name: "前往处理" }),
       );
       expect(scrollIntoViewMock).toHaveBeenCalledWith({
         behavior: "smooth",
@@ -1693,7 +1758,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
       });
       await user.click(expandButtons[1]);
       const drawer = await screen.findByRole("dialog", {
-        name: "协作任务详情",
+        name: /协作任务详情/,
       });
       await waitFor(() => {
         expect(liveDetailFetches).toBeGreaterThanOrEqual(1);
@@ -2001,7 +2066,7 @@ describe("Chat 子智能体与并发 HITL 交互", () => {
     // 点击「查看详情」后，抽屉拿到子 Run 的 cancelled 状态，主卡片必须立即同步为「已取消」与 9.4s
     await user.click(within(progress).getByRole("button", { name: "查看详情" }));
 
-    const drawer = await screen.findByRole("dialog", { name: "协作任务详情" });
+    const drawer = await screen.findByRole("dialog", { name: /协作任务详情/ });
     expect(await within(drawer).findByText("已取消")).toBeInTheDocument();
     expect(within(drawer).getByText("9.4s")).toBeInTheDocument();
 

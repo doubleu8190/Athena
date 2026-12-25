@@ -11,8 +11,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 public enum RunStatus implements CodedEnum {
     QUEUED("queued"),
     RUNNING("running"),
-    WAITING_FOR_INPUT("waiting_for_input"),
-    WAITING_FOR_APPROVAL("waiting_for_approval"),
+    WAITING_FOR_USER_ACTION("waiting_for_user_action"),
     WAITING_FOR_SUBAGENTS("waiting_for_subagents"),
     CANCELLING("cancelling"),
     COMPLETED("completed"),
@@ -39,16 +38,13 @@ public enum RunStatus implements CodedEnum {
     public boolean isActive() {
         return this == QUEUED
                 || this == RUNNING
-                || this == WAITING_FOR_INPUT
-                || this == WAITING_FOR_APPROVAL
+                || this == WAITING_FOR_USER_ACTION
                 || this == WAITING_FOR_SUBAGENTS
                 || this == CANCELLING;
     }
 
     public boolean isTerminalOrWaiting() {
-        return isTerminal()
-                || this == WAITING_FOR_INPUT
-                || this == WAITING_FOR_APPROVAL;
+        return isTerminal() || this == WAITING_FOR_USER_ACTION;
     }
 
     @JsonCreator

@@ -211,9 +211,10 @@ class AthenaToolExecutionBridgeTest {
                                     .toList();
 
                     assertTrue(names.contains("memory_save"));
-                    assertFalse(names.contains("mcp__crm_query_customer"));
+                    assertTrue(names.contains("mcp__crm_query_customer"));
                     assertFalse(names.contains("skill_load"));
                     assertFalse(names.contains("knowledge_search"));
+                    assertTrue(names.contains("request_user_input"));
                     assertTrue(names.contains("dispatch_subagents"));
 
                     PreparedToolCall builtinIns =
@@ -247,10 +248,28 @@ class AthenaToolExecutionBridgeTest {
                                                     "{}",
                                                     null,
                                                     ToolOptions.DEFAULT));
-                    assertFalse(mcpIns.isValid());
-                    assertEquals(
-                            "main_agent_business_tool_forbidden",
-                            mcpIns.validationError().errorCode());
+                    assertTrue(mcpIns.isValid());
+                    assertTrue(mcpIns.requiresApproval());
+                    assertEquals("tool_1", mcpIns.toolId());
+                    assertEquals("mcp", mcpIns.toolKind());
+
+                    PreparedToolCall mainInputIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_meta_input",
+                                                    "request_user_input",
+                                                    "{\"question\":\"请选择发布环境\",\"options\":[\"测试环境\",\"生产环境\"]}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mainInputIns.isValid());
+                    assertFalse(mainInputIns.requiresApproval());
+                    assertEquals("builtin_request_user_input", mainInputIns.toolId());
+                    assertEquals("builtin", mainInputIns.toolKind());
 
                     ToolRunView subagentRun =
                             new ToolRunView(
@@ -1478,6 +1497,50 @@ class AthenaToolExecutionBridgeTest {
                                             Integer.class,
                                             "rtcall_db_123");
                     assertEquals(1, execCount);
+
+                    ToolRunView mainView = new ToolRunView(
+                            "usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<String> mainSkillNames =
+                            env.bridge().listToolsForRun(mainView, ToolOptions.DEFAULT).stream()
+                                    .map(LlmToolDefinition::name)
+                                    .toList();
+                    assertTrue(mainSkillNames.contains("skill_load"));
+                    assertTrue(mainSkillNames.contains("skill_read_resource"));
+                    assertTrue(mainSkillNames.contains("skill_execute"));
+                    assertTrue(mainSkillNames.contains("request_user_input"));
+
+                    PreparedToolCall mainLoad =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            mainView,
+                                            new ToolExecutionContext(
+                                                    "run_main_skill",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_main_load",
+                                                    "skill_load",
+                                                    "{\"slug\":\"hr-audit\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mainLoad.isValid());
+                    assertFalse(mainLoad.requiresApproval());
+
+                    PreparedToolCall mainExec =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            mainView,
+                                            new ToolExecutionContext(
+                                                    "run_main_skill",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_main_exec",
+                                                    "skill_execute",
+                                                    "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.sh\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mainExec.isValid());
+                    assertTrue(mainExec.requiresApproval());
+                    assertEquals("builtin_skill_execute", mainExec.toolId());
                 });
     }
 
@@ -1620,7 +1683,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     @Test
-    void sandboxExecuteStaysOffMainAgentAndIsOpenByDefaultForSubagent() throws Exception {
+    void sandboxExecuteIsAvailableToMainAgentWhenApprovalRequiredAndOpenByDefaultForSubagent() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_sbx",
                 props -> {
@@ -1640,7 +1703,23 @@ class AthenaToolExecutionBridgeTest {
                             env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
                                     .map(LlmToolDefinition::name)
                                     .toList();
-                    assertFalse(rootNames.contains("sandbox_execute"));
+                    assertTrue(rootNames.contains("sandbox_execute"));
+                    PreparedToolCall mainIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            rootRun,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_main_sbx",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"sh\",\"script\":\"echo 1\",\"purpose\":\"数据统计\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mainIns.isValid());
+                    assertTrue(mainIns.requiresApproval());
+                    assertEquals("builtin_sandbox_execute", mainIns.toolId());
 
                     ToolRunView subWithSandbox =
                             new ToolRunView(
@@ -2201,7 +2280,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     @Test
-    void mainAgentNeverGetsMcpToolsWhileSubagentWhitelistStillWorks()
+    void mainAgentOnlyGetsApprovalRequiredMcpToolsWhileSubagentWhitelistStillWorks()
             throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "bridge_main_agent_binding",
@@ -2240,6 +2319,17 @@ class AthenaToolExecutionBridgeTest {
                             ToolSideEffectLevel.READ_ONLY,
                             Map.of("type", "object", "properties", Map.of()),
                             null);
+                    seedMcpTool(
+                            env,
+                            "mt_approval",
+                            "srv_bind",
+                            "approval_op",
+                            "mcp__approval_op",
+                            "Approval Op",
+                            true,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
                     ToolRunView mainRun = new ToolRunView(
                             "usr_1", "s_1", 0, Set.of(), Set.of(), List.of(), null, null);
@@ -2249,6 +2339,7 @@ class AthenaToolExecutionBridgeTest {
                             .toList();
                     assertFalse(mainToolNames.contains("mcp__one_op"));
                     assertFalse(mainToolNames.contains("mcp__two_op"));
+                    assertTrue(mainToolNames.contains("mcp__approval_op"));
 
                     ToolOptions evalOptions = new ToolOptions(
                             null, Set.of("srv_bind"), null, RetrievalOptions.DEFAULT, null);
@@ -2258,6 +2349,7 @@ class AthenaToolExecutionBridgeTest {
                             .toList();
                     assertFalse(evalToolNames.contains("mcp__one_op"));
                     assertFalse(evalToolNames.contains("mcp__two_op"));
+                    assertTrue(evalToolNames.contains("mcp__approval_op"));
 
                     PreparedToolCall mainMcpCall = env.bridge().prepareToolCall(
                             mainRun,
@@ -2269,6 +2361,16 @@ class AthenaToolExecutionBridgeTest {
                             "main_agent_business_tool_forbidden",
                             mainMcpCall.validationError().errorCode());
 
+                    PreparedToolCall mainApprovalCall = env.bridge().prepareToolCall(
+                            mainRun,
+                            new ToolExecutionContext(
+                                    "r_main", "s_1", "usr_1", "c_main_approval", "mcp__approval_op",
+                                    "{}", null, ToolOptions.DEFAULT));
+                    assertTrue(mainApprovalCall.isValid());
+                    assertTrue(mainApprovalCall.requiresApproval());
+                    assertEquals("mt_approval", mainApprovalCall.toolId());
+                    assertEquals("mcp", mainApprovalCall.toolKind());
+
                     ToolRunView subagentRun = new ToolRunView(
                             "usr_1", "s_1", 1, Set.of("mt_two"), Set.of(), List.of(), null, null);
                     List<String> subagentToolNames = env.bridge().listToolsForRun(subagentRun, ToolOptions.DEFAULT)
@@ -2277,6 +2379,7 @@ class AthenaToolExecutionBridgeTest {
                             .toList();
                     assertFalse(subagentToolNames.contains("mcp__one_op"));
                     assertTrue(subagentToolNames.contains("mcp__two_op"));
+                    assertFalse(subagentToolNames.contains("mcp__approval_op"));
 
                     ToolExecutionResult subagentResult = env.bridge().executeToolCall(
                             subagentRun,

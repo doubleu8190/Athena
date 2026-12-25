@@ -153,16 +153,26 @@ public final class MessagePostgresTestSupport {
 
         public static void seedModelProfile(PgContext ctx, String profileId, Instant now) {
                 ctx.jdbc().update(
-                                "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url, model,"
+                                "INSERT INTO llm_providers (id, name, driver_key, base_url,"
                                                 + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
+                                                + " enabled, created_at, updated_at) "
+                                                + "VALUES (?, 'Test Provider', 'standard_openai',"
+                                                + " 'https://example.invalid', ?::bytea, ?::bytea, 1, true, ?, ?)"
+                                                + " ON CONFLICT (id) DO NOTHING",
+                                "llmprov_" + profileId,
+                                new byte[] { 1 },
+                                new byte[] { 2 },
+                                Timestamp.from(now),
+                                Timestamp.from(now));
+                ctx.jdbc().update(
+                                "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol, base_url, model,"
                                                 + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
                                                 + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
                                                 + " created_at, updated_at) "
-                                                + "VALUES (?, 'Test Model', 'chat_completions', 'https://example.invalid',"
-                                                + " 'gpt-test', ?, ?, 1, 128000, 'o200k_base', 4096, 30, 120, 4, ?, ?)",
+                                                + "VALUES (?, ?, 'Test Model', 'chat_completions', 'https://example.invalid',"
+                                                + " 'gpt-test', 128000, 'o200k_base', 4096, 30, 120, 4, ?, ?)",
                                 profileId,
-                                new byte[] { 1, 2, 3 },
-                                new byte[] { 4, 5, 6 },
+                                "llmprov_" + profileId,
                                 Timestamp.from(now),
                                 Timestamp.from(now));
         }

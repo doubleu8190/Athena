@@ -121,7 +121,7 @@ describe("Run 状态投影", () => {
     const projected = reduce([
       { event: event("queued", 1), type: "run_event" },
       { event: event("started", 2), type: "run_event" },
-      { event: event("waiting_for_input", 3), type: "run_event" },
+      { event: event("waiting_for_user_action", 3), type: "run_event" },
       { event: event("cancel_requested", 4), type: "run_event" },
     ]);
     expect(projected.status).toBe("cancelling");
@@ -276,11 +276,11 @@ describe("Run 状态投影", () => {
     const waitingState = runStreamReducer(
       { ...INITIAL_RUN_STREAM_STATE, runId: "run-1", status: "running" },
       {
-        event: event("run_waiting_for_approval", 2),
+        event: event("run_waiting_for_user_action", 2),
         type: "run_event",
       },
     );
-    expect(waitingState.status).toBe("waiting_for_approval");
+    expect(waitingState.status).toBe("waiting_for_user_action");
 
     const completedState = runStreamReducer(waitingState, {
       event: event("run_completed", 3),
@@ -321,11 +321,11 @@ describe("Run 状态投影", () => {
     );
     const switched = runStreamReducer(stale, {
       runId: "run-2",
-      status: "waiting_for_input",
+      status: "waiting_for_user_action",
       type: "start",
     });
     expect(switched.runId).toBe("run-2");
-    expect(switched.status).toBe("waiting_for_input");
+    expect(switched.status).toBe("waiting_for_user_action");
     expect(switched.messages).toEqual([]);
     expect(switched.events).toEqual([]);
   });
@@ -635,6 +635,7 @@ describe("自包含终态快照解析与内联收敛", () => {
         finished_at: null,
         first_started_at: null,
         has_reasoning: false,
+        pending_interactions: [],
         parent_protocol_tool_call_id: "call-parent-1",
         error_code: null,
         status: "queued",
@@ -1449,14 +1450,14 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     const first = FakeSseStream.instances.at(-1);
     act(() => {
       first?.emit("snapshot", {
-        payload: snapshot("waiting_for_input"),
+        payload: snapshot("waiting_for_user_action"),
       });
     });
     await waitFor(() => {
       expect(first?.closed).toBe(true);
     });
 
-    rerender({ status: "waiting_for_input" });
+    rerender({ status: "waiting_for_user_action" });
     await flushStreamTasks();
     expect(FakeSseStream.instances).toHaveLength(1);
 

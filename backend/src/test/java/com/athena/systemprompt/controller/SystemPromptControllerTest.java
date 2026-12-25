@@ -55,7 +55,7 @@ class SystemPromptControllerTest {
                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                             .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.id").value("sysprompt_main_v2"))
+                            .andExpect(jsonPath("$.id").value("sysprompt_main_v4"))
                             .andExpect(jsonPath("$.content").isNotEmpty())
                             .andReturn();
                     JsonNode initialJson =
@@ -68,7 +68,7 @@ class SystemPromptControllerTest {
                             .requestAttr(
                                                     AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                             .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.total").value(2))
+                            .andExpect(jsonPath("$.total").value(4))
                             .andExpect(jsonPath("$.page").value(1))
                             .andExpect(jsonPath("$.page_size").value(20))
                             .andExpect(jsonPath("$.items[0].id").value(initialId))

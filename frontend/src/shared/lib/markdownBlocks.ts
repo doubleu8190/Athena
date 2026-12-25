@@ -360,11 +360,7 @@ interface ReferenceDefinitionScan {
   definitionOnly: boolean;
 }
 
-function scanLeadingReferenceDefinitions(
-  block: string,
-  allowUnterminatedLastLine: boolean,
-): ReferenceDefinitionScan {
-  const hasTrailingNewline = block.endsWith("\n");
+function scanLeadingReferenceDefinitions(block: string): ReferenceDefinitionScan {
   const lines = block.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   let index = 0;
   while (index < lines.length && BLANK_LINE.test(lines[index])) {
@@ -372,11 +368,6 @@ function scanLeadingReferenceDefinitions(
   }
   const definitions: string[] = [];
   while (index < lines.length && TOP_LEVEL_REFERENCE_DEFINITION.test(lines[index])) {
-    const isUnterminatedFinalLine =
-      !allowUnterminatedLastLine && !hasTrailingNewline && index === lines.length - 1;
-    if (isUnterminatedFinalLine) {
-      break;
-    }
     definitions.push(lines[index]);
     index += 1;
   }
@@ -392,10 +383,7 @@ export function prepareMarkdownBlocks(text: string): string[] {
     return [text];
   }
   const blocks = splitMarkdownBlocks(text);
-  const lastIndex = blocks.length - 1;
-  const scans = blocks.map((block, index) =>
-    scanLeadingReferenceDefinitions(block, index < lastIndex),
-  );
+  const scans = blocks.map((block) => scanLeadingReferenceDefinitions(block));
   const definitions = scans.flatMap((scan) => scan.definitions);
   if (definitions.length === 0) {
     return blocks;
@@ -405,5 +393,7 @@ export function prepareMarkdownBlocks(text: string): string[] {
     return [text];
   }
   const definitionPrefix = `${definitions.join("\n")}\n\n`;
-  return renderBlocks.map((block) => `${definitionPrefix}${block}`);
+  return renderBlocks.map(
+    (block) => `${definitionPrefix}${block.replace(/[ \t\r\n]+$/, "")}`,
+  );
 }

@@ -293,6 +293,7 @@ export function makeRun(
     },
     parent_run_id: null,
     parent_protocol_tool_call_id: null,
+    pending_interactions: [],
     pending_approvals: [],
     pending_input: null,
     pending_subagent_approvals: [],

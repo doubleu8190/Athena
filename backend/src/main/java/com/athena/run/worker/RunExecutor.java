@@ -302,8 +302,7 @@ public class RunExecutor {
                 markCancelled(run);
                 return false;
             }
-            if (approvedOutcome == ToolRoundOutcome.WAITING_FOR_INPUT
-                    || approvedOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
+            if (approvedOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                     || approvedOutcome == ToolRoundOutcome.LEASE_LOST) {
                 return false;
             }
@@ -517,8 +516,7 @@ public class RunExecutor {
         ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
                 ctx.run, result, ctx.messages, round, ctx.options.tools(), ctx.circuitBreaker,
                 ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs);
-        if (roundOutcome == ToolRoundOutcome.WAITING_FOR_INPUT
-                || roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
+        if (roundOutcome == ToolRoundOutcome.WAITING_FOR_USER_ACTION
                 || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                 || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
             return false;

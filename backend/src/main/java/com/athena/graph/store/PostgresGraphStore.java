@@ -1,7 +1,6 @@
 package com.athena.graph.store;
 
 import com.athena.config.JacksonConfig;
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -10,12 +9,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
 public class PostgresGraphStore implements GraphStore {
+
+    private static final Logger log = LoggerFactory.getLogger(PostgresGraphStore.class);
 
     private final GraphStoreItemMapper mapper;
     private final GraphStoreVectorIndex vectorIndex;
@@ -55,6 +58,13 @@ public class PostgresGraphStore implements GraphStore {
         entity.setSearchText(buildSearchText(key, safeValue, safeMetadata));
         entity.setMetadata(safeMetadata);
         entity.setAcl(safeAcl);
+        if (vectorIndex != null) {
+            try {
+                entity.setEmbeddingRef(vectorIndex.upsert(nsPath, key, entity.getSearchText()));
+            } catch (Exception e) {
+                log.warn("graph_store_vector_upsert_failed ns={} key={} err={}", nsPath, key, e.getMessage());
+            }
+        }
         mapper.upsertItem(entity);
         return toItem(mapper.selectByKey(nsPath, key));
     }
@@ -77,7 +87,15 @@ public class PostgresGraphStore implements GraphStore {
         if (entity == null || !isAccessible(entity.getAcl(), accessContext)) {
             return false;
         }
-        return mapper.deleteByKey(nsPath, key) > 0;
+        boolean deleted = mapper.deleteByKey(nsPath, key) > 0;
+        if (deleted && vectorIndex != null) {
+            try {
+                vectorIndex.delete(nsPath, key);
+            } catch (Exception e) {
+                log.warn("graph_store_vector_delete_failed ns={} key={} err={}", nsPath, key, e.getMessage());
+            }
+        }
+        return deleted;
     }
 
     @Override
@@ -231,7 +249,7 @@ public class PostgresGraphStore implements GraphStore {
                     + " "
                     + JacksonConfig.sharedJsonMapper().writeValueAsString(metadata);
         } catch (JsonProcessingException e) {
-            return key + " " + JsonbMapTypeHandler.class.getSimpleName();
+            return key + " " + value + " " + metadata;
         }
     }
 

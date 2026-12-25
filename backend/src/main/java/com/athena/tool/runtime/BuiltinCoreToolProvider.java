@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -332,34 +331,13 @@ public class BuiltinCoreToolProvider implements ToolProvider {
   }
 
   @Override
-  public PreparedToolCall prepare(
-      ToolRunView run,
-      ToolExecutionContext context,
-      boolean isSubagentRun,
-      Set<String> subagentAllowedToolIds,
-      boolean enforceRunPolicy) {
+  public PreparedToolCall prepare(ToolRunView run, ToolExecutionContext context) {
     String name = context.toolName().trim();
     BuiltinToolSpec spec = SPECS_BY_KEY.get(name);
     if (spec == null) {
       return PreparedToolCall.failed(
           null, "builtin", false,
           ToolExecutionResult.error("tool_unavailable", "内置工具不可用。"));
-    }
-      if (enforceRunPolicy
-          && !isSubagentRun
-          && !MainAgentToolPolicy.allowsForMainAgent(
-              spec.toolId(), name, spec.requiresApproval(), false)) {
-        return PreparedToolCall.failed(
-            spec.toolId(),
-            "builtin",
-            spec.requiresApproval(),
-            ToolExecutionResult.error(
-                "main_agent_business_tool_forbidden",
-                "主对话仅可直接调用需要人工审批或用户输入的工具，其余业务工具请委派子智能体执行。"));
-      }
-    if (isSubagentRun
-        && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(), name)) {
-      return ToolProvider.subagentForbidden(spec.toolId(), "builtin", spec.requiresApproval(), name);
     }
     ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
         resolveSchema(spec));

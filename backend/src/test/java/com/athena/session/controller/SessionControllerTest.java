@@ -109,7 +109,7 @@ class SessionControllerTest {
                             .andExpect(jsonPath("$.detail").value("session_has_active_run"));
 
                     pg.jdbc()
-                            .update("UPDATE runs SET status = 'completed' WHERE id = 'run_active'");
+                            .update("UPDATE graph_runs SET status = 'COMPLETED' WHERE id = 'run_active'");
                     mvc.perform(
                                     delete("/api/v1/sessions/" + sessionId)
                                             .requestAttr(

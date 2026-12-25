@@ -1,0 +1,546 @@
+package com.athena.run.graph;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.athena.common.execution.ExecutionControl;
+import com.athena.config.JacksonConfig;
+import com.athena.config.typehandler.JsonbListMapTypeHandler;
+import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.StringArrayTypeHandler;
+import com.athena.config.properties.GraphWorkerProperties;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.graph.checkpoint.LeasedCheckpointStore;
+import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.enums.GraphRunStatus;
+import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
+import com.athena.graph.checkpoint.mapper.CheckpointMapper;
+import com.athena.graph.checkpoint.mapper.CheckpointWriteMapper;
+import com.athena.graph.checkpoint.mapper.GraphArtifactMapper;
+import com.athena.graph.checkpoint.mapper.GraphRunMapper;
+import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
+import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
+import com.athena.graph.checkpoint.mapper.ThreadMapper;
+import com.athena.graph.checkpoint.mapper.ToolEffectLedgerMapper;
+import com.athena.graph.checkpoint.typehandler.ChannelVersionsTypeHandler;
+import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
+import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
+import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.projection.ConversationMessageViewEntity;
+import com.athena.graph.projection.ConversationMessageViewMapper;
+import com.athena.graph.projection.PostgresCqrsProjector;
+import com.athena.graph.projection.RunStepMetricMapper;
+import com.athena.graph.projection.ToolCallAuditMapper;
+import com.athena.graph.runtime.DefaultPregelRunner;
+import com.athena.graph.runtime.StreamMode;
+import com.athena.graph.scheduler.GraphExecutionControlRegistry;
+import com.athena.graph.scheduler.GraphRegistry;
+import com.athena.graph.scheduler.GraphRunScheduler;
+import com.athena.graph.store.GraphStoreItemMapper;
+import com.athena.graph.store.PostgresGraphStore;
+import com.athena.llm.client.LlmClient;
+import com.athena.llm.client.LlmCompleteResult;
+import com.athena.llm.client.LlmFinishReason;
+import com.athena.llm.client.LlmRequest;
+import com.athena.llm.client.LlmStreamListener;
+import com.athena.llm.client.LlmStreamResult;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmToolDefinition;
+import com.athena.llm.client.LlmUsage;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
+import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.athena.llm.service.ModelProfileService;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
+import com.athena.run.mapper.RunRequestMapper;
+import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
+import com.athena.run.model.RunModels.RunResponse;
+import com.athena.run.model.RunModels.RunRetryRequest;
+import com.athena.run.model.RunModels.RunSubmitRequest;
+import com.athena.run.model.RunModels.UserInputAnswerItem;
+import com.athena.run.service.RunService;
+import com.athena.run.service.RunStreamNotificationHub;
+import com.athena.run.service.RunStreamService;
+import com.athena.run.service.SessionHistoryRecallService;
+import com.athena.run.worker.RunExecutionOptions.PromptOptions;
+import com.athena.session.mapper.SessionMapper;
+import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolOptions;
+import com.athena.tool.runtime.ToolRunView;
+import com.athena.web.DomainException;
+import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.type.TypeHandlerRegistry;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class AthenaEndToEndGraphRunPgIntegrationTest {
+
+    @Test
+    void runsEndToEndSubmitIdempotencyCancelRetryInterruptResumeRecallAndStreamModes()
+            throws Exception {
+        withIsolatedSchema(
+                "athena_e2e_graph",
+                (jdbc, tx, sqlSession) -> {
+                    seedUserAndSession(jdbc, "u_e2e", "s_e2e");
+                    Env env = buildEnv(tx, sqlSession);
+
+                    verifySubmitAndIdempotency(env);
+                    verifyRunCompletesAndRecalls(env);
+                    verifyCancelAndRetryIdempotency(env);
+                    verifyStreamModeAuthorization(env);
+                    verifyAskUserInterruptAndResume(env);
+                });
+    }
+
+    private void verifySubmitAndIdempotency(Env env) {
+        RunSubmitRequest req = new RunSubmitRequest("req_1", "你好 Athena", null, null, null, "mp_stub");
+        RunResponse first = env.runService.createRun("s_e2e", "u_e2e", "auth_1", req);
+        assertEquals(RunStatus.QUEUED, first.status());
+
+        RunResponse replay = env.runService.createRun("s_e2e", "u_e2e", "auth_1", req);
+        assertEquals(first.id(), replay.id());
+
+        RunSubmitRequest conflictReq =
+                new RunSubmitRequest("req_1", "不同内容", null, null, null, "mp_stub");
+        DomainException idempotencyErr = assertThrows(
+                DomainException.class,
+                () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", conflictReq));
+        assertEquals(HttpStatus.CONFLICT, idempotencyErr.getStatus());
+
+        RunSubmitRequest activeReq =
+                new RunSubmitRequest("req_2", "第二个并发提交", null, null, null, "mp_stub");
+        DomainException activeErr = assertThrows(
+                DomainException.class,
+                () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", activeReq));
+        assertEquals(HttpStatus.CONFLICT, activeErr.getStatus());
+    }
+
+    private void verifyRunCompletesAndRecalls(Env env) {
+        env.llmStep.set(0);
+        GraphRunEntity claimed = env.graphRunMapper.claimNextQueuedRun("w_e2e", 30, 60);
+        assertNotNull(claimed);
+        env.scheduler.executeClaimedRun(claimed);
+
+        GraphRunEntity finished = env.graphRunMapper.selectById(claimed.getId());
+        assertEquals(GraphRunStatus.COMPLETED, finished.getStatus());
+
+        List<ConversationMessageViewEntity> messages =
+                env.messageViewMapper.listByThreadAndBranch(finished.getThreadId(), finished.getBranchId());
+        assertTrue(messages.size() >= 2);
+        assertFalse(env.stepMetricMapper.listByRunId(finished.getId()).isEmpty());
+
+        Map<String, Object> recall =
+                env.recallService.search("s_e2e", "u_e2e", "E2E完成", "messages", 10);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> recalledMsgs = (List<Map<String, Object>>) recall.get("messages");
+        assertFalse(recalledMsgs.isEmpty());
+    }
+
+    private void verifyCancelAndRetryIdempotency(Env env) {
+        RunResponse queued = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                "auth_1",
+                new RunSubmitRequest("req_cancel", "会被取消", null, null, null, "mp_stub"));
+        RunResponse cancelled = env.runService.cancelRun("s_e2e", "u_e2e", queued.id());
+        assertEquals(RunStatus.CANCELLED, cancelled.status());
+
+        RunRetryRequest retryReq = new RunRetryRequest("req_retry_1", false);
+        RunResponse retried1 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), "auth_1", retryReq);
+        RunResponse retried2 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), "auth_1", retryReq);
+        assertEquals(retried1.id(), retried2.id());
+
+        GraphRunEntity claimedRetry = env.graphRunMapper.claimRunById(retried1.id(), "w_e2e", 30, 60);
+        env.scheduler.executeClaimedRun(claimedRetry);
+        assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(retried1.id()).getStatus());
+    }
+
+    private void verifyStreamModeAuthorization(Env env) {
+        DomainException forbidden = assertThrows(
+                DomainException.class,
+                () -> env.streamService.parseModes("messages,trace", false));
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatus());
+
+        Set<StreamMode> adminModes = env.streamService.parseModes("messages,updates,trace", true);
+        assertTrue(adminModes.contains(StreamMode.TRACE));
+        assertTrue(adminModes.contains(StreamMode.MESSAGES));
+    }
+
+    private void verifyAskUserInterruptAndResume(Env env) {
+        env.mode = "ask_user";
+        env.llmStep.set(0);
+        RunResponse submitted = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                "auth_1",
+                new RunSubmitRequest("req_ask", "先询问再回答", null, null, null, "mp_stub"));
+
+        GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
+        env.scheduler.executeClaimedRun(attempt1);
+        RunResponse waiting = env.runService.getRun("s_e2e", "u_e2e", submitted.id());
+        assertEquals(RunStatus.WAITING_FOR_USER_ACTION, waiting.status());
+        assertEquals(1, waiting.pendingInteractions().size());
+
+        String ticketId = waiting.pendingInteractions().getFirst().id();
+        env.runService.submitInteractions(
+                "s_e2e",
+                "u_e2e",
+                submitted.id(),
+                new RunInteractionsSubmitRequest(
+                        "req_answer_1",
+                        List.of(),
+                        List.of(new UserInputAnswerItem(ticketId, "选方案B"))));
+
+        GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
+        env.scheduler.executeClaimedRun(attempt2);
+        assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(submitted.id()).getStatus());
+    }
+
+    private static Env buildEnv(TransactionTemplate tx, SqlSessionTemplate sqlSession) {
+        SessionMapper sessionMapper = sqlSession.getMapper(SessionMapper.class);
+        ThreadMapper threadMapper = sqlSession.getMapper(ThreadMapper.class);
+        ThreadBranchMapper threadBranchMapper = sqlSession.getMapper(ThreadBranchMapper.class);
+        GraphRunMapper graphRunMapper = sqlSession.getMapper(GraphRunMapper.class);
+        CheckpointMapper checkpointMapper = sqlSession.getMapper(CheckpointMapper.class);
+        CheckpointBlobMapper checkpointBlobMapper = sqlSession.getMapper(CheckpointBlobMapper.class);
+        CheckpointWriteMapper checkpointWriteMapper = sqlSession.getMapper(CheckpointWriteMapper.class);
+        GraphArtifactMapper artifactMapper = sqlSession.getMapper(GraphArtifactMapper.class);
+        InterruptTicketMapper ticketMapper = sqlSession.getMapper(InterruptTicketMapper.class);
+        ToolEffectLedgerMapper ledgerMapper = sqlSession.getMapper(ToolEffectLedgerMapper.class);
+        GraphStoreItemMapper storeMapper = sqlSession.getMapper(GraphStoreItemMapper.class);
+        ConversationMessageViewMapper messageViewMapper =
+                sqlSession.getMapper(ConversationMessageViewMapper.class);
+        ToolCallAuditMapper auditMapper = sqlSession.getMapper(ToolCallAuditMapper.class);
+        RunStepMetricMapper stepMetricMapper = sqlSession.getMapper(RunStepMetricMapper.class);
+        RunRequestMapper runRequestMapper = sqlSession.getMapper(RunRequestMapper.class);
+        SystemPromptSettingMapper promptSettingMapper =
+                sqlSession.getMapper(SystemPromptSettingMapper.class);
+
+        GraphArtifactStore artifactStore = new GraphArtifactStore(artifactMapper, null);
+        PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper);
+        PostgresCqrsProjector projector =
+                new PostgresCqrsProjector(messageViewMapper, auditMapper, stepMetricMapper);
+        LeasedCheckpointStore checkpointer = new LeasedCheckpointStore(
+                graphRunMapper,
+                threadBranchMapper,
+                checkpointMapper,
+                checkpointBlobMapper,
+                checkpointWriteMapper,
+                ticketMapper,
+                tx,
+                new StateCodecRegistry(),
+                projector);
+
+        ModelProfileService stubProfileService = new StubModelProfileService();
+        AtomicInteger llmStep = new AtomicInteger(0);
+        Env env = new Env();
+        LlmClient stubLlm = new LlmClient() {
+            @Override
+            public Duration getCancelPollInterval() {
+                return Duration.ofSeconds(1);
+            }
+
+            @Override
+            public LlmCompleteResult complete(RuntimeModelProfile runtime, LlmRequest request) {
+                return new LlmCompleteResult("summary", LlmFinishReason.STOP, new LlmUsage(0, 0, 0));
+            }
+
+            @Override
+            public LlmStreamResult stream(
+                    RuntimeModelProfile runtime,
+                    LlmRequest request,
+                    LlmStreamListener listener,
+                    ExecutionControl control) {
+                int step = llmStep.getAndIncrement();
+                if ("ask_user".equals(env.mode) && step == 0) {
+                    LlmToolCall ask = new LlmToolCall(
+                            "tc_ask_1", "request_user_input", "{\"question\":\"请选择方案\"}");
+                    return new LlmStreamResult("", "", List.of(ask), LlmFinishReason.TOOL_CALLS, new LlmUsage(0, 0, 0));
+                }
+                listener.onContentDelta("E2E完成");
+                return new LlmStreamResult("E2E完成", "", List.of(), LlmFinishReason.STOP, new LlmUsage(0, 0, 0));
+            }
+        };
+        ToolExecutionBridge stubBridge = new StubToolExecutionBridge();
+        GraphContextLoader stubContextLoader = new GraphContextLoader(null, null, null, null, null, null, null) {
+            @Override
+            public LoadedPromptContext loadMainContext(GraphRunEntity run, PromptOptions promptOptions) {
+                return new LoadedPromptContext("SYS", "");
+            }
+
+            @Override
+            public String loadSubagentSystemPrompt(String subagentPrompt) {
+                return "SUB";
+            }
+        };
+        AthenaGraphRunRuntimeFactory runtimeFactory = new AthenaGraphRunRuntimeFactory(
+                stubProfileService,
+                stubLlm,
+                stubBridge,
+                null,
+                null,
+                artifactStore,
+                ledgerMapper,
+                stubContextLoader,
+                null,
+                RunWorkerProperties.defaults(),
+                null);
+        GraphRunScheduler scheduler = new GraphRunScheduler(
+                graphRunMapper,
+                checkpointer,
+                new DefaultPregelRunner(GraphWorkerProperties.defaults()),
+                new GraphRegistry(),
+                new GraphExecutionControlRegistry(),
+                GraphWorkerProperties.defaults(),
+                graphStore,
+                artifactStore,
+                runtimeFactory);
+
+        env.runService = new RunService(
+                sessionMapper,
+                threadMapper,
+                threadBranchMapper,
+                graphRunMapper,
+                ticketMapper,
+                auditMapper,
+                stepMetricMapper,
+                runRequestMapper,
+                promptSettingMapper,
+                stubProfileService,
+                artifactStore,
+                null,
+                null,
+                Clock.systemUTC());
+        env.streamService = new RunStreamService(
+                sessionMapper,
+                graphRunMapper,
+                ticketMapper,
+                null,
+                new RunStreamNotificationHub(),
+                JacksonConfig.sharedJsonMapper(),
+                RunStreamProperties.defaults());
+        env.recallService = new SessionHistoryRecallService(messageViewMapper, auditMapper, artifactStore);
+        env.graphRunMapper = graphRunMapper;
+        env.messageViewMapper = messageViewMapper;
+        env.stepMetricMapper = stepMetricMapper;
+        env.scheduler = scheduler;
+        env.llmStep = llmStep;
+        return env;
+    }
+
+    private static final class Env {
+        RunService runService;
+        RunStreamService streamService;
+        SessionHistoryRecallService recallService;
+        GraphRunMapper graphRunMapper;
+        ConversationMessageViewMapper messageViewMapper;
+        RunStepMetricMapper stepMetricMapper;
+        GraphRunScheduler scheduler;
+        AtomicInteger llmStep;
+        String mode = "direct";
+    }
+
+    private static final class StubModelProfileService extends ModelProfileService {
+        StubModelProfileService() {
+            super(null, null, null, null, null, null, null, McpProperties.defaults(), LlmProperties.defaults(), Clock.systemUTC());
+        }
+
+        @Override
+        public ModelSnapshot buildModelSnapshot(String profileId) {
+            return new ModelSnapshot(
+                    "mp_stub", "prov_1", "openai", LlmProtocol.CHAT_COMPLETIONS,
+                    "stub", "stub-model", "default", false, 1, 128000,
+                    TokenizerEncoding.O200K_BASE, true, true, true, 4096, 30, 60, 4, null);
+        }
+
+        @Override
+        public RuntimeModelProfile resolveRuntimeCredentials(String profileId) {
+            return new RuntimeModelProfile(
+                    "mp_stub", "prov_1", "openai", LlmProtocol.CHAT_COMPLETIONS,
+                    "stub", "http://127.0.0.1:1", "stub-model", "sk-test", 128000,
+                    TokenizerEncoding.O200K_BASE, true, true, true, 4096, 30, 60, 4, null, null, false, 1);
+        }
+    }
+
+    private static final class StubToolExecutionBridge implements ToolExecutionBridge {
+        @Override
+        public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
+            return List.of();
+        }
+
+        @Override
+        public PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context) {
+            return PreparedToolCall.failed(
+                    context.toolName(),
+                    "builtin",
+                    false,
+                    ToolExecutionResult.error("tool_not_found", "unknown"));
+        }
+
+        @Override
+        public ToolExecutionResult executePreparedToolCall(
+                PreparedToolCall prepared, ToolExecutionContext executionContext) {
+            return ToolExecutionResult.error("tool_not_found", "unknown");
+        }
+
+        @Override
+        public ToolExecutionResult executeToolCall(ToolRunView run, ToolExecutionContext context) {
+            return ToolExecutionResult.error("tool_not_found", "unknown");
+        }
+    }
+
+    private static void seedUserAndSession(JdbcTemplate jdbc, String userId, String sessionId) {
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update(
+                "INSERT INTO users (id, status, auth_provider, created_at, updated_at)"
+                        + " VALUES (?, 'active', 'mock', ?, ?)",
+                userId, now, now);
+        jdbc.update(
+                "INSERT INTO sessions (id, owner_id, title, origin, created_at, updated_at)"
+                        + " VALUES (?, ?, 'E2E', 'user', ?, ?)",
+                sessionId, userId, now, now);
+    }
+
+    @FunctionalInterface
+    private interface SchemaAction {
+        void run(JdbcTemplate jdbc, TransactionTemplate tx, SqlSessionTemplate sqlSession) throws Exception;
+    }
+
+    private static void withIsolatedSchema(String prefix, SchemaAction action) throws Exception {
+        YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application.yml"));
+        Properties defaults = Objects.requireNonNull(yaml.getObject());
+        StandardEnvironment env = new StandardEnvironment();
+        String url = env.resolvePlaceholders(defaults.getProperty("spring.datasource.url"));
+        String user = env.resolvePlaceholders(defaults.getProperty("spring.datasource.username"));
+        String pass = env.resolvePlaceholders(defaults.getProperty("spring.datasource.password"));
+
+        if (!ensurePostgresReachable(url, user, pass)) {
+            return;
+        }
+
+        DriverManagerDataSource adminDs = new DriverManagerDataSource(url, user, pass);
+        JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
+        String schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "");
+        adminJdbc.execute("CREATE SCHEMA " + schema);
+        try {
+            String sep = url.contains("?") ? "&" : "?";
+            DriverManagerDataSource ds =
+                    new DriverManagerDataSource(
+                            url + sep + "currentSchema=" + schema + ",public", user, pass);
+            Flyway.configure()
+                    .dataSource(ds)
+                    .schemas(schema)
+                    .defaultSchema(schema)
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+            TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+            action.run(new JdbcTemplate(ds), tx, createSqlSession(ds));
+        } finally {
+            adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
+
+    private static SqlSessionTemplate createSqlSession(DriverManagerDataSource ds) throws Exception {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);
+        TypeHandlerRegistry registry = configuration.getTypeHandlerRegistry();
+        registry.register(JsonbMapTypeHandler.class);
+        registry.register(StringArrayTypeHandler.class);
+        registry.register(JsonbListMapTypeHandler.class);
+        registry.register(ChannelVersionsTypeHandler.class);
+        registry.register(VersionsSeenTypeHandler.class);
+        registry.register(NextFrontierTypeHandler.class);
+
+        configuration.addMapper(SessionMapper.class);
+        configuration.addMapper(ThreadMapper.class);
+        configuration.addMapper(ThreadBranchMapper.class);
+        configuration.addMapper(GraphRunMapper.class);
+        configuration.addMapper(CheckpointMapper.class);
+        configuration.addMapper(CheckpointBlobMapper.class);
+        configuration.addMapper(CheckpointWriteMapper.class);
+        configuration.addMapper(GraphArtifactMapper.class);
+        configuration.addMapper(InterruptTicketMapper.class);
+        configuration.addMapper(ToolEffectLedgerMapper.class);
+        configuration.addMapper(GraphStoreItemMapper.class);
+        configuration.addMapper(ConversationMessageViewMapper.class);
+        configuration.addMapper(ToolCallAuditMapper.class);
+        configuration.addMapper(RunStepMetricMapper.class);
+        configuration.addMapper(RunRequestMapper.class);
+        configuration.addMapper(SystemPromptSettingMapper.class);
+
+        MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
+        interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
+
+        MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();
+        factoryBean.setDataSource(ds);
+        factoryBean.setConfiguration(configuration);
+        factoryBean.setPlugins(interceptor);
+        GlobalConfig globalConfig = new GlobalConfig();
+        GlobalConfig.DbConfig dbConfig = new GlobalConfig.DbConfig();
+        dbConfig.setIdType(IdType.INPUT);
+        globalConfig.setDbConfig(dbConfig);
+        factoryBean.setGlobalConfig(globalConfig);
+
+        SqlSessionFactory factory = Objects.requireNonNull(factoryBean.getObject());
+        return new SqlSessionTemplate(factory);
+    }
+
+    private static boolean ensurePostgresReachable(String url, String user, String pass) {
+        Properties props = new Properties();
+        props.setProperty("user", user);
+        props.setProperty("password", pass);
+        props.setProperty("connectTimeout", "2");
+        props.setProperty("loginTimeout", "2");
+        try (Connection ignored = DriverManager.getConnection(url, props)) {
+            return true;
+        } catch (SQLException e) {
+            Assumptions.assumeTrue(false, "PostgreSQL unavailable: " + e.getMessage());
+            return false;
+        }
+    }
+}

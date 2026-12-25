@@ -5,19 +5,18 @@ import com.athena.eval.enums.EvalApprovalAction;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.entity.RunInputRequestEntity;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.enums.RunStatus;
-import com.athena.run.mapper.RunInputRequestMapper;
-import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
+import com.athena.graph.checkpoint.enums.GraphRunStatus;
+import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
+import com.athena.graph.core.InterruptType;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
 import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.run.service.RunService;
-import com.athena.run.service.ToolCallProjectionHelper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
 
@@ -25,71 +24,36 @@ import org.springframework.stereotype.Component;
 class EvalInterruptHandler {
 
     private final RunService runs;
-    private final RunToolCallMapper calls;
-    private final RunInputRequestMapper inputs;
-    private final ToolCallProjectionHelper projections;
+    private final InterruptTicketMapper tickets;
 
-    EvalInterruptHandler(
-            RunService runs,
-            RunToolCallMapper calls,
-            RunInputRequestMapper inputs,
-            ToolCallProjectionHelper projections) {
+    EvalInterruptHandler(RunService runs, InterruptTicketMapper tickets) {
         this.runs = runs;
-        this.calls = calls;
-        this.inputs = inputs;
-        this.projections = projections;
+        this.tickets = tickets;
     }
 
     boolean resolve(
-            RunEntity run,
+            GraphRunEntity run,
             ApprovalPolicy policy,
             List<String> answers,
             List<InterruptDecision> decisions) {
-        if (run == null || run.getStatus() != RunStatus.WAITING_FOR_USER_ACTION) {
+        if (run == null || run.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
             return false;
         }
         ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
-        List<RunToolCallEntity> pendingApprovals = calls.selectPendingApprovals(run.getId());
-        List<RunInputRequestEntity> pendingInputs = inputs.listPendingByRunId(run.getId());
-        if (pendingApprovals.isEmpty() && pendingInputs.isEmpty()) {
+        List<InterruptTicketEntity> pending = tickets.selectPendingByRunId(run.getId());
+        if (pending.isEmpty()) {
             return false;
         }
 
-        List<ToolApprovalDecisionItem> approvalItems = new ArrayList<>(pendingApprovals.size());
-        List<InterruptDecision> stagedDecisions = new ArrayList<>(pendingApprovals.size() + pendingInputs.size());
-        for (RunToolCallEntity call : pendingApprovals) {
-            ApprovalDecision decision = approvalDecision(safePolicy, call.getFunctionName());
-            if (decision.action() != EvalApprovalAction.APPROVE
-                    && decision.action() != EvalApprovalAction.REJECT) {
-                decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getProtocolToolCallId()));
-                return false;
-            }
-            String sha = decision.action() == EvalApprovalAction.APPROVE
-                    && ToolCallProjectionHelper.isSandboxExecuteCall(call)
-                            ? projections.computeExpectedSandboxApprovalHash(run, call)
-                            : null;
-            approvalItems.add(new ToolApprovalDecisionItem(
-                    call.getProtocolToolCallId(),
-                    com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
-                    sha));
-            stagedDecisions.add(
-                    InterruptDecision.toolApproval(
-                            run.getId(),
-                            call.getProtocolToolCallId(),
-                            decision.action().value(),
-                            decision.comment()));
-        }
+        List<ToolApprovalDecisionItem> approvalItems = new ArrayList<>();
+        List<UserInputAnswerItem> inputItems = new ArrayList<>();
+        List<InterruptDecision> stagedDecisions = new ArrayList<>(pending.size());
 
-        List<UserInputAnswerItem> inputItems = new ArrayList<>(pendingInputs.size());
-        for (RunInputRequestEntity input : pendingInputs) {
-            String answer = answers.isEmpty()
-                    ? Objects.toString(safePolicy.defaultInputAnswer(), "")
-                    : answers.removeFirst();
-            if (answer.isBlank()) {
+        for (InterruptTicketEntity ticket : pending) {
+            if (!stageTicketDecision(
+                    run.getId(), ticket, safePolicy, answers, approvalItems, inputItems, stagedDecisions)) {
                 return false;
             }
-            inputItems.add(new UserInputAnswerItem(input.getId(), answer));
-            stagedDecisions.add(InterruptDecision.inputAnswer(run.getId(), input.getId()));
         }
 
         runs.submitInteractions(
@@ -98,6 +62,49 @@ class EvalInterruptHandler {
                 run.getId(),
                 new RunInteractionsSubmitRequest(Ids.newId("ereq"), approvalItems, inputItems));
         decisions.addAll(stagedDecisions);
+        return true;
+    }
+
+    private static boolean stageTicketDecision(
+            String runId,
+            InterruptTicketEntity ticket,
+            ApprovalPolicy safePolicy,
+            List<String> answers,
+            List<ToolApprovalDecisionItem> approvalItems,
+            List<UserInputAnswerItem> inputItems,
+            List<InterruptDecision> stagedDecisions) {
+        Map<String, Object> payload = ticket.getPayload() == null ? Map.of() : ticket.getPayload();
+        String protoId = payload.get("protocol_tool_call_id") instanceof String s
+                ? s
+                : ticket.getId();
+        if (ticket.getInterruptType() == InterruptType.USER_INPUT) {
+            String answer = answers.isEmpty()
+                    ? Objects.toString(safePolicy.defaultInputAnswer(), "")
+                    : answers.removeFirst();
+            if (answer.isBlank()) {
+                return false;
+            }
+            inputItems.add(new UserInputAnswerItem(ticket.getId(), answer));
+            stagedDecisions.add(InterruptDecision.inputAnswer(runId, ticket.getId()));
+            return true;
+        }
+        String fnName = payload.get("function_name") instanceof String s ? s : "";
+        ApprovalDecision decision = approvalDecision(safePolicy, fnName);
+        if (decision.action() != EvalApprovalAction.APPROVE
+                && decision.action() != EvalApprovalAction.REJECT) {
+            stagedDecisions.add(InterruptDecision.approvalFailed(runId, protoId));
+            return false;
+        }
+        String sha = decision.action() == EvalApprovalAction.APPROVE
+                && payload.get("script_sha256") instanceof String s
+                        ? s
+                        : null;
+        approvalItems.add(new ToolApprovalDecisionItem(
+                protoId,
+                com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
+                sha));
+        stagedDecisions.add(InterruptDecision.toolApproval(
+                runId, protoId, decision.action().value(), decision.comment()));
         return true;
     }
 

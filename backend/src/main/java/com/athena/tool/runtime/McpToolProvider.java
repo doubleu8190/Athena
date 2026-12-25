@@ -110,7 +110,11 @@ public class McpToolProvider implements ToolProvider {
                                     descriptionWithOutput,
                                     schema),
                             Boolean.TRUE.equals(mcpTool.getRequiresApproval()),
-                            false));
+                            false,
+                            mcpTool.getServerId(),
+                            Set.of(),
+                            ToolModels.normalizeSideEffectLevel(mcpTool.getSideEffectLevel()).value(),
+                            schema));
         }
         return descriptors;
     }
@@ -121,27 +125,11 @@ public class McpToolProvider implements ToolProvider {
     }
 
     @Override
-    public PreparedToolCall prepare(
-            ToolRunView run,
-            ToolExecutionContext context,
-            boolean isSubagentRun,
-            Set<String> subagentAllowedToolIds,
-            boolean enforceRunPolicy) {
+    public PreparedToolCall prepare(ToolRunView run, ToolExecutionContext context) {
         String name = context.toolName().trim();
         McpToolEntity mcpTool = findReadableEnabledMcpToolByFunctionName(context.ownerId(), name);
         String mcpToolId = mcpTool != null ? mcpTool.getId() : null;
-        String toolKind = mcpTool != null ? "mcp" : "builtin";
         boolean mcpApproval = mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
-        if (enforceRunPolicy
-                && !isSubagentRun
-                && !MainAgentToolPolicy.allowsForMainAgent(
-                        mcpToolId, name, mcpApproval, false)) {
-            return ToolProvider.mainAgentForbidden(mcpToolId, toolKind, mcpApproval, name);
-        }
-        if (isSubagentRun
-                && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, mcpToolId, name)) {
-            return ToolProvider.subagentForbidden(mcpToolId, toolKind, mcpApproval, name);
-        }
         if (mcpTool == null
                 || !context.options().allowsMcpServer(mcpTool.getServerId())) {
             return PreparedToolCall.failed(

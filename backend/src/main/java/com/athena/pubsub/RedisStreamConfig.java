@@ -2,9 +2,9 @@ package com.athena.pubsub;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.execution.ExecutionStopReason;
+import com.athena.graph.scheduler.GraphExecutionControlRegistry;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.run.service.RunStreamProtocol;
-import com.athena.run.worker.RunExecutionControlRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -31,11 +31,11 @@ public class RedisStreamConfig {
             ObjectProvider<RedisConnectionFactory> connectionFactoryProvider,
             ObjectProvider<RunStreamNotificationHub> notificationHubProvider,
             ObjectProvider<AccessPolicyService> accessPolicyServiceProvider,
-            ObjectProvider<RunExecutionControlRegistry> controlRegistryProvider) {
+            ObjectProvider<GraphExecutionControlRegistry> controlRegistryProvider) {
         RedisConnectionFactory connectionFactory = connectionFactoryProvider.getIfAvailable();
         RunStreamNotificationHub notificationHub = notificationHubProvider.getIfAvailable();
         AccessPolicyService accessPolicyService = accessPolicyServiceProvider.getIfAvailable();
-        RunExecutionControlRegistry controlRegistry = controlRegistryProvider.getIfAvailable();
+        GraphExecutionControlRegistry controlRegistry = controlRegistryProvider.getIfAvailable();
         if (connectionFactory == null
                 || (notificationHub == null && accessPolicyService == null && controlRegistry == null)) {
             return null;
@@ -51,7 +51,7 @@ public class RedisStreamConfig {
         private final RedisConnectionFactory connectionFactory;
         private final RunStreamNotificationHub notificationHub;
         private final AccessPolicyService accessPolicyService;
-        private final RunExecutionControlRegistry controlRegistry;
+        private final GraphExecutionControlRegistry controlRegistry;
         private final AtomicBoolean running = new AtomicBoolean(false);
         private RedisMessageListenerContainer container;
         private ExecutorService subscriptionExecutor;
@@ -67,7 +67,7 @@ public class RedisStreamConfig {
                 RedisConnectionFactory connectionFactory,
                 @Nullable RunStreamNotificationHub notificationHub,
                 @Nullable AccessPolicyService accessPolicyService,
-                @Nullable RunExecutionControlRegistry controlRegistry) {
+                @Nullable GraphExecutionControlRegistry controlRegistry) {
             this.connectionFactory = connectionFactory;
             this.notificationHub = notificationHub;
             this.accessPolicyService = accessPolicyService;

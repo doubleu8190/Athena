@@ -25,6 +25,7 @@ import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.GraphLeaseLostException;
 import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.projection.CqrsProjectionHook;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import java.time.Instant;
@@ -34,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -48,6 +51,7 @@ public class LeasedCheckpointStore implements Checkpointer {
     private final InterruptTicketMapper interruptTicketMapper;
     private final TransactionTemplate transactionTemplate;
     private final StateCodecRegistry codecRegistry;
+    private final CqrsProjectionHook projectionHook;
 
     public LeasedCheckpointStore(
             GraphRunMapper graphRunMapper,
@@ -58,6 +62,29 @@ public class LeasedCheckpointStore implements Checkpointer {
             InterruptTicketMapper interruptTicketMapper,
             TransactionTemplate transactionTemplate,
             StateCodecRegistry codecRegistry) {
+        this(
+                graphRunMapper,
+                threadBranchMapper,
+                checkpointMapper,
+                checkpointBlobMapper,
+                checkpointWriteMapper,
+                interruptTicketMapper,
+                transactionTemplate,
+                codecRegistry,
+                CqrsProjectionHook.NOOP);
+    }
+
+    @Autowired
+    public LeasedCheckpointStore(
+            GraphRunMapper graphRunMapper,
+            ThreadBranchMapper threadBranchMapper,
+            CheckpointMapper checkpointMapper,
+            CheckpointBlobMapper checkpointBlobMapper,
+            CheckpointWriteMapper checkpointWriteMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            TransactionTemplate transactionTemplate,
+            StateCodecRegistry codecRegistry,
+            @Nullable CqrsProjectionHook projectionHook) {
         this.graphRunMapper = graphRunMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.checkpointMapper = checkpointMapper;
@@ -66,6 +93,7 @@ public class LeasedCheckpointStore implements Checkpointer {
         this.interruptTicketMapper = interruptTicketMapper;
         this.transactionTemplate = transactionTemplate;
         this.codecRegistry = codecRegistry != null ? codecRegistry : new StateCodecRegistry();
+        this.projectionHook = projectionHook != null ? projectionHook : CqrsProjectionHook.NOOP;
     }
 
     @Override
@@ -125,6 +153,7 @@ public class LeasedCheckpointStore implements Checkpointer {
                             request.versionsSeen(),
                             request.nextFrontier(),
                             request.metadata());
+                    projectionHook.projectSuperstep(ctx, request);
 
                     if (GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
                         graphRunMapper.updateHeadCheckpointFenced(
@@ -166,6 +195,7 @@ public class LeasedCheckpointStore implements Checkpointer {
                             request.versionsSeen(),
                             request.nextFrontier(),
                             request.metadata());
+                    projectionHook.projectInterrupt(ctx, request);
 
                     if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
                         return;

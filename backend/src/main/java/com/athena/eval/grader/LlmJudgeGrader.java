@@ -14,7 +14,7 @@ import com.athena.llm.client.LlmRequest;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
-import com.athena.run.entity.RunToolCallEntity;
+import com.athena.graph.projection.ToolCallAuditEntity;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -207,16 +207,15 @@ public class LlmJudgeGrader {
         return sb.toString();
     }
 
-    private static void appendToolCalls(StringBuilder sb, List<RunToolCallEntity> calls) {
+    private static void appendToolCalls(StringBuilder sb, List<ToolCallAuditEntity> calls) {
         if (calls == null || calls.isEmpty()) {
             sb.append("(无工具调用)\n");
             return;
         }
-        for (RunToolCallEntity tc : calls) {
+        for (ToolCallAuditEntity tc : calls) {
             sb.append("- ")
                     .append(tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId())
                     .append(" [status=").append(tc.getStatus())
-                    .append(Boolean.TRUE.equals(tc.getMocked()) ? ", MOCKED" : "")
                     .append("]\n");
         }
     }

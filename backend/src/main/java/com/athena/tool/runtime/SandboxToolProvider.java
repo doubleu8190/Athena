@@ -14,7 +14,6 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -88,30 +87,9 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         @Override
-                public PreparedToolCall prepare(
-                        ToolRunView run,
-                        ToolExecutionContext context,
-                        boolean isSubagentRun,
-                        Set<String> subagentAllowedToolIds,
-                        boolean enforceRunPolicy) {
+        public PreparedToolCall prepare(ToolRunView run, ToolExecutionContext context) {
                 String name = context.toolName().trim();
                 boolean requiresApproval = sandboxProperties.toolRequiresApproval();
-                if (enforceRunPolicy
-                                && !isSubagentRun
-                                && !MainAgentToolPolicy.allowsForMainAgent(
-                                                SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name, requiresApproval, false)) {
-                        return ToolProvider.mainAgentForbidden(
-                                        SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
-                                        "builtin",
-                                        requiresApproval,
-                                        name);
-                }
-                if (isSubagentRun
-                                && !ToolProvider.isToolAllowedForSubagent(
-                                                subagentAllowedToolIds, SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name)) {
-                        return ToolProvider.subagentForbidden(
-                                        SandboxModels.SANDBOX_EXECUTE_TOOL_ID, "builtin", requiresApproval, name);
-                }
                 ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 SCHEMA_SANDBOX_EXECUTE);
                 if (!validation.valid()) {

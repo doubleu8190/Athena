@@ -5,6 +5,7 @@ import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ConditionalEdge;
+import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.EdgeDefinition;
 import com.athena.graph.core.EdgeRouter;
 import com.athena.graph.core.NodeAction;
@@ -12,6 +13,7 @@ import com.athena.graph.core.NodeDefinition;
 import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.StaticEdge;
 import com.athena.graph.core.SubgraphNodeDefinition;
+import com.athena.graph.core.SubgraphResolver;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +72,25 @@ public final class StateGraphBuilder {
                 id,
                 new SubgraphNodeDefinition(
                         id, compiledSubgraph, inputMapper, outputMapper, triggers, policy));
+        return this;
+    }
+
+    public StateGraphBuilder addDynamicSubgraphNode(
+            String id,
+            SubgraphResolver resolver,
+            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper) {
+        return addDynamicSubgraphNode(id, resolver, outputMapper, Set.of(), defaultPolicy);
+    }
+
+    public StateGraphBuilder addDynamicSubgraphNode(
+            String id,
+            SubgraphResolver resolver,
+            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper,
+            Set<String> triggers,
+            CapabilityPolicy policy) {
+        nodes.put(
+                id,
+                new DynamicSubgraphNodeDefinition(id, resolver, outputMapper, triggers, policy));
         return this;
     }
 

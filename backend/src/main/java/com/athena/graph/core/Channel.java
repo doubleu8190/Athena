@@ -17,6 +17,10 @@ public sealed interface Channel<T, D>
 
     T apply(T current, List<D> deltas);
 
+    default Class<?> deltaType() {
+        return stateType();
+    }
+
     default boolean isEphemeral() {
         return false;
     }

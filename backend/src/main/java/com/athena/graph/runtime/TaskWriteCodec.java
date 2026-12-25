@@ -12,6 +12,7 @@ import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.GraphScope;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
+import com.athena.graph.core.JacksonJsonStateCodec;
 import com.athena.graph.core.Send;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -209,13 +210,35 @@ final class TaskWriteCodec {
         if (channel == null || raw == null) {
             return raw;
         }
-        if (channel.stateType().isInstance(raw)) {
+        if (channel.codecId() != null
+                && channel.codecId().startsWith(JacksonJsonStateCodec.LIST_CODEC_PREFIX)) {
+            return convertListElementValue(channel.codecId(), raw);
+        }
+        Class<?> targetType = channel.deltaType() != null ? channel.deltaType() : channel.stateType();
+        if (targetType.isInstance(raw)) {
             return raw;
         }
-        if (List.class.isAssignableFrom(channel.stateType())) {
+        if (List.class.isAssignableFrom(targetType)) {
             return raw;
         }
-        return MAPPER.convertValue(raw, channel.stateType());
+        return MAPPER.convertValue(raw, targetType);
+    }
+
+    private static Object convertListElementValue(String codecId, Object raw) {
+        String elementClassName = codecId.substring(JacksonJsonStateCodec.LIST_CODEC_PREFIX.length());
+        try {
+            Class<?> elementClass = Class.forName(elementClassName);
+            if (raw instanceof List<?> list) {
+                List<Object> converted = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    converted.add(item == null ? null : MAPPER.convertValue(item, elementClass));
+                }
+                return List.copyOf(converted);
+            }
+            return MAPPER.convertValue(raw, elementClass);
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("Cannot resolve list element class: " + elementClassName, e);
+        }
     }
 
     @SuppressWarnings("unchecked")

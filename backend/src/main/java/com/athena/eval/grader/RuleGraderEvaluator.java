@@ -6,7 +6,7 @@ import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.GraderEvidence;
-import com.athena.run.entity.RunToolCallEntity;
+import com.athena.graph.projection.ToolCallAuditEntity;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.math.BigDecimal;
@@ -158,7 +158,7 @@ public class RuleGraderEvaluator {
         return new RuleOutcome(passed, reasoning, GraderEvidence.tokens(totalTokens, maxTokens));
     }
 
-    private static long countToolCalls(List<RunToolCallEntity> calls, String toolName) {
+    private static long countToolCalls(List<ToolCallAuditEntity> calls, String toolName) {
         if (calls == null || toolName == null) {
             return 0L;
         }

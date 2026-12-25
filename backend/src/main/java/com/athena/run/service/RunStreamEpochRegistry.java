@@ -2,9 +2,9 @@ package com.athena.run.service;
 
 import com.athena.common.Ids;
 import com.athena.config.properties.RunStreamProperties;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.enums.RunStatus;
-import com.athena.run.mapper.RunMapper;
+import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.enums.GraphRunStatus;
+import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,22 +71,23 @@ public class RunStreamEpochRegistry {
                     + "return 1",
             Long.class);
 
-    private final RunMapper runMapper;
+    private final GraphRunMapper graphRunMapper;
     private final StringRedisTemplate redisTemplate;
     private final Clock clock;
     private final long maxPayloadBytes;
 
-    RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
-        this(runMapper, redisTemplate, clock, RunStreamProperties.defaults());
+    RunStreamEpochRegistry(
+            GraphRunMapper graphRunMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
+        this(graphRunMapper, redisTemplate, clock, RunStreamProperties.defaults());
     }
 
     @Autowired
     public RunStreamEpochRegistry(
-            RunMapper runMapper,
+            GraphRunMapper graphRunMapper,
             @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
             RunStreamProperties streamProps) {
-        this.runMapper = runMapper;
+        this.graphRunMapper = graphRunMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
         RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
@@ -107,9 +108,9 @@ public class RunStreamEpochRegistry {
         if (redisTemplate == null || runId == null || workerId == null || executionEpoch <= 0L) {
             return false;
         }
-        RunEntity current = runMapper.selectByIdForUpdate(runId);
+        GraphRunEntity current = graphRunMapper.selectByIdForUpdate(runId);
         if (current == null
-                || current.getStatus() != RunStatus.RUNNING
+                || current.getStatus() != GraphRunStatus.RUNNING
                 || !workerId.equals(current.getWorkerId())
                 || current.getExecutionEpoch() == null
                 || current.getExecutionEpoch() != executionEpoch

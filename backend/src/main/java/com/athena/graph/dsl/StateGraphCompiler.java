@@ -6,6 +6,7 @@ import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ConditionalEdge;
+import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.EdgeDefinition;
 import com.athena.graph.core.GraphCompilationException;
 import com.athena.graph.core.GraphConstants;
@@ -241,6 +242,8 @@ public final class StateGraphCompiler {
             item.put("triggers", new TreeSet<>(node.triggers()));
             if (node instanceof SubgraphNodeDefinition subgraphNode) {
                 item.put("subgraph_ir_sha256", subgraphNode.compiledSubgraph().irSha256());
+            } else if (node instanceof DynamicSubgraphNodeDefinition) {
+                item.put("dynamic_subgraph", true);
             }
             canonicalNodes.put(node.id(), item);
         }

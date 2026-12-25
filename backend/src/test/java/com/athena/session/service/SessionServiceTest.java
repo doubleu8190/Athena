@@ -192,7 +192,7 @@ class SessionServiceTest {
                             .hasMessage("session_has_active_run");
 
                     ctx.jdbc()
-                            .update("UPDATE runs SET status = 'completed' WHERE id = 'run_active'");
+                            .update("UPDATE graph_runs SET status = 'COMPLETED' WHERE id = 'run_active'");
 
                     service.delete("u1", sid);
                     service.delete("u1", sid);

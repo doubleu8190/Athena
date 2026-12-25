@@ -200,58 +200,50 @@ public final class SessionPostgresTestSupport {
 
     public static void seedActiveRun(
             PgContext ctx, String runId, String sessionId, String ownerId, Instant now) {
-        String profileId = "mp_" + runId;
-        String msgId = "msg_" + runId;
-        ctx.jdbc().update(
-                "INSERT INTO llm_providers (id, name, driver_key, base_url, api_key_ciphertext,"
-                        + " api_key_nonce, api_key_encryption_key_version, enabled, created_at, updated_at)"
-                        + " VALUES (?, 'Test Provider', 'standard_openai', 'https://example.invalid',"
-                        + " ?::bytea, ?::bytea, 1, true, ?, ?) ON CONFLICT (id) DO NOTHING",
-                "llmprov_" + profileId,
-                new byte[] {1},
-                new byte[] {2},
-                Timestamp.from(now),
-                Timestamp.from(now));
-        ctx.jdbc().update(
-                "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol, base_url, model,"
-                        + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
-                        + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
-                        + " created_at, updated_at) "
-                        + "VALUES (?, ?, 'Test Model', 'chat_completions', 'https://example.invalid',"
-                        + " 'gpt-test', 128000, 'o200k_base', 4096, 30, 120, 4, ?, ?)",
-                profileId,
-                "llmprov_" + profileId,
-                Timestamp.from(now),
-                Timestamp.from(now));
+        String threadId = "thr_" + runId;
+        String branchId = "br_" + runId;
+        Timestamp ts = Timestamp.from(now);
         ctx.transactionTemplate()
                 .executeWithoutResult(
                         status -> {
                             ctx.jdbc().update(
-                                    "INSERT INTO runs (id, session_id, owner_id, status,"
-                                            + " trigger_message_id, context_cutoff_sequence,"
-                                            + " model_profile_id, main_prompt_version_id,"
-                                            + " queued_at,"
-                                            + " created_at, updated_at) "
-                                            + "VALUES (?, ?, ?, 'running', ?, 0, ?,"
-                                            + " 'sysprompt_main_initial', ?, ?, ?)",
-                                    runId,
+                                    "INSERT INTO threads (id, session_id, owner_id,"
+                                            + " default_graph_version_id, created_at, updated_at)"
+                                            + " VALUES (?, ?, ?, 'gv_athena_conversation_v1', ?, ?)",
+                                    threadId,
                                     sessionId,
                                     ownerId,
-                                    msgId,
-                                    profileId,
-                                    Timestamp.from(now),
-                                    Timestamp.from(now),
-                                    Timestamp.from(now));
+                                    ts,
+                                    ts);
                             ctx.jdbc().update(
-                                    "INSERT INTO conversation_messages (id, session_id, role,"
-                                            + " status, sequence, parts, run_id, context_turn_id,"
-                                            + " created_at, metadata) "
-                                            + "VALUES (?, ?, 'user', 'completed', 1,"
-                                            + " '[]'::jsonb, ?, 'turn_1', ?, '{}'::jsonb)",
-                                    msgId,
-                                    sessionId,
+                                    "INSERT INTO thread_branches (id, thread_id, name, status,"
+                                            + " created_at, updated_at)"
+                                            + " VALUES (?, ?, 'main', 'ACTIVE', ?, ?)",
+                                    branchId,
+                                    threadId,
+                                    ts,
+                                    ts);
+                            ctx.jdbc().update(
+                                    "UPDATE threads SET active_branch_id = ? WHERE id = ?",
+                                    branchId,
+                                    threadId);
+                            ctx.jdbc().update(
+                                    "INSERT INTO graph_runs (id, thread_id, branch_id,"
+                                            + " graph_version_id, session_id, owner_id, origin,"
+                                            + " trigger_type, trigger_payload, status,"
+                                            + " execution_epoch, max_attempts, usage,"
+                                            + " queued_at, created_at, updated_at)"
+                                            + " VALUES (?, ?, ?, 'gv_athena_conversation_v1', ?, ?,"
+                                            + " 'user', 'USER_MESSAGE', '{}'::jsonb, 'RUNNING', 1, 3,"
+                                            + " '{}'::jsonb, ?, ?, ?)",
                                     runId,
-                                    Timestamp.from(now));
+                                    threadId,
+                                    branchId,
+                                    sessionId,
+                                    ownerId,
+                                    ts,
+                                    ts,
+                                    ts);
                         });
     }
 

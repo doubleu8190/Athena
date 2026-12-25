@@ -9,6 +9,7 @@ public record QdrantProperties(
         @DefaultValue("") String apiKey,
         @DefaultValue("athena_knowledge_development") String collection,
         @DefaultValue("athena_memories_development") String memoryCollection,
+        @DefaultValue("athena_graph_store_development") String graphStoreCollection,
         @DefaultValue("30") int timeoutSeconds) {
 
     public QdrantProperties {
@@ -24,6 +25,9 @@ public record QdrantProperties(
         if (memoryCollection == null) {
             memoryCollection = "athena_memories_development";
         }
+        if (graphStoreCollection == null || graphStoreCollection.isBlank()) {
+            graphStoreCollection = "athena_graph_store_development";
+        }
     }
 
     public static QdrantProperties defaults() {
@@ -32,6 +36,7 @@ public record QdrantProperties(
                 "",
                 "athena_knowledge_development",
                 "athena_memories_development",
+                "athena_graph_store_development",
                 30);
     }
 }

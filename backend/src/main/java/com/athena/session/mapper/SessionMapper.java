@@ -67,12 +67,11 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
          * 批量统计给定会话集合中的活跃 Run 数量。
          */
         @Select("<script>"
-                        + "SELECT COUNT(*) FROM runs WHERE session_id IN "
+                        + "SELECT COUNT(*) FROM graph_runs WHERE session_id IN "
                         + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>"
                         + "#{sid}"
                         + "</foreach>"
-                        + " AND status IN ('queued', 'running', 'waiting_for_user_action', "
-                        + "'waiting_for_subagents', 'cancelling')"
+                        + " AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')"
                         + "</script>")
         long countActiveRunsBySessionIds(@Param("sessionIds") List<String> sessionIds);
 

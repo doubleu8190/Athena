@@ -148,6 +148,15 @@ public interface ToolExecutionBridge {
 
     List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options);
 
+    default List<ToolProvider.ToolDescriptor> listDescriptorsForRun(ToolRunView run, ToolOptions options) {
+        return List.of();
+    }
+
+    default java.util.Optional<ToolProvider.ToolDescriptor> findDescriptor(
+            ToolRunView run, String toolName, ToolOptions options) {
+        return java.util.Optional.empty();
+    }
+
     PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context);
 
     ToolExecutionResult executePreparedToolCall(

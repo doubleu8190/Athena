@@ -160,10 +160,17 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
             @RequestParam(value = "after_cursor", required = false) String afterCursor,
+            @RequestParam(value = "modes", required = false) String modes,
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         String resumeCursor = resolveResumeCursor(afterCursor, lastEventId);
-        SseEmitter emitter = runStreamService.streamRun(sessionId, ctx.user().id(), runId, resumeCursor);
+        SseEmitter emitter = runStreamService.streamRun(
+                sessionId,
+                ctx.user().id(),
+                runId,
+                resumeCursor,
+                modes,
+                ctx.user().role() == com.athena.security.enums.UserRole.SUPER_ADMIN);
         HttpHeaders headers = new HttpHeaders();
         headers.setCacheControl("no-cache, no-transform");
         headers.set("X-Accel-Buffering", "no");

@@ -5,9 +5,11 @@ import com.athena.graph.checkpoint.entity.CheckpointWriteEntity;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
 import com.athena.graph.checkpoint.model.TaskWriteRecord;
 import com.athena.graph.core.ActionNodeDefinition;
+import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.DefaultNodeStateView;
+import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.GraphCancelledException;
 import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.GraphLeaseLostException;
@@ -21,6 +23,9 @@ import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.core.SubgraphNodeDefinition;
+import com.athena.graph.middleware.NodeInterceptorChain;
+import com.athena.graph.middleware.NodeInvocation;
+import com.athena.graph.store.GraphStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,10 +41,15 @@ final class SuperstepTaskExecutor {
 
     private final PregelRunner runner;
     private final long interruptGraceMillis;
+    private final NodeInterceptorChain nodeInterceptorChain;
 
-    SuperstepTaskExecutor(PregelRunner runner, long interruptGraceMillis) {
+    SuperstepTaskExecutor(
+            PregelRunner runner, long interruptGraceMillis, NodeInterceptorChain nodeInterceptorChain) {
         this.runner = runner;
         this.interruptGraceMillis = Math.max(100L, interruptGraceMillis);
+        this.nodeInterceptorChain = nodeInterceptorChain == null
+                ? NodeInterceptorChain.defaults()
+                : nodeInterceptorChain;
     }
 
     List<TaskExecutionOutput> executeBatch(
@@ -52,7 +62,9 @@ final class SuperstepTaskExecutor {
             Map<String, Object> currentValues,
             Map<String, Long> currentVersions,
             RunTrigger trigger,
-            Checkpointer checkpointer) {
+            Checkpointer checkpointer,
+            GraphStore store,
+            CapabilityPolicy inheritedPolicy) {
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.requireCurrent();
         List<CheckpointWriteEntity> writeRows = new ArrayList<>();
         writeRows.addAll(checkpointer.loadWrites(ctx.threadId(), checkpointNs, targetCheckpointId));
@@ -89,6 +101,8 @@ final class SuperstepTaskExecutor {
                         currentVersions,
                         trigger,
                         checkpointer,
+                        store,
+                        inheritedPolicy,
                         ctx,
                         completedInScope);
         results.addAll(executed);
@@ -105,6 +119,8 @@ final class SuperstepTaskExecutor {
             Map<String, Long> currentVersions,
             RunTrigger trigger,
             Checkpointer checkpointer,
+            GraphStore store,
+            CapabilityPolicy inheritedPolicy,
             ExecutionRuntimeContext ctx,
             Map<String, TaskExecutionOutput> completedInScope) {
         Thread ownerThread = Thread.currentThread();
@@ -139,6 +155,8 @@ final class SuperstepTaskExecutor {
                                             currentVersions,
                                             trigger,
                                             checkpointer,
+                                            store,
+                                            inheritedPolicy,
                                             ctx);
                             completedInScope.put(task.taskId(), out);
                             if (!out.interrupts().isEmpty()
@@ -219,11 +237,15 @@ final class SuperstepTaskExecutor {
             Map<String, Long> currentVersions,
             RunTrigger trigger,
             Checkpointer checkpointer,
+            GraphStore store,
+            CapabilityPolicy inheritedPolicy,
             ExecutionRuntimeContext ctx) {
         ctx.cancellationToken().throwIfCancelled();
         NodeDefinition nodeDef = graph.nodes().get(task.nodeId());
         NodeStateView stateView =
                 new DefaultNodeStateView(currentValues, currentVersions, task.inputPayload());
+        CapabilityPolicy basePolicy = inheritedPolicy == null ? ctx.rootPolicy() : inheritedPolicy;
+        GraphStore effectiveStore = store != null ? store : ctx.graphStore();
 
         TaskExecutionOutput output;
         if (nodeDef instanceof ActionNodeDefinition actionNode) {
@@ -231,6 +253,9 @@ final class SuperstepTaskExecutor {
                     trigger instanceof RunTrigger.ResumeInterruptTrigger resume
                             ? resume.resumePayloads()
                             : Map.of();
+            CapabilityPolicy effectivePolicy = basePolicy
+                    .intersect(graph.defaultPolicy())
+                    .intersect(actionNode.policy());
             NodeContext nodeContext =
                     new NodeContext(
                             ctx.threadId(),
@@ -240,19 +265,46 @@ final class SuperstepTaskExecutor {
                             task.taskId(),
                             superstep,
                             resumePayloads,
-                            () -> ctx.cancellationToken().isCancelled());
-            NodeOutcome outcome = actionNode.action().execute(stateView, nodeContext);
+                            () -> ctx.cancellationToken().isCancelled(),
+                            effectivePolicy,
+                            effectiveStore,
+                            ctx.storeAccessContext(),
+                            ctx.artifactStore(),
+                            ctx.telemetryCollector(),
+                            ctx.streamSink());
+            NodeInvocation invocation = new NodeInvocation(
+                    graph, actionNode, effectivePolicy, stateView, nodeContext);
+            NodeOutcome outcome = nodeInterceptorChain.execute(invocation);
             output = toTaskOutput(checkpointNs, targetCheckpointId, task, outcome);
         } else if (nodeDef instanceof SubgraphNodeDefinition subgraphNode) {
             output =
                     SubgraphExecutor.execute(
                             runner,
+                            graph,
                             subgraphNode,
                             task,
                             checkpointNs,
                             stateView,
                             trigger,
-                            checkpointer);
+                            checkpointer,
+                            effectiveStore,
+                            basePolicy);
+        } else if (nodeDef instanceof DynamicSubgraphNodeDefinition dynamicNode) {
+            output =
+                    SubgraphExecutor.executeDynamic(
+                            runner,
+                            graph,
+                            dynamicNode,
+                            task,
+                            checkpointNs,
+                            targetCheckpointId,
+                            superstep,
+                            stateView,
+                            trigger,
+                            checkpointer,
+                            effectiveStore,
+                            basePolicy,
+                            ctx);
         } else {
             throw new GraphExecutionException(
                     "unknown_node", "Node not found in compiled graph: " + task.nodeId());

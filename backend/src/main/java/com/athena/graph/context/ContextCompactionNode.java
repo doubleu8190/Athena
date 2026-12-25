@@ -49,14 +49,12 @@ public final class ContextCompactionNode implements NodeAction {
     @Override
     @SuppressWarnings("unchecked")
     public NodeOutcome execute(NodeStateView state, NodeContext context) {
-        List<CanonicalHistoryEntry> history =
-                state.get(CANONICAL_HISTORY_CHANNEL) instanceof List<?> list
-                        ? new ArrayList<>((List<CanonicalHistoryEntry>) list)
-                        : List.of();
-        WorkingContextView view =
-                state.get(WORKING_CONTEXT_CHANNEL) instanceof WorkingContextView existing
-                        ? existing
-                        : WorkingContextView.empty();
+        List<CanonicalHistoryEntry> history = state.get(CANONICAL_HISTORY_CHANNEL) instanceof List<?> list
+                ? new ArrayList<>((List<CanonicalHistoryEntry>) list)
+                : List.of();
+        WorkingContextView view = state.get(WORKING_CONTEXT_CHANNEL) instanceof WorkingContextView existing
+                ? existing
+                : WorkingContextView.empty();
 
         if (history.isEmpty()) {
             return StateUpdate.empty();
@@ -67,7 +65,8 @@ public final class ContextCompactionNode implements NodeAction {
         }
 
         // 1. micro：卸载旧轮次大工具正文到 graph_artifacts，不推进 prompt_cache_anchor。
-        boolean microChanged = applyMicroOffload(context.threadId(), history, view);
+        List<CanonicalHistoryEntry> offloadedEntries = applyMicroOffload(context.threadId(), history, view);
+        boolean microChanged = !offloadedEntries.isEmpty();
         WorkingContextView nextView = view;
         String stage = microChanged ? "micro" : null;
         int currentTokens = estimateTokens(nextView, history);
@@ -96,7 +95,7 @@ public final class ContextCompactionNode implements NodeAction {
         }
         Map<String, Object> updates = new LinkedHashMap<>();
         if (microChanged) {
-            updates.put(CANONICAL_HISTORY_CHANNEL, List.copyOf(history));
+            updates.put(CANONICAL_HISTORY_CHANNEL, List.copyOf(offloadedEntries));
         }
         updates.put(
                 WORKING_CONTEXT_CHANNEL,
@@ -110,13 +109,13 @@ public final class ContextCompactionNode implements NodeAction {
         return StateUpdate.of(updates);
     }
 
-    private boolean applyMicroOffload(
+    private List<CanonicalHistoryEntry> applyMicroOffload(
             String threadId, List<CanonicalHistoryEntry> history, WorkingContextView view) {
         if (artifactStore == null) {
-            return false;
+            return List.of();
         }
         int cutoffIdx = Math.max(0, history.size() - policy.minRecentEntries());
-        boolean changed = false;
+        List<CanonicalHistoryEntry> changed = new ArrayList<>();
         for (int i = 0; i < cutoffIdx; i++) {
             CanonicalHistoryEntry entry = history.get(i);
             if (entry.seq() < view.activeWindowStartSeq() || entry.isOffloaded()) {
@@ -129,22 +128,22 @@ public final class ContextCompactionNode implements NodeAction {
             if (byteSize < policy.microOffloadThresholdBytes()) {
                 continue;
             }
-            ArtifactRef ref =
-                    artifactStore.storeText(
-                            threadId,
-                            entry.content(),
-                            "text/plain",
-                            GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
-            history.set(i, entry.withArtifactRef(ref, ref.summary()));
-            changed = true;
+            ArtifactRef ref = artifactStore.storeText(
+                    threadId,
+                    entry.content(),
+                    "text/plain",
+                    GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
+            CanonicalHistoryEntry updated = entry.withArtifactRef(ref, ref.summary());
+            history.set(i, updated);
+            changed.add(updated);
         }
         return changed;
     }
 
     private WorkingContextView applyAutoFold(
             WorkingContextView view, List<CanonicalHistoryEntry> history) {
-        List<CanonicalHistoryEntry> active =
-                history.stream().filter(e -> e.seq() >= view.activeWindowStartSeq()).toList();
+        List<CanonicalHistoryEntry> active = history.stream().filter(e -> e.seq() >= view.activeWindowStartSeq())
+                .toList();
         if (active.size() <= policy.minRecentEntries()) {
             return null;
         }

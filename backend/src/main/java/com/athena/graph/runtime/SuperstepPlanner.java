@@ -24,6 +24,16 @@ public final class SuperstepPlanner {
     private SuperstepPlanner() {
     }
 
+    public static List<ScheduledTask> planEntry(
+            CompiledGraph graph,
+            String checkpointNs,
+            int superstep,
+            Map<String, Object> initialInput) {
+        String taskId = DeterministicIds.taskId(checkpointNs, superstep, graph.entryNode(), 0);
+        Map<String, Object> input = initialInput == null ? Map.of() : initialInput;
+        return List.of(new ScheduledTask(taskId, graph.entryNode(), 0, input, graph.entryNode()));
+    }
+
     public static List<ScheduledTask> plan(
             CompiledGraph graph,
             String checkpointNs,
@@ -31,9 +41,7 @@ public final class SuperstepPlanner {
             int nextSuperstep,
             Map<String, Object> initialInput) {
         if (parent == null) {
-            String taskId = DeterministicIds.taskId(checkpointNs, nextSuperstep, graph.entryNode(), 0);
-            Map<String, Object> input = initialInput == null ? Map.of() : initialInput;
-            return List.of(new ScheduledTask(taskId, graph.entryNode(), 0, input, graph.entryNode()));
+            return planEntry(graph, checkpointNs, nextSuperstep, initialInput);
         }
 
         if (parent.status() == CheckpointStatus.INTERRUPTED) {

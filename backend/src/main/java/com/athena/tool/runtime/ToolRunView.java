@@ -1,5 +1,8 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.BuiltinToolIds;
+import com.athena.graph.core.CapabilityPolicy;
+import com.athena.subagent.model.SubagentModels;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -15,7 +18,8 @@ public record ToolRunView(
         Set<String> selectedSkillIds,
         List<String> inputFileIds,
         List<String> knowledgeBaseIds,
-        String evalTrialId) {
+        String evalTrialId,
+        CapabilityPolicy capabilityPolicy) {
 
     public ToolRunView {
         allowedToolIds = normalizeNonBlankSet(allowedToolIds);
@@ -25,12 +29,52 @@ public record ToolRunView(
         knowledgeBaseIds = knowledgeBaseIds == null ? null : List.copyOf(knowledgeBaseIds);
     }
 
+    public ToolRunView(
+            String ownerId,
+            String sessionId,
+            Integer depth,
+            Set<String> allowedToolIds,
+            Set<String> selectedSkillIds,
+            List<String> inputFileIds,
+            List<String> knowledgeBaseIds,
+            String evalTrialId) {
+        this(
+                ownerId,
+                sessionId,
+                depth,
+                allowedToolIds,
+                selectedSkillIds,
+                inputFileIds,
+                knowledgeBaseIds,
+                evalTrialId,
+                null);
+    }
+
     public int effectiveDepth() {
         return depth != null ? depth : 0;
     }
 
     public boolean isSubagentRun() {
         return effectiveDepth() > 0;
+    }
+
+    public CapabilityPolicy effectiveCapabilityPolicy() {
+        if (capabilityPolicy != null) {
+            return capabilityPolicy;
+        }
+        if (!isSubagentRun()) {
+            return CapabilityPolicy.mainAgentDefault();
+        }
+        if (effectiveDepth() < SubagentModels.MAX_SUBAGENT_DEPTH) {
+            return CapabilityPolicy.builder()
+                    .deniedTools(SubagentModels.FORBIDDEN_TOOL_IDS)
+                    .allowApprovalTools(true)
+                    .build();
+        }
+        return CapabilityPolicy.subagentRestricted(
+                allowedToolIds,
+                BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
+                SubagentModels.FORBIDDEN_TOOL_IDS);
     }
 
     private static Set<String> normalizeNonBlankSet(Set<String> values) {

@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.common.Ids;
 import com.athena.config.properties.GraphWorkerProperties;
+import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
+import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.LeasedCheckpointStore;
 import com.athena.graph.checkpoint.entity.GraphDefinitionEntity;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
@@ -33,10 +35,16 @@ import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.projection.ConversationMessageViewMapper;
+import com.athena.graph.projection.PostgresCqrsProjector;
+import com.athena.graph.projection.RunStepMetricMapper;
+import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.scheduler.GraphExecutionControlRegistry;
 import com.athena.graph.scheduler.GraphRegistry;
 import com.athena.graph.scheduler.GraphRunScheduler;
+import com.athena.graph.store.GraphStoreItemMapper;
+import com.athena.graph.store.PostgresGraphStore;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -99,7 +107,14 @@ public final class GraphPostgresTestSupport {
             DefaultPregelRunner runner,
             GraphRegistry graphRegistry,
             GraphExecutionControlRegistry controlRegistry,
-            GraphRunScheduler scheduler) {
+            GraphRunScheduler scheduler,
+            GraphStoreItemMapper graphStoreItemMapper,
+            ConversationMessageViewMapper conversationMessageViewMapper,
+            ToolCallAuditMapper toolCallAuditMapper,
+            RunStepMetricMapper runStepMetricMapper,
+            GraphArtifactStore artifactStore,
+            PostgresGraphStore graphStore,
+            PostgresCqrsProjector cqrsProjector) {
 
         public void seedUser(String userId) {
             Timestamp now = Timestamp.from(Instant.now());
@@ -262,6 +277,20 @@ public final class GraphPostgresTestSupport {
                     sqlSession.getMapper(InterruptTicketMapper.class);
             ToolEffectLedgerMapper toolEffectLedgerMapper =
                     sqlSession.getMapper(ToolEffectLedgerMapper.class);
+            GraphStoreItemMapper graphStoreItemMapper =
+                    sqlSession.getMapper(GraphStoreItemMapper.class);
+            ConversationMessageViewMapper conversationMessageViewMapper =
+                    sqlSession.getMapper(ConversationMessageViewMapper.class);
+            ToolCallAuditMapper toolCallAuditMapper =
+                    sqlSession.getMapper(ToolCallAuditMapper.class);
+            RunStepMetricMapper runStepMetricMapper =
+                    sqlSession.getMapper(RunStepMetricMapper.class);
+
+            GraphArtifactStore artifactStore = new GraphArtifactStore(graphArtifactMapper, null);
+            PostgresGraphStore graphStore = new PostgresGraphStore(graphStoreItemMapper);
+            PostgresCqrsProjector cqrsProjector =
+                    new PostgresCqrsProjector(
+                            conversationMessageViewMapper, toolCallAuditMapper, runStepMetricMapper);
 
             LeasedCheckpointStore checkpointer =
                     new LeasedCheckpointStore(
@@ -272,7 +301,8 @@ public final class GraphPostgresTestSupport {
                             checkpointWriteMapper,
                             interruptTicketMapper,
                             tx,
-                            codecRegistry);
+                            codecRegistry,
+                            cqrsProjector);
             DefaultPregelRunner runner = new DefaultPregelRunner(workerProps);
             GraphRegistry registry = new GraphRegistry();
             GraphExecutionControlRegistry controlRegistry = new GraphExecutionControlRegistry();
@@ -283,7 +313,9 @@ public final class GraphPostgresTestSupport {
                             runner,
                             registry,
                             controlRegistry,
-                            workerProps);
+                            workerProps,
+                            graphStore,
+                            artifactStore);
 
             action.run(
                     new GraphTestContext(
@@ -305,7 +337,14 @@ public final class GraphPostgresTestSupport {
                             runner,
                             registry,
                             controlRegistry,
-                            scheduler));
+                            scheduler,
+                            graphStoreItemMapper,
+                            conversationMessageViewMapper,
+                            toolCallAuditMapper,
+                            runStepMetricMapper,
+                            artifactStore,
+                            graphStore,
+                            cqrsProjector));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
@@ -318,6 +357,7 @@ public final class GraphPostgresTestSupport {
         TypeHandlerRegistry registry = configuration.getTypeHandlerRegistry();
         registry.register(JsonbMapTypeHandler.class);
         registry.register(StringArrayTypeHandler.class);
+        registry.register(JsonbListMapTypeHandler.class);
         registry.register(ChannelVersionsTypeHandler.class);
         registry.register(VersionsSeenTypeHandler.class);
         registry.register(NextFrontierTypeHandler.class);
@@ -333,6 +373,10 @@ public final class GraphPostgresTestSupport {
         configuration.addMapper(GraphArtifactMapper.class);
         configuration.addMapper(InterruptTicketMapper.class);
         configuration.addMapper(ToolEffectLedgerMapper.class);
+        configuration.addMapper(GraphStoreItemMapper.class);
+        configuration.addMapper(ConversationMessageViewMapper.class);
+        configuration.addMapper(ToolCallAuditMapper.class);
+        configuration.addMapper(RunStepMetricMapper.class);
 
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));

@@ -8,11 +8,13 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.springframework.stereotype.Component;
+
+@Component
 public final class StateCodecRegistry {
 
     private final ConcurrentHashMap<String, StateCodec<?>> codecs = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, CopyOnWriteArrayList<StateUpcaster>> upcasters =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CopyOnWriteArrayList<StateUpcaster>> upcasters = new ConcurrentHashMap<>();
     private final ObjectMapper mapper = JacksonConfig.sharedJsonMapper();
 
     public void registerCodec(StateCodec<?> codec) {
@@ -54,8 +56,7 @@ public final class StateCodecRegistry {
 
     private JavaType inferJavaType(Channel<?, ?> channel, String codecId) {
         if (codecId.startsWith(JacksonJsonStateCodec.LIST_CODEC_PREFIX)) {
-            String elementClassName =
-                    codecId.substring(JacksonJsonStateCodec.LIST_CODEC_PREFIX.length());
+            String elementClassName = codecId.substring(JacksonJsonStateCodec.LIST_CODEC_PREFIX.length());
             try {
                 Class<?> elementClass = Class.forName(elementClassName);
                 return mapper.getTypeFactory().constructCollectionType(List.class, elementClass);
@@ -78,10 +79,9 @@ public final class StateCodecRegistry {
         }
         byte[] current = rawBytes;
         int currentVersion = sourceVersion;
-        List<StateUpcaster> sorted =
-                chain.stream()
-                        .sorted(Comparator.comparingInt(StateUpcaster::sourceSchemaVersion))
-                        .toList();
+        List<StateUpcaster> sorted = chain.stream()
+                .sorted(Comparator.comparingInt(StateUpcaster::sourceSchemaVersion))
+                .toList();
         for (StateUpcaster upcaster : sorted) {
             if (upcaster.sourceSchemaVersion() == currentVersion
                     && upcaster.targetSchemaVersion() <= targetVersion) {

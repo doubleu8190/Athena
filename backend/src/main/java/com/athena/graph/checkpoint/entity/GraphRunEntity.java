@@ -17,6 +17,14 @@ public class GraphRunEntity {
     private String threadId;
     private String branchId;
     private String graphVersionId;
+    private String sessionId;
+    private String ownerId;
+    private String origin;
+    private String evalTrialId;
+    private String modelProfileId;
+    private String retryOfRunId;
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> metadata;
     private GraphRunTriggerType triggerType;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> triggerPayload;
@@ -68,6 +76,62 @@ public class GraphRunEntity {
 
     public void setGraphVersionId(String graphVersionId) {
         this.graphVersionId = graphVersionId;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(String ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getOrigin() {
+        return origin;
+    }
+
+    public void setOrigin(String origin) {
+        this.origin = origin;
+    }
+
+    public String getEvalTrialId() {
+        return evalTrialId;
+    }
+
+    public void setEvalTrialId(String evalTrialId) {
+        this.evalTrialId = evalTrialId;
+    }
+
+    public String getModelProfileId() {
+        return modelProfileId;
+    }
+
+    public void setModelProfileId(String modelProfileId) {
+        this.modelProfileId = modelProfileId;
+    }
+
+    public String getRetryOfRunId() {
+        return retryOfRunId;
+    }
+
+    public void setRetryOfRunId(String retryOfRunId) {
+        this.retryOfRunId = retryOfRunId;
+    }
+
+    public Map<String, Object> getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(Map<String, Object> metadata) {
+        this.metadata = metadata;
     }
 
     public GraphRunTriggerType getTriggerType() {

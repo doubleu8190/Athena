@@ -106,6 +106,7 @@ athena:
     api-key: ${ATHENA_QDRANT_API_KEY:}
     collection: ${ATHENA_QDRANT_COLLECTION:athena_knowledge_${ATHENA_ENV:development}}
     memory-collection: ${ATHENA_QDRANT_MEMORY_COLLECTION:athena_memories_${ATHENA_ENV:development}}
+    graph-store-collection: ${ATHENA_QDRANT_GRAPH_STORE_COLLECTION:athena_graph_store_${ATHENA_ENV:development}}
     timeout-seconds: ${ATHENA_QDRANT_TIMEOUT_SECONDS:30}
   rerank:
     base-url: ${ATHENA_RERANK_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:11436/v1}
@@ -138,7 +139,7 @@ athena:
       subagent-default-max-llm-requests: ${ATHENA_RUN_SUBAGENT_DEFAULT_MAX_LLM_REQUESTS:50}
       subagent-default-timeout-seconds: ${ATHENA_RUN_SUBAGENT_DEFAULT_TIMEOUT_SECONDS:150}
     graph:
-      enabled: ${ATHENA_GRAPH_WORKER_ENABLED:false}
+      enabled: ${ATHENA_GRAPH_WORKER_ENABLED:true}
       worker-concurrency: ${ATHENA_GRAPH_WORKER_CONCURRENCY:4}
       lease-seconds: ${ATHENA_GRAPH_LEASE_SECONDS:30}
       heartbeat-seconds: ${ATHENA_GRAPH_HEARTBEAT_SECONDS:5}

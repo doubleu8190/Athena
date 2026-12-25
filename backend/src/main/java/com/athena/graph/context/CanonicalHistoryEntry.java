@@ -1,6 +1,7 @@
 package com.athena.graph.context;
 
 import com.athena.graph.artifact.ArtifactRef;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,6 +26,7 @@ public record CanonicalHistoryEntry(
                 seq, role, summaryContent, toolCallId, toolName, ref, metadata);
     }
 
+    @JsonIgnore
     public boolean isOffloaded() {
         return artifactRef != null;
     }

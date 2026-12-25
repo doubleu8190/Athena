@@ -47,7 +47,7 @@ class UnifiedInteractionMigrationPgTest {
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
             seedV20Rows(jdbc, tx);
 
-            Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).load().migrate();
+            Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema).target("24").load().migrate();
 
             assertEquals(
                     List.of(

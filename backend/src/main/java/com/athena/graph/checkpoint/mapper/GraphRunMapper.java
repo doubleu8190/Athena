@@ -26,7 +26,7 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "FROM db_now "
                         + "WHERE graph_runs.id = ("
                         + "    SELECT id FROM graph_runs "
-                        + "    WHERE status = 'QUEUED' "
+                        + "    WHERE status = 'QUEUED' AND origin = 'user' "
                         + "    ORDER BY queued_at ASC, id ASC "
                         + "    FOR UPDATE SKIP LOCKED "
                         + "    LIMIT 1"
@@ -70,6 +70,10 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("workerId") String workerId,
                         @Param("epoch") long epoch,
                         @Param("leaseSeconds") int leaseSeconds);
+
+        @Select("SELECT * FROM graph_runs WHERE id = #{runId} FOR UPDATE")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        GraphRunEntity selectByIdForUpdate(@Param("runId") String runId);
 
         @Select("SELECT id FROM graph_runs "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} AND execution_epoch = #{epoch} "
@@ -175,6 +179,22 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("checkpointId") String checkpointId);
 
         @Update("UPDATE graph_runs SET "
+                        + "status = 'WAITING_FOR_INTERACTION', "
+                        + "head_checkpoint_id = #{checkpointId}, "
+                        + "usage = COALESCE(#{usage,typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, usage), "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "updated_at = clock_timestamp() "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} AND execution_epoch = #{epoch} "
+                        + "AND status IN ('RUNNING', 'CANCELLING')")
+        int markWaitingWithUsageFenced(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("epoch") long epoch,
+                        @Param("checkpointId") String checkpointId,
+                        @Param("usage") java.util.Map<String, Object> usage);
+
+        @Update("UPDATE graph_runs SET "
                         + "status = 'COMPLETED', "
                         + "head_checkpoint_id = COALESCE(#{checkpointId}, head_checkpoint_id), "
                         + "worker_id = NULL, "
@@ -188,6 +208,65 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("workerId") String workerId,
                         @Param("epoch") long epoch,
                         @Param("checkpointId") String checkpointId);
+
+        @Update("UPDATE graph_runs SET "
+                        + "status = 'COMPLETED', "
+                        + "head_checkpoint_id = COALESCE(#{checkpointId}, head_checkpoint_id), "
+                        + "usage = COALESCE(#{usage,typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, usage), "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "finished_at = clock_timestamp(), "
+                        + "updated_at = clock_timestamp() "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} AND execution_epoch = #{epoch} "
+                        + "AND status IN ('RUNNING', 'CANCELLING')")
+        int markCompletedWithUsageFenced(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("epoch") long epoch,
+                        @Param("checkpointId") String checkpointId,
+                        @Param("usage") java.util.Map<String, Object> usage);
+
+        @Select("<script>"
+                        + "SELECT * FROM graph_runs "
+                        + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} "
+                        + "<if test='cursorCreatedAt != null and cursorId != null'>"
+                        + "AND (created_at &lt; #{cursorCreatedAt} "
+                        + "     OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId})) "
+                        + "</if>"
+                        + "ORDER BY created_at DESC, id DESC "
+                        + "LIMIT #{limitPlusOne}"
+                        + "</script>")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        List<GraphRunEntity> listBySessionCursor(
+                        @Param("sessionId") String sessionId,
+                        @Param("ownerId") String ownerId,
+                        @Param("cursorCreatedAt") Instant cursorCreatedAt,
+                        @Param("cursorId") String cursorId,
+                        @Param("limitPlusOne") int limitPlusOne);
+
+        @Select("SELECT COUNT(*) FROM graph_runs "
+                        + "WHERE session_id = #{sessionId} "
+                        + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")
+        long countActiveBySessionId(@Param("sessionId") String sessionId);
+
+        @Select("SELECT * FROM graph_runs "
+                        + "WHERE session_id = #{sessionId} AND status = 'WAITING_FOR_INTERACTION' "
+                        + "ORDER BY created_at DESC LIMIT 1")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        GraphRunEntity selectLatestWaitingBySessionId(@Param("sessionId") String sessionId);
+
+        @Update("UPDATE graph_runs SET "
+                        + "status = 'FAILED', "
+                        + "error_code = #{errorCode}, "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "finished_at = clock_timestamp(), "
+                        + "updated_at = clock_timestamp() "
+                        + "WHERE origin = 'eval' AND eval_trial_id = #{trialId} "
+                        + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")
+        int terminateUnfinishedByEvalTrialId(
+                        @Param("trialId") String trialId,
+                        @Param("errorCode") String errorCode);
 
         @Update("UPDATE graph_runs SET "
                         + "status = 'CANCELLED', "

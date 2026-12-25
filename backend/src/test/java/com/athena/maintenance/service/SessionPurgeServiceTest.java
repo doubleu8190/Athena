@@ -55,8 +55,8 @@ class SessionPurgeServiceTest {
                         insertSessionFile(jdbc, "sf_1", "sess_1", "u1", keyA, keyExtracted, "sf_ik_1", now);
                         insertSessionFile(jdbc, "sf_keep", "sess_keep", "u1", keyKeep, null, "sf_ik_keep", now);
 
-                        insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_1", "u1", "led_1", "ep_1", now);
-                        insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_keep", "u1", "led_keep", "ep_keep", now);
+                        insertGraphFixtures(ctx.transactionTemplate(), jdbc, "sess_1", "u1", now);
+                        insertGraphFixtures(ctx.transactionTemplate(), jdbc, "sess_keep", "u1", now);
 
                         SessionPurgeService service =
                                 new SessionPurgeService(ctx.maintenanceMapper(), storage);
@@ -82,10 +82,10 @@ class SessionPurgeServiceTest {
                         assertThat(countById(jdbc, "run_requests", "rr_keep")).isEqualTo(1);
                         assertThat(countById(jdbc, "session_files", "sf_1")).isZero();
                         assertThat(countById(jdbc, "session_files", "sf_keep")).isEqualTo(1);
-                        assertThat(countById(jdbc, "session_context_ledgers", "led_1")).isZero();
-                        assertThat(countById(jdbc, "session_context_ledgers", "led_keep")).isEqualTo(1);
-                        assertThat(countById(jdbc, "session_context_episodes", "ep_1")).isZero();
-                        assertThat(countById(jdbc, "session_context_episodes", "ep_keep")).isEqualTo(1);
+                        assertThat(countBySession(jdbc, "threads", "sess_1")).isZero();
+                        assertThat(countBySession(jdbc, "threads", "sess_keep")).isEqualTo(1);
+                        assertThat(countBySession(jdbc, "graph_runs", "sess_1")).isZero();
+                        assertThat(countBySession(jdbc, "graph_runs", "sess_keep")).isEqualTo(1);
 
                         // 事务提交后真实 MinIO 对象被清理，未删除会话的对象完好保留
                         assertThat(storage.stat(keyA)).isNull();
@@ -153,9 +153,8 @@ class SessionPurgeServiceTest {
                     now);
             insertSession(jdbc, "sess_1", "u1", now);
             insertSession(jdbc, "sess_keep", "u1", now);
-            insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_1", "u1", "led_1", "ep_1", now);
-            insertContextV2Rows(
-                    ctx.transactionTemplate(), jdbc, "sess_keep", "u1", "led_keep", "ep_keep", now);
+            insertGraphFixtures(ctx.transactionTemplate(), jdbc, "sess_1", "u1", now);
+            insertGraphFixtures(ctx.transactionTemplate(), jdbc, "sess_keep", "u1", now);
             insertSkillFixtures(jdbc, now);
             insertRunChildren(jdbc, "sess_1", now);
             insertRunChildren(jdbc, "sess_keep", now);
@@ -171,7 +170,12 @@ class SessionPurgeServiceTest {
 
             assertThat(deleted).isEqualTo(1);
             for (String table :
-                    List.of("run_events", "run_input_requests", "run_tool_calls", "skill_executions")) {
+                    List.of(
+                            "threads",
+                            "graph_runs",
+                            "conversation_messages_view",
+                            "tool_call_audit",
+                            "skill_executions")) {
                 assertThat(countBySession(jdbc, table, "sess_1"))
                         .as("表 %s 中待清理会话的残留", table)
                         .isZero();
@@ -236,92 +240,55 @@ class SessionPurgeServiceTest {
                 ts);
     }
 
-    private static void insertContextV2Rows(
+    private static void insertGraphFixtures(
             org.springframework.transaction.support.TransactionTemplate tx,
             JdbcTemplate jdbc,
             String sessionId,
             String ownerId,
-            String ledgerId,
-            String episodeId,
             Timestamp ts) {
-        jdbc.update(
-                "INSERT INTO llm_providers (id, name, driver_key, base_url, api_key_ciphertext,"
-                        + " api_key_nonce, api_key_encryption_key_version, enabled, created_at, updated_at)"
-                        + " VALUES ('llmprov_purge', 'Purge Test Provider', 'standard_openai',"
-                        + " 'http://localhost/v1', ?::bytea, ?::bytea, 1, true, ?, ?)"
-                        + " ON CONFLICT (id) DO NOTHING",
-                new byte[] {1},
-                new byte[] {2},
-                ts,
-                ts);
-        jdbc.update(
-                "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol, base_url, model,"
-                        + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
-                        + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
-                        + " created_at, updated_at) VALUES ('prof_purge', 'llmprov_purge', 'P',"
-                        + " 'chat_completions', 'http://localhost/v1', 'm', 128000, 'o200k_base',"
-                        + " 4096, 60, 180, 4, ?, ?)"
-                        + " ON CONFLICT (id) DO NOTHING",
-                ts,
-                ts);
-        jdbc.update(
-                "INSERT INTO llm_compression_policy_versions (id, compression_model_profile_id,"
-                        + " trigger_tokens, trigger_ratio, recent_ratio, recent_token_cap,"
-                        + " summary_ratio, summary_token_cap, created_at)"
-                        + " VALUES ('pol_purge', 'prof_purge', 1000, 0.75, 0.25, 200, 0.15, 200, ?)"
-                        + " ON CONFLICT (id) DO NOTHING",
-                ts);
+        String threadId = "thr_" + sessionId;
+        String branchId = "br_" + sessionId;
         String runId = "run_" + sessionId;
-        String msgId = "msg_" + sessionId;
         tx.executeWithoutResult(
                 status -> {
                     jdbc.update(
-                            "INSERT INTO runs (id, session_id, owner_id, status,"
-                                    + " trigger_message_id, context_cutoff_sequence,"
-                                    + " model_profile_id, main_prompt_version_id,"
-                                    + " queued_at,"
+                            "INSERT INTO threads (id, session_id, owner_id, default_graph_version_id,"
                                     + " created_at, updated_at)"
-                                    + " VALUES (?, ?, ?, 'completed', ?, 0, 'prof_purge',"
-                                    + " 'sysprompt_main_initial', ?, ?, ?)",
-                            runId,
+                                    + " VALUES (?, ?, ?, 'gv_athena_conversation_v1', ?, ?)",
+                            threadId,
                             sessionId,
                             ownerId,
-                            msgId,
-                            ts,
                             ts,
                             ts);
                     jdbc.update(
-                            "INSERT INTO conversation_messages (id, session_id, role, status,"
-                                    + " sequence, parts, run_id, context_turn_id, created_at,"
-                                    + " metadata)"
-                                    + " VALUES (?, ?, 'user', 'completed', 1, '[]'::jsonb, ?,"
-                                    + " 'turn_1', ?, '{}'::jsonb)",
-                            msgId,
-                            sessionId,
+                            "INSERT INTO thread_branches (id, thread_id, name, status,"
+                                    + " created_at, updated_at)"
+                                    + " VALUES (?, ?, 'main', 'ACTIVE', ?, ?)",
+                            branchId,
+                            threadId,
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "UPDATE threads SET active_branch_id = ? WHERE id = ?",
+                            branchId,
+                            threadId);
+                    jdbc.update(
+                            "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id,"
+                                    + " session_id, owner_id, origin, trigger_type, trigger_payload,"
+                                    + " status, execution_epoch, max_attempts, usage,"
+                                    + " queued_at, created_at, updated_at)"
+                                    + " VALUES (?, ?, ?, 'gv_athena_conversation_v1', ?, ?,"
+                                    + " 'user', 'USER_MESSAGE', '{}'::jsonb, 'COMPLETED', 1, 3,"
+                                    + " '{}'::jsonb, ?, ?, ?)",
                             runId,
+                            threadId,
+                            branchId,
+                            sessionId,
+                            ownerId,
+                            ts,
+                            ts,
                             ts);
                 });
-        jdbc.update(
-                "INSERT INTO session_context_ledgers (id, session_id, owner_id,"
-                        + " covered_through_sequence, ledger_json, token_count, run_id,"
-                        + " idempotency_key, policy_version_id, created_at)"
-                        + " VALUES (?, ?, ?, 1, '{}'::jsonb, 16, ?, ?, 'pol_purge', ?)",
-                ledgerId,
-                sessionId,
-                ownerId,
-                runId,
-                "ik_" + ledgerId,
-                ts);
-        jdbc.update(
-                "INSERT INTO session_context_episodes (id, session_id, owner_id, level,"
-                        + " start_seq, end_seq, payload_json, token_count, verification_status,"
-                        + " run_id, created_at)"
-                        + " VALUES (?, ?, ?, 0, 1, 1, '{}'::jsonb, 16, 'verified', ?, ?)",
-                episodeId,
-                sessionId,
-                ownerId,
-                runId,
-                ts);
     }
 
     private static void insertSkillFixtures(JdbcTemplate jdbc, Timestamp ts) {
@@ -342,40 +309,34 @@ class SessionPurgeServiceTest {
     }
 
     private static void insertRunChildren(JdbcTemplate jdbc, String sessionId, Timestamp ts) {
+        String threadId = "thr_" + sessionId;
+        String branchId = "br_" + sessionId;
         String runId = "run_" + sessionId;
-        String executionMessageId = "em_" + sessionId;
         String toolCallId = "tc_" + sessionId;
         jdbc.update(
-                "INSERT INTO execution_messages (id, session_id, run_id, thread_id, sequence, "
-                        + "role, parts, created_at, metadata) "
-                        + "VALUES (?, ?, ?, 'thread_1', 1, 'user', '[]'::jsonb, ?, '{}'::jsonb)",
-                executionMessageId,
-                sessionId,
+                "INSERT INTO conversation_messages_view (id, thread_id, branch_id, run_id,"
+                        + " session_id, checkpoint_id, sequence, role, status, parts, metadata,"
+                        + " created_at)"
+                        + " VALUES (?, ?, ?, ?, ?, 'ckpt_1', 1, 'USER', 'COMPLETED', '[]'::jsonb,"
+                        + " '{}'::jsonb, ?)",
+                "msg_" + sessionId,
+                threadId,
+                branchId,
                 runId,
+                sessionId,
                 ts);
         jdbc.update(
-                "INSERT INTO run_tool_calls (id, run_id, session_id, protocol_tool_call_id, "
-                        + "ordinal, function_name, execution_epoch, status, call_message_id) "
-                        + "VALUES (?, ?, ?, ?, 1, 'read_file', 1, 'completed', ?)",
+                "INSERT INTO tool_call_audit (id, thread_id, branch_id, run_id, session_id,"
+                        + " checkpoint_ns, checkpoint_id, tool_id, protocol_tool_call_id,"
+                        + " function_name, tool_kind, ordinal, proposed_arguments, status, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?, '', 'ckpt_1', 'read_file', ?, 'read_file',"
+                        + " 'builtin', 1, '{}'::jsonb, 'COMPLETED', ?)",
                 toolCallId,
+                threadId,
+                branchId,
                 runId,
                 sessionId,
                 "ptc_" + sessionId,
-                executionMessageId);
-        jdbc.update(
-                "INSERT INTO run_input_requests (id, run_id, session_id, question_message_id, "
-                        + "status, created_at) VALUES (?, ?, ?, ?, 'closed', ?)",
-                "ir_" + sessionId,
-                runId,
-                sessionId,
-                "msg_" + sessionId,
-                ts);
-        jdbc.update(
-                "INSERT INTO run_events (id, run_id, session_id, sequence, type, created_at, "
-                        + "payload) VALUES (?, ?, ?, 1, 'run.started', ?, '{}'::jsonb)",
-                "ev_" + sessionId,
-                runId,
-                sessionId,
                 ts);
         jdbc.update(
                 "INSERT INTO skill_executions (id, run_id, session_id, tool_call_id, skill_id, "

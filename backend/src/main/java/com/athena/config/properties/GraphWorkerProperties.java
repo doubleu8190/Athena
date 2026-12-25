@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties(prefix = "athena.workers.graph")
 public record GraphWorkerProperties(
-        @DefaultValue("false") boolean enabled,
+        @DefaultValue("true") boolean enabled,
         @DefaultValue("4") int workerConcurrency,
         @DefaultValue("30") int leaseSeconds,
         @DefaultValue("5") int heartbeatSeconds,
@@ -27,6 +27,6 @@ public record GraphWorkerProperties(
     }
 
     public static GraphWorkerProperties defaults() {
-        return new GraphWorkerProperties(false, 4, 30, 5, 300, 500L, 5, 30, 3000L);
+        return new GraphWorkerProperties(true, 4, 30, 5, 300, 500L, 5, 30, 3000L);
     }
 }

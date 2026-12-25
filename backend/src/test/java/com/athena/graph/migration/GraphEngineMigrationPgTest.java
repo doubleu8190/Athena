@@ -40,13 +40,17 @@ class GraphEngineMigrationPgTest {
                     "checkpoint_blobs",
                     "checkpoint_writes",
                     "checkpoints",
+                    "conversation_messages_view",
                     "graph_artifacts",
                     "graph_definitions",
                     "graph_runs",
+                    "graph_store_items",
                     "graph_versions",
                     "interrupt_tickets",
+                    "run_step_metrics",
                     "thread_branches",
                     "threads",
+                    "tool_call_audit",
                     "tool_effect_ledger");
 
     @Test
@@ -80,6 +84,7 @@ class GraphEngineMigrationPgTest {
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
 
             verifyTablesAndSequence(jdbc, schema);
+            verifyV25CutoverState(jdbc, schema);
             seedBaseFixtures(jdbc, tx);
             verifyGraphVersionConstraints(jdbc);
             verifyThreadAndBranchConstraints(jdbc, tx);
@@ -98,9 +103,10 @@ class GraphEngineMigrationPgTest {
                         "SELECT table_name FROM information_schema.tables "
                                 + "WHERE table_schema = ? AND table_name IN ("
                                 + "'checkpoint_blobs','checkpoint_writes','checkpoints',"
-                                + "'graph_artifacts','graph_definitions','graph_runs',"
-                                + "'graph_versions','interrupt_tickets','thread_branches',"
-                                + "'threads','tool_effect_ledger') "
+                                + "'conversation_messages_view','graph_artifacts','graph_definitions',"
+                                + "'graph_runs','graph_store_items','graph_versions','interrupt_tickets',"
+                                + "'run_step_metrics','thread_branches','threads','tool_call_audit',"
+                                + "'tool_effect_ledger') "
                                 + "ORDER BY table_name",
                         String.class,
                         schema);
@@ -111,6 +117,23 @@ class GraphEngineMigrationPgTest {
         assertNotNull(seq1);
         assertNotNull(seq2);
         assertTrue(seq1 >= 1L && seq2 > seq1);
+    }
+
+    private void verifyV25CutoverState(JdbcTemplate jdbc, String schema) {
+        List<String> legacyTables = jdbc.queryForList(
+                "SELECT table_name FROM information_schema.tables "
+                        + "WHERE table_schema = ? AND table_name IN ("
+                        + "'run_input_requests','run_tool_calls','run_events','run_reasoning_rounds',"
+                        + "'run_snapshots','session_context_episodes','session_context_ledgers',"
+                        + "'session_context_summaries','execution_messages','conversation_messages','runs')",
+                String.class,
+                schema);
+        assertEquals(List.of(), legacyTables);
+
+        Integer seededVersion = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM graph_versions WHERE id = 'gv_athena_conversation_v1' AND status = 'PUBLISHED'",
+                Integer.class);
+        assertEquals(1, seededVersion);
     }
 
     private void seedBaseFixtures(JdbcTemplate jdbc, TransactionTemplate tx) {

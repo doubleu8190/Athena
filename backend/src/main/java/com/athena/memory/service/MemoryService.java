@@ -3,6 +3,8 @@ package com.athena.memory.service;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
+import com.athena.graph.store.GraphStore;
+import com.athena.graph.store.StoreAccessContext;
 import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
@@ -41,8 +43,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +64,7 @@ public class MemoryService {
     private final UserMapper userMapper;
     private final ProjectMapper projectMapper;
     private final MemoryIndexService memoryIndexService;
+    private final GraphStore graphStore;
     private final Clock clock;
 
     private record ResolvedProjectRef(String projectId, String projectName) {
@@ -76,11 +81,24 @@ public class MemoryService {
             ProjectMapper projectMapper,
             MemoryIndexService memoryIndexService,
             Clock clock) {
+        this(memoryMapper, profileMapper, userMapper, projectMapper, memoryIndexService, clock, null);
+    }
+
+    @Autowired
+    public MemoryService(
+            UserMemoryMapper memoryMapper,
+            UserWorkProfileMapper profileMapper,
+            UserMapper userMapper,
+            ProjectMapper projectMapper,
+            MemoryIndexService memoryIndexService,
+            Clock clock,
+            @Nullable GraphStore graphStore) {
         this.memoryMapper = memoryMapper;
         this.profileMapper = profileMapper;
         this.userMapper = userMapper;
         this.projectMapper = projectMapper;
         this.memoryIndexService = memoryIndexService;
+        this.graphStore = graphStore;
         this.clock = clock;
     }
 
@@ -211,6 +229,7 @@ public class MemoryService {
         memoryMapper.insert(entity);
 
         if (effectiveTrialId == null) {
+            syncMemoryToGraphStore(entity);
             CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(entity));
         }
 
@@ -297,6 +316,7 @@ public class MemoryService {
                         .eq(UserMemoryEntity::getUserId, userId)
                         .eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
                         .eq(UserMemoryEntity::getProjectId, projectId));
+        deleteProjectMemoriesFromGraphStore(userId, projectId);
         CommonUtils.runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
     }
 
@@ -475,6 +495,7 @@ public class MemoryService {
         memoryMapper.updateById(row);
 
         if (evalTrialId == null) {
+            syncMemoryToGraphStore(row);
             CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(row));
         }
 
@@ -491,9 +512,64 @@ public class MemoryService {
                 memoryId);
         memoryMapper.deleteById(row.getId());
         if (evalTrialId == null) {
+            deleteMemoryFromGraphStore(row);
             String deletedId = row.getId();
             CommonUtils.runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
         }
+    }
+
+    private void syncMemoryToGraphStore(UserMemoryEntity row) {
+        if (graphStore == null || row == null || row.getUserId() == null) {
+            return;
+        }
+        List<String> namespace = memoryNamespace(row);
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("id", row.getId());
+        value.put("content", row.getContent() == null ? "" : row.getContent());
+        value.put("scope", row.getScope() != null ? row.getScope().value() : MemoryScope.PERSONAL.value());
+        value.put("category", row.getCategory() != null ? row.getCategory().value() : MemoryCategory.FACT.value());
+        value.put("pinned", Boolean.TRUE.equals(row.getPinned()));
+        if (row.getProjectId() != null) {
+            value.put("project_id", row.getProjectId());
+        }
+        if (row.getUpdatedAt() != null) {
+            value.put("updated_at", row.getUpdatedAt().toString());
+        }
+        graphStore.put(
+                namespace,
+                row.getId(),
+                value,
+                Map.of("source", "user_memory"),
+                Map.of("owner_id", row.getUserId()));
+    }
+
+    private void deleteProjectMemoriesFromGraphStore(String userId, String projectId) {
+        if (graphStore == null) {
+            return;
+        }
+        List<String> namespace = List.of("user", userId, "project", projectId, "memories");
+        StoreAccessContext access = StoreAccessContext.user(userId, "", Set.of(), Set.of());
+        List<com.athena.graph.store.StoreItem> items = graphStore.listByPrefix(namespace, 1000, access);
+        for (com.athena.graph.store.StoreItem item : items) {
+            graphStore.delete(item.namespace(), item.key(), access);
+        }
+    }
+
+    private void deleteMemoryFromGraphStore(UserMemoryEntity row) {
+        if (graphStore == null || row == null || row.getUserId() == null) {
+            return;
+        }
+        StoreAccessContext access = StoreAccessContext.user(row.getUserId(), "", Set.of(), Set.of());
+        graphStore.delete(memoryNamespace(row), row.getId(), access);
+    }
+
+    private static List<String> memoryNamespace(UserMemoryEntity row) {
+        if (row.getScope() == MemoryScope.PROJECT
+                && row.getProjectId() != null
+                && !row.getProjectId().isBlank()) {
+            return List.of("user", row.getUserId(), "project", row.getProjectId(), "memories");
+        }
+        return List.of("user", row.getUserId(), "memories");
     }
 
     private UserMemoryEntity lockAccessibleMemory(

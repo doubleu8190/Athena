@@ -10,6 +10,7 @@ public record ReducerChannel<T, D>(
         String name,
         int schemaVersion,
         Class<T> stateType,
+        Class<?> deltaType,
         String codecId,
         Supplier<T> initialSupplier,
         BiFunction<T, D, T> reducer)
@@ -20,12 +21,25 @@ public record ReducerChannel<T, D>(
         Objects.requireNonNull(stateType, "stateType");
         Objects.requireNonNull(initialSupplier, "initialSupplier");
         Objects.requireNonNull(reducer, "reducer");
+        if (deltaType == null) {
+            deltaType = stateType;
+        }
         if (schemaVersion < 1) {
             throw new IllegalArgumentException("schemaVersion must be >= 1");
         }
         if (codecId == null || codecId.isBlank()) {
             codecId = JacksonJsonStateCodec.defaultCodecId(stateType);
         }
+    }
+
+    public ReducerChannel(
+            String name,
+            int schemaVersion,
+            Class<T> stateType,
+            String codecId,
+            Supplier<T> initialSupplier,
+            BiFunction<T, D, T> reducer) {
+        this(name, schemaVersion, stateType, stateType, codecId, initialSupplier, reducer);
     }
 
     public static <T, D> ReducerChannel<T, D> of(
@@ -37,6 +51,23 @@ public record ReducerChannel<T, D>(
                 name,
                 1,
                 stateType,
+                stateType,
+                JacksonJsonStateCodec.defaultCodecId(stateType),
+                initialSupplier,
+                reducer);
+    }
+
+    public static <T, D> ReducerChannel<T, D> of(
+            String name,
+            Class<T> stateType,
+            Class<?> deltaType,
+            Supplier<T> initialSupplier,
+            BiFunction<T, D, T> reducer) {
+        return new ReducerChannel<>(
+                name,
+                1,
+                stateType,
+                deltaType,
                 JacksonJsonStateCodec.defaultCodecId(stateType),
                 initialSupplier,
                 reducer);

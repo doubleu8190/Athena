@@ -1,5 +1,10 @@
 package com.athena.graph.runtime;
 
+import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.graph.core.CapabilityPolicy;
+import com.athena.graph.middleware.StepTelemetryCollector;
+import com.athena.graph.store.GraphStore;
+import com.athena.graph.store.StoreAccessContext;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -11,7 +16,14 @@ public record ExecutionRuntimeContext(
         long executionEpoch,
         CancellationToken cancellationToken,
         GraphStreamSink streamSink,
-        Instant deadlineAt) {
+        Instant deadlineAt,
+        GraphStore graphStore,
+        StoreAccessContext storeAccessContext,
+        GraphArtifactStore artifactStore,
+        CapabilityPolicy rootPolicy,
+        StepTelemetryCollector telemetryCollector,
+        String sessionId,
+        String rootGraphVersionId) {
 
     public ExecutionRuntimeContext {
         Objects.requireNonNull(runId, "runId");
@@ -22,5 +34,122 @@ public record ExecutionRuntimeContext(
                 ? new CancellationToken(runId, workerId, executionEpoch)
                 : cancellationToken;
         streamSink = streamSink == null ? GraphStreamSink.NOOP : streamSink;
+        rootPolicy = rootPolicy == null ? CapabilityPolicy.defaults() : rootPolicy;
+        telemetryCollector = telemetryCollector == null
+                ? new StepTelemetryCollector()
+                : telemetryCollector;
+    }
+
+    public ExecutionRuntimeContext(
+            String runId,
+            String threadId,
+            String branchId,
+            String workerId,
+            long executionEpoch,
+            CancellationToken cancellationToken,
+            GraphStreamSink streamSink,
+            Instant deadlineAt,
+            GraphStore graphStore,
+            StoreAccessContext storeAccessContext,
+            GraphArtifactStore artifactStore,
+            CapabilityPolicy rootPolicy,
+            StepTelemetryCollector telemetryCollector,
+            String sessionId) {
+        this(
+                runId,
+                threadId,
+                branchId,
+                workerId,
+                executionEpoch,
+                cancellationToken,
+                streamSink,
+                deadlineAt,
+                graphStore,
+                storeAccessContext,
+                artifactStore,
+                rootPolicy,
+                telemetryCollector,
+                sessionId,
+                null);
+    }
+
+    public ExecutionRuntimeContext(
+            String runId,
+            String threadId,
+            String branchId,
+            String workerId,
+            long executionEpoch,
+            CancellationToken cancellationToken,
+            GraphStreamSink streamSink,
+            Instant deadlineAt,
+            GraphStore graphStore,
+            StoreAccessContext storeAccessContext,
+            GraphArtifactStore artifactStore,
+            CapabilityPolicy rootPolicy,
+            StepTelemetryCollector telemetryCollector) {
+        this(
+                runId,
+                threadId,
+                branchId,
+                workerId,
+                executionEpoch,
+                cancellationToken,
+                streamSink,
+                deadlineAt,
+                graphStore,
+                storeAccessContext,
+                artifactStore,
+                rootPolicy,
+                telemetryCollector,
+                null,
+                null);
+    }
+
+    public ExecutionRuntimeContext(
+            String runId,
+            String threadId,
+            String branchId,
+            String workerId,
+            long executionEpoch,
+            CancellationToken cancellationToken,
+            GraphStreamSink streamSink,
+            Instant deadlineAt) {
+        this(
+                runId,
+                threadId,
+                branchId,
+                workerId,
+                executionEpoch,
+                cancellationToken,
+                streamSink,
+                deadlineAt,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
+    }
+
+    public ExecutionRuntimeContext withGraphStore(GraphStore store) {
+        if (store == null || store == this.graphStore) {
+            return this;
+        }
+        return new ExecutionRuntimeContext(
+                runId,
+                threadId,
+                branchId,
+                workerId,
+                executionEpoch,
+                cancellationToken,
+                streamSink,
+                deadlineAt,
+                store,
+                storeAccessContext,
+                artifactStore,
+                rootPolicy,
+                telemetryCollector,
+                sessionId,
+                rootGraphVersionId);
     }
 }

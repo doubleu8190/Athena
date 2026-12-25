@@ -177,30 +177,13 @@ public class SkillToolProvider implements ToolProvider {
         }
 
         @Override
-        public PreparedToolCall prepare(
-                        ToolRunView run,
-                        ToolExecutionContext context,
-                        boolean isSubagentRun,
-                        Set<String> subagentAllowedToolIds,
-                        boolean enforceRunPolicy) {
+        public PreparedToolCall prepare(ToolRunView run, ToolExecutionContext context) {
                 String name = context.toolName().trim();
                 SkillToolSpec spec = SPECS_BY_KEY.get(name);
                 if (spec == null) {
                         return PreparedToolCall.failed(
                                         null, "builtin", false,
                                         ToolExecutionResult.error("tool_unavailable", "技能工具不可用。"));
-                }
-                if (enforceRunPolicy
-                                && !isSubagentRun
-                                && !"skill_execute".equals(spec.functionName())
-                                && !hasApprovalRequiredSkill(context.ownerId())) {
-                        return ToolProvider.mainAgentForbidden(spec.toolId(), "builtin", false, name);
-                }
-                if (isSubagentRun && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
-                                name)) {
-                        return ToolProvider.subagentForbidden(
-                                        spec.toolId(), "builtin",
-                                        fallbackSkillApprovalRequired(spec, context.ownerId()), name);
                 }
                 ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 spec.schema());
@@ -216,8 +199,7 @@ public class SkillToolProvider implements ToolProvider {
                                 context,
                                 name,
                                 spec,
-                                validation.arguments(),
-                                enforceRunPolicy && !isSubagentRun);
+                                validation.arguments());
         }
 
         private PreparedToolCall prepareResolvedSkillCall(
@@ -225,8 +207,7 @@ public class SkillToolProvider implements ToolProvider {
                         ToolExecutionContext context,
                         String name,
                         SkillToolSpec spec,
-                        Map<String, Object> args,
-                        boolean mainAgentRestricted) {
+                        Map<String, Object> args) {
                 SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
                 if (skill == null || !context.options().allowsSkill(skill.getId())) {
                         return PreparedToolCall.failed(
@@ -237,9 +218,6 @@ public class SkillToolProvider implements ToolProvider {
                 }
                 boolean skillApproval = "skill_execute".equals(spec.functionName())
                                 && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
-                if (mainAgentRestricted && "skill_execute".equals(spec.functionName()) && !skillApproval) {
-                        return ToolProvider.mainAgentForbidden(spec.toolId(), "builtin", false, name);
-                }
                 SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
                 if (version == null) {
                         return PreparedToolCall.failed(

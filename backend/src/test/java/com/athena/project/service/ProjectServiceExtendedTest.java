@@ -218,7 +218,7 @@ class ProjectServiceExtendedTest {
                     // Finish run -> detachSessions=true succeeds, detaches session, clears KB
                     // bindings, publishes ProjectDeletedEvent inside transaction
                     ctx.jdbc().update(
-                            "UPDATE runs SET status = 'completed' WHERE id = 'run_active'");
+                            "UPDATE graph_runs SET status = 'COMPLETED' WHERE id = 'run_active'");
                     ctx.projectService().delete("u1", active.id(), true);
 
                     assertThat(

@@ -825,6 +825,7 @@ public final class TestProperties {
         private String apiKey;
         private String collection;
         private String memoryCollection;
+        private String graphStoreCollection;
         private int timeoutSeconds;
 
         private QdrantBuilder(QdrantProperties base) {
@@ -832,6 +833,7 @@ public final class TestProperties {
             this.apiKey = base.apiKey();
             this.collection = base.collection();
             this.memoryCollection = base.memoryCollection();
+            this.graphStoreCollection = base.graphStoreCollection();
             this.timeoutSeconds = base.timeoutSeconds();
         }
 
@@ -855,13 +857,19 @@ public final class TestProperties {
             return this;
         }
 
+        public QdrantBuilder graphStoreCollection(String graphStoreCollection) {
+            this.graphStoreCollection = graphStoreCollection;
+            return this;
+        }
+
         public QdrantBuilder timeoutSeconds(int timeoutSeconds) {
             this.timeoutSeconds = timeoutSeconds;
             return this;
         }
 
         public QdrantProperties build() {
-            return new QdrantProperties(url, apiKey, collection, memoryCollection, timeoutSeconds);
+            return new QdrantProperties(
+                    url, apiKey, collection, memoryCollection, graphStoreCollection, timeoutSeconds);
         }
     }
 

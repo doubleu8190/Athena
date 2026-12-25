@@ -9,8 +9,7 @@ import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.enums.RunToolCallStatus;
+import com.athena.graph.projection.ToolCallAuditEntity;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -22,10 +21,10 @@ class RuleGraderEvaluatorTest {
 
     @Test
     void evaluatesKeywordsToolCallsAndLatency() {
-        RunToolCallEntity tc = new RunToolCallEntity();
+        ToolCallAuditEntity tc = new ToolCallAuditEntity();
         tc.setToolId("builtin_knowledge_search");
         tc.setFunctionName("knowledge_search");
-        tc.setStatus(RunToolCallStatus.COMPLETED);
+        tc.setStatus("COMPLETED");
 
         TrialEvidence evidence =
                 new TrialEvidence(

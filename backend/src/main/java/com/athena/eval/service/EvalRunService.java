@@ -34,12 +34,11 @@ import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.model.GraderEvidence;
 import com.athena.eval.worker.EvalExecutionOverrides;
-import com.athena.message.entity.ConversationMessageEntity;
-import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.graph.projection.ConversationMessageViewMapper;
+import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.org.mapper.UserMapper;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.model.RunModels;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -76,8 +75,8 @@ public class EvalRunService {
     private final EvalRunMapper evalRunMapper;
     private final EvalTrialMapper evalTrialMapper;
     private final EvalGraderResultMapper graderResultMapper;
-    private final ConversationMessageMapper messageMapper;
-    private final RunToolCallMapper toolCallMapper;
+    private final ConversationMessageViewMapper messageMapper;
+    private final ToolCallAuditMapper toolCallMapper;
     private final Clock clock;
     private final UserMapper userMapper;
 
@@ -88,8 +87,8 @@ public class EvalRunService {
             EvalRunMapper evalRunMapper,
             EvalTrialMapper evalTrialMapper,
             EvalGraderResultMapper graderResultMapper,
-            ConversationMessageMapper messageMapper,
-            RunToolCallMapper toolCallMapper,
+            ConversationMessageViewMapper messageMapper,
+            ToolCallAuditMapper toolCallMapper,
             Clock clock,
             UserMapper userMapper) {
         this.datasetService = datasetService;
@@ -431,48 +430,36 @@ public class EvalRunService {
         }
     }
 
-    @SuppressWarnings("null")
     private List<TrialMessageView> loadTrialMessages(String sessionId) {
         if (sessionId == null) {
             return List.of();
         }
-        return messageMapper
-                .selectList(
-                        new LambdaQueryWrapper<ConversationMessageEntity>()
-                                .eq(ConversationMessageEntity::getSessionId, sessionId)
-                                .orderByAsc(ConversationMessageEntity::getSequence))
-                .stream()
+        return messageMapper.listBySessionOrdered(sessionId).stream()
                 .map(
                         m -> new TrialMessageView(
                                 m.getId(),
-                                m.getRole() != null ? m.getRole().value() : null,
-                                MessageModels.extractText(m.getParts()),
+                                m.getRole() != null ? m.getRole().toLowerCase() : null,
+                                MessageModels.extractViewText(m.getParts()),
                                 m.getSequence(),
                                 m.getCreatedAt()))
                 .toList();
     }
 
-    @SuppressWarnings("null")
     private List<TrialToolCallView> loadTrialToolCalls(String sessionId) {
         if (sessionId == null) {
             return List.of();
         }
-        return toolCallMapper
-                .selectList(
-                        new LambdaQueryWrapper<RunToolCallEntity>()
-                                .eq(RunToolCallEntity::getSessionId, sessionId)
-                                .orderByAsc(RunToolCallEntity::getOrdinal))
-                .stream()
+        return toolCallMapper.listBySessionOrdered(sessionId).stream()
                 .map(
                         tc -> new TrialToolCallView(
                                 tc.getId(),
                                 tc.getToolId(),
-                                tc.getFunctionName(),
-                                tc.getStatus(),
-                                Boolean.TRUE.equals(tc.getMocked()),
-                                tc.getOutcome() != null ? tc.getOutcome() : Map.of(),
-                                tc.getStartedAt(),
-                                tc.getFinishedAt()))
+                                tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId(),
+                                RunModels.mapToolCallStatus(tc.getStatus()),
+                                false,
+                                tc.getSummaryText() != null ? Map.of("summary", tc.getSummaryText()) : Map.of(),
+                                tc.getCreatedAt(),
+                                tc.getCreatedAt()))
                 .toList();
     }
 

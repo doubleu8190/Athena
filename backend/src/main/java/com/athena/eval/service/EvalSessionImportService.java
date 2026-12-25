@@ -21,24 +21,16 @@ import com.athena.eval.model.EvalModels.SessionImportRequest;
 import com.athena.eval.model.EvalModels.SessionImportResponse;
 import com.athena.eval.model.EvalModels.TrialMessageView;
 import com.athena.eval.service.EvalPiiRedactor.RedactionResult;
-import com.athena.message.entity.ConversationMessageEntity;
-import com.athena.message.enums.ConversationMessageRole;
-import com.athena.message.enums.ToolResultStatus;
-import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.graph.projection.ConversationMessageViewEntity;
+import com.athena.graph.projection.ConversationMessageViewMapper;
+import com.athena.graph.projection.ToolCallAuditEntity;
+import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.message.model.MessageModels;
-import com.athena.message.model.MessagePart;
-import com.athena.message.model.MessagePart.ToolCallPart;
-import com.athena.message.model.MessagePart.ToolResultPart;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.enums.RunToolCallStatus;
-import com.athena.run.enums.ToolKind;
-import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -64,8 +56,8 @@ public class EvalSessionImportService {
     private final EvalDatasetService datasetService;
     private final EvalCaseDraftMapper caseDraftMapper;
     private final SessionMapper sessionMapper;
-    private final ConversationMessageMapper messageMapper;
-    private final RunToolCallMapper toolCallMapper;
+    private final ConversationMessageViewMapper messageMapper;
+    private final ToolCallAuditMapper toolCallMapper;
     private final Clock clock;
 
     @Autowired
@@ -73,8 +65,8 @@ public class EvalSessionImportService {
             EvalDatasetService datasetService,
             EvalCaseDraftMapper caseDraftMapper,
             SessionMapper sessionMapper,
-            ConversationMessageMapper messageMapper,
-            RunToolCallMapper toolCallMapper,
+            ConversationMessageViewMapper messageMapper,
+            ToolCallAuditMapper toolCallMapper,
             Clock clock) {
         this.datasetService = datasetService;
         this.caseDraftMapper = caseDraftMapper;
@@ -179,18 +171,11 @@ public class EvalSessionImportService {
         return out;
     }
 
-    @SuppressWarnings("null")
     private SessionImportPreviewResponse buildPreview(String rawSessionId) {
         SessionEntity session = requireImportableSession(rawSessionId);
         String sessionId = session.getId();
-        List<ConversationMessageEntity> msgRows = messageMapper.selectList(
-                new LambdaQueryWrapper<ConversationMessageEntity>()
-                        .eq(ConversationMessageEntity::getSessionId, sessionId)
-                        .orderByAsc(ConversationMessageEntity::getSequence));
-        List<RunToolCallEntity> tcRows = toolCallMapper.selectList(
-                new LambdaQueryWrapper<RunToolCallEntity>()
-                        .eq(RunToolCallEntity::getSessionId, sessionId)
-                        .orderByAsc(RunToolCallEntity::getOrdinal));
+        List<ConversationMessageViewEntity> msgRows = messageMapper.listBySessionOrdered(sessionId);
+        List<ToolCallAuditEntity> tcRows = toolCallMapper.listBySessionOrdered(sessionId);
 
         List<RedactionHit> collectedHits = new ArrayList<>();
         String rawTitle = session.getTitle() != null && !session.getTitle().isBlank()
@@ -205,11 +190,7 @@ public class EvalSessionImportService {
         }
 
         List<String> observedTools = collectObservedTools(tcRows);
-        List<ToolMockRule> suggestedToolMocks = buildSuggestedMcpToolMocks(
-                tcRows,
-                parsed.callPartsByToolCallId(),
-                parsed.resultPartsByToolCallId(),
-                collectedHits);
+        List<ToolMockRule> suggestedToolMocks = buildSuggestedMcpToolMocks(tcRows, collectedHits);
         List<GraderSpec> suggestedGraders = buildSuggestedGraders(observedTools, parsed.lastAssistantReply());
 
         ContextSetup contextSetup = session.getProjectId() != null && !session.getProjectId().isBlank()
@@ -248,63 +229,41 @@ public class EvalSessionImportService {
     private record ParsedMessages(
             List<TrialMessageView> previewMessages,
             List<EvalTurn> turns,
-            String lastAssistantReply,
-            Map<String, ToolCallPart> callPartsByToolCallId,
-            Map<String, ToolResultPart> resultPartsByToolCallId) {
+            String lastAssistantReply) {
     }
 
     private static ParsedMessages parseSessionMessages(
-            List<ConversationMessageEntity> msgRows, List<RedactionHit> collectedHits) {
+            List<ConversationMessageViewEntity> msgRows, List<RedactionHit> collectedHits) {
         List<TrialMessageView> previewMessages = new ArrayList<>();
         List<EvalTurn> turns = new ArrayList<>();
         String lastAssistantReply = null;
-        Map<String, ToolCallPart> callParts = new LinkedHashMap<>();
-        Map<String, ToolResultPart> resultParts = new LinkedHashMap<>();
 
-        for (ConversationMessageEntity msg : msgRows) {
-            indexToolParts(msg.getParts(), callParts, resultParts);
-            RedactionResult redacted = EvalPiiRedactor.redact(MessageModels.extractText(msg.getParts()));
+        for (ConversationMessageViewEntity msg : msgRows) {
+            RedactionResult redacted = EvalPiiRedactor.redact(MessageModels.extractViewText(msg.getParts()));
             collectedHits.addAll(redacted.hits());
             String redactedText = redacted.redactedText();
+            String role = msg.getRole() != null ? msg.getRole().toLowerCase() : null;
 
             previewMessages.add(
                     new TrialMessageView(
                             msg.getId(),
-                            msg.getRole() != null ? msg.getRole().value() : null,
+                            role,
                             redactedText,
                             msg.getSequence(),
                             msg.getCreatedAt()));
 
-            if (msg.getRole() == ConversationMessageRole.USER && !redactedText.isBlank()) {
+            if ("user".equals(role) && !redactedText.isBlank()) {
                 turns.add(EvalTurn.user(redactedText));
-            } else if (msg.getRole() == ConversationMessageRole.ASSISTANT
-                    && !redactedText.isBlank()) {
+            } else if ("assistant".equals(role) && !redactedText.isBlank()) {
                 lastAssistantReply = redactedText;
             }
         }
-        return new ParsedMessages(
-                previewMessages, turns, lastAssistantReply, callParts, resultParts);
+        return new ParsedMessages(previewMessages, turns, lastAssistantReply);
     }
 
-    private static void indexToolParts(
-            List<MessagePart> parts,
-            Map<String, ToolCallPart> callParts,
-            Map<String, ToolResultPart> resultParts) {
-        if (parts == null) {
-            return;
-        }
-        for (MessagePart part : parts) {
-            if (part instanceof ToolCallPart tcp && tcp.toolCallId() != null) {
-                callParts.put(tcp.toolCallId(), tcp);
-            } else if (part instanceof ToolResultPart trp && trp.toolCallId() != null) {
-                resultParts.put(trp.toolCallId(), trp);
-            }
-        }
-    }
-
-    private static List<String> collectObservedTools(List<RunToolCallEntity> tcRows) {
+    private static List<String> collectObservedTools(List<ToolCallAuditEntity> tcRows) {
         Set<String> observedTools = new LinkedHashSet<>();
-        for (RunToolCallEntity tc : tcRows) {
+        for (ToolCallAuditEntity tc : tcRows) {
             String toolName = resolveToolName(tc);
             if (toolName != null) {
                 observedTools.add(toolName);
@@ -313,7 +272,7 @@ public class EvalSessionImportService {
         return List.copyOf(observedTools);
     }
 
-    private static String resolveToolName(RunToolCallEntity tc) {
+    private static String resolveToolName(ToolCallAuditEntity tc) {
         if (tc.getFunctionName() != null && !tc.getFunctionName().isBlank()) {
             return tc.getFunctionName().trim();
         }
@@ -359,22 +318,14 @@ public class EvalSessionImportService {
     }
 
     private static List<ToolMockRule> buildSuggestedMcpToolMocks(
-            List<RunToolCallEntity> tcRows,
-            Map<String, ToolCallPart> callPartsByToolCallId,
-            Map<String, ToolResultPart> resultPartsByToolCallId,
-            List<RedactionHit> collectedHits) {
+            List<ToolCallAuditEntity> tcRows, List<RedactionHit> collectedHits) {
         if (tcRows == null || tcRows.isEmpty()) {
             return List.of();
         }
         List<ToolMockRule> mocks = new ArrayList<>();
         Set<String> seenRuleKeys = new LinkedHashSet<>();
-        for (RunToolCallEntity tc : tcRows) {
-            ToolMockRule rule = buildMcpMockRule(
-                    tc,
-                    callPartsByToolCallId,
-                    resultPartsByToolCallId,
-                    seenRuleKeys,
-                    collectedHits);
+        for (ToolCallAuditEntity tc : tcRows) {
+            ToolMockRule rule = buildMcpMockRule(tc, seenRuleKeys, collectedHits);
             if (rule != null) {
                 mocks.add(rule);
             }
@@ -383,63 +334,47 @@ public class EvalSessionImportService {
     }
 
     private static ToolMockRule buildMcpMockRule(
-            RunToolCallEntity tc,
-            Map<String, ToolCallPart> callPartsByToolCallId,
-            Map<String, ToolResultPart> resultPartsByToolCallId,
+            ToolCallAuditEntity tc,
             Set<String> seenRuleKeys,
             List<RedactionHit> collectedHits) {
-        if (tc.getToolKind() != ToolKind.MCP
+        if (!"mcp".equalsIgnoreCase(tc.getToolKind())
                 || tc.getFunctionName() == null
                 || tc.getFunctionName().isBlank()) {
             return null;
         }
         String toolName = tc.getFunctionName().trim();
-        ToolResultPart tr = tc.getProtocolToolCallId() != null
-                ? resultPartsByToolCallId.get(tc.getProtocolToolCallId())
-                : null;
-        boolean hasOutcomeSummary = tc.getOutcome() != null && tc.getOutcome().get("summary") != null;
-        if (tr == null && !hasOutcomeSummary && tc.getErrorCode() == null) {
+        String rawOutput = resolveMcpRawOutput(tc);
+        if (rawOutput.isEmpty() && tc.getErrorCode() == null) {
             return null;
         }
-        ToolCallPart callPart = tc.getProtocolToolCallId() != null
-                ? callPartsByToolCallId.get(tc.getProtocolToolCallId())
-                : null;
-        Map<String, Object> redactedArgs = redactMap(callPart != null ? callPart.arguments() : null, collectedHits);
+        Map<String, Object> args = tc.getApprovedArguments() != null
+                ? tc.getApprovedArguments()
+                : tc.getProposedArguments();
+        Map<String, Object> redactedArgs = redactMap(args, collectedHits);
         if (!seenRuleKeys.add(toolName + "::" + redactedArgs)) {
             return null;
         }
-        boolean isError = resolveMcpErrorFlag(tc, tr);
-        String rawOutput = resolveMcpRawOutput(tc, tr, hasOutcomeSummary);
+        boolean isError = "FAILED".equalsIgnoreCase(tc.getStatus()) || tc.getErrorCode() != null;
         RedactionResult outRedacted = EvalPiiRedactor.redact(rawOutput);
         collectedHits.addAll(outRedacted.hits());
         ToolMockMatch match = redactedArgs.isEmpty() ? null : new ToolMockMatch(redactedArgs, null);
-        return new ToolMockRule(toolName, match, buildMcpMockResponse(isError, tc, outRedacted.redactedText()));
-    }
-
-    private static ToolMockResponse buildMcpMockResponse(
-            boolean isError, RunToolCallEntity tc, String redactedOutput) {
         String errorCode = isError && tc.getErrorCode() != null && !tc.getErrorCode().isBlank()
                 ? tc.getErrorCode()
                 : null;
-        return new ToolMockResponse(
-                isError ? EvalMockStatus.ERROR : EvalMockStatus.SUCCESS,
-                redactedOutput,
-                errorCode);
+        return new ToolMockRule(
+                toolName,
+                match,
+                new ToolMockResponse(
+                        isError ? EvalMockStatus.ERROR : EvalMockStatus.SUCCESS,
+                        outRedacted.redactedText(),
+                        errorCode));
     }
 
-    private static boolean resolveMcpErrorFlag(RunToolCallEntity tc, ToolResultPart tr) {
-        if (tr != null) {
-            return tr.status() == ToolResultStatus.ERROR || tr.status() == ToolResultStatus.FAILED;
+    private static String resolveMcpRawOutput(ToolCallAuditEntity tc) {
+        if (tc.getOutputText() != null) {
+            return tc.getOutputText();
         }
-        return tc.getStatus() == RunToolCallStatus.FAILED || tc.getErrorCode() != null;
-    }
-
-    private static String resolveMcpRawOutput(
-            RunToolCallEntity tc, ToolResultPart tr, boolean hasOutcomeSummary) {
-        if (tr != null) {
-            return tr.output() != null ? tr.output() : "";
-        }
-        return hasOutcomeSummary ? String.valueOf(tc.getOutcome().get("summary")) : "";
+        return tc.getSummaryText() != null ? tc.getSummaryText() : "";
     }
 
     private static Map<String, Object> redactMap(

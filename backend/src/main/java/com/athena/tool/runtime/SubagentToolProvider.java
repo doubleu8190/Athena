@@ -12,7 +12,6 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
@@ -98,18 +97,8 @@ public class SubagentToolProvider implements ToolProvider {
     }
 
     @Override
-        public PreparedToolCall prepare(
-            ToolRunView run,
-            ToolExecutionContext context,
-            boolean isSubagentRun,
-            Set<String> subagentAllowedToolIds,
-            boolean enforceRunPolicy) {
+    public PreparedToolCall prepare(ToolRunView run, ToolExecutionContext context) {
         String name = context.toolName().trim();
-        if (isSubagentRun
-                && !ToolProvider.isToolAllowedForSubagent(
-                        subagentAllowedToolIds, SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, name)) {
-            return ToolProvider.subagentForbidden(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "builtin", false, name);
-        }
         ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                 SCHEMA_DISPATCH_SUBAGENTS);
         if (!validation.valid()) {
@@ -130,6 +119,6 @@ public class SubagentToolProvider implements ToolProvider {
                 null,
                 (execCtx, remainingTimeout) -> ToolExecutionResult.error(
                         "subagent_async_dispatch_required",
-                        "子智能体委派须由异步 RunExecutor 调度执行。"));
+                        "子智能体委派须由图引擎动态子图节点调度执行。"));
     }
 }

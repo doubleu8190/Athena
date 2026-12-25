@@ -1,18 +1,16 @@
 package com.athena.tool.runtime;
 
+import com.athena.graph.core.CapabilityPolicy;
 import com.athena.llm.client.LlmToolDefinition;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolProvider.ToolDescriptor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+import java.util.Optional;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
-/**
- * Athena 统一工具执行桥接器（@Primary）：聚合 ToolProvider、执行子智能体白名单过滤与拦截调度。
- */
 @Component
 @Primary
 public class AthenaToolExecutionBridge implements ToolExecutionBridge {
@@ -27,9 +25,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.runResolver = runResolver;
     }
 
-    @SuppressWarnings("null")
     @Override
-    public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
+    public List<ToolDescriptor> listDescriptorsForRun(ToolRunView run, ToolOptions options) {
         if (run == null || run.ownerId() == null || run.ownerId().isBlank()) {
             return List.of();
         }
@@ -38,31 +35,38 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         for (ToolProvider provider : providers) {
             descriptors.addAll(provider.listTools(run, effectiveOptions));
         }
+        CapabilityPolicy policy = run.effectiveCapabilityPolicy();
+        return descriptors.stream()
+                .filter(descriptor -> policy.allowsTool(descriptor.toAccessQuery()))
+                .toList();
+    }
 
-        if (!run.isSubagentRun()) {
-            return descriptors.stream()
-                    .filter(descriptor -> MainAgentToolPolicy.allowsForMainAgent(
-                            descriptor.toolId(),
-                            descriptor.functionName(),
-                            descriptor.requiresApproval(),
-                            descriptor.approvalWorkflowAccess()))
-                    .map(ToolDescriptor::definition)
-                    .toList();
+    @Override
+    public Optional<ToolDescriptor> findDescriptor(
+            ToolRunView run, String toolName, ToolOptions options) {
+        if (run == null || toolName == null || toolName.isBlank()) {
+            return Optional.empty();
         }
-
-        if (run.effectiveDepth() < SubagentModels.MAX_SUBAGENT_DEPTH) {
-            return descriptors.stream().map(ToolDescriptor::definition).toList();
-        }
-
-        Set<String> allowedIds = run.allowedToolIds();
-        List<LlmToolDefinition> filtered = new ArrayList<>();
-        for (ToolDescriptor descriptor : descriptors) {
-            if (ToolProvider.isToolAllowedForSubagent(
-                    allowedIds, descriptor.toolId(), descriptor.functionName())) {
-                filtered.add(descriptor.definition());
+        String normalized = toolName.trim();
+        ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
+        for (ToolProvider provider : providers) {
+            if (!provider.supports(normalized)) {
+                continue;
+            }
+            for (ToolDescriptor desc : provider.listTools(run, effectiveOptions)) {
+                if (normalized.equals(desc.functionName()) || normalized.equals(desc.toolId())) {
+                    return Optional.of(desc);
+                }
             }
         }
-        return filtered;
+        return Optional.empty();
+    }
+
+    @Override
+    public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
+        return listDescriptorsForRun(run, options).stream()
+                .map(ToolDescriptor::definition)
+                .toList();
     }
 
     @Override
@@ -84,16 +88,17 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     false,
                     ToolExecutionResult.error("subagent_tool_forbidden", "子智能体禁止嵌套委派。"));
         }
-        Set<String> subagentAllowedIds = isSubagentRun ? currentRun.allowedToolIds() : Set.of();
+
+        if (currentRun != null) {
+            PreparedToolCall denied = checkCapabilityPolicy(currentRun, context, name, isSubagentRun);
+            if (denied != null) {
+                return denied;
+            }
+        }
 
         for (ToolProvider provider : providers) {
             if (provider.supports(name)) {
-                return provider.prepare(
-                        currentRun,
-                        context,
-                        isSubagentRun,
-                        subagentAllowedIds,
-                        currentRun != null);
+                return provider.prepare(currentRun, context);
             }
         }
         return PreparedToolCall.failed(
@@ -149,5 +154,29 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return null;
         }
         return runResolver.resolveByRunId(runId).orElse(null);
+    }
+
+    private PreparedToolCall checkCapabilityPolicy(
+            ToolRunView currentRun, ToolExecutionContext context, String name, boolean isSubagentRun) {
+        ToolOptions options = context.options() != null ? context.options() : ToolOptions.DEFAULT;
+        Optional<ToolDescriptor> matched = findDescriptor(currentRun, name, options);
+        if (matched.isEmpty()) {
+            return null;
+        }
+        ToolDescriptor desc = matched.get();
+        if (currentRun.effectiveCapabilityPolicy().allowsTool(desc.toAccessQuery())) {
+            return null;
+        }
+        String errorCode = isSubagentRun
+                ? "subagent_tool_forbidden"
+                : "main_agent_business_tool_forbidden";
+        String message = isSubagentRun
+                ? "子智能体无权调用未授权工具: " + name
+                : "主对话仅可直接调用需要人工审批或用户输入的工具，其余业务工具请委派子智能体执行: " + name;
+        return PreparedToolCall.failed(
+                desc.toolId(),
+                desc.serverId() != null ? "mcp" : "builtin",
+                desc.requiresApproval(),
+                ToolExecutionResult.error(errorCode, message));
     }
 }

@@ -13,10 +13,38 @@ public record RunExecutionResult(
         Map<String, Object> finalState,
         List<BubbledInterrupt> interrupts,
         String errorCode,
-        Command parentCommand) {
+        Command parentCommand,
+        Map<String, Object> usage) {
+
+    public RunExecutionResult(
+            GraphRunStatus status,
+            String headCheckpointId,
+            int superstepsExecuted,
+            Map<String, Object> finalState,
+            List<BubbledInterrupt> interrupts,
+            String errorCode,
+            Command parentCommand) {
+        this(
+                status,
+                headCheckpointId,
+                superstepsExecuted,
+                finalState,
+                interrupts,
+                errorCode,
+                parentCommand,
+                Map.of());
+    }
 
     public static RunExecutionResult completed(
             String headCheckpointId, int superstepsExecuted, Map<String, Object> finalState) {
+        return completed(headCheckpointId, superstepsExecuted, finalState, Map.of());
+    }
+
+    public static RunExecutionResult completed(
+            String headCheckpointId,
+            int superstepsExecuted,
+            Map<String, Object> finalState,
+            Map<String, Object> usage) {
         return new RunExecutionResult(
                 GraphRunStatus.COMPLETED,
                 headCheckpointId,
@@ -24,7 +52,8 @@ public record RunExecutionResult(
                 finalState == null ? Map.of() : finalState,
                 List.of(),
                 null,
-                null);
+                null,
+                usage == null ? Map.of() : Map.copyOf(usage));
     }
 
     public static RunExecutionResult interrupted(
@@ -32,6 +61,15 @@ public record RunExecutionResult(
             int superstepsExecuted,
             Map<String, Object> currentState,
             List<BubbledInterrupt> interrupts) {
+        return interrupted(headCheckpointId, superstepsExecuted, currentState, interrupts, Map.of());
+    }
+
+    public static RunExecutionResult interrupted(
+            String headCheckpointId,
+            int superstepsExecuted,
+            Map<String, Object> currentState,
+            List<BubbledInterrupt> interrupts,
+            Map<String, Object> usage) {
         return new RunExecutionResult(
                 GraphRunStatus.WAITING_FOR_INTERACTION,
                 headCheckpointId,
@@ -39,7 +77,8 @@ public record RunExecutionResult(
                 currentState == null ? Map.of() : currentState,
                 interrupts == null ? List.of() : List.copyOf(interrupts),
                 null,
-                null);
+                null,
+                usage == null ? Map.of() : Map.copyOf(usage));
     }
 
     public static RunExecutionResult parentCommand(
@@ -51,6 +90,7 @@ public record RunExecutionResult(
                 Map.of(),
                 List.of(),
                 null,
-                command);
+                command,
+                Map.of());
     }
 }

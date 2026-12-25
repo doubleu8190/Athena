@@ -11,9 +11,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class SessionPurgeIndexesTest {
 
     private static final Map<String, String> EXPECTED_INDEXES = Map.of(
-            "run_events", "ix_run_events_session_id",
-            "run_input_requests", "ix_run_input_requests_session_id",
-            "run_tool_calls", "ix_run_tool_calls_session_id",
+            "graph_runs", "ix_graph_runs_session_created",
+            "conversation_messages_view", "ix_conv_msg_view_session_branch_seq",
+            "tool_call_audit", "ix_tool_call_audit_session_ordinal",
             "skill_executions", "ix_skill_executions_session_id");
 
     @Test

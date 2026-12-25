@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.service.AccessPolicyService.SnapshotCacheStats;
-import com.athena.config.RedisStreamConfig.RedisPubSubRegistrar;
+import com.athena.pubsub.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.security.enums.UserRole;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;

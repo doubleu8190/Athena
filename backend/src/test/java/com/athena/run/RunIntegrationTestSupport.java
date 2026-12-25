@@ -11,7 +11,7 @@ import com.athena.config.TestProperties;
 import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
-import com.athena.config.RedisStreamConfig.RedisPubSubRegistrar;
+import com.athena.pubsub.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;

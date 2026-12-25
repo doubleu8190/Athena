@@ -1,4 +1,4 @@
-package com.athena.config;
+package com.athena.pubsub;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.execution.ExecutionStopReason;

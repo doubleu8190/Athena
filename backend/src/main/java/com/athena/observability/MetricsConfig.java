@@ -1,4 +1,4 @@
-package com.athena.config;
+package com.athena.observability;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.memory.service.MemoryIndexService;

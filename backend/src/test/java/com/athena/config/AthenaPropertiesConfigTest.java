@@ -45,7 +45,7 @@ class AthenaPropertiesConfigTest {
                     .withUserConfiguration(
                             PropertiesRootConfig.class,
                             HttpClientConfig.class,
-                            RedisStreamConfig.class,
+                            com.athena.pubsub.RedisStreamConfig.class,
                             ObjectStorageService.class,
                             DelegatingSandboxExecutionClient.class);
 

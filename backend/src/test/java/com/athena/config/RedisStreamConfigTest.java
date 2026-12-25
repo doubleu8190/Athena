@@ -2,7 +2,8 @@ package com.athena.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.config.RedisStreamConfig.RedisPubSubRegistrar;
+import com.athena.pubsub.RedisStreamConfig;
+import com.athena.pubsub.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.run.service.RunStreamProtocol;
 import java.nio.charset.StandardCharsets;

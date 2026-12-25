@@ -461,3 +461,18 @@ RunExecutorTest                        22/22
 - 重建后的后端监听宿主机 `127.0.0.1:8000`，认证能力端点 `/api/v1/auth/providers` 返回 HTTP 200，容器状态 `healthy`；重建后的前端监听宿主机 `127.0.0.1:8081`，首页返回 HTTP 200，容器状态 `running`。
 - 原开发数据库 `athena_java` 的迁移历史止于 V20，旧镜像内 V1 的校验和与当前仓库不同，直接启动新镜像触发 Flyway 校验失败。执行 Flyway `repair` 只对齐已应用迁移的校验和（`aligned=1, removed=0`）后，新容器自动执行 V21、V22，查询 `flyway_schema_history` 得到 `21|true`、`22|true`，服务启动并健康。
 - 上述实际升级验证了旧库到 V22 的约束重建、状态转换和提示词切换可执行；未对开发库中历史业务行做额外修改，也未将其表述为完整的存量转换逐行测试。
+
+## 13. 架构门禁循环依赖修复（2026-12-25）
+
+最终结果：`ArchitectureGuardrailTest` **2/2 通过**，84 条新增顶层包循环依赖边清零；`legacy-cycle-edges-baseline.txt` 保持为空，未排除包、未改变门禁粒度、未放宽规则。此前第 12.6、12.7 节关于架构未解决的描述为历史状态，以本节为准。
+
+根因拆分为两个独立耦合点：
+
+- **配置装配层跨业务域**：`MetricsConfig` 直接读取 `AccessPolicyService` 与 `MemoryIndexService`，`RedisStreamConfig` 同时组装访问策略、Run 通知中心和执行控制注册表。其他业务包依赖 `config` 形成反向路径，使 `config -> access/memory/run` 把其余包连成 20 包强连通分量。将指标绑定迁至 `com.athena.observability.MetricsConfig`，将共享 Redis Pub/Sub 适配器迁至 `com.athena.pubsub.RedisStreamConfig`，配置层不再引用业务实现。该步后剩余环路仅为 `access <-> org` 两条边。
+- **组织服务直接失效授权缓存**：`OrgService` 直接依赖 `AccessPolicyService.evictUserSnapshotAfterCommit`，与授权策略读取组织用户、部门、管辖范围的依赖构成双向环。新增组织领域事件 `com.athena.org.event.UserAccessChangedEvent`；`OrgService` 仅发布事件，`com.athena.access.service.OrgUserAccessCacheInvalidator` 监听事件并沿用原事务提交后缓存失效与 Redis 广播语义。授权模块继续单向读取组织数据，组织模块不再依赖授权服务。
+
+验证证据：
+
+- 定向回归 8 个测试类、**45 项全部通过**：架构门禁 2、Redis 配置 4、配置绑定 4、授权缓存 6、授权服务 9、授权扩展 3、组织服务 14、Mock 组织初始化 3；日志 `automated/architecture-stage-targeted.log`。
+- 后端全量 `mvn test`：**880 项，Failures 0，Skipped 50，Errors 1**；唯一 Error 是既有 `McpTransportClientConcurrencyStressTest` 并发压力场景返回 `mcp_tool_protocol_failed`，与配置类移动及组织事件无调用关系。单独连续隔离重跑两次均为 4/4 通过，日志 `automated/mcp-stress-isolated-1.log`，确认属于压力测试波动。
+- 重建后端 Docker 镜像并重启容器，随后核对 `/api/v1/auth/providers` 与前端首页状态。

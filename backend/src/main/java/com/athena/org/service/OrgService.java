@@ -1,6 +1,6 @@
 package com.athena.org.service;
 
-import com.athena.access.service.AccessPolicyService;
+import com.athena.org.event.UserAccessChangedEvent;
 import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.DeptAdminScopeEntity;
 import com.athena.org.entity.UserDepartmentEntity;
@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,7 +54,7 @@ public class OrgService {
     private final DeptAdminScopeMapper deptAdminScopeMapper;
     private final AuthSessionPort authSessionPort;
     private final Clock clock;
-    private final AccessPolicyService accessPolicyService;
+    private final ApplicationEventPublisher eventPublisher;
 
     private record OrgRelations(
             Map<String, List<UserDepartmentItem>> departments,
@@ -85,14 +86,14 @@ public class OrgService {
             DeptAdminScopeMapper deptAdminScopeMapper,
             AuthSessionPort authSessionPort,
             Clock clock,
-            AccessPolicyService accessPolicyService) {
+            ApplicationEventPublisher eventPublisher) {
         this.userMapper = userMapper;
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
         this.deptAdminScopeMapper = deptAdminScopeMapper;
         this.authSessionPort = authSessionPort;
         this.clock = clock;
-        this.accessPolicyService = accessPolicyService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -531,10 +532,10 @@ public class OrgService {
     }
 
     private void evictUserSnapshotAfterCommit(String userId) {
-        if (accessPolicyService == null) {
+        if (eventPublisher == null) {
             return;
         }
-        accessPolicyService.evictUserSnapshotAfterCommit(userId);
+        eventPublisher.publishEvent(new UserAccessChangedEvent(userId));
     }
 
     private void ensureAnotherActiveSuperAdmin() {

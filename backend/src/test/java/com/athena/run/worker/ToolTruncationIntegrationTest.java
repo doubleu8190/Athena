@@ -497,8 +497,9 @@ class ToolTruncationIntegrationTest {
                             LlmFinishReason.TOOL_CALLS,
                             new LlmUsage(10, 5, 15));
 
-                    ToolRoundOutcome outcome = coordinator.executeRound(
-                            run, llmResult, messages, 1, ToolOptions.DEFAULT, new ToolFailureCircuitBreaker(2, 3));
+                    ToolRoundOutcome outcome = coordinator.executeRound(new ToolRoundCoordinator.ToolRoundRequest(
+                            run, llmResult, messages, 1, ToolOptions.DEFAULT,
+                            new ToolFailureCircuitBreaker(2, 3), 0, null, null));
                     assertEquals(ToolRoundOutcome.CONTINUE, outcome);
 
                     String toolContent = messages.get(messages.size() - 1).plainText();

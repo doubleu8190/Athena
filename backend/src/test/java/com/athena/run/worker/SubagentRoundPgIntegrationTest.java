@@ -196,9 +196,9 @@ class SubagentRoundPgIntegrationTest {
                     new LlmToolCall("approval", "memory_delete", "{\"value\":20}")),
                     LlmFinishReason.TOOL_CALLS, null);
 
-            assertThat(fixture.tools().executeRound(
+            assertThat(fixture.tools().executeRound(new ToolRoundCoordinator.ToolRoundRequest(
                     parent, round, new ArrayList<>(), 0, ToolOptions.DEFAULT,
-                    ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults())))
+                    ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults()), 0, null, null)))
                     .isEqualTo(ToolRoundOutcome.WAITING_FOR_USER_ACTION);
             assertThat(fixture.calls().selectApprovedCalls("parent"))
                     .extracting(RunToolCallEntity::getProtocolToolCallId).containsExactly("regular");
@@ -230,9 +230,9 @@ class SubagentRoundPgIntegrationTest {
                     new LlmToolCall("sub_missing", "nonexistent_tool", "{}")),
                     LlmFinishReason.TOOL_CALLS, null);
 
-            assertThat(fixture.tools().executeRound(
+            assertThat(fixture.tools().executeRound(new ToolRoundCoordinator.ToolRoundRequest(
                     child, round, new ArrayList<>(), 0, ToolOptions.DEFAULT,
-                    ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults())))
+                    ToolFailureCircuitBreaker.from(ToolRetryPolicy.defaults()), 0, null, null)))
                     .isEqualTo(ToolRoundOutcome.CONTINUE);
 
             List<String> payloads = fixture.jdbc().queryForList(

@@ -43,6 +43,7 @@ import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.run.worker.ToolRoundCoordinator.ToolRoundRequest;
 import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
@@ -292,6 +293,7 @@ public class RunExecutor {
         return true;
     }
 
+    @SuppressWarnings("null")
     private boolean recoverPendingStateBeforeLoop(
             RunEntity run, ExecutionState state, ToolOptions toolOptions) {
         List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(state.runId);
@@ -513,9 +515,9 @@ public class RunExecutor {
             return false;
         }
 
-        ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
+        ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(new ToolRoundRequest(
                 ctx.run, result, ctx.messages, round, ctx.options.tools(), ctx.circuitBreaker,
-                ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs);
+                ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs));
         if (roundOutcome == ToolRoundOutcome.WAITING_FOR_USER_ACTION
                 || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                 || roundOutcome == ToolRoundOutcome.LEASE_LOST) {

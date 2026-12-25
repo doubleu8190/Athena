@@ -294,8 +294,11 @@ public class SubagentRunCoordinator {
             long executionEpoch,
             List<PendingSubagentDispatch> dispatches,
             List<RunToolCallEntity> deferredTools) {
-        if (parentRun == null || dispatches == null || dispatches.isEmpty()) {
+        if (parentRun == null) {
             return PreDispatchOutcome.leaseLostOrCancelled();
+        }
+        if (dispatches == null || dispatches.isEmpty()) {
+            return PreDispatchOutcome.allRejectedContinue(List.of());
         }
         return transactionTemplate.execute(
                 status -> executePreDispatchInTx(parentRun, executionEpoch, dispatches, deferredTools));

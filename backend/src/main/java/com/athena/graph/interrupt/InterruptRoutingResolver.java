@@ -18,7 +18,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -36,9 +35,9 @@ public class InterruptRoutingResolver {
 
     @Autowired
     public InterruptRoutingResolver(
-            @Nullable UserDepartmentMapper userDepartmentMapper,
-            @Nullable DepartmentMapper departmentMapper,
-            @Nullable DeptAdminScopeMapper deptAdminScopeMapper) {
+            UserDepartmentMapper userDepartmentMapper,
+            DepartmentMapper departmentMapper,
+            DeptAdminScopeMapper deptAdminScopeMapper) {
         this(userDepartmentMapper, departmentMapper, deptAdminScopeMapper, Clock.systemUTC());
     }
 
@@ -181,11 +180,7 @@ public class InterruptRoutingResolver {
     }
 
     private boolean canQueryManagers(String initiatorId) {
-        return initiatorId != null
-                && !initiatorId.isBlank()
-                && userDepartmentMapper != null
-                && departmentMapper != null
-                && deptAdminScopeMapper != null;
+        return initiatorId != null && !initiatorId.isBlank();
     }
 
     private void collectManagersAlongHierarchy(

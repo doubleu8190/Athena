@@ -43,7 +43,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -69,7 +68,7 @@ public class KnowledgeDocumentService {
         private final ObjectStorageService objectStorageService;
         private final DocumentParserService documentParserService;
         private final RemoteEmbeddingClient embeddingClient;
-        private TransactionTemplate transactionTemplate;
+        private final TransactionTemplate transactionTemplate;
         private final Clock clock;
 
         @Autowired
@@ -95,13 +94,6 @@ public class KnowledgeDocumentService {
                 this.embeddingClient = embeddingClient;
                 this.transactionTemplate = transactionTemplate;
                 this.clock = clock;
-        }
-
-        @Autowired(required = false)
-        void setTransactionTemplate(TransactionTemplate transactionTemplate) {
-                if (this.transactionTemplate == null) {
-                        this.transactionTemplate = transactionTemplate;
-                }
         }
 
         /**
@@ -275,9 +267,6 @@ public class KnowledgeDocumentService {
         }
 
         private <T> T executeWithTransaction(TransactionCallback<T> action) {
-                if (transactionTemplate == null) {
-                        return action.doInTransaction(new SimpleTransactionStatus());
-                }
                 return transactionTemplate.execute(action);
         }
 
@@ -434,7 +423,8 @@ public class KnowledgeDocumentService {
                 doc.setUpdatedAt(clock.instant());
                 documentMapper.updateById(doc);
                 if (doc.getActiveVersionId() != null) {
-                        knowledgeService.enqueueIndexJob(owner, "reindex", doc.getActiveVersionId(), clock.instant());
+                        knowledgeService.enqueueIndexJob(
+                                owner, KnowledgeJobKind.REINDEX, doc.getActiveVersionId(), clock.instant());
                 }
                 Map<String, KnowledgeDocumentVersionEntity> latest = loadLatestVersions(List.of(doc));
                 return KnowledgeDocumentResponse.fromEntity(doc, latest.get(doc.getId()));

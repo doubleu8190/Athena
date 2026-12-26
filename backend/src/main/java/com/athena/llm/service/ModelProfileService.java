@@ -118,10 +118,6 @@ public class ModelProfileService {
         return llmProperties;
     }
 
-    public ModelProfileListResponse listWithDefault(AuthContext actor) {
-        return listWithDefault(actor, null, null);
-    }
-
     /**
      * 管理员：列出未软删除模型配置（支持按供应商与启用状态筛选）与当前默认模型标识。
      */

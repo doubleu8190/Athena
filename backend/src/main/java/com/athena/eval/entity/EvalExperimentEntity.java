@@ -1,6 +1,6 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.eval.enums.EvalExperimentMode;
 import com.athena.eval.enums.EvalExperimentStatus;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -8,7 +8,6 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
-import java.util.Map;
 
 @TableName(value = "eval_experiments", autoResultMap = true)
 public class EvalExperimentEntity {
@@ -24,8 +23,8 @@ public class EvalExperimentEntity {
     private String controlVariantId;
     private EvalExperimentStatus status;
 
-    @TableField(value = "summary_diff_json", typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> summaryDiff;
+    @TableField(value = "summary_diff_json", typeHandler = JsonbTypeHandler.class)
+    private ExperimentSummaryDiff summaryDiff;
 
     private String createdBy;
     private Instant createdAt;
@@ -95,11 +94,11 @@ public class EvalExperimentEntity {
         this.status = status;
     }
 
-    public Map<String, Object> getSummaryDiff() {
+    public ExperimentSummaryDiff getSummaryDiff() {
         return summaryDiff;
     }
 
-    public void setSummaryDiff(Map<String, Object> summaryDiff) {
+    public void setSummaryDiff(ExperimentSummaryDiff summaryDiff) {
         this.summaryDiff = summaryDiff;
     }
 

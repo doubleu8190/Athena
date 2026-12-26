@@ -5,6 +5,7 @@ import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.GraphArtifactEntity;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.GraphVersionEntity;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
@@ -29,7 +30,6 @@ import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -52,7 +52,7 @@ public class StudioDebugService {
             CheckpointBlobMapper checkpointBlobMapper,
             RunStepMetricMapper stepMetricMapper,
             GraphArtifactMapper artifactMapper,
-            @Nullable GraphArtifactStore artifactStore,
+            GraphArtifactStore artifactStore,
             TimeTravelService timeTravelService) {
         this.graphRunMapper = graphRunMapper;
         this.graphVersionMapper = graphVersionMapper;
@@ -88,7 +88,7 @@ public class StudioDebugService {
             row.put("owner_id", run.getOwnerId());
             row.put("head_checkpoint_id", run.getHeadCheckpointId());
             row.put("error_code", run.getErrorCode());
-            row.put("usage", run.getUsage() == null ? Map.of() : run.getUsage());
+            row.put("usage", run.getUsage() == null ? GraphRunUsage.EMPTY : run.getUsage());
             row.put("created_at", run.getCreatedAt());
             row.put("finished_at", run.getFinishedAt());
             items.add(row);
@@ -202,9 +202,7 @@ public class StudioDebugService {
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "artifact_not_found");
         }
-        String text = artifactStore != null
-                ? artifactStore.readText(entity.getThreadId(), artifactId).orElse(entity.getInlineText())
-                : entity.getInlineText();
+        String text = artifactStore.readText(entity.getThreadId(), artifactId).orElse(entity.getInlineText());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", entity.getId());
         out.put("thread_id", entity.getThreadId());
@@ -213,30 +211,6 @@ public class StudioDebugService {
         out.put("sha256", entity.getContentSha256());
         out.put("text", text == null ? "" : text);
         return out;
-    }
-
-    public ForkResult forkForDebug(
-            String actorId,
-            String threadId,
-            String targetCheckpointId,
-            String sourceBranchId,
-            String branchName,
-            Map<String, Object> statePatch,
-            String overrideModelProfileId,
-            String overrideGraphVersionId,
-            boolean resumeImmediately) {
-        return forkForDebug(
-                actorId,
-                threadId,
-                targetCheckpointId,
-                "",
-                sourceBranchId,
-                branchName,
-                statePatch,
-                overrideModelProfileId,
-                null,
-                overrideGraphVersionId,
-                resumeImmediately);
     }
 
     public ForkResult forkForDebug(

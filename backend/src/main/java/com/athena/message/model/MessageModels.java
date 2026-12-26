@@ -52,7 +52,9 @@ public final class MessageModels {
                     mapRole(view.getRole()),
                     mapStatus(view.getStatus()),
                     view.getSequence() != null ? view.getSequence() : 0L,
-                    view.getParts() == null ? List.of() : view.getParts(),
+                    view.getParts() == null
+                        ? List.of()
+                        : view.getParts().stream().map(com.athena.graph.projection.MessagePart::toMap).toList(),
                     view.getReplyToMessageId(),
                     view.getRunId(),
                     view.getCreatedAt(),
@@ -155,17 +157,17 @@ public final class MessageModels {
                 .reduce("", (a, b) -> a.isEmpty() ? b : a + "\n" + b);
     }
 
-    public static String extractViewText(List<Map<String, Object>> parts) {
+    public static String extractViewText(List<com.athena.graph.projection.MessagePart> parts) {
         if (parts == null || parts.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        for (Map<String, Object> part : parts) {
-            if (part != null && "text".equals(part.get("type")) && part.get("text") instanceof String s) {
+        for (com.athena.graph.projection.MessagePart part : parts) {
+            if (part != null && "text".equals(part.getType()) && part.getText() != null) {
                 if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                sb.append(s);
+                sb.append(part.getText());
             }
         }
         return sb.toString();

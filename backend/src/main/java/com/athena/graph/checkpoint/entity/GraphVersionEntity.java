@@ -1,8 +1,11 @@
 package com.athena.graph.checkpoint.entity;
 
-import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.graph.checkpoint.enums.GraphVersionStatus;
+import com.athena.graph.checkpoint.typehandler.GraphDiagnosticListTypeHandler;
+import com.athena.graph.declarative.GraphSpecModels.GraphDiagnostic;
+import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -17,16 +20,16 @@ public class GraphVersionEntity {
     private String id;
     private String graphId;
     private Integer versionNo;
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> spec;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private GraphSpec spec;
     private String irSha256;
     private GraphVersionStatus status;
     private String createdBy;
     private String changeSummary;
     @TableField(value = "ui_layout_json", typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> uiLayout;
-    @TableField(value = "diagnostics_json", typeHandler = JsonbListMapTypeHandler.class)
-    private List<Map<String, Object>> diagnostics;
+    @TableField(value = "diagnostics_json", typeHandler = GraphDiagnosticListTypeHandler.class)
+    private List<GraphDiagnostic> diagnostics;
     private Instant publishedAt;
     private Instant createdAt;
     private Instant updatedAt;
@@ -55,11 +58,11 @@ public class GraphVersionEntity {
         this.versionNo = versionNo;
     }
 
-    public Map<String, Object> getSpec() {
+    public GraphSpec getSpec() {
         return spec;
     }
 
-    public void setSpec(Map<String, Object> spec) {
+    public void setSpec(GraphSpec spec) {
         this.spec = spec;
     }
 
@@ -103,11 +106,11 @@ public class GraphVersionEntity {
         this.uiLayout = uiLayout;
     }
 
-    public List<Map<String, Object>> getDiagnostics() {
+    public List<GraphDiagnostic> getDiagnostics() {
         return diagnostics;
     }
 
-    public void setDiagnostics(List<Map<String, Object>> diagnostics) {
+    public void setDiagnostics(List<GraphDiagnostic> diagnostics) {
         this.diagnostics = diagnostics;
     }
 

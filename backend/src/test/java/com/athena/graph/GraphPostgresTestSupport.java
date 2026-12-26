@@ -142,7 +142,8 @@ public final class GraphPostgresTestSupport {
             ver.setId(graph.graphVersionId());
             ver.setGraphId(graphId);
             ver.setVersionNo(1);
-            ver.setSpec(Map.of("entry", graph.entryNode()));
+            ver.setSpec(new com.athena.graph.declarative.GraphSpecModels.GraphSpec(
+                    1, null, null, graph.entryNode(), null, null, null, null, null, null));
             ver.setIrSha256(graph.irSha256());
             ver.setStatus(GraphVersionStatus.PUBLISHED);
             ver.setCreatedBy(userId);
@@ -209,7 +210,7 @@ public final class GraphPostgresTestSupport {
             run.setStatus(GraphRunStatus.QUEUED);
             run.setExecutionEpoch(0L);
             run.setMaxAttempts(maxAttempts);
-            run.setUsage(Map.of());
+            run.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
             run.setQueuedAt(Instant.now());
             run.setCreatedAt(Instant.now());
             run.setUpdatedAt(Instant.now());
@@ -287,10 +288,10 @@ public final class GraphPostgresTestSupport {
                     sqlSession.getMapper(RunStepMetricMapper.class);
 
             GraphArtifactStore artifactStore = new GraphArtifactStore(graphArtifactMapper, null);
-            PostgresGraphStore graphStore = new PostgresGraphStore(graphStoreItemMapper);
+            PostgresGraphStore graphStore = new PostgresGraphStore(graphStoreItemMapper, null);
             PostgresCqrsProjector cqrsProjector =
                     new PostgresCqrsProjector(
-                            conversationMessageViewMapper, toolCallAuditMapper, runStepMetricMapper);
+                            conversationMessageViewMapper, toolCallAuditMapper, runStepMetricMapper, null);
 
             LeasedCheckpointStore checkpointer =
                     new LeasedCheckpointStore(
@@ -317,7 +318,7 @@ public final class GraphPostgresTestSupport {
                             controlRegistry,
                             workerProps,
                             graphStore,
-                            artifactStore);
+                            artifactStore, null);
 
             action.run(
                     new GraphTestContext(

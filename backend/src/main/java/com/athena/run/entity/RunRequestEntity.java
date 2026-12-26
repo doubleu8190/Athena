@@ -1,12 +1,11 @@
 package com.athena.run.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.run.enums.RunRequestOperation;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
-import java.util.Map;
 
 /**
  * Run 命令幂等请求记录实体（对应 run_requests 表）。
@@ -23,8 +22,8 @@ public class RunRequestEntity {
     private String idempotencyKey;
     private String requestFingerprint;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> result;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private RunRequestResult result;
 
     private Instant createdAt;
 
@@ -76,11 +75,11 @@ public class RunRequestEntity {
         this.requestFingerprint = requestFingerprint;
     }
 
-    public Map<String, Object> getResult() {
+    public RunRequestResult getResult() {
         return result;
     }
 
-    public void setResult(Map<String, Object> result) {
+    public void setResult(RunRequestResult result) {
         this.result = result;
     }
 

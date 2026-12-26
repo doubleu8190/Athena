@@ -83,7 +83,8 @@ class EvalCheckpointSnapshotIntegrationTest {
             ver.setId(graphVerId);
             ver.setGraphId(graphDefId);
             ver.setVersionNo(1);
-            ver.setSpec(Map.of());
+            ver.setSpec(new com.athena.graph.declarative.GraphSpecModels.GraphSpec(
+                    1, null, null, null, null, null, null, null, null, null));
             ver.setIrSha256(Hashes.sha256Hex("v1".getBytes(StandardCharsets.UTF_8)));
             ver.setStatus(GraphVersionStatus.PUBLISHED);
             ver.setPublishedAt(now);

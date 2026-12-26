@@ -133,6 +133,7 @@ class McpIdentitySignerIntegrationTest {
                         Duration.ofSeconds(10),
                         false,
                         "P9001",
+                        null,
                         ExecutionControl.NONE);
             } catch (Exception e) {
                 String logText = Files.exists(serverLog) ? Files.readString(serverLog) : "";
@@ -151,6 +152,7 @@ class McpIdentitySignerIntegrationTest {
                     Duration.ofSeconds(10),
                     false,
                     "P9001",
+                    null,
                     ExecutionControl.NONE);
             assertThat(mismatchRes.path("isError").asBoolean(false)).isTrue();
             assertThat(mismatchRes.path("content").toString()).contains("OPERATOR_MISMATCH");
@@ -165,6 +167,7 @@ class McpIdentitySignerIntegrationTest {
                     Duration.ofSeconds(10),
                     false,
                     "P9001",
+                    null,
                     ExecutionControl.NONE))
                     .isInstanceOf(DomainException.class);
         } finally {

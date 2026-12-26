@@ -18,6 +18,7 @@ import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.core.BarrierChannel;
 import com.athena.graph.core.Command;
+import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.EdgeRouter;
 import com.athena.graph.core.EphemeralChannel;
@@ -362,7 +363,9 @@ class PregelKernelPgIntegrationTest {
                                             "nested",
                                             leaf,
                                             s -> Map.of(),
-                                            (p, childState) -> Map.of("mid_out", childState.get("out")))
+                                            (p, childState) -> Map.of("mid_out", childState.get("out")),
+                                            Set.of(),
+                                            CapabilityPolicy.defaults())
                                     .addEdge("nested", GraphConstants.END)
                                     .entryPoint("nested")
                                     .compile("gv_mid_1");
@@ -388,12 +391,16 @@ class PregelKernelPgIntegrationTest {
                                             "dispatch",
                                             mid,
                                             s -> Map.of(),
-                                            (p, c) -> Map.of("results", c.get("mid_out")))
+                                            (p, c) -> Map.of("results", c.get("mid_out")),
+                                            Set.of(),
+                                            CapabilityPolicy.defaults())
                                     .addSubgraphNode(
                                             "handoff",
                                             handoffChild,
                                             s -> Map.of(),
-                                            (p, c) -> Map.of())
+                                            (p, c) -> Map.of(),
+                                            Set.of(),
+                                            CapabilityPolicy.defaults())
                                     .addNode(
                                             "recover",
                                             (s, c) -> {
@@ -622,7 +629,9 @@ class PregelKernelPgIntegrationTest {
                                             child,
                                             s -> Map.of(),
                                             (p, childState) ->
-                                                    Map.of("log", "sub_" + childState.get("decision")))
+                                                    Map.of("log", "sub_" + childState.get("decision")),
+                                            Set.of(),
+                                            CapabilityPolicy.defaults())
                                     .addConditionalEdge(
                                             "fanout",
                                             s -> List.of(),

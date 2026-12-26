@@ -54,7 +54,7 @@ class AuthControllerTest {
                         new LoginRateLimiter(null, false, clock),
                         new Argon2PasswordHasher(),
                         props,
-                        clock);
+                        clock, null);
         AuthController controller = new AuthController(authService, null, props);
 
         ObjectMapper mapper = new ObjectMapper();

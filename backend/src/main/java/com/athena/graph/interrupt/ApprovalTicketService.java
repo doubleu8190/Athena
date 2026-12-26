@@ -58,7 +58,7 @@ public class ApprovalTicketService {
             InterruptTicketActionMapper actionMapper,
             GraphRunMapper graphRunMapper,
             InterruptRoutingResolver routingResolver,
-            @Nullable UserMapper userMapper,
+            UserMapper userMapper,
             @Nullable StringRedisTemplate redisTemplate) {
         this(
                 ticketMapper,
@@ -234,11 +234,9 @@ public class ApprovalTicketService {
         if (targetActorId.isEmpty()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "reassign_target_required");
         }
-        if (userMapper != null) {
-            UserEntity targetUser = userMapper.selectById(targetActorId);
-            if (targetUser == null || targetUser.getDeletedAt() != null) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "reassign_target_not_found");
-            }
+        UserEntity targetUser = userMapper.selectById(targetActorId);
+        if (targetUser == null || targetUser.getDeletedAt() != null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "reassign_target_not_found");
         }
         Set<String> updatedActors = new LinkedHashSet<>(nullSafeList(ticket.getAssignedActorIds()));
         updatedActors.remove(actorId);
@@ -378,7 +376,9 @@ public class ApprovalTicketService {
     }
 
     private void handleEscalate(InterruptTicketEntity ticket, Instant now) {
-        Map<String, Object> esc = ticket.getEscalationPolicy() == null ? Map.of() : ticket.getEscalationPolicy();
+        Map<String, Object> esc = ticket.getEscalationPolicy() == null
+                ? Map.of()
+                : ticket.getEscalationPolicy().toMap();
         int maxEscalations = esc.get("max_escalations") instanceof Number n && n.intValue() > 0
                 ? n.intValue()
                 : 1;

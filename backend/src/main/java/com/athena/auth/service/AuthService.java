@@ -69,25 +69,6 @@ public class AuthService implements Authenticator {
     private final Clock clock;
     private final AccessPolicyService accessPolicyService;
 
-    public AuthService(
-            UserMapper userMapper,
-            AuthSessionMapper authSessionMapper,
-            OrgService orgService,
-            LoginRateLimiter rateLimiter,
-            Argon2PasswordHasher passwordHasher,
-            AthenaProperties properties,
-            Clock clock) {
-        this(
-                userMapper,
-                authSessionMapper,
-                orgService,
-                rateLimiter,
-                passwordHasher,
-                properties,
-                clock,
-                null);
-    }
-
     @Autowired
     public AuthService(
             UserMapper userMapper,
@@ -553,9 +534,6 @@ public class AuthService implements Authenticator {
     }
 
     private void evictUserSnapshotAfterCommit(String userId) {
-        if (accessPolicyService == null) {
-            return;
-        }
         accessPolicyService.evictUserSnapshotAfterCommit(userId);
     }
 

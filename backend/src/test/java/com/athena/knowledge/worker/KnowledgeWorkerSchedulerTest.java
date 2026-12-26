@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.StorageProperties;
 import com.athena.knowledge.KnowledgeIntegrationTestSupport;
+import com.athena.knowledge.enums.KnowledgeJobKind;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
@@ -429,7 +430,7 @@ class KnowledgeWorkerSchedulerTest {
                             ctx.embeddingClient().profileId(),
                             ctx.clock().instant());
                     ctx.knowledgeService()
-                            .enqueueIndexJob("u1", "reindex", "kver_reidx", ctx.clock().instant());
+                            .enqueueIndexJob("u1", KnowledgeJobKind.REINDEX, "kver_reidx", ctx.clock().instant());
                     ctx.jdbc()
                             .update(
                                     "UPDATE knowledge_jobs SET attempt_count = 2,"

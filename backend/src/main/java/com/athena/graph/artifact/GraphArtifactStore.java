@@ -12,7 +12,6 @@ import java.time.Instant;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -29,13 +28,13 @@ public class GraphArtifactStore {
     @Autowired
     public GraphArtifactStore(
             GraphArtifactMapper artifactMapper,
-            @Nullable ObjectStorageService objectStorageService) {
+            ObjectStorageService objectStorageService) {
         this(artifactMapper, objectStorageService, DEFAULT_INLINE_MAX_BYTES);
     }
 
     public GraphArtifactStore(
             GraphArtifactMapper artifactMapper,
-            @Nullable ObjectStorageService objectStorageService,
+            ObjectStorageService objectStorageService,
             int inlineMaxBytes) {
         this.artifactMapper = artifactMapper;
         this.objectStorageService = objectStorageService;
@@ -68,7 +67,7 @@ public class GraphArtifactStore {
         entity.setByteSize((long) bytes.length);
         entity.setCreatedAt(Instant.now());
 
-        if (bytes.length > inlineMaxBytes && objectStorageService != null) {
+        if (bytes.length > inlineMaxBytes) {
             String objectKey = "graph-artifacts/" + threadId + "/" + sha256;
             objectStorageService.putBytes(objectKey, bytes, safeMime);
             entity.setObjectKey(objectKey);
@@ -101,7 +100,7 @@ public class GraphArtifactStore {
         if (entity.getInlineText() != null) {
             return Optional.of(entity.getInlineText());
         }
-        if (entity.getObjectKey() == null || objectStorageService == null) {
+        if (entity.getObjectKey() == null) {
             return Optional.empty();
         }
         try (InputStream stream = objectStorageService.getStream(entity.getObjectKey())) {

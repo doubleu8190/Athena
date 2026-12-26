@@ -60,7 +60,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -82,7 +81,7 @@ public class SkillService {
     private final SkillPackageService packageService;
     private final AccessPolicyService accessPolicyService;
     private final ObjectStorageService objectStorageService;
-    private TransactionTemplate transactionTemplate;
+    private final TransactionTemplate transactionTemplate;
 
     @Autowired
     public SkillService(
@@ -104,17 +103,7 @@ public class SkillService {
         this.transactionTemplate = transactionTemplate;
     }
 
-    @Autowired(required = false)
-    void setTransactionTemplate(TransactionTemplate transactionTemplate) {
-        if (this.transactionTemplate == null) {
-            this.transactionTemplate = transactionTemplate;
-        }
-    }
-
     private <T> T executeWithTransaction(TransactionCallback<T> action) {
-        if (transactionTemplate == null) {
-            return action.doInTransaction(new SimpleTransactionStatus());
-        }
         return transactionTemplate.execute(action);
     }
 
@@ -178,11 +167,6 @@ public class SkillService {
             }
         }
         return result;
-    }
-
-    @SuppressWarnings("null")
-    public SkillListResponse listAdmin(AuthContext actor) {
-        return listAdmin(actor, 1, 100);
     }
 
     @SuppressWarnings("null")

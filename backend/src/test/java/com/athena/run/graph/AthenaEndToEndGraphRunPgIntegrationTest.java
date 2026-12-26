@@ -259,9 +259,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 sqlSession.getMapper(SystemPromptSettingMapper.class);
 
         GraphArtifactStore artifactStore = new GraphArtifactStore(artifactMapper, null);
-        PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper);
+        PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper, null);
         PostgresCqrsProjector projector =
-                new PostgresCqrsProjector(messageViewMapper, auditMapper, stepMetricMapper);
+                new PostgresCqrsProjector(messageViewMapper, auditMapper, stepMetricMapper, null);
         LeasedCheckpointStore checkpointer = new LeasedCheckpointStore(
                 graphRunMapper,
                 threadBranchMapper,
@@ -271,7 +271,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 ticketMapper,
                 tx,
                 new StateCodecRegistry(),
-                projector);
+                projector, null, null);
 
         ModelProfileService stubProfileService = new StubModelProfileService();
         AtomicInteger llmStep = new AtomicInteger(0);
@@ -326,6 +326,14 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 stubContextLoader,
                 null,
                 RunWorkerProperties.defaults(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                graphStore,
+                null,
+                null,
                 null);
         GraphRunScheduler scheduler = new GraphRunScheduler(
                 graphRunMapper,
@@ -351,7 +359,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 stubProfileService,
                 artifactStore,
                 null,
-                null,
+                null, null,
                 Clock.systemUTC());
         env.streamService = new RunStreamService(
                 sessionMapper,

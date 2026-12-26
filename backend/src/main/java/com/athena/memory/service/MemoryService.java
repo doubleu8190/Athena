@@ -46,7 +46,6 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -74,16 +73,6 @@ public class MemoryService {
             List<UserMemoryEntity> rows, boolean degraded, String fallbackReason) {
     }
 
-    public MemoryService(
-            UserMemoryMapper memoryMapper,
-            UserWorkProfileMapper profileMapper,
-            UserMapper userMapper,
-            ProjectMapper projectMapper,
-            MemoryIndexService memoryIndexService,
-            Clock clock) {
-        this(memoryMapper, profileMapper, userMapper, projectMapper, memoryIndexService, clock, null);
-    }
-
     @Autowired
     public MemoryService(
             UserMemoryMapper memoryMapper,
@@ -92,7 +81,7 @@ public class MemoryService {
             ProjectMapper projectMapper,
             MemoryIndexService memoryIndexService,
             Clock clock,
-            @Nullable GraphStore graphStore) {
+            GraphStore graphStore) {
         this.memoryMapper = memoryMapper;
         this.profileMapper = profileMapper;
         this.userMapper = userMapper;
@@ -353,7 +342,7 @@ public class MemoryService {
         boolean degraded = false;
         String fallbackReason = null;
 
-        if (graphStore != null && effectiveTrialId == null) {
+        if (effectiveTrialId == null) {
             orderedRows = searchViaGraphStore(
                     userId,
                     activeProjectId,
@@ -606,7 +595,7 @@ public class MemoryService {
     }
 
     private void syncMemoryToGraphStore(UserMemoryEntity row) {
-        if (graphStore == null || row == null || row.getUserId() == null) {
+        if (row == null || row.getUserId() == null) {
             return;
         }
         List<String> namespace = memoryNamespace(row);
@@ -632,9 +621,6 @@ public class MemoryService {
     }
 
     private void deleteProjectMemoriesFromGraphStore(String userId, String projectId) {
-        if (graphStore == null) {
-            return;
-        }
         List<String> namespace = List.of("org", "default", "users", userId, "projects", projectId, "memories");
         StoreAccessContext access = StoreAccessContext.user(userId, "default", Set.of(), Set.of());
         List<com.athena.graph.store.StoreItem> items = graphStore.listByPrefix(namespace, 1000, access);
@@ -644,7 +630,7 @@ public class MemoryService {
     }
 
     private void deleteMemoryFromGraphStore(UserMemoryEntity row) {
-        if (graphStore == null || row == null || row.getUserId() == null) {
+        if (row == null || row.getUserId() == null) {
             return;
         }
         StoreAccessContext access = StoreAccessContext.user(row.getUserId(), "default", Set.of(), Set.of());

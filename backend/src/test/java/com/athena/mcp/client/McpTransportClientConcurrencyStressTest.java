@@ -253,6 +253,7 @@ class McpTransportClientConcurrencyStressTest {
                                     Duration.ofSeconds(10),
                                     false,
                                     null,
+                                    null,
                                     ExecutionControl.NONE)
                             .get("content")
                             .get(0)
@@ -348,6 +349,7 @@ class McpTransportClientConcurrencyStressTest {
                                     Duration.ofSeconds(10),
                                     false,
                                     null,
+                                    null,
                                     ExecutionControl.NONE)
                             .get("content")
                             .get(0)
@@ -400,6 +402,7 @@ class McpTransportClientConcurrencyStressTest {
                                         Map.of("idx", reqId),
                                         Duration.ofSeconds(15),
                                         false,
+                                        null,
                                         null,
                                         ExecutionControl.NONE)
                                 .get("content")
@@ -507,6 +510,7 @@ class McpTransportClientConcurrencyStressTest {
                                     Map.of("tag", tag),
                                     Duration.ofSeconds(10),
                                     true,
+                                    null,
                                     null,
                                     ExecutionControl.NONE)
                             .get("content")

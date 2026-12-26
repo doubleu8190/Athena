@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -28,7 +27,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     public SessionHistoryRecallService(
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
-            @Nullable GraphArtifactStore artifactStore) {
+            GraphArtifactStore artifactStore) {
         this.messageViewMapper = messageViewMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
         this.artifactStore = artifactStore;
@@ -121,18 +120,6 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             String part,
             boolean includeArguments,
             int offset,
-            int length) {
-        return getToolCallResult(sessionId, ownerId, toolCallId, part, includeArguments, offset, length, null);
-    }
-
-    @Override
-    public Map<String, Object> getToolCallResult(
-            String sessionId,
-            String ownerId,
-            String toolCallId,
-            String part,
-            boolean includeArguments,
-            int offset,
             int length,
             String query) {
         ToolCallAuditEntity audit = toolCallAuditMapper.selectBySessionAndCallId(sessionId, toolCallId);
@@ -168,7 +155,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     }
 
     private String resolveFullResult(ToolCallAuditEntity audit) {
-        if (audit.getResultArtifactId() != null && artifactStore != null && audit.getThreadId() != null) {
+        if (audit.getResultArtifactId() != null && audit.getThreadId() != null) {
             return artifactStore.readText(audit.getThreadId(), audit.getResultArtifactId())
                     .orElse(audit.getOutputText() == null ? "" : audit.getOutputText());
         }
@@ -185,17 +172,17 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         return fn.contains(query) || summary.contains(query) || out.contains(query);
     }
 
-    private static String extractText(List<Map<String, Object>> parts) {
+    private static String extractText(List<com.athena.graph.projection.MessagePart> parts) {
         if (parts == null || parts.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        for (Map<String, Object> part : parts) {
-            if (part != null && "text".equals(part.get("type")) && part.get("text") instanceof String s) {
+        for (com.athena.graph.projection.MessagePart part : parts) {
+            if (part != null && "text".equals(part.getType()) && part.getText() != null) {
                 if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                sb.append(s);
+                sb.append(part.getText());
             }
         }
         return sb.toString();

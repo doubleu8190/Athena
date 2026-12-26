@@ -12,7 +12,6 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -25,13 +24,9 @@ public class PostgresGraphStore implements GraphStore {
 
     @Autowired
     public PostgresGraphStore(
-            GraphStoreItemMapper mapper, @Nullable GraphStoreVectorIndex vectorIndex) {
+            GraphStoreItemMapper mapper, GraphStoreVectorIndex vectorIndex) {
         this.mapper = mapper;
         this.vectorIndex = vectorIndex;
-    }
-
-    public PostgresGraphStore(GraphStoreItemMapper mapper) {
-        this(mapper, null);
     }
 
     @Override
@@ -57,13 +52,11 @@ public class PostgresGraphStore implements GraphStore {
         entity.setValue(safeValue);
         entity.setSearchText(buildSearchText(key, safeValue, safeMetadata));
         entity.setMetadata(safeMetadata);
-        entity.setAcl(safeAcl);
-        if (vectorIndex != null) {
-            try {
-                entity.setEmbeddingRef(vectorIndex.upsert(nsPath, key, entity.getSearchText()));
-            } catch (Exception e) {
-                log.warn("graph_store_vector_upsert_failed ns={} key={} err={}", nsPath, key, e.getMessage());
-            }
+        entity.setAcl(toAcl(safeAcl));
+        try {
+            entity.setEmbeddingRef(vectorIndex.upsert(nsPath, key, entity.getSearchText()));
+        } catch (Exception e) {
+            log.warn("graph_store_vector_upsert_failed ns={} key={} err={}", nsPath, key, e.getMessage());
         }
         mapper.upsertItem(entity);
         return toItem(mapper.selectByKey(nsPath, key));
@@ -138,7 +131,7 @@ public class PostgresGraphStore implements GraphStore {
             return false;
         }
         boolean deleted = mapper.deleteByKey(nsPath, key) > 0;
-        if (deleted && vectorIndex != null) {
+        if (deleted) {
             try {
                 vectorIndex.delete(nsPath, key);
             } catch (Exception e) {
@@ -203,7 +196,7 @@ public class PostgresGraphStore implements GraphStore {
             rrfScores.merge(id, 1.0 / (60.0 + rank++), Double::sum);
         }
 
-        if (vectorIndex != null && !q.isEmpty()) {
+        if (!q.isEmpty()) {
             mergeVectorHits(prefix, q, filter, limit * 2, accessContext, byId, rrfScores);
         }
 
@@ -254,34 +247,78 @@ public class PostgresGraphStore implements GraphStore {
         return List.copyOf(result);
     }
 
-    private boolean isAccessible(Map<String, Object> acl, StoreAccessContext ctx) {
+    private boolean isAccessible(StoreItemAcl acl, StoreAccessContext ctx) {
         if (ctx == null) {
             return false;
         }
         if (ctx.superAdmin()) {
             return true;
         }
-        if (acl == null || acl.isEmpty()) {
+        if (acl == null) {
             return false;
         }
-        if ("company".equalsIgnoreCase(String.valueOf(acl.get("visibility")))) {
+        if ("company".equalsIgnoreCase(acl.visibility())) {
             return true;
         }
-        if (ctx.actorId() != null && ctx.actorId().equals(String.valueOf(acl.get("owner_id")))) {
+        if (ctx.actorId() != null && ctx.actorId().equals(acl.ownerId())) {
             return true;
         }
-        if (intersects(acl.get("department_ids"), ctx.departmentIds())) {
+        if (intersects(acl.departmentIds(), ctx.departmentIds())) {
             return true;
         }
-        return intersects(acl.get("role_ids"), ctx.roles());
+        return intersects(acl.roleIds(), ctx.roles());
     }
 
-    private boolean intersects(Object rawList, Collection<String> allowed) {
-        if (!(rawList instanceof List<?> list) || allowed == null || allowed.isEmpty()) {
+    private StoreItemAcl toAcl(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return StoreItemAcl.EMPTY;
+        }
+        String visibility = raw.get("visibility") == null ? null : String.valueOf(raw.get("visibility"));
+        String ownerId = raw.get("owner_id") == null ? null : String.valueOf(raw.get("owner_id"));
+        List<String> departmentIds = toStringList(raw.get("department_ids"));
+        List<String> roleIds = toStringList(raw.get("role_ids"));
+        return new StoreItemAcl(visibility, ownerId, departmentIds, roleIds);
+    }
+
+    private Map<String, Object> fromAcl(StoreItemAcl acl) {
+        if (acl == null) {
+            return Map.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (acl.visibility() != null) {
+            out.put("visibility", acl.visibility());
+        }
+        if (acl.ownerId() != null) {
+            out.put("owner_id", acl.ownerId());
+        }
+        if (acl.departmentIds() != null && !acl.departmentIds().isEmpty()) {
+            out.put("department_ids", acl.departmentIds());
+        }
+        if (acl.roleIds() != null && !acl.roleIds().isEmpty()) {
+            out.put("role_ids", acl.roleIds());
+        }
+        return out;
+    }
+
+    private List<String> toStringList(Object raw) {
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
+    }
+
+    private boolean intersects(List<String> list, Collection<String> allowed) {
+        if (list == null || list.isEmpty() || allowed == null || allowed.isEmpty()) {
             return false;
         }
-        for (Object item : list) {
-            if (allowed.contains(String.valueOf(item))) {
+        for (String item : list) {
+            if (allowed.contains(item)) {
                 return true;
             }
         }
@@ -320,7 +357,7 @@ public class PostgresGraphStore implements GraphStore {
                 entity.getItemKey(),
                 entity.getValue() == null ? Map.of() : entity.getValue(),
                 entity.getMetadata() == null ? Map.of() : entity.getMetadata(),
-                entity.getAcl() == null ? Map.of() : entity.getAcl(),
+                fromAcl(entity.getAcl()),
                 entity.getEmbeddingRef(),
                 entity.getVersion() == null ? 1L : entity.getVersion(),
                 entity.getUpdatedAt());

@@ -260,21 +260,6 @@ public class BuiltinCoreToolProvider implements ToolProvider {
   private final ToolRetryExecutor retryExecutor;
   private final ToolProperties toolProperties;
 
-  public BuiltinCoreToolProvider(
-      BuiltinToolExecutor builtinToolExecutor,
-      SessionMapper sessionMapper,
-      ToolArgumentsValidator argumentsValidator,
-      ToolRetryExecutor retryExecutor) {
-    this(
-        builtinToolExecutor,
-        sessionMapper,
-        argumentsValidator,
-        retryExecutor,
-        builtinToolExecutor != null
-            ? builtinToolExecutor.getToolProperties()
-            : ToolProperties.defaults());
-  }
-
   @Autowired
   public BuiltinCoreToolProvider(
       BuiltinToolExecutor builtinToolExecutor,

@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,14 +38,10 @@ public class SessionService {
     private final ThreadMapper threadMapper;
     private final Clock clock;
 
-    public SessionService(SessionMapper sessionMapper, Clock clock) {
-        this(sessionMapper, null, clock);
-    }
-
     @Autowired
     public SessionService(
             SessionMapper sessionMapper,
-            @Nullable ThreadMapper threadMapper,
+            ThreadMapper threadMapper,
             Clock clock) {
         this.sessionMapper = sessionMapper;
         this.threadMapper = threadMapper;
@@ -100,12 +95,10 @@ public class SessionService {
         }
         String threadId = null;
         String activeBranchId = null;
-        if (threadMapper != null) {
-            ThreadEntity thread = threadMapper.selectBySessionId(sid);
-            if (thread != null) {
-                threadId = thread.getId();
-                activeBranchId = thread.getActiveBranchId();
-            }
+        ThreadEntity thread = threadMapper.selectBySessionId(sid);
+        if (thread != null) {
+            threadId = thread.getId();
+            activeBranchId = thread.getActiveBranchId();
         }
         return SessionResponse.fromEntity(entity, threadId, activeBranchId);
     }

@@ -160,7 +160,7 @@ public final class ProjectPostgresTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher);
+            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
         }
     }
 
@@ -184,7 +184,7 @@ public final class ProjectPostgresTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher);
+            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
         }
 
         @Bean
@@ -201,7 +201,7 @@ public final class ProjectPostgresTestSupport {
                     userMapper,
                     projectMapper,
                     memoryIndexService,
-                    clock);
+                    clock, null);
         }
     }
 

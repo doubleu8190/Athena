@@ -93,7 +93,7 @@ public class EvalRunService {
             ToolCallAuditMapper toolCallMapper,
             Clock clock,
             UserMapper userMapper,
-            @org.springframework.lang.Nullable EvalExperimentService experimentService) {
+            EvalExperimentService experimentService) {
         this.datasetService = datasetService;
         this.versionCaseMapper = versionCaseMapper;
         this.evalRunMapper = evalRunMapper;
@@ -104,20 +104,6 @@ public class EvalRunService {
         this.clock = clock;
         this.userMapper = userMapper;
         this.experimentService = experimentService;
-    }
-
-    public EvalRunService(
-            EvalDatasetService datasetService,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalGraderResultMapper graderResultMapper,
-            ConversationMessageViewMapper messageMapper,
-            ToolCallAuditMapper toolCallMapper,
-            Clock clock,
-            UserMapper userMapper) {
-        this(datasetService, versionCaseMapper, evalRunMapper, evalTrialMapper, graderResultMapper,
-                messageMapper, toolCallMapper, clock, userMapper, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -214,11 +200,6 @@ public class EvalRunService {
                         .set(EvalRunEntity::getUpdatedAt, now));
         refreshRunSummary(runId);
         return EvalRunResponse.fromEntity(requireRun(runId));
-    }
-
-    public EvalTrialListResponse listTrials(
-            AuthContext actor, String runId, EvalTrialStatus status, int page, int pageSize) {
-        return listTrials(actor, runId, status, null, null, page, pageSize);
     }
 
     public EvalTrialListResponse listTrials(
@@ -336,7 +317,7 @@ public class EvalRunService {
         update.setUpdatedAt(now);
         update.setSummaryMetrics(summary);
         evalRunMapper.updateById(update);
-        if (experimentService != null && run.getExperimentId() != null) {
+        if (run.getExperimentId() != null) {
             experimentService.refreshExperimentSummary(run.getExperimentId());
         }
     }

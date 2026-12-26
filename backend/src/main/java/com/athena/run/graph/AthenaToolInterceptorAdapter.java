@@ -57,14 +57,6 @@ public final class AthenaToolInterceptorAdapter {
             ToolRunView runView,
             ToolOptions options,
             ResourceAccessPort resourceAccessPort,
-            Set<String> lockedFields) {
-        return buildChain(runView, options, resourceAccessPort, lockedFields, null);
-    }
-
-    public ToolInterceptorChain buildChain(
-            ToolRunView runView,
-            ToolOptions options,
-            ResourceAccessPort resourceAccessPort,
             Set<String> lockedFields,
             @Nullable ToolEffectLedgerSupport effectLedger) {
         IdentityBindingPort identityPort = invocation -> bindIdentity(runView, invocation, lockedFields);

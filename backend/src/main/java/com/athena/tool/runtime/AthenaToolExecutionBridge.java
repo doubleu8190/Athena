@@ -150,7 +150,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         if (runOverride != null) {
             return runOverride;
         }
-        if (runId == null || runId.isBlank() || runResolver == null) {
+        if (runId == null || runId.isBlank()) {
             return null;
         }
         return runResolver.resolveByRunId(runId).orElse(null);

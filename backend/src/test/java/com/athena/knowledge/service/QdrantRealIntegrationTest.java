@@ -15,6 +15,7 @@ import com.athena.knowledge.KnowledgeIntegrationTestSupport;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.client.RemoteRerankClient;
+import com.athena.knowledge.enums.KnowledgeJobKind;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
 import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
@@ -269,7 +270,7 @@ class QdrantRealIntegrationTest {
                             new TokenCounter(),
                             KnowledgeWorkerProperties.defaults(),
                             rerankClient,
-                            qdrant);
+                            qdrant, null);
             access.allowFirstThenEmpty();
             assertThat(search.search("u1", List.of("kb"), "VPN", 8, 2000, false).hits()).isEmpty();
             access.allowAlways();
@@ -296,7 +297,7 @@ class QdrantRealIntegrationTest {
                                     new TokenCounter(),
                                     KnowledgeWorkerProperties.defaults(),
                                     rerankClient,
-                                    qdrant));
+                                    qdrant, null));
             var lexical = lexicalHook.search(context, Map.of("query", "VPN", "limit", 8));
             assertThat(lexical.success()).isTrue();
             @SuppressWarnings("unchecked")
@@ -384,7 +385,7 @@ class QdrantRealIntegrationTest {
                         + " VALUES('v_runtime','d_runtime','u1','Runtime数据发布需要先确认向量索引写入成功。',"
                         + "'runtime',?,'queued','[]',0,now())",
                 embedding.profileId());
-        knowledge.enqueueIndexJob("u1", "ingest", "v_runtime", Instant.now());
+        knowledge.enqueueIndexJob("u1", KnowledgeJobKind.INGEST, "v_runtime", Instant.now());
         var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
         var chunkCalls = new AtomicInteger();
         var chunker =
@@ -472,8 +473,8 @@ class QdrantRealIntegrationTest {
                                     40))
                     .hasSize(1);
             jdbc.update("UPDATE knowledge_documents SET title='RenamedXYZ' WHERE id='d_runtime'");
-            knowledge.enqueueIndexJob("u1", "reindex", "v_runtime", Instant.now());
-            knowledge.enqueueIndexJob("u1", "reindex", "v_runtime", Instant.now());
+            knowledge.enqueueIndexJob("u1", KnowledgeJobKind.REINDEX, "v_runtime", Instant.now());
+            knowledge.enqueueIndexJob("u1", KnowledgeJobKind.REINDEX, "v_runtime", Instant.now());
             assertThat(
                             jdbc.queryForObject(
                                     "SELECT count(*) FROM knowledge_jobs WHERE kind='reindex' AND"
@@ -500,7 +501,7 @@ class QdrantRealIntegrationTest {
             jdbc.update(
                     "UPDATE knowledge_documents SET pending_version_id='v_runtime2' WHERE"
                             + " id='d_runtime'");
-            knowledge.enqueueIndexJob("u1", "ingest", "v_runtime2", Instant.now());
+            knowledge.enqueueIndexJob("u1", KnowledgeJobKind.INGEST, "v_runtime2", Instant.now());
             awaitJob(jdbc, "ingest", "v_runtime2", "done");
             awaitJob(jdbc, "index_cleanup", "ver:v_runtime", "retry");
             assertThat(
@@ -528,7 +529,7 @@ class QdrantRealIntegrationTest {
             assertThat(chunks.getVisibleChunk("u1", "kb", before.get(0))).isNotNull();
             assertThat(chunks.activeChunks("u1", List.of("kb"), before)).isEmpty();
             jdbc.update("UPDATE knowledge_documents SET deleted_at=now() WHERE id='d_runtime'");
-            knowledge.enqueueIndexJob("u1", "cleanup", "doc:d_runtime", Instant.now());
+            knowledge.enqueueIndexJob("u1", KnowledgeJobKind.CLEANUP, "doc:d_runtime", Instant.now());
             awaitJob(jdbc, "cleanup", "doc:d_runtime", "done");
             assertThat(
                             qdrant.query(

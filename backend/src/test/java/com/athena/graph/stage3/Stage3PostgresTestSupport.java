@@ -251,6 +251,7 @@ final class Stage3PostgresTestSupport {
                     checkpointBlobMapper,
                     graphRunMapper,
                     messageViewMapper,
+                    null,
                     Clock.systemUTC());
 
             action.run(new Context(

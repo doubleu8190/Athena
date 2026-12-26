@@ -93,11 +93,6 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
         return "tkt_esc_" + Hashes.sha256Hex(seed).substring(0, 20);
     }
 
-    public static String escalationInterruptIdFor(
-            NodeContext ctx, int toolCallSeq, String functionName, Map<String, Object> arguments) {
-        return escalationInterruptIdFor(ctx, toolCallSeq, functionName);
-    }
-
     private static String resolveInitiatorActorId(ToolInvocation invocation) {
         if (invocation.nodeContext() == null || invocation.nodeContext().storeAccessContext() == null) {
             return null;

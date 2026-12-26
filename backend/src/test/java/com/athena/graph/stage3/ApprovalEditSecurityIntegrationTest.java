@@ -52,7 +52,7 @@ class ApprovalEditSecurityIntegrationTest {
             run.setStatus(GraphRunStatus.WAITING_FOR_INTERACTION);
             run.setExecutionEpoch(1L);
             run.setMaxAttempts(3);
-            run.setUsage(Map.of());
+            run.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
             run.setQueuedAt(now);
             run.setCreatedAt(now);
             run.setUpdatedAt(now);
@@ -82,7 +82,8 @@ class ApprovalEditSecurityIntegrationTest {
             ticket.setTaskId("task_1");
             ticket.setInitiatorId("u_emp");
             ticket.setInterruptType(InterruptType.TOOL_APPROVAL);
-            ticket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_mgr")));
+            ticket.setRoutingPolicy(com.athena.graph.checkpoint.model.InterruptRoutingPolicy.fromMap(
+                    Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_mgr"))));
             ticket.setAssignedActorIds(List.of("u_mgr"));
             ticket.setAssignedRoleIds(List.of());
             ticket.setApprovalMode("ANY");
@@ -244,7 +245,7 @@ class ApprovalEditSecurityIntegrationTest {
             run.setStatus(GraphRunStatus.WAITING_FOR_INTERACTION);
             run.setExecutionEpoch(1L);
             run.setMaxAttempts(3);
-            run.setUsage(Map.of());
+            run.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
             run.setQueuedAt(now);
             run.setCreatedAt(now);
             run.setUpdatedAt(now);
@@ -274,7 +275,8 @@ class ApprovalEditSecurityIntegrationTest {
             emptyTicket.setTaskId("task_1");
             emptyTicket.setInitiatorId("u_init");
             emptyTicket.setInterruptType(InterruptType.TOOL_APPROVAL);
-            emptyTicket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1")));
+            emptyTicket.setRoutingPolicy(com.athena.graph.checkpoint.model.InterruptRoutingPolicy.fromMap(
+                    Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1"))));
             emptyTicket.setStatus(InterruptTicketStatus.PENDING);
             emptyTicket.setApprovalMode("ANY");
             emptyTicket.setAssignedActorIds(List.of("u_app1"));
@@ -305,7 +307,8 @@ class ApprovalEditSecurityIntegrationTest {
             allTicket.setTaskId("task_2");
             allTicket.setInitiatorId("u_init");
             allTicket.setInterruptType(InterruptType.TOOL_APPROVAL);
-            allTicket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1", "u_app2")));
+            allTicket.setRoutingPolicy(com.athena.graph.checkpoint.model.InterruptRoutingPolicy.fromMap(
+                    Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1", "u_app2"))));
             allTicket.setStatus(InterruptTicketStatus.PENDING);
             allTicket.setApprovalMode("ALL");
             allTicket.setAssignedActorIds(List.of("u_app1", "u_app2"));

@@ -148,7 +148,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    clock);
+                    clock, null);
         }
 
         @Bean
@@ -167,7 +167,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                     loginRateLimiter,
                     passwordHasher,
                     properties,
-                    clock);
+                    clock, null);
         }
 
         @Bean

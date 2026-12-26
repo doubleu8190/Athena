@@ -76,11 +76,6 @@ public class RunStreamEpochRegistry {
     private final Clock clock;
     private final long maxPayloadBytes;
 
-    RunStreamEpochRegistry(
-            GraphRunMapper graphRunMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
-        this(graphRunMapper, redisTemplate, clock, RunStreamProperties.defaults());
-    }
-
     @Autowired
     public RunStreamEpochRegistry(
             GraphRunMapper graphRunMapper,

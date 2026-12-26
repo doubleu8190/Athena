@@ -112,7 +112,7 @@ public class GraphContextLoader {
     }
 
     private void appendUserContext(StringBuilder ref, String ownerId) {
-        if (ownerId == null || ownerId.isBlank() || userMapper == null) {
+        if (ownerId == null || ownerId.isBlank()) {
             return;
         }
         UserEntity user = userMapper.selectById(ownerId);
@@ -124,14 +124,12 @@ public class GraphContextLoader {
         if (user.getDisplayName() != null && !user.getDisplayName().isBlank()) {
             block.append("name: ").append(user.getDisplayName().trim()).append('\n');
         }
-        if (orgService != null) {
-            UserOrgMembership membership = orgService.getUserOrgMembership(ownerId);
-            if (membership != null && membership.departments() != null && !membership.departments().isEmpty()) {
-                String depts = membership.departments().stream()
-                        .map(d -> d.name())
-                        .collect(Collectors.joining(", "));
-                block.append("departments: ").append(depts).append('\n');
-            }
+        UserOrgMembership membership = orgService.getUserOrgMembership(ownerId);
+        if (membership != null && membership.departments() != null && !membership.departments().isEmpty()) {
+            String depts = membership.departments().stream()
+                    .map(d -> d.name())
+                    .collect(Collectors.joining(", "));
+            block.append("departments: ").append(depts).append('\n');
         }
         ref.append("<user_context>\n")
                 .append(PromptBoundarySanitizer.sanitizeTagContent(
@@ -142,7 +140,7 @@ public class GraphContextLoader {
     private void appendProjectInstructions(
             StringBuilder ref, String projectId, PromptOptions promptOptions) {
         String instructions = promptOptions != null ? promptOptions.projectInstructions() : null;
-        if ((instructions == null || instructions.isBlank()) && projectId != null && projectMapper != null) {
+        if ((instructions == null || instructions.isBlank()) && projectId != null) {
             ProjectEntity project = projectMapper.selectById(projectId);
             if (project != null && project.getInstructions() != null) {
                 instructions = project.getInstructions();
@@ -162,7 +160,7 @@ public class GraphContextLoader {
             String projectId,
             String evalTrialId,
             Map<String, Object> triggerPayload) {
-        if (memoryService == null || ownerId == null || ownerId.isBlank()) {
+        if (ownerId == null || ownerId.isBlank()) {
             return;
         }
         String queryText = triggerPayload != null && triggerPayload.get("user_text") instanceof String s

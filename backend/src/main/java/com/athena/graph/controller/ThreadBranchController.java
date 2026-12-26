@@ -1,6 +1,7 @@
 package com.athena.graph.controller;
 
 import com.athena.common.Ids;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
@@ -243,7 +244,7 @@ public class ThreadBranchController {
         run.setStatus(GraphRunStatus.QUEUED);
         run.setExecutionEpoch(0L);
         run.setMaxAttempts(3);
-        run.setUsage(Map.of());
+        run.setUsage(GraphRunUsage.EMPTY);
         run.setQueuedAt(now);
         run.setCreatedAt(now);
         run.setUpdatedAt(now);

@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -44,28 +43,14 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
     private final McpToolMapper mcpToolMapper;
     private final McpServerMapper mcpServerMapper;
 
-    public SpringGraphReferenceLookup(
-            GraphVersionMapper graphVersionMapper,
-            @Nullable LlmModelProfileVersionMapper modelProfileVersionMapper,
-            @Nullable SystemPromptVersionMapper promptVersionMapper,
-            @Nullable SecurityProperties securityProperties) {
-        this(
-                graphVersionMapper,
-                modelProfileVersionMapper,
-                promptVersionMapper,
-                securityProperties,
-                null,
-                null);
-    }
-
     @Autowired
     public SpringGraphReferenceLookup(
             GraphVersionMapper graphVersionMapper,
-            @Nullable LlmModelProfileVersionMapper modelProfileVersionMapper,
-            @Nullable SystemPromptVersionMapper promptVersionMapper,
-            @Nullable SecurityProperties securityProperties,
-            @Nullable McpToolMapper mcpToolMapper,
-            @Nullable McpServerMapper mcpServerMapper) {
+            LlmModelProfileVersionMapper modelProfileVersionMapper,
+            SystemPromptVersionMapper promptVersionMapper,
+            SecurityProperties securityProperties,
+            McpToolMapper mcpToolMapper,
+            McpServerMapper mcpServerMapper) {
         this.graphVersionMapper = graphVersionMapper;
         this.modelProfileVersionMapper = modelProfileVersionMapper;
         this.promptVersionMapper = promptVersionMapper;
@@ -76,7 +61,7 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
 
     @Override
     public boolean modelProfileExists(String modelProfileId) {
-        if (modelProfileVersionMapper == null || modelProfileId == null || modelProfileId.isBlank()) {
+        if (modelProfileId == null || modelProfileId.isBlank()) {
             return true;
         }
         return modelProfileVersionMapper.selectById(modelProfileId) != null;
@@ -84,7 +69,7 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
 
     @Override
     public boolean promptVersionExists(String promptVersionId) {
-        if (promptVersionMapper == null || promptVersionId == null || promptVersionId.isBlank()) {
+        if (promptVersionId == null || promptVersionId.isBlank()) {
             return true;
         }
         return promptVersionMapper.selectById(promptVersionId) != null;
@@ -104,17 +89,15 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
                 return true;
             }
         }
-        if (mcpToolMapper != null) {
-            Set<String> activeServerIds = loadActiveServerIds();
-            List<McpToolEntity> tools = mcpToolMapper.selectList(null);
-            if (tools != null) {
-                for (McpToolEntity tool : tools) {
-                    if (activeServerIds != null && !activeServerIds.contains(tool.getServerId())) {
-                        continue;
-                    }
-                    if (matchesMcpTool(pattern, tool)) {
-                        return true;
-                    }
+        Set<String> activeServerIds = loadActiveServerIds();
+        List<McpToolEntity> tools = mcpToolMapper.selectList(null);
+        if (tools != null) {
+            for (McpToolEntity tool : tools) {
+                if (!activeServerIds.contains(tool.getServerId())) {
+                    continue;
+                }
+                if (matchesMcpTool(pattern, tool)) {
+                    return true;
                 }
             }
         }
@@ -122,9 +105,6 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
     }
 
     private Set<String> loadActiveServerIds() {
-        if (mcpServerMapper == null) {
-            return null;
-        }
         List<McpServerEntity> servers = mcpServerMapper.selectList(
                 new LambdaQueryWrapper<McpServerEntity>().isNull(McpServerEntity::getDeletedAt));
         Set<String> ids = new LinkedHashSet<>();
@@ -190,7 +170,7 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
 
     @Override
     public Set<String> identityBoundParams() {
-        if (securityProperties == null || securityProperties.identityBoundParams() == null) {
+        if (securityProperties.identityBoundParams() == null) {
             return Set.of("operator_id", "auditor_no", "applicant_no", "user_id");
         }
         return Set.copyOf(securityProperties.identityBoundParams().keySet());

@@ -73,7 +73,7 @@ class CrossRoleInterruptIntegrationTest {
             run.setStatus(GraphRunStatus.WAITING_FOR_INTERACTION);
             run.setExecutionEpoch(1L);
             run.setMaxAttempts(3);
-            run.setUsage(Map.of());
+            run.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
             run.setQueuedAt(now);
             run.setCreatedAt(now);
             run.setUpdatedAt(now);
@@ -103,7 +103,8 @@ class CrossRoleInterruptIntegrationTest {
             ticket.setTaskId("task_1");
             ticket.setInitiatorId("u_init");
             ticket.setInterruptType(InterruptType.TOOL_APPROVAL);
-            ticket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "approval_mode", "ALL"));
+            ticket.setRoutingPolicy(com.athena.graph.checkpoint.model.InterruptRoutingPolicy.fromMap(
+                    Map.of("mode", "EXPLICIT_USERS", "approval_mode", "ALL")));
             ticket.setAssignedActorIds(List.of("u_a", "u_b"));
             ticket.setAssignedRoleIds(List.of());
             ticket.setApprovalMode("ALL");
@@ -155,7 +156,8 @@ class CrossRoleInterruptIntegrationTest {
             expTicket.setTaskId("task_2");
             expTicket.setInitiatorId("u_init");
             expTicket.setInterruptType(InterruptType.TOOL_APPROVAL);
-            expTicket.setRoutingPolicy(Map.of("mode", "SESSION_OWNER"));
+            expTicket.setRoutingPolicy(com.athena.graph.checkpoint.model.InterruptRoutingPolicy.fromMap(
+                    Map.of("mode", "SESSION_OWNER")));
             expTicket.setAssignedActorIds(List.of("u_init"));
             expTicket.setAssignedRoleIds(List.of());
             expTicket.setApprovalMode("ANY");

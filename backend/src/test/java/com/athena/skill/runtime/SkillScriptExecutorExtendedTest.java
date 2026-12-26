@@ -141,25 +141,25 @@ class SkillScriptExecutorExtendedTest {
                     assertThatThrownBy(
                                     () ->
                                             executor.executeScript(
-                                                    "r1", "s1", " ", skill, ver, "scripts/run.sh", Map.of(), List.of()))
+                                                    "r1", "s1", " ", skill, ver, "scripts/run.sh", Map.of(), List.of(), null))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("tool_context_invalid");
                     assertThatThrownBy(
                                     () ->
                                             executor.executeScript(
-                                                    "r1", "s1", "tc_ok", skill, ver, "references/readme.txt", Map.of(), List.of()))
+                                                    "r1", "s1", "tc_ok", skill, ver, "references/readme.txt", Map.of(), List.of(), null))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("skill_script_path_invalid");
                     assertThatThrownBy(
                                     () ->
                                             executor.executeScript(
-                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/missing.sh", Map.of(), List.of()))
+                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/missing.sh", Map.of(), List.of(), null))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("skill_script_not_found");
                     assertThatThrownBy(
                                     () ->
                                             executor.executeScript(
-                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/run.sh", Map.of(), List.of()))
+                                                    "r1", "s1", "tc_ok", skill, ver, "scripts/run.sh", Map.of(), List.of(), null))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("tool_arguments_invalid");
 
@@ -231,7 +231,8 @@ class SkillScriptExecutorExtendedTest {
                                         ver,
                                         "scripts/run.sh",
                                         Map.of("x", 1),
-                                        List.of());
+                                        List.of(),
+                                        null);
                         assertThat(domTimeout.success()).isFalse();
                         assertThat(domTimeout.errorCode()).isEqualTo("skill_execution_timeout");
                     } finally {
@@ -251,7 +252,7 @@ class SkillScriptExecutorExtendedTest {
                                     ctx.sandboxToolExecutor());
                     ScriptExecutionOutcome logFail =
                             logFailExecutor.executeScript(
-                                    "r1", "s1", "tc_crash", skill, ver, "scripts/run.sh", Map.of("x", 1), List.of());
+                                    "r1", "s1", "tc_crash", skill, ver, "scripts/run.sh", Map.of("x", 1), List.of(), null);
                     assertThat(logFail.success()).isTrue();
                     SkillExecutionEntity logFailRow =
                             ctx.executionMapper().selectById(logFail.executionId());

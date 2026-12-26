@@ -40,7 +40,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,19 +54,9 @@ public class StudioGraphService {
     private final DeclarativeGraphCompiler compiler;
     private final GraphReferenceLookup referenceLookup;
     private final GraphVersionResolver graphVersionResolver;
-    private LlmModelProfileVersionMapper modelProfileVersionMapper;
-    private SystemPromptVersionMapper systemPromptVersionMapper;
-    private List<ToolProvider> toolProviders;
-
-    @Autowired(required = false)
-    public void setCatalogSources(
-            @Nullable LlmModelProfileVersionMapper modelProfileVersionMapper,
-            @Nullable SystemPromptVersionMapper systemPromptVersionMapper,
-            @Nullable List<ToolProvider> toolProviders) {
-        this.modelProfileVersionMapper = modelProfileVersionMapper;
-        this.systemPromptVersionMapper = systemPromptVersionMapper;
-        this.toolProviders = toolProviders;
-    }
+    private final LlmModelProfileVersionMapper modelProfileVersionMapper;
+    private final SystemPromptVersionMapper systemPromptVersionMapper;
+    private final List<ToolProvider> toolProviders;
 
     @Autowired
     public StudioGraphService(
@@ -79,7 +68,10 @@ public class StudioGraphService {
             CelExpressionEngine celEngine,
             DeclarativeNodeActionRegistry nodeActionRegistry,
             GraphReferenceLookup referenceLookup,
-            GraphVersionResolver graphVersionResolver) {
+            GraphVersionResolver graphVersionResolver,
+            LlmModelProfileVersionMapper modelProfileVersionMapper,
+            SystemPromptVersionMapper systemPromptVersionMapper,
+            List<ToolProvider> toolProviders) {
         this.graphDefinitionMapper = graphDefinitionMapper;
         this.graphVersionMapper = graphVersionMapper;
         this.threadMapper = threadMapper;
@@ -88,6 +80,9 @@ public class StudioGraphService {
         this.compiler = new DeclarativeGraphCompiler(celEngine, nodeActionRegistry);
         this.referenceLookup = referenceLookup;
         this.graphVersionResolver = graphVersionResolver;
+        this.modelProfileVersionMapper = modelProfileVersionMapper;
+        this.systemPromptVersionMapper = systemPromptVersionMapper;
+        this.toolProviders = toolProviders;
     }
 
     public Map<String, Object> getCatalog() {
@@ -113,9 +108,6 @@ public class StudioGraphService {
     }
 
     private List<Map<String, Object>> loadModelProfileOptions() {
-        if (modelProfileVersionMapper == null) {
-            return List.of();
-        }
         List<LlmModelProfileVersionEntity> profiles = modelProfileVersionMapper.selectList(
                 new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
                         .isNull(LlmModelProfileVersionEntity::getDeletedAt)
@@ -131,9 +123,6 @@ public class StudioGraphService {
     }
 
     private List<Map<String, Object>> loadPromptVersionOptions() {
-        if (systemPromptVersionMapper == null) {
-            return List.of();
-        }
         List<SystemPromptVersionEntity> prompts = systemPromptVersionMapper.selectList(
                 new LambdaQueryWrapper<SystemPromptVersionEntity>()
                         .orderByDesc(SystemPromptVersionEntity::getCreatedAt)
@@ -147,7 +136,7 @@ public class StudioGraphService {
     }
 
     private List<Map<String, Object>> loadToolOptions() {
-        if (toolProviders == null || toolProviders.isEmpty()) {
+        if (toolProviders.isEmpty()) {
             return List.of();
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -218,13 +207,13 @@ public class StudioGraphService {
         version.setId(Ids.newId("grv"));
         version.setGraphId(def.getId());
         version.setVersionNo(1);
-        version.setSpec(specMap);
+        version.setSpec(parsed);
         version.setIrSha256(hash);
         version.setStatus(GraphVersionStatus.DRAFT);
         version.setCreatedBy(actorId);
         version.setChangeSummary("Initial draft");
         version.setUiLayout(extractUiLayout(specMap));
-        version.setDiagnostics(toDiagnosticMaps(compileResult.diagnostics()));
+        version.setDiagnostics(compileResult.diagnostics());
         version.setCreatedAt(now);
         version.setUpdatedAt(now);
         graphVersionMapper.insert(version);
@@ -263,8 +252,7 @@ public class StudioGraphService {
         String hash = compileResult.irSha256() == null || compileResult.irSha256().isBlank()
                 ? Hashes.sha256Hex(graphId + ":" + System.currentTimeMillis())
                 : compileResult.irSha256();
-        List<Map<String, Object>> diagMaps = toDiagnosticMaps(compileResult.diagnostics());
-
+        List<GraphDiagnostic> diagnostics = compileResult.diagnostics();
         Instant now = Instant.now();
         GraphVersionEntity draft = graphVersionMapper.selectLatestDraft(graphId);
         if (draft == null) {
@@ -275,18 +263,18 @@ public class StudioGraphService {
             draft.setStatus(GraphVersionStatus.DRAFT);
             draft.setCreatedBy(actorId);
             draft.setCreatedAt(now);
-            draft.setSpec(specMap);
+            draft.setSpec(parsed);
             draft.setIrSha256(hash);
             draft.setUiLayout(uiLayout == null ? Map.of() : uiLayout);
-            draft.setDiagnostics(diagMaps);
+            draft.setDiagnostics(diagnostics);
             draft.setChangeSummary(changeSummary == null ? "" : changeSummary);
             draft.setUpdatedAt(now);
             graphVersionMapper.insert(draft);
         } else {
-            draft.setSpec(specMap);
+            draft.setSpec(parsed);
             draft.setIrSha256(hash);
             draft.setUiLayout(uiLayout == null ? Map.of() : uiLayout);
-            draft.setDiagnostics(diagMaps);
+            draft.setDiagnostics(diagnostics);
             draft.setChangeSummary(changeSummary == null ? draft.getChangeSummary() : changeSummary);
             draft.setUpdatedAt(now);
             graphVersionMapper.updateById(draft);
@@ -297,7 +285,7 @@ public class StudioGraphService {
                 "version_id", draft.getId(),
                 "version_no", draft.getVersionNo(),
                 "valid", compileResult.valid(),
-                "diagnostics", diagMaps);
+                "diagnostics", diagnostics);
     }
 
     public Map<String, Object> validateSpec(String graphId, Map<String, Object> specMap) {
@@ -307,7 +295,7 @@ public class StudioGraphService {
         return Map.of(
                 "valid", result.valid(),
                 "ir_sha256", result.irSha256() == null ? "" : result.irSha256(),
-                "diagnostics", toDiagnosticMaps(result.diagnostics()));
+                "diagnostics", result.diagnostics());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -320,23 +308,27 @@ public class StudioGraphService {
         if (draft == null) {
             throw new DomainException(HttpStatus.CONFLICT, "no_draft_to_publish");
         }
-        Map<String, Object> lockedSpec = lockSubgraphVersions(draft.getSpec());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> draftSpecMap = draft.getSpec() == null
+                ? Map.of()
+                : com.athena.config.JacksonConfig.sharedJsonMapper().convertValue(draft.getSpec(), Map.class);
+        Map<String, Object> lockedSpec = lockSubgraphVersions(draftSpecMap);
         GraphSpec parsed = compiler.fromMap(lockedSpec);
         CompileResult result = compiler.compile(draft.getId(), parsed, referenceLookup, true);
-        List<Map<String, Object>> diagMaps = toDiagnosticMaps(result.diagnostics());
+        List<GraphDiagnostic> diagnostics = result.diagnostics();
         if (!result.valid()) {
-            draft.setDiagnostics(diagMaps);
+            draft.setDiagnostics(diagnostics);
             draft.setUpdatedAt(Instant.now());
             graphVersionMapper.updateById(draft);
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "graph_compile_failed");
         }
         Instant now = Instant.now();
-        draft.setSpec(lockedSpec);
+        draft.setSpec(parsed);
         draft.setIrSha256(result.irSha256());
         draft.setStatus(GraphVersionStatus.PUBLISHED);
         draft.setPublishedAt(now);
         draft.setChangeSummary(changeSummary == null ? draft.getChangeSummary() : changeSummary);
-        draft.setDiagnostics(diagMaps);
+        draft.setDiagnostics(diagnostics);
         draft.setUpdatedAt(now);
         graphVersionMapper.updateById(draft);
 
@@ -350,7 +342,7 @@ public class StudioGraphService {
                 "version_no", draft.getVersionNo(),
                 "ir_sha256", draft.getIrSha256(),
                 "status", draft.getStatus().name(),
-                "diagnostics", diagMaps);
+                "diagnostics", diagnostics);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -505,10 +497,6 @@ public class StudioGraphService {
         map.put("ui_layout", v.getUiLayout() == null ? Map.of() : v.getUiLayout());
         map.put("diagnostics", v.getDiagnostics() == null ? List.of() : v.getDiagnostics());
         return map;
-    }
-
-    private List<Map<String, Object>> toDiagnosticMaps(List<GraphDiagnostic> diagnostics) {
-        return diagnostics.stream().map(GraphDiagnostic::toMap).toList();
     }
 
     @SuppressWarnings("unchecked")

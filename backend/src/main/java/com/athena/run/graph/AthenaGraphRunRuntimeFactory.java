@@ -81,52 +81,36 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private final SubagentService subagentService;
         private final RunWorkerProperties workerProperties;
         private final StringRedisTemplate redisTemplate;
-        private GraphVersionResolver graphVersionResolver;
-        private SandboxExecutionClient sandboxClient;
-        private SystemPromptService systemPromptService;
-        private SystemPromptVersionMapper systemPromptVersionMapper;
-        private GraphStore graphStore;
-        private AccessPolicyService accessPolicyService;
-        private KnowledgeBaseMapper knowledgeBaseMapper;
-        private SessionFileMapper sessionFileMapper;
-
-        @Autowired(required = false)
-        public void setDeclarativeServices(
-                        @Nullable GraphVersionResolver graphVersionResolver,
-                        @Nullable SandboxExecutionClient sandboxClient,
-                        @Nullable SystemPromptService systemPromptService,
-                        @Nullable SystemPromptVersionMapper systemPromptVersionMapper,
-                        @Nullable GraphStore graphStore) {
-                this.graphVersionResolver = graphVersionResolver;
-                this.sandboxClient = sandboxClient;
-                this.systemPromptService = systemPromptService;
-                this.systemPromptVersionMapper = systemPromptVersionMapper;
-                this.graphStore = graphStore;
-        }
-
-        @Autowired(required = false)
-        public void setResourceAccessServices(
-                        @Nullable AccessPolicyService accessPolicyService,
-                        @Nullable KnowledgeBaseMapper knowledgeBaseMapper,
-                        @Nullable SessionFileMapper sessionFileMapper) {
-                this.accessPolicyService = accessPolicyService;
-                this.knowledgeBaseMapper = knowledgeBaseMapper;
-                this.sessionFileMapper = sessionFileMapper;
-        }
+        private final GraphVersionResolver graphVersionResolver;
+        private final SandboxExecutionClient sandboxClient;
+        private final SystemPromptService systemPromptService;
+        private final SystemPromptVersionMapper systemPromptVersionMapper;
+        private final GraphStore graphStore;
+        private final AccessPolicyService accessPolicyService;
+        private final KnowledgeBaseMapper knowledgeBaseMapper;
+        private final SessionFileMapper sessionFileMapper;
 
         @Autowired
         public AthenaGraphRunRuntimeFactory(
                         ModelProfileService modelProfileService,
                         LlmClient llmClient,
                         ToolExecutionBridge toolBridge,
-                        @Nullable McpIdentityArgumentBinder identityBinder,
-                        @Nullable ToolArgumentsValidator argumentsValidator,
-                        @Nullable GraphArtifactStore artifactStore,
-                        @Nullable ToolEffectLedgerMapper effectLedgerMapper,
+                        McpIdentityArgumentBinder identityBinder,
+                        ToolArgumentsValidator argumentsValidator,
+                        GraphArtifactStore artifactStore,
+                        ToolEffectLedgerMapper effectLedgerMapper,
                         GraphContextLoader contextLoader,
-                        @Nullable SubagentService subagentService,
-                        @Nullable RunWorkerProperties workerProperties,
-                        @Nullable StringRedisTemplate redisTemplate) {
+                        SubagentService subagentService,
+                        RunWorkerProperties workerProperties,
+                        @Nullable StringRedisTemplate redisTemplate,
+                        GraphVersionResolver graphVersionResolver,
+                        SandboxExecutionClient sandboxClient,
+                        SystemPromptService systemPromptService,
+                        SystemPromptVersionMapper systemPromptVersionMapper,
+                        GraphStore graphStore,
+                        AccessPolicyService accessPolicyService,
+                        KnowledgeBaseMapper knowledgeBaseMapper,
+                        SessionFileMapper sessionFileMapper) {
                 this.modelProfileService = modelProfileService;
                 this.llmClient = llmClient;
                 this.toolBridge = toolBridge;
@@ -138,6 +122,14 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 this.subagentService = subagentService;
                 this.workerProperties = workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
                 this.redisTemplate = redisTemplate;
+                this.graphVersionResolver = graphVersionResolver;
+                this.sandboxClient = sandboxClient;
+                this.systemPromptService = systemPromptService;
+                this.systemPromptVersionMapper = systemPromptVersionMapper;
+                this.graphStore = graphStore;
+                this.accessPolicyService = accessPolicyService;
+                this.knowledgeBaseMapper = knowledgeBaseMapper;
+                this.sessionFileMapper = sessionFileMapper;
         }
 
         @Override
@@ -170,9 +162,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
                 List<LlmToolDefinition> mainTools = toolBridge.listToolsForRun(mainRunView, toolOptions);
 
-                ToolEffectLedgerSupport effectLedger = effectLedgerMapper == null
-                                ? null
-                                : new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
+                ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
                 AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolInterceptorChain mainChain = adapter.buildChain(
@@ -188,10 +178,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 LlmTurnPort mainLlmPort = buildLlmPort(
                                 run.getSessionId(), modelProfile, mainTools, execOptions, cacheKey, true);
                 EpisodeSummarizer summarizer = new LlmEpisodeSummarizer(llmClient, modelProfile);
-                SubgraphResolver subagentResolver = subagentService == null
-                                ? null
-                                : buildSubagentResolver(run, modelProfile, toolOptions, execOptions, adapter,
-                                                effectLedger, 1);
+                SubgraphResolver subagentResolver = buildSubagentResolver(
+                                run, modelProfile, toolOptions, execOptions, adapter, effectLedger, 1);
 
                 int maxRounds = Math.max(4, workerProperties.subagentDefaultMaxLlmRequests() * 3 + 6);
                 CompiledGraph graph = ConversationGraphFactory.build(
@@ -219,7 +207,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         }
 
         private String resolveOverrideSystemPrompt(GraphRunEntity run, String fallbackPrompt) {
-                if (run == null || run.getTriggerPayload() == null || systemPromptVersionMapper == null) {
+                if (run == null || run.getTriggerPayload() == null) {
                         return fallbackPrompt;
                 }
                 Object rawId = run.getTriggerPayload().get("override_prompt_version_id");
@@ -236,9 +224,6 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private StoreAccessContext buildStoreAccessContext(String ownerId) {
                 if (ownerId == null || ownerId.isBlank()) {
                         return null;
-                }
-                if (accessPolicyService == null) {
-                        return StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
                 }
                 try {
                         var snapshot = accessPolicyService.getUserSnapshot(ownerId);
@@ -280,8 +265,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         RunExecutionOptions execOptions,
                         GraphStreamSink streamSink,
                         boolean suppressRealtime) {
-                if (graphVersionResolver == null
-                                || run.getGraphVersionId() == null
+                if (run.getGraphVersionId() == null
                                 || CONVERSATION_GRAPH_VERSION_ID.equals(run.getGraphVersionId())) {
                         return Optional.empty();
                 }
@@ -295,9 +279,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                 .intersect(target.defaultPolicy());
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
                 ToolRunView declRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), effectiveRootPolicy);
-                ToolEffectLedgerSupport effectLedger = effectLedgerMapper == null
-                                ? null
-                                : new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
+                ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
                 AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolInterceptorChain declChain = adapter.buildChain(

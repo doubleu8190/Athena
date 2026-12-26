@@ -1,8 +1,11 @@
 package com.athena.graph.checkpoint.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
+import com.athena.graph.checkpoint.model.EscalationPolicy;
+import com.athena.graph.checkpoint.model.InterruptRoutingPolicy;
 import com.athena.graph.core.InterruptType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -23,8 +26,8 @@ public class InterruptTicketEntity {
     private String taskId;
     private String initiatorId;
     private InterruptType interruptType;
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> routingPolicy;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private InterruptRoutingPolicy routingPolicy;
     @TableField(typeHandler = StringArrayTypeHandler.class)
     private List<String> assignedActorIds;
     @TableField(typeHandler = StringArrayTypeHandler.class)
@@ -33,8 +36,8 @@ public class InterruptTicketEntity {
     @TableField(typeHandler = StringArrayTypeHandler.class)
     private List<String> requiredActorIds;
     private String timeoutAction;
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> escalationPolicy;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private EscalationPolicy escalationPolicy;
     private String summaryForInitiator;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> payload;
@@ -105,11 +108,11 @@ public class InterruptTicketEntity {
         this.interruptType = interruptType;
     }
 
-    public Map<String, Object> getRoutingPolicy() {
+    public InterruptRoutingPolicy getRoutingPolicy() {
         return routingPolicy;
     }
 
-    public void setRoutingPolicy(Map<String, Object> routingPolicy) {
+    public void setRoutingPolicy(InterruptRoutingPolicy routingPolicy) {
         this.routingPolicy = routingPolicy;
     }
 
@@ -225,11 +228,11 @@ public class InterruptTicketEntity {
         this.timeoutAction = timeoutAction;
     }
 
-    public Map<String, Object> getEscalationPolicy() {
+    public EscalationPolicy getEscalationPolicy() {
         return escalationPolicy;
     }
 
-    public void setEscalationPolicy(Map<String, Object> escalationPolicy) {
+    public void setEscalationPolicy(EscalationPolicy escalationPolicy) {
         this.escalationPolicy = escalationPolicy;
     }
 

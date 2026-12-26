@@ -120,19 +120,6 @@ public class KnowledgeService {
         return KnowledgeBaseResponse.fromEntity(entity, savedGrants);
     }
 
-    /**
-     * 分页列出当前用户全部可读知识库（支持按可见层级与归属部门筛选）。
-     */
-    @SuppressWarnings("null")
-    public KnowledgeBaseListResponse listBases(
-            String ownerId,
-            int page,
-            int pageSize,
-            String visibilityScope,
-            String ownerDepartmentId) {
-        return listBases(ownerId, page, pageSize, visibilityScope, ownerDepartmentId, false);
-    }
-
     public KnowledgeBaseListResponse listBases(
             String ownerId,
             int page,
@@ -444,10 +431,6 @@ public class KnowledgeService {
         } else {
             jobMapper.insert(job);
         }
-    }
-
-    public void enqueueIndexJob(String ownerId, String kind, String targetId, Instant now) {
-        enqueueIndexJob(ownerId, KnowledgeJobKind.fromValue(kind), targetId, now);
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {

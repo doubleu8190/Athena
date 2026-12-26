@@ -1,6 +1,7 @@
 package com.athena.run.model;
 
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.core.InterruptType;
@@ -72,16 +73,16 @@ public final class RunModels {
             boolean complete,
             Integer cachedInputTokens) {
 
-        public static RunUsageResponse fromMap(Map<String, Object> usage, boolean finalized) {
+        public static RunUsageResponse fromUsage(GraphRunUsage usage, boolean finalized) {
             if (usage == null || usage.isEmpty()) {
                 return new RunUsageResponse(null, null, null, false, null);
             }
             return new RunUsageResponse(
-                    toInt(usage.get("input_tokens")),
-                    toInt(usage.get("output_tokens")),
-                    toInt(usage.get("total_tokens")),
-                    finalized && Boolean.TRUE.equals(usage.get("complete")),
-                    toInt(usage.get("cached_input_tokens")));
+                    usage.inputTokens(),
+                    usage.outputTokens(),
+                    usage.totalTokens(),
+                    finalized && Boolean.TRUE.equals(usage.complete()),
+                    usage.cachedInputTokens());
         }
     }
 
@@ -170,7 +171,7 @@ public final class RunModels {
                             kind,
                             proposed,
                             ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema(),
-                            ticket.getRoutingPolicy() == null ? Map.of() : ticket.getRoutingPolicy(),
+                            ticket.getRoutingPolicy() == null ? Map.of() : ticket.getRoutingPolicy().toMap(),
                             sha,
                             createdAt),
                     null);
@@ -220,7 +221,7 @@ public final class RunModels {
                     status,
                     entity.getErrorCode(),
                     entity.getModelProfileId(),
-                    RunUsageResponse.fromMap(entity.getUsage(), finalized),
+                    RunUsageResponse.fromUsage(entity.getUsage(), finalized),
                     interactions,
                     entity.getQueuedAt(),
                     entity.getStartedAt(),

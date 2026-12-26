@@ -70,29 +70,6 @@ public class KnowledgeSearchService {
     private final QdrantClient qdrant;
     private final GraphStore graphStore;
 
-    public KnowledgeSearchService(
-            KnowledgeService knowledgeService,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ChineseTokenizer tokenizer,
-            RemoteEmbeddingClient embeddingClient,
-            TokenCounter tokenCounter,
-            KnowledgeWorkerProperties workerProperties,
-            RemoteRerankClient rerankClient,
-            QdrantClient qdrant) {
-        this(
-                knowledgeService,
-                baseMapper,
-                chunkMapper,
-                tokenizer,
-                embeddingClient,
-                tokenCounter,
-                workerProperties,
-                rerankClient,
-                qdrant,
-                null);
-    }
-
     @Autowired
     public KnowledgeSearchService(
             KnowledgeService knowledgeService,
@@ -104,7 +81,7 @@ public class KnowledgeSearchService {
             KnowledgeWorkerProperties workerProperties,
             RemoteRerankClient rerankClient,
             QdrantClient qdrant,
-            @org.springframework.lang.Nullable GraphStore graphStore) {
+            GraphStore graphStore) {
         this.knowledgeService = knowledgeService;
         this.baseMapper = baseMapper;
         this.chunkMapper = chunkMapper;
@@ -123,7 +100,7 @@ public class KnowledgeSearchService {
             String query,
             int limit,
             StoreAccessContext accessContext) {
-        if (graphStore == null || query == null || query.isBlank()) {
+        if (query == null || query.isBlank()) {
             return List.of();
         }
         StoreAccessContext effectiveAccess = accessContext != null

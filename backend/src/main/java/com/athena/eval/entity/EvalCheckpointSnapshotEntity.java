@@ -1,7 +1,13 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.eval.model.EvalModels.RedactionHit;
+import com.athena.eval.typehandler.RedactionHitListTypeHandler;
+import com.athena.eval.typehandler.SnapshotArtifactListTypeHandler;
+import com.athena.eval.typehandler.SubgraphSnapshotListTypeHandler;
+import com.athena.graph.checkpoint.model.NextFrontier;
+import com.athena.graph.checkpoint.typehandler.ChannelVersionsTypeHandler;
+import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -25,26 +31,26 @@ public class EvalCheckpointSnapshotEntity {
     private Integer superstep;
     private Boolean redactionApplied;
 
-    @TableField(value = "redaction_summary_json", typeHandler = JsonbListMapTypeHandler.class)
-    private List<Map<String, Object>> redactionSummary;
+    @TableField(value = "redaction_summary_json", typeHandler = RedactionHitListTypeHandler.class)
+    private List<RedactionHit> redactionSummary;
 
-    @TableField(value = "channel_versions_json", typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> channelVersions;
+    @TableField(value = "channel_versions_json", typeHandler = ChannelVersionsTypeHandler.class)
+    private Map<String, Long> channelVersions;
 
     @TableField(value = "checkpoint_metadata_json", typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> checkpointMetadata;
 
-    @TableField(value = "next_frontier_json", typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> nextFrontier;
+    @TableField(value = "next_frontier_json", typeHandler = NextFrontierTypeHandler.class)
+    private NextFrontier nextFrontier;
 
     @TableField(value = "blobs_bundle_json", typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> blobsBundle;
 
-    @TableField(value = "artifacts_bundle_json", typeHandler = JsonbListMapTypeHandler.class)
-    private List<Map<String, Object>> artifactsBundle;
+    @TableField(value = "artifacts_bundle_json", typeHandler = SnapshotArtifactListTypeHandler.class)
+    private List<SnapshotArtifactItem> artifactsBundle;
 
-    @TableField(value = "subgraph_snapshots_json", typeHandler = JsonbListMapTypeHandler.class)
-    private List<Map<String, Object>> subgraphSnapshots;
+    @TableField(value = "subgraph_snapshots_json", typeHandler = SubgraphSnapshotListTypeHandler.class)
+    private List<SubgraphSnapshotItem> subgraphSnapshots;
 
     private String createdBy;
     private Instant createdAt;
@@ -121,19 +127,19 @@ public class EvalCheckpointSnapshotEntity {
         this.redactionApplied = redactionApplied;
     }
 
-    public List<Map<String, Object>> getRedactionSummary() {
+    public List<RedactionHit> getRedactionSummary() {
         return redactionSummary;
     }
 
-    public void setRedactionSummary(List<Map<String, Object>> redactionSummary) {
+    public void setRedactionSummary(List<RedactionHit> redactionSummary) {
         this.redactionSummary = redactionSummary;
     }
 
-    public Map<String, Object> getChannelVersions() {
+    public Map<String, Long> getChannelVersions() {
         return channelVersions;
     }
 
-    public void setChannelVersions(Map<String, Object> channelVersions) {
+    public void setChannelVersions(Map<String, Long> channelVersions) {
         this.channelVersions = channelVersions;
     }
 
@@ -145,11 +151,11 @@ public class EvalCheckpointSnapshotEntity {
         this.checkpointMetadata = checkpointMetadata;
     }
 
-    public Map<String, Object> getNextFrontier() {
+    public NextFrontier getNextFrontier() {
         return nextFrontier;
     }
 
-    public void setNextFrontier(Map<String, Object> nextFrontier) {
+    public void setNextFrontier(NextFrontier nextFrontier) {
         this.nextFrontier = nextFrontier;
     }
 
@@ -161,19 +167,19 @@ public class EvalCheckpointSnapshotEntity {
         this.blobsBundle = blobsBundle;
     }
 
-    public List<Map<String, Object>> getArtifactsBundle() {
+    public List<SnapshotArtifactItem> getArtifactsBundle() {
         return artifactsBundle;
     }
 
-    public void setArtifactsBundle(List<Map<String, Object>> artifactsBundle) {
+    public void setArtifactsBundle(List<SnapshotArtifactItem> artifactsBundle) {
         this.artifactsBundle = artifactsBundle;
     }
 
-    public List<Map<String, Object>> getSubgraphSnapshots() {
+    public List<SubgraphSnapshotItem> getSubgraphSnapshots() {
         return subgraphSnapshots;
     }
 
-    public void setSubgraphSnapshots(List<Map<String, Object>> subgraphSnapshots) {
+    public void setSubgraphSnapshots(List<SubgraphSnapshotItem> subgraphSnapshots) {
         this.subgraphSnapshots = subgraphSnapshots;
     }
 

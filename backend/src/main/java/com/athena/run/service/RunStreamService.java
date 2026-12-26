@@ -62,11 +62,6 @@ public class RunStreamService {
     }
 
     public SseEmitter streamRun(
-            String sessionId, String ownerId, String runId, String afterCursor) {
-        return streamRun(sessionId, ownerId, runId, afterCursor, null, false);
-    }
-
-    public SseEmitter streamRun(
             String sessionId,
             String ownerId,
             String runId,
@@ -133,7 +128,7 @@ public class RunStreamService {
             SseEmitter emitter, String runId, String afterCursor, Set<StreamMode> allowedModes) {
         String lastId = resolveStartRedisId(afterCursor);
         long deadlineMs = System.currentTimeMillis() + Math.max(30_000L, properties.maxConnectionDurationMs());
-        try (Subscription sub = notificationHub != null ? notificationHub.register(runId) : null) {
+        try (Subscription sub = notificationHub.register(runId)) {
             while (System.currentTimeMillis() < deadlineMs) {
                 lastId = flushRedisEntries(emitter, runId, lastId, allowedModes);
                 GraphRunEntity current = graphRunMapper.selectById(runId);

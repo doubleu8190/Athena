@@ -43,7 +43,7 @@ class MemoryServiceTest {
                 pg.userMapper(),
                 pg.projectMapper(),
                 indexService,
-                FIXED_CLOCK);
+                FIXED_CLOCK, null);
     }
 
     @Test

@@ -203,7 +203,8 @@ public class EvalAdminController {
             @RequestParam(name = "status", required = false) EvalTrialStatus status,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "50") int pageSize) {
-        return runService.listTrials(AuthPrecheckFilter.requireAuth(request), runId, status, page, pageSize);
+        return runService.listTrials(
+                AuthPrecheckFilter.requireAuth(request), runId, status, null, null, page, pageSize);
     }
 
     @GetMapping("/trials/{trial_id}")

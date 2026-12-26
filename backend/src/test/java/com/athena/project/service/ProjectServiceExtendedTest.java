@@ -34,7 +34,7 @@ class ProjectServiceExtendedTest {
     void createListAndUpdateRejectInvalidInputsOffline() {
         ProjectService offlineService =
                 new ProjectService(
-                        null, null, Clock.fixed(NOW, ZoneOffset.UTC), event -> {});
+                        null, null, Clock.fixed(NOW, ZoneOffset.UTC), event -> {}, null);
 
         assertThatThrownBy(
                         () -> offlineService.create(

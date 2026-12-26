@@ -1,6 +1,7 @@
 package com.athena.graph.store;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -20,8 +21,8 @@ public class GraphStoreItemEntity {
     private String searchText;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> metadata;
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> acl;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private StoreItemAcl acl;
     private String embeddingRef;
     private Long version;
     private Instant createdAt;
@@ -75,11 +76,11 @@ public class GraphStoreItemEntity {
         this.metadata = metadata;
     }
 
-    public Map<String, Object> getAcl() {
+    public StoreItemAcl getAcl() {
         return acl;
     }
 
-    public void setAcl(Map<String, Object> acl) {
+    public void setAcl(StoreItemAcl acl) {
         this.acl = acl;
     }
 

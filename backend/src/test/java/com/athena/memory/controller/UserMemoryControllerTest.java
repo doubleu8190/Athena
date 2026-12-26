@@ -79,7 +79,7 @@ class UserMemoryControllerTest {
                     userMapper,
                     projectMapper,
                     memoryIndexService,
-                    clock);
+                    clock, null);
         }
     }
 

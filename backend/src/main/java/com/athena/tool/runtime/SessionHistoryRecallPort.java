@@ -28,17 +28,6 @@ public interface SessionHistoryRecallPort {
             String part,
             boolean includeArguments,
             int offset,
-            int length);
-
-    default Map<String, Object> getToolCallResult(
-            String sessionId,
-            String ownerId,
-            String toolCallId,
-            String part,
-            boolean includeArguments,
-            int offset,
             int length,
-            String query) {
-        return getToolCallResult(sessionId, ownerId, toolCallId, part, includeArguments, offset, length);
-    }
+            String query);
 }

@@ -14,13 +14,4 @@ public interface GraphStreamSink {
             int superstep,
             String nodeId,
             Map<String, Object> payload);
-
-    default void emit(
-            String event,
-            String checkpointNs,
-            int superstep,
-            String nodeId,
-            Map<String, Object> payload) {
-        emit(StreamMode.UPDATES, event, checkpointNs, superstep, nodeId, payload);
-    }
 }

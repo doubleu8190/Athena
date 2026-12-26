@@ -4,6 +4,8 @@ import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCheckpointSnapshotEntity;
+import com.athena.eval.entity.SnapshotArtifactItem;
+import com.athena.eval.entity.SubgraphSnapshotItem;
 import com.athena.eval.mapper.EvalCheckpointSnapshotMapper;
 import com.athena.eval.snapshot.EvalSnapshotModels.MaterializedCheckpoint;
 import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
@@ -38,7 +40,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,7 +60,7 @@ public class EvalSnapshotMaterializer {
     @Autowired
     public EvalSnapshotMaterializer(
             EvalCheckpointSnapshotMapper snapshotMapper,
-            @Nullable SessionMapper sessionMapper,
+            SessionMapper sessionMapper,
             ThreadMapper threadMapper,
             ThreadBranchMapper threadBranchMapper,
             CheckpointMapper checkpointMapper,
@@ -171,9 +172,6 @@ public class EvalSnapshotMaterializer {
 
     private String createEvalSessionIfAvailable(String ownerId, String evalTrialId, Instant now) {
         String sessionId = Ids.newId("esess");
-        if (sessionMapper == null) {
-            return sessionId;
-        }
         SessionEntity session = new SessionEntity();
         session.setId(sessionId);
         session.setOwnerId(ownerId);
@@ -187,25 +185,24 @@ public class EvalSnapshotMaterializer {
     }
 
     private Map<String, String> materializeArtifacts(
-            String threadId, List<Map<String, Object>> artifacts, Instant now) {
+            String threadId, List<SnapshotArtifactItem> artifacts, Instant now) {
         Map<String, String> idMap = new LinkedHashMap<>();
         if (artifacts == null || artifacts.isEmpty()) {
             return idMap;
         }
-        for (Map<String, Object> raw : artifacts) {
-            String text = String.valueOf(raw.getOrDefault("text", ""));
+        for (SnapshotArtifactItem raw : artifacts) {
+            String text = raw.text() == null ? "" : raw.text();
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             String sha = Hashes.sha256Hex(bytes);
             String newId = Ids.newId("eart");
-            Object oldIdRaw = raw.get("artifact_id") != null ? raw.get("artifact_id") : raw.get("id");
-            if (oldIdRaw instanceof String oldId && !oldId.isBlank()) {
-                idMap.put(oldId.trim(), newId);
+            if (raw.id() != null && !raw.id().isBlank()) {
+                idMap.put(raw.id().trim(), newId);
             }
             GraphArtifactEntity entity = new GraphArtifactEntity();
             entity.setId(newId);
             entity.setThreadId(threadId);
             entity.setContentSha256(sha);
-            entity.setMimeType(String.valueOf(raw.getOrDefault("mime_type", "text/plain")));
+            entity.setMimeType(raw.mimeType() == null || raw.mimeType().isBlank() ? "text/plain" : raw.mimeType());
             entity.setByteSize((long) bytes.length);
             entity.setInlineText(text);
             entity.setObjectKey(null);
@@ -299,34 +296,31 @@ public class EvalSnapshotMaterializer {
         return value;
     }
 
-    @SuppressWarnings("unchecked")
     private void materializeSubgraphSnapshots(
             String threadId,
             String seedRunId,
-            List<Map<String, Object>> subgraphs,
+            List<SubgraphSnapshotItem> subgraphs,
             Map<String, String> artifactIdMap,
             Instant now) {
         if (subgraphs == null || subgraphs.isEmpty()) {
             return;
         }
-        for (Map<String, Object> sub : subgraphs) {
-            String subNs = String.valueOf(sub.getOrDefault("checkpoint_ns", ""));
+        for (SubgraphSnapshotItem sub : subgraphs) {
+            String subNs = sub.checkpointNs() == null ? "" : sub.checkpointNs();
             if (subNs.isBlank()) {
                 continue;
             }
             String subCkId = Ids.newId("esck");
-            Map<String, Object> rawBlobs = sub.get("blobs") instanceof Map<?, ?> m
-                    ? (Map<String, Object>) m
-                    : Map.of();
+            Map<String, Object> rawBlobs = sub.blobs() == null ? Map.of() : sub.blobs();
             Map<String, Long> versions = materializeBlobs(threadId, subNs, rawBlobs, artifactIdMap, now);
             CheckpointEntity ck = new CheckpointEntity();
             ck.setThreadId(threadId);
             ck.setCheckpointNs(subNs);
             ck.setCheckpointId(subCkId);
             ck.setParentCheckpointId(null);
-            ck.setGraphVersionId(String.valueOf(sub.getOrDefault("graph_version_id", "")));
+            ck.setGraphVersionId(sub.graphVersionId() == null ? "" : sub.graphVersionId());
             ck.setRunId(seedRunId);
-            ck.setSuperstep(sub.get("superstep") instanceof Number n ? n.intValue() : 0);
+            ck.setSuperstep(sub.superstep() == null ? 0 : sub.superstep());
             ck.setStatus(CheckpointStatus.COMMITTED);
             ck.setChannelVersions(versions);
             ck.setVersionsSeen(Map.of());
@@ -344,13 +338,6 @@ public class EvalSnapshotMaterializer {
         if (effectiveNode != null && !effectiveNode.isBlank()) {
             return new NextFrontier(List.of(), List.of(effectiveNode), Map.of(), Map.of());
         }
-        if (snapshot.getNextFrontier() != null && !snapshot.getNextFrontier().isEmpty()) {
-            try {
-                return objectMapper.convertValue(snapshot.getNextFrontier(), NextFrontier.class);
-            } catch (IllegalArgumentException ignored) {
-                return NextFrontier.empty();
-            }
-        }
-        return NextFrontier.empty();
+        return snapshot.getNextFrontier() != null ? snapshot.getNextFrontier() : NextFrontier.empty();
     }
 }

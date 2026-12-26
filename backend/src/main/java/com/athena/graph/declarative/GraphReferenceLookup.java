@@ -1,6 +1,7 @@
 package com.athena.graph.declarative;
 
 import com.athena.graph.checkpoint.enums.GraphVersionStatus;
+import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import java.util.Optional;
 import java.util.Set;
 
@@ -10,7 +11,7 @@ public interface GraphReferenceLookup {
             String graphId,
             String versionId,
             GraphVersionStatus status,
-            java.util.Map<String, Object> spec) {
+            GraphSpec spec) {
     }
 
     boolean modelProfileExists(String modelProfileId);

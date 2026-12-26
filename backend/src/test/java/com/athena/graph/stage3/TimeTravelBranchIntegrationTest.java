@@ -52,7 +52,7 @@ class TimeTravelBranchIntegrationTest {
             run1.setStatus(GraphRunStatus.COMPLETED);
             run1.setExecutionEpoch(1L);
             run1.setMaxAttempts(3);
-            run1.setUsage(Map.of());
+            run1.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
             run1.setQueuedAt(now);
             run1.setCreatedAt(now);
             run1.setUpdatedAt(now);
@@ -162,7 +162,7 @@ class TimeTravelBranchIntegrationTest {
         m.setSequence(seq);
         m.setRole(role);
         m.setStatus("COMPLETED");
-        m.setParts(List.of(Map.of("type", "text", "text", text)));
+        m.setParts(List.of(com.athena.graph.projection.MessagePart.text(text)));
         m.setMetadata(Map.of());
         m.setCreatedAt(Instant.now());
         m.setCompletedAt(Instant.now());

@@ -224,7 +224,7 @@ final class KnowledgeJobExecutor {
                     markVersionAndDocFailed(version, doc, versionId, LEASE_EXHAUSTED_ERROR_CODE, now);
                     stages.deleteVersion(versionId);
                     knowledgeService.enqueueIndexJob(
-                            ownerId, "index_cleanup", "ver:" + versionId, now);
+                            ownerId, KnowledgeJobKind.INDEX_CLEANUP, "ver:" + versionId, now);
                 });
     }
 
@@ -383,7 +383,7 @@ final class KnowledgeJobExecutor {
                             || version == null
                             || !job.versionId().equals(doc.getPendingVersionId())) {
                         knowledgeService.enqueueIndexJob(
-                                job.ownerId(), "index_cleanup", "ver:" + job.versionId(), now);
+                                job.ownerId(), KnowledgeJobKind.INDEX_CLEANUP, "ver:" + job.versionId(), now);
                         stages.deleteVersion(job.versionId());
                         completeTask(task, now);
                         return;
@@ -407,7 +407,7 @@ final class KnowledgeJobExecutor {
         documentMapper.publishVersion(doc.getId(), job.versionId(), job.versionId(), now);
         if (oldVersion != null && !oldVersion.equals(job.versionId())) {
             knowledgeService.enqueueIndexJob(
-                    job.ownerId(), "index_cleanup", "ver:" + oldVersion, now);
+                    job.ownerId(), KnowledgeJobKind.INDEX_CLEANUP, "ver:" + oldVersion, now);
         }
         stages.deleteVersion(job.versionId());
         completeTask(task, now);
@@ -436,7 +436,7 @@ final class KnowledgeJobExecutor {
                         // A replacement/deletion can finish while the remote refresh is still in
                         // flight.
                         knowledgeService.enqueueIndexJob(
-                                job.ownerId(), "index_cleanup", "ver:" + job.versionId(), now);
+                                job.ownerId(), KnowledgeJobKind.INDEX_CLEANUP, "ver:" + job.versionId(), now);
                     }
                     completeTask(task, now);
                 });
@@ -488,7 +488,7 @@ final class KnowledgeJobExecutor {
         markVersionAndDocFailed(version, failedDoc, job.versionId(), errorCode, now);
         stages.deleteVersion(job.versionId());
         knowledgeService.enqueueIndexJob(
-                job.ownerId(), "index_cleanup", "ver:" + job.versionId(), now);
+                job.ownerId(), KnowledgeJobKind.INDEX_CLEANUP, "ver:" + job.versionId(), now);
     }
 
     private void markVersionAndDocFailed(

@@ -338,32 +338,6 @@ public class McpTransportClient {
         throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_page_limit");
     }
 
-    /**
-     * 调用远端 MCP 工具并返回 JSON-RPC result 对象（默认不重试非幂等操作）。
-     */
-    public JsonNode callTool(
-            String serverId,
-            McpServerConfig config,
-            Map<String, String> secrets,
-            String remoteName,
-            Map<String, Object> arguments,
-            Duration timeout,
-            boolean allowOperationRetry,
-            String operatorId,
-            ExecutionControl control) {
-        return callTool(
-                serverId,
-                config,
-                secrets,
-                remoteName,
-                arguments,
-                timeout,
-                allowOperationRetry,
-                operatorId,
-                null,
-                control);
-    }
-
     public JsonNode callTool(
             String serverId,
             McpServerConfig config,

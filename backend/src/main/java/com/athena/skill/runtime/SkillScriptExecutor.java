@@ -205,30 +205,6 @@ public class SkillScriptExecutor {
     }
 
     /**
-     * 执行技能包内声明的受控脚本（向后兼容 8 参数签名）。
-     */
-    public ScriptExecutionOutcome executeScript(
-            String runId,
-            String sessionId,
-            String toolCallRecordId,
-            SkillEntity skill,
-            SkillVersionEntity version,
-            String scriptPath,
-            Map<String, Object> parameters,
-            List<String> inputFileIds) {
-        return executeScript(
-                runId,
-                sessionId,
-                toolCallRecordId,
-                skill,
-                version,
-                scriptPath,
-                parameters,
-                inputFileIds,
-                null);
-    }
-
-    /**
      * 通过隔离沙盒客户端执行技能包内指定脚本（支持 Python / Bash / Node.js），挂载输入文件并落库产物与执行记录。
      */
     public ScriptExecutionOutcome executeScript(
@@ -362,7 +338,7 @@ public class SkillScriptExecutor {
         String capturedOutput = "";
         boolean truncated = false;
         List<SavedArtifactInfo> savedArtifacts = List.of();
-        boolean hasWorkspace = sandboxToolExecutor != null && ownerId != null && !ownerId.isBlank();
+        boolean hasWorkspace = ownerId != null && !ownerId.isBlank();
 
         try {
             byte[] packageZipBytes = readPackageBytes(version.getObjectKey());

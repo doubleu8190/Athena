@@ -61,23 +61,6 @@ public class OrgService {
             Map<String, List<DeptAdminScopeResponse>> scopes) {
     }
 
-    public OrgService(
-            UserMapper userMapper,
-            DepartmentMapper departmentMapper,
-            UserDepartmentMapper userDepartmentMapper,
-            DeptAdminScopeMapper deptAdminScopeMapper,
-            AuthSessionPort authSessionPort,
-            Clock clock) {
-        this(
-                userMapper,
-                departmentMapper,
-                userDepartmentMapper,
-                deptAdminScopeMapper,
-                authSessionPort,
-                clock,
-                null);
-    }
-
     @Autowired
     public OrgService(
             UserMapper userMapper,
@@ -532,9 +515,6 @@ public class OrgService {
     }
 
     private void evictUserSnapshotAfterCommit(String userId) {
-        if (eventPublisher == null) {
-            return;
-        }
         eventPublisher.publishEvent(new UserAccessChangedEvent(userId));
     }
 

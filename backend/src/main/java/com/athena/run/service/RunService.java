@@ -4,6 +4,7 @@ import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
@@ -28,6 +29,7 @@ import com.athena.graph.timetravel.TimeTravelService;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.entity.RunRequestEntity;
+import com.athena.run.entity.RunRequestResult;
 import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.enums.RunRequestOperation;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
@@ -86,39 +88,6 @@ public class RunService {
     private final TimeTravelService timeTravelService;
     private final Clock clock;
 
-    public RunService(
-            SessionMapper sessionMapper,
-            ThreadMapper threadMapper,
-            ThreadBranchMapper threadBranchMapper,
-            GraphRunMapper graphRunMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            ToolCallAuditMapper toolCallAuditMapper,
-            RunStepMetricMapper runStepMetricMapper,
-            RunRequestMapper runRequestMapper,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            @Nullable GraphArtifactStore artifactStore,
-            @Nullable AutoTitleService autoTitleService,
-            @Nullable StringRedisTemplate redisTemplate,
-            Clock clock) {
-        this(
-                sessionMapper,
-                threadMapper,
-                threadBranchMapper,
-                graphRunMapper,
-                interruptTicketMapper,
-                toolCallAuditMapper,
-                runStepMetricMapper,
-                runRequestMapper,
-                systemPromptSettingMapper,
-                modelProfileService,
-                artifactStore,
-                autoTitleService,
-                redisTemplate,
-                null,
-                clock);
-    }
-
     @Autowired
     public RunService(
             SessionMapper sessionMapper,
@@ -131,10 +100,10 @@ public class RunService {
             RunRequestMapper runRequestMapper,
             SystemPromptSettingMapper systemPromptSettingMapper,
             ModelProfileService modelProfileService,
-            @Nullable GraphArtifactStore artifactStore,
-            @Nullable AutoTitleService autoTitleService,
+            GraphArtifactStore artifactStore,
+            AutoTitleService autoTitleService,
             @Nullable StringRedisTemplate redisTemplate,
-            @Nullable TimeTravelService timeTravelService,
+            TimeTravelService timeTravelService,
             Clock clock) {
         this.sessionMapper = sessionMapper;
         this.threadMapper = threadMapper;
@@ -282,7 +251,7 @@ public class RunService {
         retry.setStatus(GraphRunStatus.QUEUED);
         retry.setExecutionEpoch(0L);
         retry.setMaxAttempts(3);
-        retry.setUsage(Map.of());
+        retry.setUsage(GraphRunUsage.EMPTY);
         retry.setQueuedAt(now);
         retry.setCreatedAt(now);
         retry.setUpdatedAt(now);
@@ -299,7 +268,7 @@ public class RunService {
             String requestId,
             String fingerprint,
             Instant now) {
-        if (timeTravelService == null || original.getBaseCheckpointId() == null) {
+        if (original.getBaseCheckpointId() == null) {
             return null;
         }
         ForkResult forked = timeTravelService.forkAndResume(
@@ -530,7 +499,7 @@ public class RunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
         }
         String fullOutput = audit.getOutputText();
-        if (audit.getResultArtifactId() != null && artifactStore != null && audit.getThreadId() != null) {
+        if (audit.getResultArtifactId() != null && audit.getThreadId() != null) {
             fullOutput = artifactStore.readText(audit.getThreadId(), audit.getResultArtifactId())
                     .orElse(fullOutput);
         }
@@ -599,7 +568,7 @@ public class RunService {
         insertIdempotencyRecord(
                 ownerId, sessionId, RunRequestOperation.SUBMIT, req.requestId().trim(), fingerprint, run.getId(), now);
 
-        if (origin == SessionOrigin.USER && autoTitleService != null && session.getTitle() == null) {
+        if (origin == SessionOrigin.USER && session.getTitle() == null) {
             CommonUtils.runAfterCommit(() ->
                     autoTitleService.scheduleAutoTitleIfEmpty(ownerId, sessionId, modelProfileId, text));
         }
@@ -620,9 +589,10 @@ public class RunService {
         if (!fingerprint.equals(existing.getRequestFingerprint())) {
             throw new DomainException(HttpStatus.CONFLICT, "idempotency_key_conflict");
         }
-        Object existingRunId = existing.getResult() == null ? null : existing.getResult().get("run_id");
-        if (existingRunId instanceof String rid) {
-            GraphRunEntity found = graphRunMapper.selectById(rid);
+        RunRequestResult existingResult = existing.getResult();
+        String existingRunId = existingResult == null ? null : existingResult.runId();
+        if (existingRunId != null) {
+            GraphRunEntity found = graphRunMapper.selectById(existingRunId);
             if (found != null) {
                 return RunResponse.fromGraphRun(found, loadPendingTickets(found));
             }
@@ -677,7 +647,7 @@ public class RunService {
         run.setStatus(GraphRunStatus.QUEUED);
         run.setExecutionEpoch(0L);
         run.setMaxAttempts(3);
-        run.setUsage(Map.of());
+        run.setUsage(GraphRunUsage.EMPTY);
         run.setQueuedAt(now);
         run.setCreatedAt(now);
         run.setUpdatedAt(now);
@@ -699,7 +669,7 @@ public class RunService {
         idempotency.setOperation(operation);
         idempotency.setIdempotencyKey(requestId);
         idempotency.setRequestFingerprint(fingerprint);
-        idempotency.setResult(Map.of("run_id", runId));
+        idempotency.setResult(new RunRequestResult(runId));
         idempotency.setCreatedAt(now);
         runRequestMapper.insert(idempotency);
     }

@@ -78,7 +78,7 @@ class MemoryGraphStorePgIntegrationTest {
                     UserMapper userMapper = sqlSession.getMapper(UserMapper.class);
                     ProjectMapper projectMapper = sqlSession.getMapper(ProjectMapper.class);
                     GraphStoreItemMapper storeMapper = sqlSession.getMapper(GraphStoreItemMapper.class);
-                    PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper);
+                    PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper, null);
                     MemoryIndexService indexService = new NoopMemoryIndexService();
 
                     MemoryService service = new MemoryService(

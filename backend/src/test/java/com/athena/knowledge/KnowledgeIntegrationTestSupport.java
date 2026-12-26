@@ -381,7 +381,7 @@ public final class KnowledgeIntegrationTestSupport {
                     new TokenCounter(),
                     knowledgeWorkerProperties,
                     customRerank != null ? customRerank : rerankClient,
-                    customQdrant != null ? customQdrant : qdrantClient);
+                    customQdrant != null ? customQdrant : qdrantClient, null);
         }
 
         public KnowledgeWorkerScheduler workerWith(
@@ -465,7 +465,7 @@ public final class KnowledgeIntegrationTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher);
+            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
         }
 
         @Bean
@@ -557,7 +557,7 @@ public final class KnowledgeIntegrationTestSupport {
                     new TokenCounter(),
                     workerProperties,
                     rerankClient,
-                    qdrantClient);
+                    qdrantClient, null);
         }
 
         @Bean

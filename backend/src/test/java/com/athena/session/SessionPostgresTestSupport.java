@@ -77,7 +77,7 @@ public final class SessionPostgresTestSupport {
 
         @Bean
         SessionService sessionService(SessionMapper sessionMapper, Clock clock) {
-            return new SessionService(sessionMapper, clock);
+            return new SessionService(sessionMapper, null, clock);
         }
     }
 

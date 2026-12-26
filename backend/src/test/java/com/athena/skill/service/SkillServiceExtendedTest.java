@@ -303,7 +303,7 @@ class SkillServiceExtendedTest {
                                             .parsePersonalDocument("my.md", md)
                                             .name())
                             .isEqualTo("My Skill");
-                    assertThatThrownBy(() -> ctx.skillService().listAdmin(memberActor))
+                    assertThatThrownBy(() -> ctx.skillService().listAdmin(memberActor, 1, 100))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("admin_required");
 
@@ -413,7 +413,7 @@ class SkillServiceExtendedTest {
                     assertThat(ctx.skillService().getVersionEntity(null)).isNull();
                     assertThat(ctx.skillService().getVersionEntity(mdCreated.currentVersionId()))
                             .isNotNull();
-                    assertThat(ctx.skillService().listAdmin(adminActor).items()).hasSize(2);
+                    assertThat(ctx.skillService().listAdmin(adminActor, 1, 100).items()).hasSize(2);
 
                     SkillAdminDetailsResponse addedMd =
                             ctx.skillService()
@@ -695,7 +695,7 @@ class SkillServiceExtendedTest {
                     assertThat(ctx.skillService().userDirectory(superActor).items()).isEmpty();
 
                     // T-26: 管理端列表包含 restricted，同 slug 冲突，软删除后允许重建
-                    assertThat(ctx.skillService().listAdmin(superActor).items())
+                    assertThat(ctx.skillService().listAdmin(superActor, 1, 100).items())
                             .extracting(s -> s.slug())
                             .contains("e2e-restricted-skill");
                     assertThatThrownBy(

@@ -6,6 +6,7 @@ import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
@@ -55,13 +56,7 @@ public class TimeTravelService {
     private final GraphRunMapper graphRunMapper;
     private final ConversationMessageViewMapper messageViewMapper;
     private final Clock clock;
-    private com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper;
-
-    @Autowired(required = false)
-    public void setGraphVersionMapper(
-            @org.springframework.lang.Nullable com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper) {
-        this.graphVersionMapper = graphVersionMapper;
-    }
+    private final com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper;
 
     @Autowired
     public TimeTravelService(
@@ -70,24 +65,8 @@ public class TimeTravelService {
             CheckpointMapper checkpointMapper,
             CheckpointBlobMapper checkpointBlobMapper,
             GraphRunMapper graphRunMapper,
-            ConversationMessageViewMapper messageViewMapper) {
-        this(
-                threadMapper,
-                threadBranchMapper,
-                checkpointMapper,
-                checkpointBlobMapper,
-                graphRunMapper,
-                messageViewMapper,
-                Clock.systemUTC());
-    }
-
-    public TimeTravelService(
-            ThreadMapper threadMapper,
-            ThreadBranchMapper threadBranchMapper,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            GraphRunMapper graphRunMapper,
             ConversationMessageViewMapper messageViewMapper,
+            com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper,
             Clock clock) {
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
@@ -95,7 +74,8 @@ public class TimeTravelService {
         this.checkpointBlobMapper = checkpointBlobMapper;
         this.graphRunMapper = graphRunMapper;
         this.messageViewMapper = messageViewMapper;
-        this.clock = clock == null ? Clock.systemUTC() : clock;
+        this.graphVersionMapper = graphVersionMapper;
+        this.clock = clock;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -265,12 +245,10 @@ public class TimeTravelService {
             throw new DomainException(
                     HttpStatus.CONFLICT, "graph_version_migration_confirmation_required");
         }
-        if (graphVersionMapper != null) {
-            var targetVer = graphVersionMapper.selectById(effectiveGraphVersionId);
-            if (targetVer == null) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "override_graph_version_not_found");
-            }
+        var targetVer = graphVersionMapper.selectById(effectiveGraphVersionId);
+        if (targetVer == null) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "override_graph_version_not_found");
         }
     }
 
@@ -333,7 +311,7 @@ public class TimeTravelService {
         run.setStatus(req.resumeImmediately() ? GraphRunStatus.QUEUED : GraphRunStatus.COMPLETED);
         run.setExecutionEpoch(0L);
         run.setMaxAttempts(3);
-        run.setUsage(Map.of());
+        run.setUsage(GraphRunUsage.EMPTY);
         run.setQueuedAt(now);
         run.setCreatedAt(now);
         run.setUpdatedAt(now);

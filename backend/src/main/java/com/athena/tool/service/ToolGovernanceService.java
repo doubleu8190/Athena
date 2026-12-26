@@ -54,14 +54,6 @@ public class ToolGovernanceService {
     }
 
     /**
-     * 管理员：分页读取全部未软删 Server 名下的工具来源与审批配置投影。
-     */
-    @SuppressWarnings("null")
-    public AdminToolListResponse listAdminTools(AuthContext actor, int page, int pageSize) {
-        return listAdminTools(actor, page, pageSize, null);
-    }
-
-    /**
      * 管理员：按可选 server_id 分页读取未软删 Server 名下的工具。
      */
     @SuppressWarnings("null")

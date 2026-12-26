@@ -16,7 +16,6 @@ import okhttp3.OkHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -38,7 +37,7 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             QdrantProperties qdrantProperties,
             EmbeddingProperties embeddingProperties,
             OkHttpClient http,
-            @Nullable TextEmbeddingPort embeddingPort,
+            TextEmbeddingPort embeddingPort,
             SearchTextTokenizer tokenizer) {
         this.rest = new QdrantRestSupport(
                 qdrantProperties.url(),
@@ -66,7 +65,7 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             String pointId = QdrantRestSupport.pointId(POINT_ID_NAMESPACE, idKey);
             String indexText = tokenizeForDocument(searchText);
             Map<String, Object> vector = new LinkedHashMap<>();
-            if (embeddingPort != null && searchText != null && !searchText.isBlank()) {
+            if (searchText != null && !searchText.isBlank()) {
                 List<float[]> vectors = embeddingPort.embed(List.of(searchText), SEARCH_TIMEOUT_MS);
                 if (vectors != null && !vectors.isEmpty() && vectors.getFirst() != null) {
                     rest.validateVector(vectors.getFirst());
@@ -126,16 +125,14 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
                         "filter", filter,
                         "limit", branchLimit));
             }
-            if (embeddingPort != null) {
-                List<float[]> vectors = embeddingPort.embed(List.of(query), SEARCH_TIMEOUT_MS);
-                if (vectors != null && !vectors.isEmpty() && vectors.getFirst() != null) {
-                    rest.validateVector(vectors.getFirst());
-                    branches.add(Map.of(
-                            "query", vectors.getFirst(),
-                            "using", "dense",
-                            "filter", filter,
-                            "limit", branchLimit));
-                }
+            List<float[]> vectors = embeddingPort.embed(List.of(query), SEARCH_TIMEOUT_MS);
+            if (vectors != null && !vectors.isEmpty() && vectors.getFirst() != null) {
+                rest.validateVector(vectors.getFirst());
+                branches.add(Map.of(
+                        "query", vectors.getFirst(),
+                        "using", "dense",
+                        "filter", filter,
+                        "limit", branchLimit));
             }
             List<ScoredPoint> points = rest.queryPoints(branches, topK, "item_ref", SEARCH_TIMEOUT_MS);
             return points.stream()
@@ -209,15 +206,12 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
         if (raw == null || raw.isBlank()) {
             return "";
         }
-        return tokenizer != null ? tokenizer.buildSearchDocumentText(raw) : raw.trim();
+        return tokenizer.buildSearchDocumentText(raw);
     }
 
     private String tokenizeForQuery(String raw) {
         if (raw == null || raw.isBlank()) {
             return "";
-        }
-        if (tokenizer == null) {
-            return raw.trim();
         }
         return tokenizer.buildQueryText(tokenizer.tokenize(raw));
     }

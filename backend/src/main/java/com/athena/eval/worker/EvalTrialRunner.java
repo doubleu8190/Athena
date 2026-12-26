@@ -122,8 +122,8 @@ public class EvalTrialRunner {
             Clock clock,
             EvalInterruptHandler interrupts,
             UserMapper userMapper,
-            @org.springframework.lang.Nullable EvalForkReplayExecutor forkReplayExecutor,
-            @org.springframework.lang.Nullable GraphTrialEvidenceCollector evidenceCollector) {
+            EvalForkReplayExecutor forkReplayExecutor,
+            GraphTrialEvidenceCollector evidenceCollector) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -145,32 +145,6 @@ public class EvalTrialRunner {
         this.userMapper = userMapper;
         this.forkReplayExecutor = forkReplayExecutor;
         this.evidenceCollector = evidenceCollector;
-    }
-
-    public EvalTrialRunner(
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunService evalRunService,
-            EvalGraderEngine graderEngine,
-            SessionMapper sessionMapper,
-            com.athena.run.service.RunService runService,
-            GraphRunMapper graphRunMapper,
-            GraphRunScheduler graphRunScheduler,
-            ConversationMessageViewMapper messageViewMapper,
-            ToolCallAuditMapper toolCallAuditMapper,
-            UserMemoryMapper userMemoryMapper,
-            SessionFileMapper sessionFileMapper,
-            ObjectStorageService objectStorageService,
-            MemoryService memoryService,
-            EvalProperties evalProperties,
-            Clock clock,
-            EvalInterruptHandler interrupts,
-            UserMapper userMapper) {
-        this(evalRunMapper, evalTrialMapper, versionCaseMapper, evalRunService, graderEngine,
-                sessionMapper, runService, graphRunMapper, graphRunScheduler, messageViewMapper,
-                toolCallAuditMapper, userMemoryMapper, sessionFileMapper, objectStorageService,
-                memoryService, evalProperties, clock, interrupts, userMapper, null, null);
     }
 
     EvalTrialRunner withExecutorPort(EvalRunExecutorPort port) {
@@ -238,30 +212,7 @@ public class EvalTrialRunner {
                 markTrialFailed(trial, "eval_version_case_missing", startNs, clock.instant(), false);
                 return;
             }
-            TrialEvidence evidence;
-            if (evidenceCollector != null) {
-                evidence = evidenceCollector.collect(trial, evalRun, versionCase);
-            } else {
-                String sessionId = trial.getSessionId();
-                List<ConversationMessageViewEntity> messages = sessionId == null
-                        ? List.of()
-                        : messageViewMapper.listBySessionOrdered(sessionId);
-                List<ToolCallAuditEntity> toolCalls = sessionId == null
-                        ? List.of()
-                        : toolCallAuditMapper.listBySessionOrdered(sessionId);
-                String finalReply = extractLastAssistantReply(messages);
-                List<String> userTurns = extractUserTurns(versionCase.getPayload().turns(), false);
-                evidence = new TrialEvidence(
-                        trialId,
-                        userTurns,
-                        finalReply,
-                        toolCalls,
-                        trial.getLatencyMs() == null ? 0L : trial.getLatencyMs(),
-                        trial.getInputTokens() == null ? 0 : trial.getInputTokens(),
-                        trial.getOutputTokens() == null ? 0 : trial.getOutputTokens(),
-                        versionCase.getPayload(),
-                        evalRun.getJudgeConfig());
-            }
+            TrialEvidence evidence = evidenceCollector.collect(trial, evalRun, versionCase);
 
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
             trial.setStatus(EvalTrialStatus.COMPLETED);
@@ -286,10 +237,6 @@ public class EvalTrialRunner {
             EvalVersionCaseEntity versionCase,
             Instant trialStarted,
             long startNs) {
-        if (forkReplayExecutor == null) {
-            markTrialFailed(trial, "eval_fork_replay_executor_unavailable", startNs, clock.instant(), false);
-            return;
-        }
         EvalCasePayload payload = versionCase.getPayload();
         ExecutionOverrides overrides = evalRun.getExecutionOverrides() != null
                 ? evalRun.getExecutionOverrides()
@@ -447,8 +394,8 @@ public class EvalTrialRunner {
                 break;
             }
             if (finished.getUsage() != null) {
-                inputTokens += intOf(finished.getUsage().get("input_tokens"));
-                outputTokens += intOf(finished.getUsage().get("output_tokens"));
+                inputTokens += finished.getUsage().inputTokens() == null ? 0 : finished.getUsage().inputTokens();
+                outputTokens += finished.getUsage().outputTokens() == null ? 0 : finished.getUsage().outputTokens();
             }
             if (finished.getStatus() != GraphRunStatus.COMPLETED) {
                 lastError = finished.getErrorCode() != null ? finished.getErrorCode() : finished.getStatus().value();

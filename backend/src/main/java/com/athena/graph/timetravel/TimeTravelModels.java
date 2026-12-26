@@ -184,7 +184,9 @@ public final class TimeTravelModels {
                     entity.getSequence(),
                     entity.getRole(),
                     entity.getStatus(),
-                    entity.getParts() == null ? List.of() : entity.getParts(),
+                    entity.getParts() == null
+                            ? List.of()
+                            : entity.getParts().stream().map(com.athena.graph.projection.MessagePart::toMap).toList(),
                     entity.getMetadata() == null ? Map.of() : entity.getMetadata(),
                     entity.getCreatedAt(),
                     entity.getCompletedAt(),

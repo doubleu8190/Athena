@@ -530,7 +530,7 @@ class OpsCliRunnerExtendedTest {
                     sqlSession.getMapper(UserDepartmentMapper.class),
                     sqlSession.getMapper(DeptAdminScopeMapper.class),
                     AuthService.sessionPort(authSessionMapper),
-                    clock);
+                    clock, null);
             AuthService authService = new AuthService(
                     userMapper,
                     authSessionMapper,
@@ -538,7 +538,7 @@ class OpsCliRunnerExtendedTest {
                     null,
                     new Argon2PasswordHasher(),
                     new AthenaProperties(),
-                    clock);
+                    clock, null);
 
             action.run(
                     new PgCliContext(

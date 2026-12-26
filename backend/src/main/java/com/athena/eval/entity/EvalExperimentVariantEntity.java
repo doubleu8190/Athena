@@ -1,12 +1,12 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
-import java.util.Map;
 
 @TableName(value = "eval_experiment_variants", autoResultMap = true)
 public class EvalExperimentVariantEntity {
@@ -23,8 +23,8 @@ public class EvalExperimentVariantEntity {
     private String overrideModelProfileId;
     private String overridePromptVersionId;
 
-    @TableField(value = "execution_overrides_json", typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> executionOverrides;
+    @TableField(value = "execution_overrides_json", typeHandler = JsonbTypeHandler.class)
+    private ExecutionOverrides executionOverrides;
 
     private Instant createdAt;
 
@@ -100,11 +100,11 @@ public class EvalExperimentVariantEntity {
         this.overridePromptVersionId = overridePromptVersionId;
     }
 
-    public Map<String, Object> getExecutionOverrides() {
+    public ExecutionOverrides getExecutionOverrides() {
         return executionOverrides;
     }
 
-    public void setExecutionOverrides(Map<String, Object> executionOverrides) {
+    public void setExecutionOverrides(ExecutionOverrides executionOverrides) {
         this.executionOverrides = executionOverrides;
     }
 

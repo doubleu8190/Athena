@@ -245,7 +245,7 @@ class EvalForkReplayAndAbIntegrationTest {
                     ctx.mapper(CheckpointMapper.class),
                     ctx.mapper(CheckpointBlobMapper.class),
                     ctx.mapper(RunStepMetricMapper.class),
-                    ctx.mapper(InterruptTicketMapper.class),
+                    ctx.mapper(InterruptTicketMapper.class), null,
                     Clock.systemUTC());
 
             DomainException incompatible = assertThrows(DomainException.class, () ->
@@ -289,7 +289,7 @@ class EvalForkReplayAndAbIntegrationTest {
                     new PostgresCqrsProjector(
                             ctx.mapper(ConversationMessageViewMapper.class),
                             ctx.mapper(ToolCallAuditMapper.class),
-                            ctx.mapper(RunStepMetricMapper.class)),
+                            ctx.mapper(RunStepMetricMapper.class), null),
                     ctx.mapper(ThreadMapper.class),
                     null);
             DefaultPregelRunner runner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
@@ -312,7 +312,9 @@ class EvalForkReplayAndAbIntegrationTest {
                             ctx.mapper(CheckpointMapper.class),
                             ctx.mapper(CheckpointBlobMapper.class),
                             ctx.mapper(GraphRunMapper.class),
-                            ctx.mapper(ConversationMessageViewMapper.class)),
+                            ctx.mapper(ConversationMessageViewMapper.class),
+                            ctx.mapper(GraphVersionMapper.class),
+                            Clock.systemUTC()),
                     ctx.mapper(GraphRunMapper.class),
                     ctx.mapper(CheckpointMapper.class),
                     ctx.mapper(RunStepMetricMapper.class),
@@ -421,7 +423,8 @@ class EvalForkReplayAndAbIntegrationTest {
         v.setId(id);
         v.setGraphId(graphId);
         v.setVersionNo(no);
-        v.setSpec(Map.of());
+        v.setSpec(new com.athena.graph.declarative.GraphSpecModels.GraphSpec(
+                1, null, null, null, null, null, null, null, null, null));
         v.setIrSha256(Hashes.sha256Hex(id.getBytes(StandardCharsets.UTF_8)));
         v.setStatus(GraphVersionStatus.PUBLISHED);
         v.setPublishedAt(now);

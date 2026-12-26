@@ -9,6 +9,7 @@ import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
 import com.athena.graph.core.CompiledGraph;
+import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.scheduler.GraphRegistry;
 import com.athena.graph.topology.BuiltInTopologies;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
@@ -22,7 +23,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,17 +37,11 @@ public class BuiltInCodeGraphBootstrap {
     private final GraphVersionMapper graphVersionMapper;
     private final GraphRegistry graphRegistry;
 
-    public BuiltInCodeGraphBootstrap(
-            GraphDefinitionMapper graphDefinitionMapper,
-            GraphVersionMapper graphVersionMapper) {
-        this(graphDefinitionMapper, graphVersionMapper, null);
-    }
-
     @Autowired
     public BuiltInCodeGraphBootstrap(
             GraphDefinitionMapper graphDefinitionMapper,
             GraphVersionMapper graphVersionMapper,
-            @Nullable GraphRegistry graphRegistry) {
+            GraphRegistry graphRegistry) {
         this.graphDefinitionMapper = graphDefinitionMapper;
         this.graphVersionMapper = graphVersionMapper;
         this.graphRegistry = graphRegistry;
@@ -101,9 +95,6 @@ public class BuiltInCodeGraphBootstrap {
     }
 
     public void registerBuiltInTopologies() {
-        if (graphRegistry == null) {
-            return;
-        }
         for (CompiledGraph graph : BuiltInTopologies.defaultTemplates().values()) {
             graphRegistry.register(graph);
         }
@@ -135,7 +126,7 @@ public class BuiltInCodeGraphBootstrap {
         GraphVersionEntity existingVersion = graphVersionMapper.selectById(versionId);
         if (existingVersion != null) {
             if (!sha256.equals(existingVersion.getIrSha256())) {
-                existingVersion.setSpec(snapshotSpec);
+                existingVersion.setSpec(com.athena.config.JacksonConfig.sharedJsonMapper().convertValue(snapshotSpec, GraphSpec.class));
                 existingVersion.setIrSha256(sha256);
                 existingVersion.setUpdatedAt(now);
                 graphVersionMapper.updateById(existingVersion);
@@ -159,7 +150,7 @@ public class BuiltInCodeGraphBootstrap {
         version.setId(versionId);
         version.setGraphId(def.getId());
         version.setVersionNo(Math.max(1, graphVersionMapper.selectMaxVersionNo(def.getId()) + 1));
-        version.setSpec(snapshotSpec);
+        version.setSpec(com.athena.config.JacksonConfig.sharedJsonMapper().convertValue(snapshotSpec, GraphSpec.class));
         version.setIrSha256(sha256);
         version.setStatus(GraphVersionStatus.PUBLISHED);
         version.setChangeSummary("Built-in code graph snapshot");

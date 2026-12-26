@@ -95,7 +95,8 @@ class SkillScriptExecutorTest {
                                                                 version,
                                                                 "scripts/hang.py",
                                                                 Map.of(),
-                                                                List.of()));
+                                                                List.of(),
+                                                                null));
                         assertEquals("tool_context_invalid", error.getCode());
                     }
 
@@ -112,7 +113,8 @@ class SkillScriptExecutorTest {
                                                             version,
                                                             "scripts/hang.py",
                                                             Map.of("month", 2026),
-                                                            List.of()));
+                                                            List.of(),
+                                                            null));
                     assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
                     assertEquals("tool_arguments_invalid", ex.getCode());
                     assertEquals(0L, ctx.executionMapper().selectCount(null));
@@ -187,7 +189,8 @@ class SkillScriptExecutorTest {
                                             version,
                                             "scripts/hang.py",
                                             Map.of(),
-                                            List.of());
+                                            List.of(),
+                                            null);
                     long elapsedMs = System.currentTimeMillis() - startMs;
 
                     assertFalse(outcome.success());

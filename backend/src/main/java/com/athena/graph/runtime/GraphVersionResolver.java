@@ -63,10 +63,10 @@ public class GraphVersionResolver {
         if (entity == null) {
             entity = graphVersionMapper.selectLatestPublishedBySlug(key);
         }
-        if (entity == null || entity.getSpec() == null || entity.getSpec().isEmpty()) {
+        if (entity == null || entity.getSpec() == null) {
             return Optional.empty();
         }
-        GraphSpec spec = compiler.fromMap(entity.getSpec());
+        GraphSpec spec = entity.getSpec();
         CompileResult result = compiler.compile(entity.getId(), spec, GraphReferenceLookup.permissive(), false);
         if (!result.valid() || result.compiledGraph() == null) {
             return Optional.empty();

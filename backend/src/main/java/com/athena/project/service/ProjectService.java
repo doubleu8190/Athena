@@ -27,7 +27,6 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,21 +49,13 @@ public class ProjectService {
     private final ApplicationEventPublisher eventPublisher;
     private final GraphStore graphStore;
 
-    public ProjectService(
-            ProjectMapper projectMapper,
-            SessionMapper sessionMapper,
-            Clock clock,
-            ApplicationEventPublisher eventPublisher) {
-        this(projectMapper, sessionMapper, clock, eventPublisher, null);
-    }
-
     @Autowired
     public ProjectService(
             ProjectMapper projectMapper,
             SessionMapper sessionMapper,
             Clock clock,
             ApplicationEventPublisher eventPublisher,
-            @Nullable GraphStore graphStore) {
+            GraphStore graphStore) {
         this.projectMapper = projectMapper;
         this.sessionMapper = sessionMapper;
         this.clock = clock;
@@ -306,7 +297,7 @@ public class ProjectService {
     }
 
     public String getProjectInstructionsFromStore(String ownerId, String projectId) {
-        if (graphStore != null && ownerId != null && projectId != null) {
+        if (ownerId != null && projectId != null) {
             StoreAccessContext access = StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
             var item = graphStore.get(projectInstructionsNamespace(projectId), "default", access);
             if (item.isPresent()) {
@@ -324,7 +315,7 @@ public class ProjectService {
     }
 
     private void syncProjectInstructionsToGraphStore(ProjectEntity entity) {
-        if (graphStore == null || entity == null || entity.getId() == null || entity.getOwnerId() == null) {
+        if (entity == null || entity.getId() == null || entity.getOwnerId() == null) {
             return;
         }
         Map<String, Object> value = new LinkedHashMap<>();
@@ -342,7 +333,7 @@ public class ProjectService {
     }
 
     private void deleteProjectInstructionsFromGraphStore(String ownerId, String projectId) {
-        if (graphStore == null || ownerId == null || projectId == null) {
+        if (ownerId == null || projectId == null) {
             return;
         }
         StoreAccessContext access = StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());

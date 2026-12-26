@@ -1,8 +1,10 @@
 package com.athena.graph.checkpoint.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbTypeHandler;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -37,8 +39,8 @@ public class GraphRunEntity {
     private Instant leaseExpiresAt;
     private Instant executionDeadlineAt;
     private Instant cancelRequestedAt;
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> usage;
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private GraphRunUsage usage;
     private String errorCode;
     private Instant queuedAt;
     private Instant startedAt;
@@ -222,11 +224,11 @@ public class GraphRunEntity {
         this.cancelRequestedAt = cancelRequestedAt;
     }
 
-    public Map<String, Object> getUsage() {
+    public GraphRunUsage getUsage() {
         return usage;
     }
 
-    public void setUsage(Map<String, Object> usage) {
+    public void setUsage(GraphRunUsage usage) {
         this.usage = usage;
     }
 

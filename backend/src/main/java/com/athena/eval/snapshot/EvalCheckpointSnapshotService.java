@@ -4,6 +4,8 @@ import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.entity.EvalCheckpointSnapshotEntity;
+import com.athena.eval.entity.SnapshotArtifactItem;
+import com.athena.eval.entity.SubgraphSnapshotItem;
 import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.enums.EvalGraderRule;
@@ -30,6 +32,7 @@ import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointMapper;
 import com.athena.graph.checkpoint.mapper.GraphArtifactMapper;
 import com.athena.graph.checkpoint.model.BlobKey;
+import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
@@ -50,7 +53,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,7 +77,7 @@ public class EvalCheckpointSnapshotService {
             CheckpointMapper checkpointMapper,
             CheckpointBlobMapper checkpointBlobMapper,
             GraphArtifactMapper graphArtifactMapper,
-            @Nullable GraphArtifactStore graphArtifactStore,
+            GraphArtifactStore graphArtifactStore,
             RunStepMetricMapper stepMetricMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             EvalCheckpointSnapshotMapper snapshotMapper,
@@ -105,8 +107,8 @@ public class EvalCheckpointSnapshotService {
                 .map(EvalCheckpointSnapshotService::toArtifactPreview)
                 .toList();
         List<String> subNamespaces = bundle.subgraphSnapshots().stream()
-                .map(m -> String.valueOf(m.getOrDefault("checkpoint_ns", "")))
-                .filter(s -> !s.isBlank())
+                .map(SubgraphSnapshotItem::checkpointNs)
+                .filter(s -> s != null && !s.isBlank())
                 .toList();
         List<GraderSpec> suggested = buildSuggestedGraders(bundle.checkpoint());
 
@@ -142,21 +144,12 @@ public class EvalCheckpointSnapshotService {
         CheckpointEntity ck = bundle.checkpoint();
         Instant now = clock.instant();
 
-        Map<String, Object> nextFrontierMap = encodeNextFrontier(ck);
-        Map<String, Object> channelVersionsMap = new LinkedHashMap<>();
-        if (ck.getChannelVersions() != null) {
-            ck.getChannelVersions().forEach(channelVersionsMap::put);
-        }
-
-        List<Map<String, Object>> redactionSummary = bundle.redactionHits().stream()
-                .map(h -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("type", h.type());
-                    m.put("placeholder", h.placeholder());
-                    m.put("count", h.count());
-                    return m;
-                })
-                .toList();
+        Map<String, Long> channelVersionsMap = ck.getChannelVersions() == null
+                ? Map.of()
+                : new LinkedHashMap<>(ck.getChannelVersions());
+        NextFrontier nextFrontier = ck.getNextFrontier() == null
+                ? NextFrontier.empty()
+                : ck.getNextFrontier();
 
         EvalCheckpointSnapshotEntity entity = new EvalCheckpointSnapshotEntity();
         entity.setId(Ids.newId("esnap"));
@@ -168,10 +161,10 @@ public class EvalCheckpointSnapshotService {
         entity.setEntryNodeId(isBlank(req.targetNodeId()) ? null : req.targetNodeId().trim());
         entity.setSuperstep(ck.getSuperstep());
         entity.setRedactionApplied(applyRedaction);
-        entity.setRedactionSummary(redactionSummary);
+        entity.setRedactionSummary(bundle.redactionHits());
         entity.setChannelVersions(channelVersionsMap);
         entity.setCheckpointMetadata(bundle.redactedMetadata());
-        entity.setNextFrontier(nextFrontierMap);
+        entity.setNextFrontier(nextFrontier);
         entity.setBlobsBundle(bundle.blobsBundle());
         entity.setArtifactsBundle(bundle.artifacts());
         entity.setSubgraphSnapshots(bundle.subgraphSnapshots());
@@ -261,8 +254,8 @@ public class EvalCheckpointSnapshotService {
                 ? castMap(EvalPiiRedactor.redactObject(sourceMeta, rawHits))
                 : new LinkedHashMap<>(sourceMeta);
 
-        List<Map<String, Object>> artifacts = collectArtifacts(threadId, decodedChannels, applyRedaction, rawHits);
-        List<Map<String, Object>> subgraphSnapshots = collectSubgraphSnapshots(threadId, ns, applyRedaction, rawHits);
+        List<SnapshotArtifactItem> artifacts = collectArtifacts(threadId, decodedChannels, applyRedaction, rawHits);
+        List<SubgraphSnapshotItem> subgraphSnapshots = collectSubgraphSnapshots(threadId, ns, applyRedaction, rawHits);
         @SuppressWarnings("unchecked")
         List<RedactionHit> mergedHits = EvalPiiRedactor.mergeHits(rawHits);
 
@@ -319,7 +312,7 @@ public class EvalCheckpointSnapshotService {
         return blobMeta;
     }
 
-    private List<Map<String, Object>> collectArtifacts(
+    private List<SnapshotArtifactItem> collectArtifacts(
             String threadId,
             Map<String, Object> decodedChannels,
             boolean applyRedaction,
@@ -334,15 +327,13 @@ public class EvalCheckpointSnapshotService {
         } catch (IOException ignored) {
             return List.of();
         }
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<SnapshotArtifactItem> result = new ArrayList<>();
         for (String artifactId : artifactIds) {
             GraphArtifactEntity entity = graphArtifactMapper.selectById(artifactId);
             if (entity == null || !threadId.equals(entity.getThreadId())) {
                 continue;
             }
-            String text = graphArtifactStore != null
-                    ? graphArtifactStore.readText(threadId, artifactId).orElse(entity.getInlineText())
-                    : entity.getInlineText();
+            String text = graphArtifactStore.readText(threadId, artifactId).orElse(entity.getInlineText());
             if (text == null) {
                 text = "";
             }
@@ -351,18 +342,17 @@ public class EvalCheckpointSnapshotService {
                 text = res.redactedText();
                 rawHits.addAll(res.hits());
             }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", entity.getId());
-            item.put("mime_type", entity.getMimeType() == null ? "text/plain" : entity.getMimeType());
-            item.put("byte_size", text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
-            item.put("sha256", entity.getContentSha256() == null ? "" : entity.getContentSha256());
-            item.put("text", text);
-            result.add(item);
+            result.add(new SnapshotArtifactItem(
+                    entity.getId(),
+                    entity.getMimeType() == null ? "text/plain" : entity.getMimeType(),
+                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+                    entity.getContentSha256() == null ? "" : entity.getContentSha256(),
+                    text));
         }
         return result;
     }
 
-    private List<Map<String, Object>> collectSubgraphSnapshots(
+    private List<SubgraphSnapshotItem> collectSubgraphSnapshots(
             String threadId,
             String rootNs,
             boolean applyRedaction,
@@ -378,14 +368,8 @@ public class EvalCheckpointSnapshotService {
                 latestByNs.put(sub.getCheckpointNs(), sub);
             }
         }
-        List<Map<String, Object>> snapshots = new ArrayList<>();
+        List<SubgraphSnapshotItem> snapshots = new ArrayList<>();
         for (CheckpointEntity sub : latestByNs.values()) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("checkpoint_ns", sub.getCheckpointNs());
-            entry.put("checkpoint_id", sub.getCheckpointId());
-            entry.put("graph_version_id", sub.getGraphVersionId());
-            entry.put("superstep", sub.getSuperstep());
-            entry.put("status", sub.getStatus() == null ? null : sub.getStatus().value());
             Map<String, Object> subBlobs = new LinkedHashMap<>();
             if (sub.getChannelVersions() != null && !sub.getChannelVersions().isEmpty()) {
                 List<BlobKey> keys = sub.getChannelVersions().entrySet().stream()
@@ -397,8 +381,13 @@ public class EvalCheckpointSnapshotService {
                     subBlobs.put(blob.getChannelName(), processed);
                 }
             }
-            entry.put("blobs", subBlobs);
-            snapshots.add(entry);
+            snapshots.add(new SubgraphSnapshotItem(
+                    sub.getCheckpointNs(),
+                    sub.getCheckpointId(),
+                    sub.getGraphVersionId(),
+                    sub.getSuperstep(),
+                    sub.getStatus() == null ? null : sub.getStatus().value(),
+                    subBlobs));
         }
         return snapshots;
     }
@@ -463,14 +452,6 @@ public class EvalCheckpointSnapshotService {
         return specs;
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> encodeNextFrontier(CheckpointEntity ck) {
-        if (ck.getNextFrontier() == null) {
-            return Map.of();
-        }
-        return objectMapper.convertValue(ck.getNextFrontier(), Map.class);
-    }
-
     private Object decodeBlob(CheckpointBlobEntity blob) {
         if (blob == null || blob.getPayloadBytes() == null) {
             return null;
@@ -490,12 +471,11 @@ public class EvalCheckpointSnapshotService {
         return new LinkedHashMap<>();
     }
 
-    private static ArtifactPreviewItem toArtifactPreview(Map<String, Object> raw) {
-        String id = String.valueOf(raw.getOrDefault("id", ""));
-        String mimeType = String.valueOf(raw.getOrDefault("mime_type", "text/plain"));
-        long byteSize = raw.get("byte_size") instanceof Number n ? n.longValue() : 0L;
-        String sha256 = String.valueOf(raw.getOrDefault("sha256", ""));
-        return new ArtifactPreviewItem(id, mimeType, byteSize, sha256);
+    private static ArtifactPreviewItem toArtifactPreview(SnapshotArtifactItem raw) {
+        String id = raw.id() == null ? "" : raw.id();
+        String mimeType = raw.mimeType() == null ? "text/plain" : raw.mimeType();
+        String sha256 = raw.sha256() == null ? "" : raw.sha256();
+        return new ArtifactPreviewItem(id, mimeType, raw.byteSize(), sha256);
     }
 
     private static CheckpointSnapshotResponse toResponse(EvalCheckpointSnapshotEntity e, String draftCaseId) {
@@ -506,8 +486,8 @@ public class EvalCheckpointSnapshotService {
         List<String> subNamespaces = e.getSubgraphSnapshots() == null
                 ? List.of()
                 : e.getSubgraphSnapshots().stream()
-                        .map(m -> String.valueOf(m.getOrDefault("checkpoint_ns", "")))
-                        .filter(s -> !s.isBlank())
+                        .map(SubgraphSnapshotItem::checkpointNs)
+                        .filter(s -> s != null && !s.isBlank())
                         .toList();
         return new CheckpointSnapshotResponse(
                 e.getId(),
@@ -519,7 +499,14 @@ public class EvalCheckpointSnapshotService {
                 e.getEntryNodeId(),
                 e.getSuperstep() == null ? 0 : e.getSuperstep(),
                 Boolean.TRUE.equals(e.getRedactionApplied()),
-                e.getRedactionSummary() == null ? List.of() : e.getRedactionSummary(),
+                e.getRedactionSummary() == null
+                        ? List.of()
+                        : e.getRedactionSummary().stream()
+                                .map(h -> Map.<String, Object>of(
+                                        "type", h.type() == null ? "" : h.type(),
+                                        "placeholder", h.placeholder() == null ? "" : h.placeholder(),
+                                        "count", h.count()))
+                                .toList(),
                 channelKeys,
                 artifacts,
                 subNamespaces,
@@ -537,8 +524,8 @@ public class EvalCheckpointSnapshotService {
             Map<String, Object> decodedChannels,
             Map<String, Object> blobsBundle,
             Map<String, Object> redactedMetadata,
-            List<Map<String, Object>> artifacts,
-            List<Map<String, Object>> subgraphSnapshots,
+            List<SnapshotArtifactItem> artifacts,
+            List<SubgraphSnapshotItem> subgraphSnapshots,
             List<RedactionHit> redactionHits) {
     }
 }

@@ -56,15 +56,6 @@ public final class StateGraphBuilder {
             String id,
             CompiledGraph compiledSubgraph,
             Function<NodeStateView, Map<String, Object>> inputMapper,
-            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper) {
-        return addSubgraphNode(
-                id, compiledSubgraph, inputMapper, outputMapper, Set.of(), defaultPolicy);
-    }
-
-    public StateGraphBuilder addSubgraphNode(
-            String id,
-            CompiledGraph compiledSubgraph,
-            Function<NodeStateView, Map<String, Object>> inputMapper,
             BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper,
             Set<String> triggers,
             CapabilityPolicy policy) {
@@ -73,13 +64,6 @@ public final class StateGraphBuilder {
                 new SubgraphNodeDefinition(
                         id, compiledSubgraph, inputMapper, outputMapper, triggers, policy));
         return this;
-    }
-
-    public StateGraphBuilder addDynamicSubgraphNode(
-            String id,
-            SubgraphResolver resolver,
-            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper) {
-        return addDynamicSubgraphNode(id, resolver, outputMapper, Set.of(), defaultPolicy);
     }
 
     public StateGraphBuilder addDynamicSubgraphNode(

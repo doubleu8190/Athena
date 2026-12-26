@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -37,7 +36,7 @@ public class MessageService {
     public MessageService(
             ConversationMessageViewMapper messageViewMapper,
             ThreadMapper threadMapper,
-            @Nullable RunStepMetricMapper stepMetricMapper,
+            RunStepMetricMapper stepMetricMapper,
             SessionMapper sessionMapper) {
         this.messageViewMapper = messageViewMapper;
         this.threadMapper = threadMapper;
@@ -88,7 +87,7 @@ public class MessageService {
     }
 
     private Set<String> loadReasoningRunIds(List<ConversationMessageViewEntity> rows) {
-        if (stepMetricMapper == null || rows.isEmpty()) {
+        if (rows.isEmpty()) {
             return Set.of();
         }
         List<String> runIds = rows.stream()

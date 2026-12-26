@@ -38,7 +38,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -61,46 +60,6 @@ public class GraphRunScheduler {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
 
-    public GraphRunScheduler(
-            GraphRunMapper graphRunMapper,
-            Checkpointer checkpointer,
-            PregelRunner pregelRunner,
-            GraphRegistry graphRegistry,
-            GraphExecutionControlRegistry controlRegistry,
-            GraphWorkerProperties properties) {
-        this(
-                graphRunMapper,
-                checkpointer,
-                pregelRunner,
-                graphRegistry,
-                controlRegistry,
-                properties,
-                null,
-                null,
-                null);
-    }
-
-    public GraphRunScheduler(
-            GraphRunMapper graphRunMapper,
-            Checkpointer checkpointer,
-            PregelRunner pregelRunner,
-            GraphRegistry graphRegistry,
-            GraphExecutionControlRegistry controlRegistry,
-            GraphWorkerProperties properties,
-            @Nullable GraphStore graphStore,
-            @Nullable GraphArtifactStore artifactStore) {
-        this(
-                graphRunMapper,
-                checkpointer,
-                pregelRunner,
-                graphRegistry,
-                controlRegistry,
-                properties,
-                graphStore,
-                artifactStore,
-                null);
-    }
-
     @Autowired
     public GraphRunScheduler(
             GraphRunMapper graphRunMapper,
@@ -109,9 +68,9 @@ public class GraphRunScheduler {
             GraphRegistry graphRegistry,
             GraphExecutionControlRegistry controlRegistry,
             GraphWorkerProperties properties,
-            @Nullable GraphStore graphStore,
-            @Nullable GraphArtifactStore artifactStore,
-            @Nullable GraphRunRuntimeFactory runtimeFactory) {
+            GraphStore graphStore,
+            GraphArtifactStore artifactStore,
+            GraphRunRuntimeFactory runtimeFactory) {
         this.graphRunMapper = graphRunMapper;
         this.checkpointer = checkpointer;
         this.pregelRunner = pregelRunner;
@@ -218,9 +177,8 @@ public class GraphRunScheduler {
 
         GraphStreamSink streamSink = GraphStreamSink.NOOP;
         try {
-            ResolvedExecution resolved = runtimeFactory != null
-                    ? runtimeFactory.resolve(run, runtimeOptions == null ? Map.of() : runtimeOptions)
-                    : null;
+            ResolvedExecution resolved = runtimeFactory.resolve(
+                    run, runtimeOptions == null ? Map.of() : runtimeOptions);
             CompiledGraph graph = resolved != null
                     ? resolved.graph()
                     : graphRegistry.require(run.getGraphVersionId());

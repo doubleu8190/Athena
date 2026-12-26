@@ -90,6 +90,130 @@ class ArchitectureGuardrailTest {
                                 + String.join("\n", violations));
     }
 
+    @Test
+    void entities_must_not_declare_untyped_map_or_list_map_fields() {
+        Set<String> allowedDynamicFields = Set.of(
+                "com.athena.mcp.entity.McpToolEntity.inputSchema",
+                "com.athena.mcp.entity.McpToolEntity.outputSchema",
+                "com.athena.graph.checkpoint.entity.CheckpointWriteEntity.value",
+                "com.athena.graph.store.GraphStoreItemEntity.value",
+                "com.athena.graph.projection.ToolCallAuditEntity.proposedArguments",
+                "com.athena.graph.projection.ToolCallAuditEntity.approvedArguments",
+                "com.athena.graph.checkpoint.entity.InterruptTicketEntity.payload",
+                "com.athena.graph.checkpoint.entity.InterruptTicketEntity.editableSchema",
+                "com.athena.graph.checkpoint.entity.InterruptTicketEntity.decision",
+                "com.athena.graph.checkpoint.entity.InterruptTicketActionEntity.editedPayload",
+                "com.athena.eval.entity.EvalCheckpointSnapshotEntity.checkpointMetadata",
+                "com.athena.eval.entity.EvalCheckpointSnapshotEntity.blobsBundle",
+                "com.athena.graph.checkpoint.entity.CheckpointEntity.metadata",
+                "com.athena.graph.checkpoint.entity.GraphRunEntity.metadata",
+                "com.athena.graph.checkpoint.entity.GraphRunEntity.triggerPayload",
+                "com.athena.graph.checkpoint.entity.GraphVersionEntity.uiLayout",
+                "com.athena.graph.checkpoint.entity.ThreadBranchEntity.metadata",
+                "com.athena.graph.projection.ConversationMessageViewEntity.metadata",
+                "com.athena.graph.store.GraphStoreItemEntity.metadata");
+
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass clazz : classes) {
+            if (!clazz.isAnnotatedWith("com.baomidou.mybatisplus.annotation.TableName")) {
+                continue;
+            }
+            for (var field : clazz.getFields()) {
+                String fqName = clazz.getName() + "." + field.getName();
+                if (allowedDynamicFields.contains(fqName)) {
+                    continue;
+                }
+                String desc = field.getType().getName();
+                if ("java.util.Map<java.lang.String, java.lang.Object>".equals(desc)
+                        || "java.util.List<java.util.Map<java.lang.String, java.lang.Object>>".equals(desc)) {
+                    violations.add(fqName + " : " + desc);
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "实体类新增了未类型化的 Map/List<Map> 字段：\n" + String.join("\n", violations));
+    }
+
+    @Test
+    void unconditional_internal_beans_must_not_be_nullable_in_di_constructors() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        Set<String> unconditionalBeans = new HashSet<>();
+        for (JavaClass clazz : classes) {
+            boolean isBean = clazz.isAnnotatedWith("org.springframework.stereotype.Service")
+                    || clazz.isAnnotatedWith("org.springframework.stereotype.Component")
+                    || clazz.isAnnotatedWith("org.apache.ibatis.annotations.Mapper");
+            boolean isConditional = clazz.getAnnotations().stream()
+                    .anyMatch(a -> {
+                        String name = a.getRawType().getSimpleName();
+                        return name.startsWith("Conditional") || "Profile".equals(name);
+                    });
+            if (isBean && !isConditional) {
+                unconditionalBeans.add(clazz.getName());
+                for (JavaClass iface : clazz.getAllRawInterfaces()) {
+                    if (iface.getPackageName().startsWith("com.athena.")) {
+                        unconditionalBeans.add(iface.getName());
+                    }
+                }
+            }
+        }
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass clazz : classes) {
+            if (!clazz.isAnnotatedWith("org.springframework.stereotype.Service")
+                    && !clazz.isAnnotatedWith("org.springframework.stereotype.Component")) {
+                continue;
+            }
+            for (var ctor : clazz.getConstructors()) {
+                boolean isDiCtor = ctor.isAnnotatedWith("org.springframework.beans.factory.annotation.Autowired")
+                        || clazz.getConstructors().size() == 1;
+                if (!isDiCtor) {
+                    continue;
+                }
+                for (var param : ctor.getParameters()) {
+                    if (param.isAnnotatedWith("org.springframework.lang.Nullable")
+                            && unconditionalBeans.contains(param.getRawType().getName())) {
+                        violations.add(clazz.getSimpleName() + " ctor param #" + param.getIndex()
+                                + " : " + param.getRawType().getSimpleName());
+                    }
+                }
+            }
+            for (var method : clazz.getMethods()) {
+                if (!method.isAnnotatedWith("org.springframework.beans.factory.annotation.Autowired")) {
+                    continue;
+                }
+                boolean optionalAutowired = method.getAnnotations().stream()
+                        .filter(a -> a.getRawType().getName()
+                                .equals("org.springframework.beans.factory.annotation.Autowired"))
+                        .anyMatch(a -> a.get("required").map(Boolean.FALSE::equals).orElse(false));
+                for (var param : method.getParameters()) {
+                    boolean nullableParam = param.isAnnotatedWith("org.springframework.lang.Nullable");
+                    if ((optionalAutowired || nullableParam)
+                            && unconditionalBeans.contains(param.getRawType().getName())) {
+                        violations.add(clazz.getSimpleName() + "." + method.getName()
+                                + " param #" + param.getIndex()
+                                + " : " + param.getRawType().getSimpleName());
+                    }
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "以下 DI 构造器或 @Autowired 方法参数引用了无条件注册的内部 Bean，禁止标注 @Nullable 或 required=false：\n"
+                        + String.join("\n", violations));
+    }
+
     private static Map<String, Set<String>> buildTopLevelPackageGraph(JavaClasses classes) {
         Map<String, Set<String>> graph = new HashMap<>();
         for (JavaClass origin : classes) {

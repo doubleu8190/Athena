@@ -569,7 +569,7 @@ class McpTransportClientTest {
         assertEquals("echo_env", tools.get(0).remoteName());
 
         JsonNode callResult =
-                client.callTool(null, config, Map.of("MY_SECRET", "val42"), "echo_env", Map.of("msg", "hi"), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool(null, config, Map.of("MY_SECRET", "val42"), "echo_env", Map.of("msg", "hi"), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertTrue(callResult.get("content").isArray());
         assertEquals("ok:val42", callResult.get("content").get(0).get("text").asText());
     }
@@ -612,7 +612,7 @@ class McpTransportClientTest {
 
         StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
         JsonNode callResult =
-                client.callTool(null, config, Map.of("ALLOWED_VAR", "ok"), "probe_env", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool(null, config, Map.of("ALLOWED_VAR", "ok"), "probe_env", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(
                 "HOME=UNSET|ALLOWED=ok", callResult.get("content").get(0).get("text").asText());
     }
@@ -857,9 +857,9 @@ class McpTransportClientTest {
         assertEquals(1, tools.size());
         assertEquals(1, initializeCount.get());
         JsonNode first =
-                client.callTool("srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         JsonNode second =
-                client.callTool("srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-a", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:sess-1", first.get("content").get(0).get("text").asText());
         assertEquals("ok:sess-1", second.get("content").get(0).get("text").asText());
         assertEquals(1, initializeCount.get());
@@ -867,7 +867,7 @@ class McpTransportClientTest {
         assertEquals(1, client.sessionCount());
 
         JsonNode otherServer =
-                client.callTool("srv-b", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-b", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:sess-2", otherServer.get("content").get(0).get("text").asText());
         assertEquals(2, initializeCount.get());
         assertEquals(2, client.sessionCount());
@@ -886,7 +886,7 @@ class McpTransportClientTest {
 
         Map<String, String> rotatedSecrets = Map.of("Authorization", "Bearer srv-a-rotated");
         JsonNode rotated =
-                client.callTool("srv-a", otherConfig, rotatedSecrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-a", otherConfig, rotatedSecrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:sess-4", rotated.get("content").get(0).get("text").asText());
         assertEquals(4, initializeCount.get());
         assertEquals(2, client.sessionCount());
@@ -958,7 +958,7 @@ class McpTransportClientTest {
                                     ready.countDown();
                                     start.await(5, TimeUnit.SECONDS);
                                     JsonNode result =
-                                            client.callTool("srv-concurrent", config, Map.of(), "echo", Map.of("n", index), Duration.ofSeconds(10), false, null, ExecutionControl.NONE);
+                                            client.callTool("srv-concurrent", config, Map.of(), "echo", Map.of("n", index), Duration.ofSeconds(10), false, null, null, ExecutionControl.NONE);
                                     return result.get("content").get(0).get("text").asText();
                                 }));
             }
@@ -1014,7 +1014,7 @@ class McpTransportClientTest {
                 newPoolClient(ticker, new McpSessionPoolProperties(true, 10, 100, 64, 0));
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
         JsonNode first =
-                client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok", first.get("content").get(0).get("text").asText());
         assertEquals(1, client.sessionCount());
         assertEquals(1, initializeCount.get());
@@ -1024,7 +1024,7 @@ class McpTransportClientTest {
         assertEquals(0, client.sessionCount());
         assertEquals(1, client.closedSessionCount());
 
-        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(2, initializeCount.get());
         assertEquals(1, client.sessionCount());
         ticker.addAndGet(Duration.ofSeconds(101).toNanos());
@@ -1032,7 +1032,7 @@ class McpTransportClientTest {
         assertEquals(0, client.sessionCount());
         assertEquals(2, client.closedSessionCount());
 
-        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-idle", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(3, initializeCount.get());
         assertEquals(1, client.sessionCount());
     }
@@ -1078,18 +1078,18 @@ class McpTransportClientTest {
         for (String serverId : List.of("srv-1", "srv-2", "srv-3")) {
             ticker.addAndGet(Duration.ofSeconds(1).toNanos());
             JsonNode result =
-                    client.callTool(serverId, config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                    client.callTool(serverId, config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
             assertEquals("ok", result.get("content").get(0).get("text").asText());
         }
         assertEquals(3, initializeCount.get());
         assertEquals(2, client.sessionCount());
         assertEquals(1, client.closedSessionCount());
 
-        client.callTool("srv-1", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-1", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(4, initializeCount.get());
         assertEquals(2, client.sessionCount());
         assertEquals(2, client.closedSessionCount());
-        client.callTool("srv-3", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-3", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(4, initializeCount.get());
     }
 
@@ -1152,7 +1152,7 @@ class McpTransportClientTest {
                 newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
         JsonNode result =
-                client.callTool("srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), true, null, ExecutionControl.NONE);
+                client.callTool("srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), true, null, null, ExecutionControl.NONE);
         assertEquals("ok:retry-2", result.get("content").get(0).get("text").asText());
         assertEquals(2, initializeCount.get());
         assertEquals(1, client.sessionCount());
@@ -1164,7 +1164,7 @@ class McpTransportClientTest {
                 assertThrows(
                         DomainException.class,
                         () ->
-                                client.callTool("srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), true, null, ExecutionControl.NONE));
+                                client.callTool("srv-retry", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), true, null, null, ExecutionControl.NONE));
         assertEquals("mcp_tool_protocol_failed", ex.getCode());
         assertEquals(before + 1, initializeCount.get());
         assertEquals(0, client.sessionCount());
@@ -1281,7 +1281,7 @@ class McpTransportClientTest {
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
         assertEquals(
                 "ok",
-                client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE)
+                client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE)
                         .get("content")
                         .get(0)
                         .get("text")
@@ -1289,18 +1289,18 @@ class McpTransportClientTest {
         assertEquals(0, pingCount.get());
 
         ticker.set(Duration.ofSeconds(6).toNanos());
-        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(1, pingCount.get());
         assertEquals(1, initializeCount.get());
 
         ticker.addAndGet(Duration.ofSeconds(1).toNanos());
-        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(1, pingCount.get());
 
         failPing.set(true);
         ticker.addAndGet(Duration.ofSeconds(6).toNanos());
         JsonNode rebuilt =
-                client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-health", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok", rebuilt.get("content").get(0).get("text").asText());
         assertEquals(2, pingCount.get());
         assertEquals(2, initializeCount.get());
@@ -1336,9 +1336,9 @@ class McpTransportClientTest {
             Map<String, String> secrets = Map.of("MY_SECRET", "pool");
             assertEquals(1, client.discover("srv-stdio", config, secrets).size());
             JsonNode first =
-                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
             JsonNode second =
-                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
             assertEquals("ok:pool", first.get("content").get(0).get("text").asText());
             assertEquals("ok:pool", second.get("content").get(0).get("text").asText());
             assertEquals(1, client.sessionCount());
@@ -1458,8 +1458,8 @@ class McpTransportClientTest {
                 newPoolClient(
                         new AtomicLong(), new McpSessionPoolProperties(false, 300, 1800, 64, 0));
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
-        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
-        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
+        client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(2, initializeCount.get());
         assertEquals(0, client.sessionCount());
     }
@@ -1502,7 +1502,7 @@ class McpTransportClientTest {
                                 () -> {
                                     ready.countDown();
                                     start.await(5, TimeUnit.SECONDS);
-                                    return client.callTool("srv-conc-stdio", config, Map.of(), "echo", Map.of("idx", idx), Duration.ofSeconds(10), false, null, ExecutionControl.NONE)
+                                    return client.callTool("srv-conc-stdio", config, Map.of(), "echo", Map.of("idx", idx), Duration.ofSeconds(10), false, null, null, ExecutionControl.NONE)
                                             .get("content")
                                             .get(0)
                                             .get("text")
@@ -1591,7 +1591,7 @@ class McpTransportClientTest {
         StreamableHttpConfig config = new StreamableHttpConfig(rpcUrl);
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
-            client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+            client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
             assertEquals(1, initializeCount.get());
             assertEquals(0, pingCount.get());
 
@@ -1603,7 +1603,7 @@ class McpTransportClientTest {
                         pool.submit(
                                 () -> {
                                     startOk.await(5, TimeUnit.SECONDS);
-                                    return client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE)
+                                    return client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE)
                                             .get("content")
                                             .get(0)
                                             .get("text")
@@ -1629,7 +1629,7 @@ class McpTransportClientTest {
                         pool.submit(
                                 () -> {
                                     startFail.await(5, TimeUnit.SECONDS);
-                                    return client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE)
+                                    return client.callTool("srv-hc-conc", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE)
                                             .get("content")
                                             .get(0)
                                             .get("text")
@@ -1737,9 +1737,9 @@ class McpTransportClientTest {
         assertEquals("modern_echo", tools.get(0).remoteName());
 
         JsonNode res1 =
-                client.callTool("srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         JsonNode res2 =
-                client.callTool("srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-modern-http", config, Map.of(), "modern_echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:modern", res1.get("content").get(0).get("text").asText());
         assertEquals("ok:modern", res2.get("content").get(0).get("text").asText());
         assertEquals(1, discoverCount.get());
@@ -1774,7 +1774,7 @@ class McpTransportClientTest {
         assertEquals(1, tools.size());
         assertEquals("m_echo", tools.get(0).remoteName());
         JsonNode callRes =
-                client.callTool("srv-modern-stdio", validConfig, Map.of(), "m_echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-modern-stdio", validConfig, Map.of(), "m_echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:modern-stdio", callRes.get("content").get(0).get("text").asText());
 
         StdioConfig badConfig = new StdioConfig("/bin/sh", List.of("-c", missingSchemaScript), "/tmp");
@@ -1857,7 +1857,7 @@ class McpTransportClientTest {
         List<DiscoveredMcpTool> tools = client.discover("srv-fb", config, Map.of());
         assertEquals(1, tools.size());
         JsonNode callRes =
-                client.callTool("srv-fb", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, ExecutionControl.NONE);
+                client.callTool("srv-fb", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals("ok:fb", callRes.get("content").get(0).get("text").asText());
         assertEquals(1, discoverCount.get());
         assertEquals(1, initializeCount.get());

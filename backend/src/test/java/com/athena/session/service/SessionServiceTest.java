@@ -34,7 +34,7 @@ class SessionServiceTest {
 
     @Test
     void validationRules_workOffline() {
-        SessionService service = new SessionService(null, Clock.fixed(NOW, ZoneOffset.UTC));
+        SessionService service = new SessionService(null, null, Clock.fixed(NOW, ZoneOffset.UTC));
 
         assertThatThrownBy(() -> service.create("  ", null))
                 .isInstanceOf(IllegalArgumentException.class);

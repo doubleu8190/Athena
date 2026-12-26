@@ -46,7 +46,7 @@ class AuthServiceTest {
                         rateLimiter,
                         new Argon2PasswordHasher(),
                         props,
-                        clock);
+                        clock, null);
 
         AuthProvidersResponse providers = offlineService.getProviders();
         assertThat(providers.localLoginEnabled()).isTrue();

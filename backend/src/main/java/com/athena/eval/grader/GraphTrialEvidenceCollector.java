@@ -227,12 +227,9 @@ public class GraphTrialEvidenceCollector {
                 ConversationMessageViewEntity msg = messages.get(i);
                 if (msg != null && "assistant".equalsIgnoreCase(msg.getRole()) && msg.getParts() != null) {
                     StringBuilder sb = new StringBuilder();
-                    for (Map<String, Object> part : msg.getParts()) {
-                        if (part != null && "text".equals(String.valueOf(part.get("type")))) {
-                            Object text = part.get("text");
-                            if (text != null) {
-                                sb.append(text);
-                            }
+                    for (com.athena.graph.projection.MessagePart part : msg.getParts()) {
+                        if (part != null && "text".equals(part.getType()) && part.getText() != null) {
+                            sb.append(part.getText());
                         }
                     }
                     if (!sb.isEmpty()) {

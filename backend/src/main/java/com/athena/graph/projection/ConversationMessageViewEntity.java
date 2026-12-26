@@ -1,6 +1,5 @@
 package com.athena.graph.projection;
 
-import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -23,8 +22,8 @@ public class ConversationMessageViewEntity {
     private Long sequence;
     private String role;
     private String status;
-    @TableField(typeHandler = JsonbListMapTypeHandler.class)
-    private List<Map<String, Object>> parts;
+    @TableField(typeHandler = MessagePartListTypeHandler.class)
+    private List<MessagePart> parts;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> metadata;
     private Instant createdAt;
@@ -110,11 +109,11 @@ public class ConversationMessageViewEntity {
         this.status = status;
     }
 
-    public List<Map<String, Object>> getParts() {
+    public List<MessagePart> getParts() {
         return parts;
     }
 
-    public void setParts(List<Map<String, Object>> parts) {
+    public void setParts(List<MessagePart> parts) {
         this.parts = parts;
     }
 

@@ -43,7 +43,7 @@ class ModelProfileServiceExtendedTest {
                     ModelProfileService service = ctx.modelProfileService();
 
                     // 非超管禁止访问管理接口
-                    assertThatThrownBy(() -> service.listWithDefault(member))
+                    assertThatThrownBy(() -> service.listWithDefault(member, null, null))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("llm_model_profile_forbidden");
 
@@ -117,7 +117,7 @@ class ModelProfileServiceExtendedTest {
 
                     // 设置默认模型与列表验证
                     service.setDefault(admin, p1.id());
-                    ModelProfileListResponse adminList = service.listWithDefault(admin);
+                    ModelProfileListResponse adminList = service.listWithDefault(admin, null, null);
                     assertThat(adminList.defaultProfileId()).isEqualTo(p1.id());
                     assertThat(adminList.items()).hasSize(2);
 

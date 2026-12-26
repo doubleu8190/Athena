@@ -170,7 +170,8 @@ class DeclarativeGraphCompilerIntegrationTest {
             @Override
             public Optional<SubgraphRefInfo> findLatestPublishedSubgraphBySlug(String slug) {
                 if ("child_loop".equals(slug)) {
-                    return Optional.of(new SubgraphRefInfo("g1", "v1", GraphVersionStatus.PUBLISHED, cyclicChildSpec));
+                    return Optional.of(new SubgraphRefInfo(
+                            "g1", "v1", GraphVersionStatus.PUBLISHED, compiler.fromMap(cyclicChildSpec)));
                 }
                 return Optional.empty();
             }

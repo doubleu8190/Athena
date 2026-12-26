@@ -225,9 +225,9 @@ class P0AlignmentPgIntegrationTest {
         NodeContext ctxA = new NodeContext("thr_a", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         NodeContext ctxB = new NodeContext("thr_b", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         String idA = PostEditRevalidationInterceptor.escalationInterruptIdFor(
-                ctxA, 0, "transfer", Map.of("tier", "executive"));
+                ctxA, 0, "transfer");
         String idB = PostEditRevalidationInterceptor.escalationInterruptIdFor(
-                ctxB, 0, "transfer", Map.of("tier", "executive"));
+                ctxB, 0, "transfer");
         assertNotEquals(idA, idB);
 
         CapabilityPolicy policy = new CapabilityPolicy(
@@ -307,7 +307,7 @@ class P0AlignmentPgIntegrationTest {
                         msg.setSequence(seq);
                         msg.setRole(seq % 2 == 1 ? "USER" : "ASSISTANT");
                         msg.setStatus("COMPLETED");
-                        msg.setParts(List.of(Map.of("type", "text", "text", "root-" + seq)));
+                        msg.setParts(List.of(com.athena.graph.projection.MessagePart.text("root-" + seq)));
                         msg.setMetadata(Map.of());
                         msg.setCreatedAt(Instant.now());
                         ctx.conversationMessageViewMapper().insert(msg);
@@ -338,7 +338,7 @@ class P0AlignmentPgIntegrationTest {
                     forkedMsg.setSequence(3L);
                     forkedMsg.setRole("USER");
                     forkedMsg.setStatus("COMPLETED");
-                    forkedMsg.setParts(List.of(Map.of("type", "text", "text", "fork-3")));
+                    forkedMsg.setParts(List.of(com.athena.graph.projection.MessagePart.text("fork-3")));
                     forkedMsg.setMetadata(Map.of());
                     forkedMsg.setCreatedAt(Instant.now());
                     ctx.conversationMessageViewMapper().insert(forkedMsg);

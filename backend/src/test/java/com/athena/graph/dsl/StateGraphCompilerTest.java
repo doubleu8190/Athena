@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphCompilationException;
 import com.athena.graph.core.GraphConstants;
@@ -82,7 +83,13 @@ class StateGraphCompilerTest {
                 GraphCompilationException.class,
                 () ->
                         new StateGraphBuilder()
-                                .addSubgraphNode("sub", child, s -> Map.of(), (p, c) -> Map.of())
+                                .addSubgraphNode(
+                                        "sub",
+                                        child,
+                                        s -> Map.of(),
+                                        (p, c) -> Map.of(),
+                                        Set.of(),
+                                        CapabilityPolicy.defaults())
                                 .addEdge("sub", GraphConstants.END)
                                 .entryPoint("sub")
                                 .compile("gv_same_id"));

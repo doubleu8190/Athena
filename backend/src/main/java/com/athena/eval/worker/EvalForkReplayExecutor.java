@@ -281,7 +281,12 @@ public class EvalForkReplayExecutor {
         if (finished == null || finished.getUsage() == null) {
             return 0;
         }
-        return intOf(finished.getUsage().get(key));
+        Integer val = switch (key) {
+            case "input_tokens" -> finished.getUsage().inputTokens();
+            case "output_tokens" -> finished.getUsage().outputTokens();
+            default -> null;
+        };
+        return val == null ? 0 : val;
     }
 
     private GraphRunEntity driveRunToTerminal(
@@ -309,7 +314,7 @@ public class EvalForkReplayExecutor {
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
                 return current;
             }
-            if (interrupts == null || !interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
+            if (!interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
                 return current;
             }
         }

@@ -7,6 +7,8 @@ import com.athena.eval.entity.EvalCheckpointSnapshotEntity;
 import com.athena.eval.entity.EvalDatasetEntity;
 import com.athena.eval.entity.EvalDatasetVersionEntity;
 import com.athena.eval.entity.EvalExperimentEntity;
+import com.athena.eval.entity.ExperimentSummaryDiff;
+import com.athena.eval.entity.ExperimentSummaryDiff.VariantDiffItem;
 import com.athena.eval.entity.EvalExperimentVariantEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
@@ -126,7 +128,7 @@ public class EvalExperimentService {
             CheckpointBlobMapper checkpointBlobMapper,
             RunStepMetricMapper stepMetricMapper,
             InterruptTicketMapper interruptTicketMapper,
-            @org.springframework.lang.Nullable PairwiseJudgeService pairwiseJudgeService,
+            PairwiseJudgeService pairwiseJudgeService,
             Clock clock) {
         this.experimentMapper = experimentMapper;
         this.variantMapper = variantMapper;
@@ -144,27 +146,6 @@ public class EvalExperimentService {
         this.interruptTicketMapper = interruptTicketMapper;
         this.pairwiseJudgeService = pairwiseJudgeService;
         this.clock = clock == null ? Clock.systemUTC() : clock;
-    }
-
-    public EvalExperimentService(
-            EvalExperimentMapper experimentMapper,
-            EvalExperimentVariantMapper variantMapper,
-            EvalDatasetMapper datasetMapper,
-            EvalDatasetVersionMapper versionMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalCheckpointSnapshotMapper snapshotMapper,
-            EvalCheckpointSnapshotService snapshotService,
-            EvalGraphCompatibilityValidator compatibilityValidator,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            RunStepMetricMapper stepMetricMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            Clock clock) {
-        this(experimentMapper, variantMapper, datasetMapper, versionMapper, versionCaseMapper,
-                evalRunMapper, evalTrialMapper, snapshotMapper, snapshotService, compatibilityValidator,
-                checkpointMapper, checkpointBlobMapper, stepMetricMapper, interruptTicketMapper, null, clock);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -348,47 +329,40 @@ public class EvalExperimentService {
         List<EvalExperimentVariantEntity> variants = variantMapper.listByExperimentId(experimentId);
         EvalExperimentStatus nextStatus = computeExperimentStatus(variants);
         exp.setStatus(nextStatus);
-        exp.setSummaryDiff(computeSummaryDiffMap(variants));
+        exp.setSummaryDiff(computeSummaryDiff(variants));
         if (nextStatus.isTerminal() && exp.getFinishedAt() == null) {
             exp.setFinishedAt(clock.instant());
         }
         experimentMapper.updateById(exp);
     }
 
-    private Map<String, Object> computeSummaryDiffMap(List<EvalExperimentVariantEntity> variants) {
+    private ExperimentSummaryDiff computeSummaryDiff(List<EvalExperimentVariantEntity> variants) {
         if (variants.size() < 2) {
-            return Map.of();
+            return ExperimentSummaryDiff.EMPTY;
         }
         List<VariantSummary> summaries = variants.stream().map(this::summarizeVariant).toList();
         VariantSummary control = summaries.stream()
                 .filter(VariantSummary::isControl)
                 .findFirst()
                 .orElse(summaries.getFirst());
-        Map<String, Object> diffMap = new LinkedHashMap<>();
-        diffMap.put("control_variant_key", control.variantKey());
-        List<Map<String, Object>> variantDiffs = new ArrayList<>();
+        List<VariantDiffItem> variantDiffs = new ArrayList<>();
         for (VariantSummary vs : summaries) {
             if (vs.variantKey().equals(control.variantKey())) {
                 continue;
             }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("variant_key", vs.variantKey());
-            item.put("pass_rate_delta", round4(vs.passRate() - control.passRate()));
-            item.put("mean_score_delta", round4(vs.meanScore() - control.meanScore()));
-            item.put("avg_supersteps_delta", round4(vs.avgSupersteps() - control.avgSupersteps()));
-            item.put("cost_delta_usd", vs.totalCostUsd().subtract(control.totalCostUsd()).toPlainString());
-            variantDiffs.add(item);
+            variantDiffs.add(new VariantDiffItem(
+                    vs.variantKey(),
+                    round4(vs.passRate() - control.passRate()),
+                    round4(vs.meanScore() - control.meanScore()),
+                    round4(vs.avgSupersteps() - control.avgSupersteps()),
+                    vs.totalCostUsd().subtract(control.totalCostUsd()).toPlainString()));
         }
-        diffMap.put("variants", variantDiffs);
-        return diffMap;
+        return new ExperimentSummaryDiff(control.variantKey(), variantDiffs);
     }
 
     public PairwiseJudgeResponse judgeCasePairwise(
             AuthContext actor, String experimentId, String caseKey, PairwiseJudgeRequest req) {
         EvalAuthHelper.requireSuperAdmin(actor);
-        if (pairwiseJudgeService == null) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "eval_pairwise_judge_unavailable");
-        }
         BranchDiffResponse diff = getCaseBranchDiff(
                 actor, experimentId, caseKey, req == null ? null : req.treatmentVariantKey());
         String ctrlReply = extractReplyFromState(loadCheckpointState(diff.controlThreadId(), diff.controlHeadCheckpointId()));
@@ -829,7 +803,7 @@ public class EvalExperimentService {
         exp.setDatasetId(datasetId);
         exp.setDatasetVersionId(datasetVersionId);
         exp.setStatus(EvalExperimentStatus.QUEUED);
-        exp.setSummaryDiff(Map.of());
+        exp.setSummaryDiff(ExperimentSummaryDiff.EMPTY);
         exp.setCreatedBy(actorId);
         exp.setCreatedAt(now);
         experimentMapper.insert(exp);
@@ -899,7 +873,7 @@ public class EvalExperimentService {
             variant.setOverrideGraphVersionId(overrides.graphVersionId());
             variant.setOverrideModelProfileId(overrides.modelProfileId());
             variant.setOverridePromptVersionId(overrides.promptVersionId());
-            variant.setExecutionOverrides(toMap(overrides));
+            variant.setExecutionOverrides(overrides);
             variant.setCreatedAt(now);
             variantMapper.insert(variant);
 
@@ -1069,10 +1043,33 @@ public class EvalExperimentService {
                 exp.getControlVariantId(),
                 exp.getStatus(),
                 summaries,
-                exp.getSummaryDiff() == null ? Map.of() : exp.getSummaryDiff(),
+                toSummaryDiffMap(exp.getSummaryDiff()),
                 exp.getCreatedBy(),
                 exp.getCreatedAt(),
                 exp.getFinishedAt());
+    }
+
+    private static Map<String, Object> toSummaryDiffMap(ExperimentSummaryDiff diff) {
+        if (diff == null || diff.controlVariantKey() == null) {
+            return Map.of();
+        }
+        List<Map<String, Object>> variantMaps = diff.variants() == null
+                ? List.of()
+                : diff.variants().stream()
+                        .map(v -> {
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("variant_key", v.variantKey());
+                            item.put("pass_rate_delta", v.passRateDelta());
+                            item.put("mean_score_delta", v.meanScoreDelta());
+                            item.put("avg_supersteps_delta", v.avgSuperstepsDelta());
+                            item.put("cost_delta_usd", v.costDeltaUsd());
+                            return item;
+                        })
+                        .toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("control_variant_key", diff.controlVariantKey());
+        out.put("variants", variantMaps);
+        return out;
     }
 
     private EvalExperimentEntity requireExperiment(String experimentId) {

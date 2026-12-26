@@ -129,7 +129,9 @@ public final class BuiltInTopologies {
                                 Map.of("specialist", key, "branch_id", branchId, "output", childState),
                                 "specialist_gate",
                                 branchId);
-                    });
+                    },
+                    Set.of(),
+                    CapabilityPolicy.defaults());
         }
         return builder.compile(graphVersionId);
     }

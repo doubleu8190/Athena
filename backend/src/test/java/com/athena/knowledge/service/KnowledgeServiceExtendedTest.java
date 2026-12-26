@@ -58,12 +58,12 @@ class KnowledgeServiceExtendedTest {
                     assertThatThrownBy(
                                     () ->
                                             ctx.knowledgeService()
-                                                    .listBases("u1", 0, 10, null, null))
+                                                    .listBases("u1", 0, 10, null, null, false))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("invalid_pagination");
 
                     KnowledgeBaseListResponse list =
-                            ctx.knowledgeService().listBases("u1", 1, 10, "department", "dept_1");
+                            ctx.knowledgeService().listBases("u1", 1, 10, "department", "dept_1", false);
                     assertThat(list.items()).hasSize(1);
                     assertThat(list.items().get(0).id()).isEqualTo(created.id());
 
@@ -393,7 +393,7 @@ class KnowledgeServiceExtendedTest {
                     for (int page = 1; page <= memberPages.length; page++) {
                         List<String> pageNames =
                                 ctx.knowledgeService()
-                                        .listBases("u_member", page, 2, null, null)
+                                        .listBases("u_member", page, 2, null, null, false)
                                         .items()
                                         .stream()
                                         .map(KnowledgeBaseResponse::name)
@@ -412,7 +412,7 @@ class KnowledgeServiceExtendedTest {
 
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_member", 1, 20, "department", null)
+                                            .listBases("u_member", 1, 20, "department", null, false)
                                             .items()
                                             .stream()
                                             .map(KnowledgeBaseResponse::name)
@@ -424,7 +424,7 @@ class KnowledgeServiceExtendedTest {
                                     "dept_b_role_grant");
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_member", 1, 20, null, "dept_a")
+                                            .listBases("u_member", 1, 20, null, "dept_a", false)
                                             .items()
                                             .stream()
                                             .map(KnowledgeBaseResponse::name)
@@ -432,7 +432,7 @@ class KnowledgeServiceExtendedTest {
                             .containsExactly("dept_a_sub_grant");
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_deptadmin", 1, 20, null, null)
+                                            .listBases("u_deptadmin", 1, 20, null, null, false)
                                             .items()
                                             .stream()
                                             .map(KnowledgeBaseResponse::name)
@@ -446,7 +446,7 @@ class KnowledgeServiceExtendedTest {
                                     "dept_a_no_grant");
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_other", 1, 20, null, null)
+                                            .listBases("u_other", 1, 20, null, null, false)
                                             .items()
                                             .stream()
                                             .map(KnowledgeBaseResponse::name)
@@ -454,7 +454,7 @@ class KnowledgeServiceExtendedTest {
                             .containsExactly("company", "personal_other", "dept_b_role_grant");
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_super", 1, 20, null, null)
+                                            .listBases("u_super", 1, 20, null, null, false)
                                             .items())
                             .hasSize(8)
                             .extracting(KnowledgeBaseResponse::name)
@@ -469,12 +469,12 @@ class KnowledgeServiceExtendedTest {
                                     "dept_b_no_grant");
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_disabled", 1, 20, null, null)
+                                            .listBases("u_disabled", 1, 20, null, null, false)
                                             .items())
                             .isEmpty();
                     assertThat(
                                     ctx.knowledgeService()
-                                            .listBases("u_missing", 1, 20, null, null)
+                                            .listBases("u_missing", 1, 20, null, null, false)
                                             .items())
                             .isEmpty();
                 });

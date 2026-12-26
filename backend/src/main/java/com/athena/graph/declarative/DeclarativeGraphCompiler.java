@@ -364,11 +364,7 @@ public class DeclarativeGraphCompiler {
     }
 
     private boolean detectSubgraphCycle(
-            Map<String, Object> subSpecMap, GraphReferenceLookup lookup, Set<String> visiting) {
-        if (subSpecMap == null || subSpecMap.isEmpty()) {
-            return false;
-        }
-        GraphSpec subSpec = fromMap(subSpecMap);
+            GraphSpec subSpec, GraphReferenceLookup lookup, Set<String> visiting) {
         if (subSpec == null || subSpec.slug() == null) {
             return false;
         }

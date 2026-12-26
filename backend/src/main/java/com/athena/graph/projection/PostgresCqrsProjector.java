@@ -16,7 +16,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -27,19 +26,12 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
     private final RunStepMetricMapper runStepMetricMapper;
     private final ThreadBranchMapper threadBranchMapper;
 
-    public PostgresCqrsProjector(
-            ConversationMessageViewMapper messageViewMapper,
-            ToolCallAuditMapper toolCallAuditMapper,
-            RunStepMetricMapper runStepMetricMapper) {
-        this(messageViewMapper, toolCallAuditMapper, runStepMetricMapper, null);
-    }
-
     @Autowired
     public PostgresCqrsProjector(
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             RunStepMetricMapper runStepMetricMapper,
-            @Nullable ThreadBranchMapper threadBranchMapper) {
+            ThreadBranchMapper threadBranchMapper) {
         this.messageViewMapper = Objects.requireNonNull(messageViewMapper, "messageViewMapper");
         this.toolCallAuditMapper = Objects.requireNonNull(toolCallAuditMapper, "toolCallAuditMapper");
         this.runStepMetricMapper = Objects.requireNonNull(runStepMetricMapper, "runStepMetricMapper");
@@ -82,11 +74,9 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
         }
         long branchMax = messageViewMapper.selectMaxSequenceForBranch(branchId);
         long forkBase = 0L;
-        if (threadBranchMapper != null) {
-            ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
-            if (branch != null && branch.getForkAfterSequence() != null) {
-                forkBase = branch.getForkAfterSequence();
-            }
+        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
+        if (branch != null && branch.getForkAfterSequence() != null) {
+            forkBase = branch.getForkAfterSequence();
         }
         long nextSeq = Math.max(branchMax, forkBase) + 1L;
         for (com.athena.graph.checkpoint.model.BubbledInterrupt interrupt : interrupts) {
@@ -117,7 +107,7 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
             view.setSequence(nextSeq++);
             view.setRole("INTERACTION");
             view.setStatus("PENDING");
-            view.setParts(List.of(cardPart));
+            view.setParts(List.of(MessagePart.fromMap(cardPart)));
             view.setMetadata(meta);
             view.setCreatedAt(now);
             view.setCompletedAt(null);
@@ -219,11 +209,9 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
         }
         long branchMax = messageViewMapper.selectMaxSequenceForBranch(branchId);
         long forkBase = 0L;
-        if (threadBranchMapper != null) {
-            ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
-            if (branch != null && branch.getForkAfterSequence() != null) {
-                forkBase = branch.getForkAfterSequence();
-            }
+        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
+        if (branch != null && branch.getForkAfterSequence() != null) {
+            forkBase = branch.getForkAfterSequence();
         }
         long nextSeq = Math.max(branchMax, forkBase) + 1L;
         for (CanonicalHistoryEntry entry : messages) {
@@ -242,7 +230,7 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
             view.setRole(mappedRole);
             view.setStatus("COMPLETED");
             List<Map<String, Object>> parts = resolveParts(entry);
-            view.setParts(parts);
+            view.setParts(parts.stream().map(MessagePart::fromMap).toList());
             view.setMetadata(entry.metadata());
             view.setCreatedAt(now);
             view.setCompletedAt(now);

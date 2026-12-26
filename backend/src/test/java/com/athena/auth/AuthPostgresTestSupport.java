@@ -193,7 +193,7 @@ public final class AuthPostgresTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    clock);
+                    clock, null);
         }
 
         @Bean
@@ -212,7 +212,7 @@ public final class AuthPostgresTestSupport {
                     loginRateLimiter,
                     passwordHasher,
                     properties,
-                    clock);
+                    clock, null);
         }
 
         @Bean

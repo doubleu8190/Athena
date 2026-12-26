@@ -60,7 +60,7 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
             CelExpressionEngine celEngine = new CelExpressionEngine();
             DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry();
             SpringGraphReferenceLookup lookup = new SpringGraphReferenceLookup(
-                    db.graphVersionMapper(), null, null, null);
+                    db.graphVersionMapper(), null, null, null, null, null);
             GraphVersionResolver graphVersionResolver = new GraphVersionResolver(
                     db.graphVersionMapper(), celEngine, nodeRegistry);
             StudioGraphService studioGraphService = new StudioGraphService(
@@ -72,14 +72,19 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                     celEngine,
                     nodeRegistry,
                     lookup,
-                    graphVersionResolver);
+                    graphVersionResolver,
+                    null,
+                    null,
+                    List.of());
             TimeTravelService timeTravelService = new TimeTravelService(
                     db.threadMapper(),
                     db.threadBranchMapper(),
                     db.checkpointMapper(),
                     db.checkpointBlobMapper(),
                     db.graphRunMapper(),
-                    db.conversationMessageViewMapper());
+                    db.conversationMessageViewMapper(),
+                    db.graphVersionMapper(),
+                    java.time.Clock.systemUTC());
             StudioDebugService studioDebugService = new StudioDebugService(
                     db.graphRunMapper(),
                     db.graphVersionMapper(),
@@ -195,8 +200,8 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
             assertTrue(diffRows.stream().allMatch(row -> "UNCHANGED".equals(row.get("status"))));
 
             var forkResult = studioDebugService.forkForDebug(
-                    userId, threadId, latestCk, branchId, "debug-low-risk",
-                    Map.of("risk_level", "HIGH"), null, null, false);
+                    userId, threadId, latestCk, "", branchId, "debug-low-risk",
+                    Map.of("risk_level", "HIGH"), null, null, null, false);
             assertNotNull(forkResult.branchId());
         });
     }

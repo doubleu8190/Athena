@@ -5,6 +5,8 @@ import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.CheckpointWriteEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
+import com.athena.graph.checkpoint.model.EscalationPolicy;
+import com.athena.graph.checkpoint.model.InterruptRoutingPolicy;
 import com.athena.graph.checkpoint.enums.CheckpointStatus;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
@@ -41,7 +43,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -60,53 +61,6 @@ public class LeasedCheckpointStore implements Checkpointer {
     private final ThreadMapper threadMapper;
     private final InterruptRoutingResolver routingResolver;
 
-    public LeasedCheckpointStore(
-            GraphRunMapper graphRunMapper,
-            ThreadBranchMapper threadBranchMapper,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            CheckpointWriteMapper checkpointWriteMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            TransactionTemplate transactionTemplate,
-            StateCodecRegistry codecRegistry) {
-        this(
-                graphRunMapper,
-                threadBranchMapper,
-                checkpointMapper,
-                checkpointBlobMapper,
-                checkpointWriteMapper,
-                interruptTicketMapper,
-                transactionTemplate,
-                codecRegistry,
-                CqrsProjectionHook.NOOP,
-                null,
-                null);
-    }
-
-    public LeasedCheckpointStore(
-            GraphRunMapper graphRunMapper,
-            ThreadBranchMapper threadBranchMapper,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            CheckpointWriteMapper checkpointWriteMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            TransactionTemplate transactionTemplate,
-            StateCodecRegistry codecRegistry,
-            @Nullable CqrsProjectionHook projectionHook) {
-        this(
-                graphRunMapper,
-                threadBranchMapper,
-                checkpointMapper,
-                checkpointBlobMapper,
-                checkpointWriteMapper,
-                interruptTicketMapper,
-                transactionTemplate,
-                codecRegistry,
-                projectionHook,
-                null,
-                null);
-    }
-
     @Autowired
     public LeasedCheckpointStore(
             GraphRunMapper graphRunMapper,
@@ -117,9 +71,9 @@ public class LeasedCheckpointStore implements Checkpointer {
             InterruptTicketMapper interruptTicketMapper,
             TransactionTemplate transactionTemplate,
             StateCodecRegistry codecRegistry,
-            @Nullable CqrsProjectionHook projectionHook,
-            @Nullable ThreadMapper threadMapper,
-            @Nullable InterruptRoutingResolver routingResolver) {
+            CqrsProjectionHook projectionHook,
+            ThreadMapper threadMapper,
+            InterruptRoutingResolver routingResolver) {
         this.graphRunMapper = graphRunMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.checkpointMapper = checkpointMapper;
@@ -371,10 +325,7 @@ public class LeasedCheckpointStore implements Checkpointer {
     private void insertInterruptTicket(
             String threadId, String runId, BubbledInterrupt interrupt, Instant now) {
         String initiatorId = resolveInitiatorId(threadId);
-        InterruptRoutingResolver resolver = routingResolver != null
-                ? routingResolver
-                : new InterruptRoutingResolver(null, null, null);
-        ResolvedInterruptRoute route = resolver.resolve(initiatorId, interrupt.spec());
+        ResolvedInterruptRoute route = routingResolver.resolve(initiatorId, interrupt.spec());
 
         InterruptTicketEntity ticket = new InterruptTicketEntity();
         ticket.setId(interrupt.spec().interruptId());
@@ -385,13 +336,13 @@ public class LeasedCheckpointStore implements Checkpointer {
         ticket.setTaskId(interrupt.taskId());
         ticket.setInitiatorId(initiatorId);
         ticket.setInterruptType(interrupt.spec().type());
-        ticket.setRoutingPolicy(interrupt.spec().routingPolicy());
+        ticket.setRoutingPolicy(InterruptRoutingPolicy.fromMap(interrupt.spec().routingPolicy()));
         ticket.setAssignedActorIds(route.assignedActorIds());
         ticket.setAssignedRoleIds(route.assignedRoleIds());
         ticket.setApprovalMode(route.approvalMode());
         ticket.setRequiredActorIds(route.requiredActorIds());
         ticket.setTimeoutAction(route.timeoutAction());
-        ticket.setEscalationPolicy(route.escalationPolicy());
+        ticket.setEscalationPolicy(EscalationPolicy.fromMap(route.escalationPolicy()));
         ticket.setSummaryForInitiator(route.summaryForInitiator());
         ticket.setPayload(interrupt.spec().payload());
         ticket.setEditableSchema(interrupt.spec().editableSchema());
@@ -435,11 +386,9 @@ public class LeasedCheckpointStore implements Checkpointer {
     }
 
     private String resolveInitiatorId(String threadId) {
-        if (threadMapper != null) {
-            ThreadEntity thread = threadMapper.selectById(threadId);
-            if (thread != null && thread.getOwnerId() != null && !thread.getOwnerId().isBlank()) {
-                return thread.getOwnerId();
-            }
+        ThreadEntity thread = threadMapper.selectById(threadId);
+        if (thread != null && thread.getOwnerId() != null && !thread.getOwnerId().isBlank()) {
+            return thread.getOwnerId();
         }
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.currentOptional().orElse(null);
         if (ctx != null && ctx.storeAccessContext() != null && ctx.storeAccessContext().actorId() != null) {

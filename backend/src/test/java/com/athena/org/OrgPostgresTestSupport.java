@@ -137,7 +137,7 @@ public final class OrgPostgresTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authSessionPort,
-                    clock);
+                    clock, null);
         }
     }
 

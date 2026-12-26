@@ -2,7 +2,7 @@ package com.athena.graph.middleware.tool;
 
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
-import com.athena.graph.core.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;

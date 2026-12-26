@@ -2,17 +2,15 @@ package com.athena.eval.experiment;
 
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
-import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCheckpointSnapshotEntity;
 import com.athena.eval.entity.EvalDatasetEntity;
 import com.athena.eval.entity.EvalDatasetVersionEntity;
 import com.athena.eval.entity.EvalExperimentEntity;
-import com.athena.eval.entity.ExperimentSummaryDiff;
-import com.athena.eval.entity.ExperimentSummaryDiff.VariantDiffItem;
 import com.athena.eval.entity.EvalExperimentVariantEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.entity.ExperimentSummaryDiff;
 import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.enums.EvalExperimentMode;
@@ -22,8 +20,6 @@ import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.enums.EvalTriggerSource;
 import com.athena.eval.experiment.EvalExperimentModels.AssertionValidateResponse;
 import com.athena.eval.experiment.EvalExperimentModels.BranchDiffResponse;
-import com.athena.eval.experiment.EvalExperimentModels.CaseComparisonRow;
-import com.athena.eval.experiment.EvalExperimentModels.CaseVariantOutcome;
 import com.athena.eval.experiment.EvalExperimentModels.CheckpointSampleInput;
 import com.athena.eval.experiment.EvalExperimentModels.DatasetExperimentCreateRequest;
 import com.athena.eval.experiment.EvalExperimentModels.ExperimentListResponse;
@@ -33,10 +29,8 @@ import com.athena.eval.experiment.EvalExperimentModels.ForkReplayRequest;
 import com.athena.eval.experiment.EvalExperimentModels.PairwiseJudgeRequest;
 import com.athena.eval.experiment.EvalExperimentModels.PairwiseJudgeResponse;
 import com.athena.eval.experiment.EvalExperimentModels.TrialTrajectoryResponse;
-import com.athena.eval.grader.PairwiseJudgeService;
-import com.athena.eval.experiment.EvalExperimentModels.VariantDelta;
 import com.athena.eval.experiment.EvalExperimentModels.VariantSpec;
-import com.athena.eval.experiment.EvalExperimentModels.VariantSummary;
+import com.athena.eval.grader.PairwiseJudgeService;
 import com.athena.eval.mapper.EvalCheckpointSnapshotMapper;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
@@ -59,33 +53,15 @@ import com.athena.eval.snapshot.EvalCheckpointSnapshotService;
 import com.athena.eval.snapshot.EvalSnapshotModels.CheckpointSnapshotCreateRequest;
 import com.athena.eval.snapshot.EvalSnapshotModels.CheckpointSnapshotResponse;
 import com.athena.eval.worker.EvalGraphCompatibilityValidator;
-import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
-import com.athena.graph.checkpoint.entity.CheckpointEntity;
-import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
-import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
-import com.athena.graph.checkpoint.mapper.CheckpointMapper;
-import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
-import com.athena.graph.checkpoint.model.BlobKey;
-import com.athena.graph.projection.RunStepMetricEntity;
-import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -104,13 +80,10 @@ public class EvalExperimentService {
     private final EvalCheckpointSnapshotMapper snapshotMapper;
     private final EvalCheckpointSnapshotService snapshotService;
     private final EvalGraphCompatibilityValidator compatibilityValidator;
-    private final CheckpointMapper checkpointMapper;
-    private final CheckpointBlobMapper checkpointBlobMapper;
-    private final RunStepMetricMapper stepMetricMapper;
-    private final InterruptTicketMapper interruptTicketMapper;
+    private final EvalExperimentReportService reportService;
+    private final EvalBranchDiffService branchDiffService;
     private final PairwiseJudgeService pairwiseJudgeService;
     private final Clock clock;
-    private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
 
     @Autowired
     public EvalExperimentService(
@@ -124,10 +97,8 @@ public class EvalExperimentService {
             EvalCheckpointSnapshotMapper snapshotMapper,
             EvalCheckpointSnapshotService snapshotService,
             EvalGraphCompatibilityValidator compatibilityValidator,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            RunStepMetricMapper stepMetricMapper,
-            InterruptTicketMapper interruptTicketMapper,
+            EvalExperimentReportService reportService,
+            EvalBranchDiffService branchDiffService,
             PairwiseJudgeService pairwiseJudgeService,
             Clock clock) {
         this.experimentMapper = experimentMapper;
@@ -140,10 +111,8 @@ public class EvalExperimentService {
         this.snapshotMapper = snapshotMapper;
         this.snapshotService = snapshotService;
         this.compatibilityValidator = compatibilityValidator;
-        this.checkpointMapper = checkpointMapper;
-        this.checkpointBlobMapper = checkpointBlobMapper;
-        this.stepMetricMapper = stepMetricMapper;
-        this.interruptTicketMapper = interruptTicketMapper;
+        this.reportService = reportService;
+        this.branchDiffService = branchDiffService;
         this.pairwiseJudgeService = pairwiseJudgeService;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
@@ -199,41 +168,7 @@ public class EvalExperimentService {
         version.setCreatedAt(now);
         versionMapper.insert(version);
 
-        List<EvalVersionCaseEntity> versionCases = new ArrayList<>(snapshots.size());
-        for (int i = 0; i < snapshots.size(); i++) {
-            EvalCheckpointSnapshotEntity snap = snapshots.get(i);
-            CheckpointSampleInput sample = req.samples().get(i);
-            String caseKey = blankOr(sample.caseKey(), "ckpt_" + snap.getId());
-            String title = blankOr(sample.title(), "Checkpoint S" + snap.getSuperstep() + " " + snap.getSourceCheckpointId());
-            String caseId = Ids.newId("evc");
-            EvalCasePayload payload = new EvalCasePayload(
-                    caseId,
-                    caseKey,
-                    title,
-                    "checkpoint_fork",
-                    EvalCaseSeverity.NORMAL,
-                    EvalCaseKind.CHECKPOINT_FORK,
-                    snap.getId(),
-                    ContextSetup.EMPTY,
-                    List.of(),
-                    List.of(),
-                    ApprovalPolicy.EMPTY,
-                    graders);
-            EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-            vc.setId(caseId);
-            vc.setDatasetVersionId(versionId);
-            vc.setDraftCaseId(caseId);
-            vc.setCaseKey(caseKey);
-            vc.setTitle(title);
-            vc.setCategory("checkpoint_fork");
-            vc.setSeverity(EvalCaseSeverity.NORMAL);
-            vc.setCaseKind(EvalCaseKind.CHECKPOINT_FORK);
-            vc.setCheckpointSnapshotId(snap.getId());
-            vc.setSortOrder(i);
-            vc.setPayload(payload);
-            versionCaseMapper.insert(vc);
-            versionCases.add(vc);
-        }
+        List<EvalVersionCaseEntity> versionCases = insertForkVersionCases(versionId, snapshots, req.samples(), graders);
 
         return createExperimentWithVariants(
                 actorId,
@@ -287,14 +222,13 @@ public class EvalExperimentService {
         int safeSize = Math.min(Math.max(1, pageSize), 100);
         List<EvalExperimentEntity> entities = experimentMapper.listPaged(safeSize, (safePage - 1) * safeSize);
         long total = experimentMapper.countAll();
-        List<ExperimentResponse> items = entities.stream().map(this::toExperimentResponse).toList();
+        List<ExperimentResponse> items = entities.stream().map(reportService::toExperimentResponse).toList();
         return new ExperimentListResponse(items, total, safePage, safeSize);
     }
 
     public ExperimentResponse getExperiment(AuthContext actor, String experimentId) {
         EvalAuthHelper.requireSuperAdmin(actor);
-        EvalExperimentEntity entity = requireExperiment(experimentId);
-        return toExperimentResponse(entity);
+        return reportService.toExperimentResponse(requireExperiment(experimentId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -315,7 +249,7 @@ public class EvalExperimentService {
         exp.setStatus(EvalExperimentStatus.CANCELLED);
         exp.setFinishedAt(now);
         experimentMapper.updateById(exp);
-        return toExperimentResponse(exp);
+        return reportService.toExperimentResponse(exp);
     }
 
     public void refreshExperimentSummary(String experimentId) {
@@ -327,46 +261,22 @@ public class EvalExperimentService {
             return;
         }
         List<EvalExperimentVariantEntity> variants = variantMapper.listByExperimentId(experimentId);
-        EvalExperimentStatus nextStatus = computeExperimentStatus(variants);
+        EvalExperimentStatus nextStatus = reportService.computeExperimentStatus(variants);
         exp.setStatus(nextStatus);
-        exp.setSummaryDiff(computeSummaryDiff(variants));
+        exp.setSummaryDiff(reportService.computeSummaryDiff(variants));
         if (nextStatus.isTerminal() && exp.getFinishedAt() == null) {
             exp.setFinishedAt(clock.instant());
         }
         experimentMapper.updateById(exp);
     }
 
-    private ExperimentSummaryDiff computeSummaryDiff(List<EvalExperimentVariantEntity> variants) {
-        if (variants.size() < 2) {
-            return ExperimentSummaryDiff.EMPTY;
-        }
-        List<VariantSummary> summaries = variants.stream().map(this::summarizeVariant).toList();
-        VariantSummary control = summaries.stream()
-                .filter(VariantSummary::isControl)
-                .findFirst()
-                .orElse(summaries.getFirst());
-        List<VariantDiffItem> variantDiffs = new ArrayList<>();
-        for (VariantSummary vs : summaries) {
-            if (vs.variantKey().equals(control.variantKey())) {
-                continue;
-            }
-            variantDiffs.add(new VariantDiffItem(
-                    vs.variantKey(),
-                    round4(vs.passRate() - control.passRate()),
-                    round4(vs.meanScore() - control.meanScore()),
-                    round4(vs.avgSupersteps() - control.avgSupersteps()),
-                    vs.totalCostUsd().subtract(control.totalCostUsd()).toPlainString()));
-        }
-        return new ExperimentSummaryDiff(control.variantKey(), variantDiffs);
-    }
-
     public PairwiseJudgeResponse judgeCasePairwise(
             AuthContext actor, String experimentId, String caseKey, PairwiseJudgeRequest req) {
         EvalAuthHelper.requireSuperAdmin(actor);
-        BranchDiffResponse diff = getCaseBranchDiff(
+        BranchDiffResponse diff = branchDiffService.getCaseBranchDiff(
                 actor, experimentId, caseKey, req == null ? null : req.treatmentVariantKey());
-        String ctrlReply = extractReplyFromState(loadCheckpointState(diff.controlThreadId(), diff.controlHeadCheckpointId()));
-        String treatReply = extractReplyFromState(loadCheckpointState(diff.treatmentThreadId(), diff.treatmentHeadCheckpointId()));
+        String ctrlReply = branchDiffService.extractFinalReply(diff.controlThreadId(), diff.controlHeadCheckpointId());
+        String treatReply = branchDiffService.extractFinalReply(diff.treatmentThreadId(), diff.treatmentHeadCheckpointId());
         PairwiseJudgeService.PairwiseResult result = pairwiseJudgeService.judge(
                 req == null ? null : req.judgeModelProfileId(),
                 "Case: " + caseKey,
@@ -383,385 +293,22 @@ public class EvalExperimentService {
                 result.swapped());
     }
 
-    private static String extractReplyFromState(Map<String, Object> state) {
-        Object val = state.get("final_reply");
-        if (val == null) {
-            val = state.get("output");
-        }
-        if (val == null) {
-            val = state.get("answer");
-        }
-        return val == null ? "" : String.valueOf(val);
-    }
-
-    private EvalExperimentStatus computeExperimentStatus(List<EvalExperimentVariantEntity> variants) {
-        if (variants.isEmpty()) {
-            return EvalExperimentStatus.QUEUED;
-        }
-        int completedCount = 0;
-        int failedCount = 0;
-        int cancelledCount = 0;
-        int runningCount = 0;
-        for (EvalExperimentVariantEntity v : variants) {
-            EvalRunEntity run = evalRunMapper.selectById(v.getEvalRunId());
-            EvalRunStatus st = run == null ? null : run.getStatus();
-            if (st == EvalRunStatus.COMPLETED) {
-                completedCount++;
-            } else if (st == EvalRunStatus.FAILED || st == EvalRunStatus.BUDGET_EXCEEDED) {
-                failedCount++;
-            } else if (st == EvalRunStatus.CANCELLED) {
-                cancelledCount++;
-            } else if (st == EvalRunStatus.RUNNING) {
-                runningCount++;
-            }
-        }
-        return resolveExperimentStatus(variants.size(), completedCount, failedCount, cancelledCount, runningCount);
-    }
-
-    private static EvalExperimentStatus resolveExperimentStatus(
-            int total, int completed, int failed, int cancelled, int running) {
-        if (completed == total) {
-            return EvalExperimentStatus.COMPLETED;
-        }
-        if (failed == total) {
-            return EvalExperimentStatus.FAILED;
-        }
-        if (cancelled == total) {
-            return EvalExperimentStatus.CANCELLED;
-        }
-        if (completed + failed + cancelled == total) {
-            return EvalExperimentStatus.PARTIAL_FAILED;
-        }
-        boolean anyActive = running > 0 || completed > 0 || failed > 0;
-        return anyActive ? EvalExperimentStatus.RUNNING : EvalExperimentStatus.QUEUED;
-    }
-
     public ExperimentReportResponse getExperimentReport(AuthContext actor, String experimentId) {
-        EvalAuthHelper.requireSuperAdmin(actor);
-        EvalExperimentEntity exp = requireExperiment(experimentId);
-        ExperimentResponse expResp = toExperimentResponse(exp);
-        List<EvalExperimentVariantEntity> variants = variantMapper.listByExperimentId(exp.getId());
-        if (variants.isEmpty()) {
-            return new ExperimentReportResponse(expResp, List.of(), List.of());
-        }
-        EvalExperimentVariantEntity control = variants.stream()
-                .filter(v -> Boolean.TRUE.equals(v.getIsControl()))
-                .findFirst()
-                .orElse(variants.getFirst());
-
-        Map<String, EvalVersionCaseEntity> versionCaseById = loadVersionCaseMap(exp.getDatasetVersionId());
-        Map<String, Map<String, EvalTrialEntity>> groupedTrials = groupTrialsByCaseAndVariant(variants, versionCaseById);
-
-        List<CaseComparisonRow> rows = new ArrayList<>();
-        Map<String, int[]> counters = new LinkedHashMap<>();
-        for (Map.Entry<String, Map<String, EvalTrialEntity>> entry : groupedTrials.entrySet()) {
-            rows.add(buildCaseComparisonRow(entry.getKey(), entry.getValue(), control, variants, versionCaseById, counters));
-        }
-        List<VariantDelta> deltas = buildVariantDeltas(expResp.variants(), control.getVariantKey(), counters);
-        return new ExperimentReportResponse(expResp, deltas, rows);
-    }
-
-    private Map<String, EvalVersionCaseEntity> loadVersionCaseMap(String datasetVersionId) {
-        Map<String, EvalVersionCaseEntity> map = new LinkedHashMap<>();
-        if (datasetVersionId == null) {
-            return map;
-        }
-        for (EvalVersionCaseEntity vc : versionCaseMapper.selectList(
-                new LambdaQueryWrapper<EvalVersionCaseEntity>()
-                        .eq(EvalVersionCaseEntity::getDatasetVersionId, datasetVersionId))) {
-            map.put(vc.getId(), vc);
-        }
-        return map;
-    }
-
-    private Map<String, Map<String, EvalTrialEntity>> groupTrialsByCaseAndVariant(
-            List<EvalExperimentVariantEntity> variants, Map<String, EvalVersionCaseEntity> versionCaseById) {
-        Map<String, Map<String, EvalTrialEntity>> grouped = new LinkedHashMap<>();
-        for (EvalExperimentVariantEntity v : variants) {
-            List<EvalTrialEntity> trials = evalTrialMapper.selectList(
-                    new LambdaQueryWrapper<EvalTrialEntity>()
-                            .eq(EvalTrialEntity::getEvalRunId, v.getEvalRunId())
-                            .orderByAsc(EvalTrialEntity::getTrialIndex));
-            for (EvalTrialEntity t : trials) {
-                EvalVersionCaseEntity vc = versionCaseById.get(t.getVersionCaseId());
-                String caseKey = vc != null ? vc.getCaseKey() : t.getVersionCaseId();
-                grouped.computeIfAbsent(caseKey, k -> new LinkedHashMap<>())
-                        .putIfAbsent(v.getVariantKey(), t);
-            }
-        }
-        return grouped;
-    }
-
-    private static CaseComparisonRow buildCaseComparisonRow(
-            String caseKey,
-            Map<String, EvalTrialEntity> varTrials,
-            EvalExperimentVariantEntity control,
-            List<EvalExperimentVariantEntity> variants,
-            Map<String, EvalVersionCaseEntity> versionCaseById,
-            Map<String, int[]> counters) {
-        EvalTrialEntity ctrlTrial = varTrials.get(control.getVariantKey());
-        List<String> ctrlNodes = safeNodes(ctrlTrial);
-        String title = ctrlTrial != null && versionCaseById.containsKey(ctrlTrial.getVersionCaseId())
-                ? versionCaseById.get(ctrlTrial.getVersionCaseId()).getTitle()
-                : caseKey;
-
-        Map<String, CaseVariantOutcome> outcomes = new LinkedHashMap<>();
-        String rowKind = "unchanged";
-        for (EvalExperimentVariantEntity v : variants) {
-            EvalTrialEntity t = varTrials.get(v.getVariantKey());
-            if (t == null) {
-                continue;
-            }
-            List<String> nodes = safeNodes(t);
-            List<String> added = nodes.stream().filter(n -> !ctrlNodes.contains(n)).toList();
-            List<String> removed = ctrlNodes.stream().filter(n -> !nodes.contains(n)).toList();
-            if (!v.getVariantKey().equals(control.getVariantKey())) {
-                rowKind = updateComparisonCounter(counters, v.getVariantKey(), ctrlTrial, t, added, removed, rowKind);
-            }
-            outcomes.put(v.getVariantKey(), toCaseVariantOutcome(v.getVariantKey(), t, nodes, added, removed));
-        }
-        return new CaseComparisonRow(caseKey, title, rowKind, outcomes);
-    }
-
-    private static String updateComparisonCounter(
-            Map<String, int[]> counters,
-            String variantKey,
-            EvalTrialEntity ctrlTrial,
-            EvalTrialEntity treatTrial,
-            List<String> added,
-            List<String> removed,
-            String currentKind) {
-        int[] c = counters.computeIfAbsent(variantKey, k -> new int[3]);
-        boolean ctrlPass = ctrlTrial != null && Boolean.TRUE.equals(ctrlTrial.getFinalPassed());
-        boolean treatPass = Boolean.TRUE.equals(treatTrial.getFinalPassed());
-        if (!ctrlPass && treatPass) {
-            c[0]++;
-            return "improved";
-        }
-        if (ctrlPass && !treatPass) {
-            c[1]++;
-            return "regressed";
-        }
-        c[2]++;
-        boolean diverged = !added.isEmpty() || !removed.isEmpty();
-        return diverged && "unchanged".equals(currentKind) ? "diverged" : currentKind;
-    }
-
-    private static CaseVariantOutcome toCaseVariantOutcome(
-            String variantKey, EvalTrialEntity t, List<String> nodes, List<String> added, List<String> removed) {
-        return new CaseVariantOutcome(
-                variantKey,
-                t.getId(),
-                t.getStatus() == null ? null : t.getStatus().value(),
-                t.getFinalPassed(),
-                t.getAutoScore() == null ? null : t.getAutoScore().doubleValue(),
-                t.getLatencyMs(),
-                t.getSuperstepCount() == null ? 0.0 : t.getSuperstepCount().doubleValue(),
-                t.getInputTokens(),
-                t.getOutputTokens(),
-                t.getTotalCostUsd(),
-                nodes,
-                added,
-                removed,
-                t.getBranchId(),
-                t.getThreadId(),
-                t.getHeadCheckpointId());
-    }
-
-    private static List<VariantDelta> buildVariantDeltas(
-            List<VariantSummary> summaries, String controlKey, Map<String, int[]> counters) {
-        VariantSummary ctrlSummary = summaries.stream()
-                .filter(v -> v.variantKey().equals(controlKey))
-                .findFirst()
-                .orElse(summaries.getFirst());
-        List<VariantDelta> deltas = new ArrayList<>();
-        for (VariantSummary vs : summaries) {
-            if (vs.variantKey().equals(ctrlSummary.variantKey())) {
-                continue;
-            }
-            int[] c = counters.getOrDefault(vs.variantKey(), new int[3]);
-            deltas.add(new VariantDelta(
-                    vs.variantKey(),
-                    round4(vs.passRate() - ctrlSummary.passRate()),
-                    round4(vs.meanScore() - ctrlSummary.meanScore()),
-                    vs.p50LatencyMs() - ctrlSummary.p50LatencyMs(),
-                    round4(vs.avgSupersteps() - ctrlSummary.avgSupersteps()),
-                    vs.totalCostUsd().subtract(ctrlSummary.totalCostUsd()),
-                    c[0],
-                    c[1],
-                    c[2]));
-        }
-        return deltas;
-    }
-
-    private static List<String> safeNodes(EvalTrialEntity trial) {
-        return trial == null || trial.getVisitedNodes() == null ? List.of() : trial.getVisitedNodes();
+        return reportService.getExperimentReport(actor, experimentId);
     }
 
     public BranchDiffResponse getCaseBranchDiff(
             AuthContext actor, String experimentId, String caseKey, String treatmentVariantKey) {
-        EvalAuthHelper.requireSuperAdmin(actor);
-        ExperimentReportResponse report = getExperimentReport(actor, experimentId);
-        CaseComparisonRow row = report.cases().stream()
-                .filter(c -> caseKey.equals(c.caseKey()))
-                .findFirst()
-                .orElseThrow(() -> new DomainException(HttpStatus.NOT_FOUND, "eval_case_not_found_in_experiment"));
-        VariantSummary control = report.experiment().variants().stream()
-                .filter(VariantSummary::isControl)
-                .findFirst()
-                .orElseThrow(() -> new DomainException(HttpStatus.NOT_FOUND, "eval_control_variant_missing"));
-        CaseVariantOutcome ctrlOut = row.variants().get(control.variantKey());
-        String treatKey = treatmentVariantKey;
-        if (isBlank(treatKey)) {
-            treatKey = row.variants().keySet().stream()
-                    .filter(k -> !k.equals(control.variantKey()))
-                    .findFirst()
-                    .orElse(control.variantKey());
-        }
-        CaseVariantOutcome treatOut = row.variants().get(treatKey);
-        if (ctrlOut == null || treatOut == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "eval_variant_trial_not_found");
-        }
-
-        List<String> ctrlNodes = ctrlOut.visitedNodes() == null ? List.of() : ctrlOut.visitedNodes();
-        List<String> treatNodes = treatOut.visitedNodes() == null ? List.of() : treatOut.visitedNodes();
-        List<String> added = treatNodes.stream().filter(n -> !ctrlNodes.contains(n)).toList();
-        List<String> removed = ctrlNodes.stream().filter(n -> !treatNodes.contains(n)).toList();
-        Integer firstDivergent = findFirstDivergentIndex(ctrlNodes, treatNodes);
-
-        List<Map<String, Object>> channelDiffs = computeCrossBranchChannelDiffs(
-                ctrlOut.threadId(), ctrlOut.headCheckpointId(),
-                treatOut.threadId(), treatOut.headCheckpointId());
-
-        return new BranchDiffResponse(
-                experimentId,
-                caseKey,
-                control.variantKey(),
-                treatKey,
-                ctrlOut.threadId(),
-                ctrlOut.branchId(),
-                ctrlOut.headCheckpointId(),
-                treatOut.threadId(),
-                treatOut.branchId(),
-                treatOut.headCheckpointId(),
-                ctrlNodes,
-                treatNodes,
-                added,
-                removed,
-                firstDivergent,
-                channelDiffs);
+        return branchDiffService.getCaseBranchDiff(actor, experimentId, caseKey, treatmentVariantKey);
     }
 
     public String generateExperimentMarkdownSummary(
             AuthContext actor, String experimentId, Double minPassRate, Integer maxRegressionCount) {
-        ExperimentReportResponse report = getExperimentReport(actor, experimentId);
-        StringBuilder md = new StringBuilder();
-        md.append("# Eval A/B Experiment Report: ").append(report.experiment().name()).append("\n\n");
-        md.append("- Experiment ID: `").append(report.experiment().id()).append("`\n");
-        md.append("- Mode: `").append(report.experiment().mode().value()).append("`\n");
-        md.append("- Status: `").append(report.experiment().status().value()).append("`\n\n");
-
-        md.append("## Variants Summary\n\n");
-        md.append("| Variant | Role | Pass Rate | Mean Score | Avg Supersteps | P50 Latency (ms) | Cost (USD) |\n");
-        md.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: |\n");
-        for (VariantSummary v : report.experiment().variants()) {
-            md.append("| ").append(v.label()).append(" (`").append(v.variantKey()).append("`)")
-                    .append(" | ").append(v.isControl() ? "Control" : "Treatment")
-                    .append(" | ").append(String.format("%.2f%%", v.passRate() * 100.0))
-                    .append(" | ").append(String.format("%.4f", v.meanScore()))
-                    .append(" | ").append(String.format("%.2f", v.avgSupersteps()))
-                    .append(" | ").append(v.p50LatencyMs())
-                    .append(" | $").append(v.totalCostUsd().toPlainString())
-                    .append(" |\n");
-        }
-
-        if (!report.deltas().isEmpty()) {
-            md.append("\n## Deltas vs Control\n\n");
-            md.append("| Variant | Pass Rate Δ | Mean Score Δ | Supersteps Δ | Improved | Regressed | Unchanged |\n");
-            md.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: |\n");
-            boolean gateFailed = false;
-            for (VariantDelta d : report.deltas()) {
-                md.append("| `").append(d.variantKey()).append("`")
-                        .append(" | ").append(String.format("%+.2f%%", d.passRateDelta() * 100.0))
-                        .append(" | ").append(String.format("%+.4f", d.meanScoreDelta()))
-                        .append(" | ").append(String.format("%+.2f", d.avgSuperstepsDelta()))
-                        .append(" | ").append(d.improvedCount())
-                        .append(" | ").append(d.regressedCount())
-                        .append(" | ").append(d.unchangedCount())
-                        .append(" |\n");
-                if (maxRegressionCount != null && d.regressedCount() > maxRegressionCount) {
-                    gateFailed = true;
-                }
-            }
-            if (minPassRate != null) {
-                for (VariantSummary v : report.experiment().variants()) {
-                    if (!v.isControl() && v.passRate() < minPassRate) {
-                        gateFailed = true;
-                    }
-                }
-            }
-            if (minPassRate != null || maxRegressionCount != null) {
-                md.append("\n**Gate Status**: ").append(gateFailed ? "FAILED" : "PASSED").append("\n");
-            }
-        }
-        return md.toString();
+        return reportService.generateExperimentMarkdownSummary(actor, experimentId, minPassRate, maxRegressionCount);
     }
 
     public TrialTrajectoryResponse getTrialTrajectory(AuthContext actor, String trialId) {
-        EvalAuthHelper.requireSuperAdmin(actor);
-        EvalTrialEntity trial = evalTrialMapper.selectById(trialId);
-        if (trial == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "eval_trial_not_found");
-        }
-        List<String> runIds = trial.getRunIds() == null ? List.of() : trial.getRunIds();
-        List<Map<String, Object>> checkpoints = new ArrayList<>();
-        List<Map<String, Object>> metrics = new ArrayList<>();
-        List<Map<String, Object>> interrupts = new ArrayList<>();
-        for (String runId : runIds) {
-            for (CheckpointEntity ck : checkpointMapper.listByRunId(runId)) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("checkpoint_id", ck.getCheckpointId());
-                m.put("parent_checkpoint_id", ck.getParentCheckpointId());
-                m.put("checkpoint_ns", ck.getCheckpointNs());
-                m.put("superstep", ck.getSuperstep());
-                m.put("status", ck.getStatus() == null ? null : ck.getStatus().value());
-                m.put("graph_version_id", ck.getGraphVersionId());
-                checkpoints.add(m);
-            }
-            for (RunStepMetricEntity sm : stepMetricMapper.listByRunId(runId)) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("node_id", sm.getNodeId());
-                m.put("checkpoint_ns", sm.getCheckpointNs());
-                m.put("superstep", sm.getSuperstep());
-                m.put("duration_ms", sm.getDurationMs());
-                m.put("input_tokens", sm.getInputTokens());
-                m.put("cached_input_tokens", sm.getCachedInputTokens());
-                m.put("output_tokens", sm.getOutputTokens());
-                m.put("error_code", sm.getErrorCode());
-                metrics.add(m);
-            }
-            for (InterruptTicketEntity it : interruptTicketMapper.selectByRunId(runId)) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("id", it.getId());
-                m.put("interrupt_type", it.getInterruptType() == null ? null : it.getInterruptType().name());
-                m.put("status", it.getStatus() == null ? null : it.getStatus().name());
-                m.put("resolved_by", it.getResolvedBy());
-                interrupts.add(m);
-            }
-        }
-        return new TrialTrajectoryResponse(
-                trial.getId(),
-                trial.getThreadId(),
-                trial.getBranchId(),
-                trial.getBaseCheckpointId(),
-                trial.getHeadCheckpointId(),
-                trial.getGraphVersionId(),
-                trial.getSuperstepCount() == null ? 0 : trial.getSuperstepCount(),
-                trial.getVisitedNodes() == null ? List.of() : trial.getVisitedNodes(),
-                trial.getVisitedSubgraphs() == null ? List.of() : trial.getVisitedSubgraphs(),
-                checkpoints,
-                metrics,
-                interrupts);
+        return branchDiffService.getTrialTrajectory(actor, trialId);
     }
 
     public AssertionValidateResponse validateAssertions(AuthContext actor, List<GraderSpec> graders) {
@@ -779,6 +326,49 @@ public class EvalExperimentService {
             }
         }
         return new AssertionValidateResponse(errors.isEmpty(), errors);
+    }
+
+    private List<EvalVersionCaseEntity> insertForkVersionCases(
+            String versionId,
+            List<EvalCheckpointSnapshotEntity> snapshots,
+            List<CheckpointSampleInput> samples,
+            List<GraderSpec> graders) {
+        List<EvalVersionCaseEntity> versionCases = new ArrayList<>(snapshots.size());
+        for (int i = 0; i < snapshots.size(); i++) {
+            EvalCheckpointSnapshotEntity snap = snapshots.get(i);
+            CheckpointSampleInput sample = samples.get(i);
+            String caseKey = blankOr(sample.caseKey(), "ckpt_" + snap.getId());
+            String title = blankOr(sample.title(), "Checkpoint S" + snap.getSuperstep() + " " + snap.getSourceCheckpointId());
+            String caseId = Ids.newId("evc");
+            EvalCasePayload payload = new EvalCasePayload(
+                    caseId,
+                    caseKey,
+                    title,
+                    "checkpoint_fork",
+                    EvalCaseSeverity.NORMAL,
+                    EvalCaseKind.CHECKPOINT_FORK,
+                    snap.getId(),
+                    ContextSetup.EMPTY,
+                    List.of(),
+                    List.of(),
+                    ApprovalPolicy.EMPTY,
+                    graders);
+            EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+            vc.setId(caseId);
+            vc.setDatasetVersionId(versionId);
+            vc.setDraftCaseId(caseId);
+            vc.setCaseKey(caseKey);
+            vc.setTitle(title);
+            vc.setCategory("checkpoint_fork");
+            vc.setSeverity(EvalCaseSeverity.NORMAL);
+            vc.setCaseKind(EvalCaseKind.CHECKPOINT_FORK);
+            vc.setCheckpointSnapshotId(snap.getId());
+            vc.setSortOrder(i);
+            vc.setPayload(payload);
+            versionCaseMapper.insert(vc);
+            versionCases.add(vc);
+        }
+        return versionCases;
     }
 
     private ExperimentResponse createExperimentWithVariants(
@@ -884,7 +474,7 @@ public class EvalExperimentService {
 
         exp.setControlVariantId(controlVariantId);
         experimentMapper.updateById(exp);
-        return toExperimentResponse(exp);
+        return reportService.toExperimentResponse(exp);
     }
 
     private List<EvalCheckpointSnapshotEntity> resolveOrCreateSnapshots(
@@ -915,163 +505,6 @@ public class EvalExperimentService {
         return result;
     }
 
-    private List<Map<String, Object>> computeCrossBranchChannelDiffs(
-            String ctrlThreadId, String ctrlCkptId, String treatThreadId, String treatCkptId) {
-        Map<String, Object> ctrlState = loadCheckpointState(ctrlThreadId, ctrlCkptId);
-        Map<String, Object> treatState = loadCheckpointState(treatThreadId, treatCkptId);
-        Set<String> allChannels = new LinkedHashSet<>();
-        allChannels.addAll(ctrlState.keySet());
-        allChannels.addAll(treatState.keySet());
-
-        List<Map<String, Object>> diffs = new ArrayList<>();
-        for (String channel : allChannels) {
-            Object before = ctrlState.get(channel);
-            Object after = treatState.get(channel);
-            String status;
-            if (!ctrlState.containsKey(channel)) {
-                status = "ADDED";
-            } else if (!treatState.containsKey(channel)) {
-                status = "REMOVED";
-            } else if (Objects.equals(before, after)) {
-                status = "UNCHANGED";
-            } else {
-                status = "MODIFIED";
-            }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("channel", channel);
-            item.put("status", status);
-            item.put("before", before);
-            item.put("after", after);
-            diffs.add(item);
-        }
-        return diffs;
-    }
-
-    private Map<String, Object> loadCheckpointState(String threadId, String checkpointId) {
-        if (isBlank(threadId) || isBlank(checkpointId)) {
-            return Map.of();
-        }
-        CheckpointEntity ck = checkpointMapper.selectByKey(threadId, "", checkpointId);
-        if (ck == null || ck.getChannelVersions() == null || ck.getChannelVersions().isEmpty()) {
-            return Map.of();
-        }
-        List<BlobKey> keys = ck.getChannelVersions().entrySet().stream()
-                .map(e -> new BlobKey(e.getKey(), e.getValue()))
-                .toList();
-        List<CheckpointBlobEntity> blobs = checkpointBlobMapper.selectByKeys(threadId, "", keys);
-        Map<String, Object> state = new LinkedHashMap<>();
-        for (CheckpointBlobEntity blob : blobs) {
-            if (blob.getPayloadBytes() == null) {
-                continue;
-            }
-            try {
-                state.put(blob.getChannelName(), objectMapper.readValue(blob.getPayloadBytes(), Object.class));
-            } catch (IOException ignored) {
-                state.put(blob.getChannelName(), Map.of("codec", blob.getCodec()));
-            }
-        }
-        return state;
-    }
-
-    private VariantSummary summarizeVariant(EvalExperimentVariantEntity v) {
-        EvalRunEntity run = evalRunMapper.selectById(v.getEvalRunId());
-        List<EvalTrialEntity> trials = evalTrialMapper.selectList(
-                new LambdaQueryWrapper<EvalTrialEntity>().eq(EvalTrialEntity::getEvalRunId, v.getEvalRunId()));
-        int total = trials.size();
-        int completed = 0;
-        int passed = 0;
-        double scoreSum = 0.0;
-        int scoreCount = 0;
-        long inputSum = 0L;
-        long outputSum = 0L;
-        double stepSum = 0.0;
-        BigDecimal costSum = BigDecimal.ZERO;
-        List<Long> latencies = new ArrayList<>();
-        for (EvalTrialEntity t : trials) {
-            if (t.getStatus() == EvalTrialStatus.COMPLETED) {
-                completed++;
-            }
-            if (Boolean.TRUE.equals(t.getFinalPassed())) {
-                passed++;
-            }
-            if (t.getAutoScore() != null) {
-                scoreSum += t.getAutoScore().doubleValue();
-                scoreCount++;
-            }
-            inputSum += t.getInputTokens() == null ? 0 : t.getInputTokens();
-            outputSum += t.getOutputTokens() == null ? 0 : t.getOutputTokens();
-            stepSum += t.getSuperstepCount() == null ? 0 : t.getSuperstepCount();
-            costSum = costSum.add(t.getTotalCostUsd() == null ? BigDecimal.ZERO : t.getTotalCostUsd());
-            if (t.getLatencyMs() != null) {
-                latencies.add(t.getLatencyMs());
-            }
-        }
-        Collections.sort(latencies);
-        return new VariantSummary(
-                v.getId(),
-                v.getVariantKey(),
-                v.getLabel(),
-                Boolean.TRUE.equals(v.getIsControl()),
-                v.getEvalRunId(),
-                run == null || run.getStatus() == null ? null : run.getStatus().value(),
-                v.getOverrideGraphVersionId(),
-                v.getOverrideModelProfileId(),
-                v.getOverridePromptVersionId(),
-                total,
-                completed,
-                passed,
-                total > 0 ? round4((double) passed / total) : 0.0,
-                scoreCount > 0 ? round4(scoreSum / scoreCount) : 0.0,
-                percentile(latencies, 0.50),
-                percentile(latencies, 0.95),
-                total > 0 ? round4(stepSum / total) : 0.0,
-                inputSum,
-                outputSum,
-                costSum.setScale(6, RoundingMode.HALF_UP));
-    }
-
-    private ExperimentResponse toExperimentResponse(EvalExperimentEntity exp) {
-        List<EvalExperimentVariantEntity> variants = variantMapper.listByExperimentId(exp.getId());
-        List<VariantSummary> summaries = variants.stream().map(this::summarizeVariant).toList();
-        return new ExperimentResponse(
-                exp.getId(),
-                exp.getName(),
-                exp.getDescription(),
-                exp.getMode(),
-                exp.getDatasetId(),
-                exp.getDatasetVersionId(),
-                exp.getControlVariantId(),
-                exp.getStatus(),
-                summaries,
-                toSummaryDiffMap(exp.getSummaryDiff()),
-                exp.getCreatedBy(),
-                exp.getCreatedAt(),
-                exp.getFinishedAt());
-    }
-
-    private static Map<String, Object> toSummaryDiffMap(ExperimentSummaryDiff diff) {
-        if (diff == null || diff.controlVariantKey() == null) {
-            return Map.of();
-        }
-        List<Map<String, Object>> variantMaps = diff.variants() == null
-                ? List.of()
-                : diff.variants().stream()
-                        .map(v -> {
-                            Map<String, Object> item = new LinkedHashMap<>();
-                            item.put("variant_key", v.variantKey());
-                            item.put("pass_rate_delta", v.passRateDelta());
-                            item.put("mean_score_delta", v.meanScoreDelta());
-                            item.put("avg_supersteps_delta", v.avgSuperstepsDelta());
-                            item.put("cost_delta_usd", v.costDeltaUsd());
-                            return item;
-                        })
-                        .toList();
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("control_variant_key", diff.controlVariantKey());
-        out.put("variants", variantMaps);
-        return out;
-    }
-
     private EvalExperimentEntity requireExperiment(String experimentId) {
         EvalExperimentEntity exp = experimentMapper.selectById(experimentId);
         if (exp == null) {
@@ -1084,36 +517,6 @@ public class EvalExperimentService {
         if (variants == null || variants.size() < 2) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_experiment_min_two_variants");
         }
-    }
-
-    private static Integer findFirstDivergentIndex(List<String> a, List<String> b) {
-        int min = Math.min(a.size(), b.size());
-        for (int i = 0; i < min; i++) {
-            if (!Objects.equals(a.get(i), b.get(i))) {
-                return i;
-            }
-        }
-        return a.size() == b.size() ? null : min;
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> toMap(Object obj) {
-        if (obj == null) {
-            return Map.of();
-        }
-        return objectMapper.convertValue(obj, Map.class);
-    }
-
-    private static long percentile(List<Long> sorted, double p) {
-        if (sorted.isEmpty()) {
-            return 0L;
-        }
-        int idx = Math.min(sorted.size() - 1, Math.max(0, (int) Math.ceil(sorted.size() * p) - 1));
-        return sorted.get(idx);
-    }
-
-    private static double round4(double v) {
-        return BigDecimal.valueOf(v).setScale(4, RoundingMode.HALF_UP).doubleValue();
     }
 
     private static String blankOr(String val, String fallback) {

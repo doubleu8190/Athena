@@ -1,5 +1,7 @@
 package com.athena.graph.core;
 
+import com.athena.common.policy.CapabilityPolicy;
+
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;

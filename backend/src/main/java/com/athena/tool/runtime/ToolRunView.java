@@ -1,7 +1,7 @@
 package com.athena.tool.runtime;
 
 import com.athena.common.BuiltinToolIds;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.subagent.model.SubagentModels;
 import java.util.LinkedHashSet;
 import java.util.List;

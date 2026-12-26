@@ -14,7 +14,7 @@ import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;

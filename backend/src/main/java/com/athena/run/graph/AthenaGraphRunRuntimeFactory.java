@@ -14,7 +14,7 @@ import com.athena.graph.checkpoint.mapper.ToolEffectLedgerMapper;
 import com.athena.graph.context.CompactionPolicy;
 import com.athena.graph.context.EpisodeSummarizer;
 import com.athena.graph.context.LlmEpisodeSummarizer;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphResolver;

@@ -3,7 +3,7 @@ package com.athena.graph.declarative;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.graph.checkpoint.entity.GraphVersionEntity;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;

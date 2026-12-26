@@ -231,6 +231,24 @@ class EvalForkReplayAndAbIntegrationTest {
                     ctx.mapper(EvalCaseDraftMapper.class),
                     Clock.systemUTC());
             EvalGraphCompatibilityValidator compatValidator = new EvalGraphCompatibilityValidator(resolver);
+            com.athena.eval.experiment.EvalExperimentReportService reportService =
+                    new com.athena.eval.experiment.EvalExperimentReportService(
+                            ctx.mapper(EvalExperimentMapper.class),
+                            ctx.mapper(EvalExperimentVariantMapper.class),
+                            ctx.mapper(EvalVersionCaseMapper.class),
+                            ctx.mapper(EvalRunMapper.class),
+                            ctx.mapper(EvalTrialMapper.class));
+            com.athena.graph.checkpoint.DefaultGraphCheckpointQueryPort checkpointQueryPort =
+                    new com.athena.graph.checkpoint.DefaultGraphCheckpointQueryPort(
+                            ctx.mapper(CheckpointMapper.class),
+                            ctx.mapper(CheckpointBlobMapper.class),
+                            ctx.mapper(RunStepMetricMapper.class),
+                            ctx.mapper(InterruptTicketMapper.class));
+            com.athena.eval.experiment.EvalBranchDiffService branchDiffService =
+                    new com.athena.eval.experiment.EvalBranchDiffService(
+                            ctx.mapper(EvalTrialMapper.class),
+                            reportService,
+                            checkpointQueryPort);
             EvalExperimentService experimentService = new EvalExperimentService(
                     ctx.mapper(EvalExperimentMapper.class),
                     ctx.mapper(EvalExperimentVariantMapper.class),
@@ -242,10 +260,9 @@ class EvalForkReplayAndAbIntegrationTest {
                     ctx.mapper(EvalCheckpointSnapshotMapper.class),
                     snapshotService,
                     compatValidator,
-                    ctx.mapper(CheckpointMapper.class),
-                    ctx.mapper(CheckpointBlobMapper.class),
-                    ctx.mapper(RunStepMetricMapper.class),
-                    ctx.mapper(InterruptTicketMapper.class), null,
+                    reportService,
+                    branchDiffService,
+                    null,
                     Clock.systemUTC());
 
             DomainException incompatible = assertThrows(DomainException.class, () ->

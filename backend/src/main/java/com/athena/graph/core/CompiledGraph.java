@@ -1,5 +1,7 @@
 package com.athena.graph.core;
 
+import com.athena.common.policy.CapabilityPolicy;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;

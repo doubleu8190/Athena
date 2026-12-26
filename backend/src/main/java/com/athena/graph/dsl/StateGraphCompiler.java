@@ -2,7 +2,7 @@ package com.athena.graph.dsl;
 
 import com.athena.common.Hashes;
 import com.athena.config.JacksonConfig;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ConditionalEdge;

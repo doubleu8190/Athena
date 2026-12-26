@@ -5,10 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.graph.core.CapabilityPolicy;
-import com.athena.graph.core.CapabilityPolicy.ApprovalOverrideRule;
-import com.athena.graph.core.CapabilityPolicy.DataBoundary;
-import com.athena.graph.core.CapabilityPolicy.ToolAccessQuery;
+import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.CapabilityPolicy.DataBoundary;
+import com.athena.common.policy.CapabilityPolicy.ToolAccessQuery;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;

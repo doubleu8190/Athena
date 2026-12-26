@@ -18,7 +18,7 @@ import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.core.BarrierChannel;
 import com.athena.graph.core.Command;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.EdgeRouter;
 import com.athena.graph.core.EphemeralChannel;

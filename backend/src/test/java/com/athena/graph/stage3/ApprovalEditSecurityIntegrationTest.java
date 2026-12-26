@@ -12,7 +12,7 @@ import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.checkpoint.model.NextFrontier;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalDecisionRequest;

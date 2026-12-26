@@ -4,7 +4,7 @@ import com.athena.common.BuiltinToolIds;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolRunResolver;
 import com.athena.tool.runtime.ToolRunView;

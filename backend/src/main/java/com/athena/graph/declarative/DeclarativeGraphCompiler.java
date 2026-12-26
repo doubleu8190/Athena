@@ -3,7 +3,7 @@ package com.athena.graph.declarative;
 import com.athena.common.Hashes;
 import com.athena.config.JacksonConfig;
 import com.athena.graph.core.ActionNodeDefinition;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ConditionalEdge;

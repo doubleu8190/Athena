@@ -2,7 +2,7 @@ package com.athena.graph.runtime;
 
 import com.athena.graph.checkpoint.Checkpointer;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.DynamicSubgraphNodeDefinition;

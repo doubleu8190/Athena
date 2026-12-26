@@ -1,7 +1,7 @@
 package com.athena.graph.middleware.tool;
 
-import com.athena.graph.core.CapabilityPolicy;
-import com.athena.graph.core.CapabilityPolicy.ToolAccessQuery;
+import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy.ToolAccessQuery;
 import com.athena.graph.core.NodeContext;
 import java.time.Instant;
 import java.util.Collections;

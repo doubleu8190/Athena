@@ -1,5 +1,7 @@
 package com.athena.graph.core;
 
+import com.athena.common.policy.CapabilityPolicy;
+
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.runtime.ExecutionRuntimeContext;

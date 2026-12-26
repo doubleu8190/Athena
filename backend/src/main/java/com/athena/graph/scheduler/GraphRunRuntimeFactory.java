@@ -1,7 +1,7 @@
 package com.athena.graph.scheduler;
 
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.graph.runtime.GraphStreamSink;

@@ -42,7 +42,7 @@ public final class SubagentModels {
         public static final int MAX_SUBAGENTS_PER_ROUND = 5;
         public static final int MAX_SUBAGENTS_PER_RUN = 10;
 
-        public static int resolveMaxSubagentDepth(com.athena.graph.core.CapabilityPolicy policy) {
+        public static int resolveMaxSubagentDepth(com.athena.common.policy.CapabilityPolicy policy) {
                 if (policy == null) {
                         return MAX_SUBAGENT_DEPTH;
                 }

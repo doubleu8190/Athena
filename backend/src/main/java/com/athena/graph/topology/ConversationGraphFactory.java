@@ -7,7 +7,7 @@ import com.athena.graph.context.ContextCompactionNode;
 import com.athena.graph.context.ContextProjector;
 import com.athena.graph.context.EpisodeSummarizer;
 import com.athena.graph.context.WorkingContextView;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptSignal;

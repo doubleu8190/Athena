@@ -1,6 +1,6 @@
 package com.athena.tool.runtime;
 
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.llm.client.LlmToolDefinition;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolProvider.ToolDescriptor;

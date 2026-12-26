@@ -4,7 +4,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.file.mapper.SessionFileMapper;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.middleware.tool.PolicyIntersectionInterceptor.ResourceAccessPort;
 import com.athena.graph.middleware.tool.ToolInvocation;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;

@@ -2,7 +2,7 @@ package com.athena.knowledge.service;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.KnowledgeWorkerProperties;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.store.GraphStore;
 import com.athena.graph.store.StoreAccessContext;

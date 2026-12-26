@@ -1,6 +1,6 @@
 package com.athena.graph.middleware;
 
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.GraphRecursionLimitException;
 import com.athena.graph.core.NodeOutcome;

@@ -9,7 +9,7 @@ import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.graph.context.CanonicalHistoryChannel;
 import com.athena.graph.context.CanonicalHistoryEntry;
-import com.athena.graph.core.CapabilityPolicy;
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;

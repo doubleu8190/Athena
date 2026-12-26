@@ -1,4 +1,4 @@
-package com.athena.graph.core;
+package com.athena.common.policy;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -26,8 +26,11 @@ public record CapabilityPolicy(
         List<ApprovalOverrideRule> approvalOverrides,
         DataBoundary dataBoundary) {
 
-    private static final com.athena.graph.declarative.CelExpressionEngine APPROVAL_CEL_ENGINE =
-            new com.athena.graph.declarative.CelExpressionEngine();
+    private static final ApprovalConditionEvaluator DEFAULT_CONDITION_EVALUATOR =
+            java.util.ServiceLoader.load(ApprovalConditionEvaluator.class)
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException(
+                            "No ApprovalConditionEvaluator implementation registered via ServiceLoader"));
 
     public record ApprovalOverrideRule(
             String toolPattern,
@@ -60,6 +63,11 @@ public record CapabilityPolicy(
         }
 
         public boolean matches(ToolAccessQuery query, Map<String, Object> arguments) {
+            return matches(query, arguments, DEFAULT_CONDITION_EVALUATOR);
+        }
+
+        public boolean matches(
+                ToolAccessQuery query, Map<String, Object> arguments, ApprovalConditionEvaluator evaluator) {
             if (!matchesAnyPattern(Set.of(toolPattern), query)) {
                 return false;
             }
@@ -80,7 +88,7 @@ public record CapabilityPolicy(
                 state.put("tool_id", query.toolId() == null ? "" : query.toolId());
                 state.put("function_name", query.functionName() == null ? "" : query.functionName());
                 state.put("side_effect", query.sideEffectLevel() == null ? "" : query.sideEffectLevel());
-                return APPROVAL_CEL_ENGINE.evalBoolean(conditionExpr, state, args, Map.of());
+                return evaluator.evaluate(conditionExpr, state, args);
             }
             return true;
         }

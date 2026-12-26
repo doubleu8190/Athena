@@ -5,14 +5,14 @@ import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.memory.service.MemoryService;
 import com.athena.memory.service.MemoryService.MemoryPromptSections;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.org.service.OrgService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -43,25 +43,25 @@ public class GraphContextLoader {
 
     private final SystemPromptSettingMapper systemPromptSettingMapper;
     private final SystemPromptVersionMapper systemPromptVersionMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ProjectMapper projectMapper;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final OrgService orgService;
     private final MemoryService memoryService;
 
     public GraphContextLoader(
             SystemPromptSettingMapper systemPromptSettingMapper,
             SystemPromptVersionMapper systemPromptVersionMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ProjectMapper projectMapper,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             OrgService orgService,
             MemoryService memoryService) {
         this.systemPromptSettingMapper = systemPromptSettingMapper;
         this.systemPromptVersionMapper = systemPromptVersionMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.projectMapper = projectMapper;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.orgService = orgService;
         this.memoryService = memoryService;
     }
@@ -72,7 +72,7 @@ public class GraphContextLoader {
 
         StringBuilder ref = new StringBuilder();
         SessionEntity session = run.getSessionId() != null
-                ? sessionMapper.selectById(run.getSessionId())
+                ? sessionAccessService.findById(run.getSessionId())
                 : null;
         String projectId = session != null ? session.getProjectId() : null;
         appendUserContext(ref, run.getOwnerId());
@@ -115,7 +115,7 @@ public class GraphContextLoader {
         if (ownerId == null || ownerId.isBlank()) {
             return;
         }
-        UserEntity user = userMapper.selectById(ownerId);
+        UserEntity user = userLookupService.findById(ownerId);
         if (user == null) {
             return;
         }

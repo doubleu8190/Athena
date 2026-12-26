@@ -28,7 +28,7 @@ import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -47,7 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class EvalSnapshotMaterializer {
 
     private final EvalCheckpointSnapshotMapper snapshotMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ThreadMapper threadMapper;
     private final ThreadBranchMapper threadBranchMapper;
     private final CheckpointMapper checkpointMapper;
@@ -60,7 +60,7 @@ public class EvalSnapshotMaterializer {
     @Autowired
     public EvalSnapshotMaterializer(
             EvalCheckpointSnapshotMapper snapshotMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ThreadMapper threadMapper,
             ThreadBranchMapper threadBranchMapper,
             CheckpointMapper checkpointMapper,
@@ -69,7 +69,7 @@ public class EvalSnapshotMaterializer {
             GraphRunMapper graphRunMapper,
             Clock clock) {
         this.snapshotMapper = snapshotMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.checkpointMapper = checkpointMapper;
@@ -180,7 +180,7 @@ public class EvalSnapshotMaterializer {
         session.setEvalTrialId(evalTrialId);
         session.setCreatedAt(now);
         session.setUpdatedAt(now);
-        sessionMapper.insert(session);
+        sessionAccessService.insertSession(session);
         return sessionId;
     }
 

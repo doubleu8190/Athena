@@ -129,7 +129,7 @@ public final class McpPostgresTestSupport {
                                 ResourceVisibilityGrantMapper grantMapper,
                                 Clock clock) {
                         return new AccessPolicyService(
-                                        userMapper,
+                                        new com.athena.org.service.UserLookupService(userMapper),
                                         departmentMapper,
                                         userDepartmentMapper,
                                         deptAdminScopeMapper,
@@ -154,7 +154,7 @@ public final class McpPostgresTestSupport {
                                         accessPolicyService,
                                         transportClient,
                                         new com.athena.mcp.service.McpToolDiscoveryService(toolMapper, transportClient),
-                                        new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                                        new SuperAdminSessionVerifier(authSessionMapper, new com.athena.org.service.UserLookupService(userMapper), clock),
                                         transactionTemplate,
                                         mcpProperties,
                                         clock);

@@ -1,7 +1,7 @@
 package com.athena.eval.service;
 
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
@@ -26,11 +26,11 @@ public final class EvalAuthHelper {
         return actor.user().id();
     }
 
-    public static void validateRunAsUser(UserMapper userMapper, String runAsUserId) {
+    public static void validateRunAsUser(UserLookupService userLookupService, String runAsUserId) {
         if (runAsUserId == null) {
             return;
         }
-        UserEntity user = userMapper.selectById(runAsUserId);
+        UserEntity user = userLookupService.findById(runAsUserId);
         if (user == null || user.getDeletedAt() != null || user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_run_as_user_invalid");

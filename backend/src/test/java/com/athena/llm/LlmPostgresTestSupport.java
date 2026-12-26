@@ -138,7 +138,7 @@ public final class LlmPostgresTestSupport {
                     providerMapper,
                     profileMapper,
                     driverRegistry,
-                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    new SuperAdminSessionVerifier(authSessionMapper, new com.athena.org.service.UserLookupService(userMapper), clock),
                     mcpProperties,
                     transactionManager,
                     clock);
@@ -164,7 +164,7 @@ public final class LlmPostgresTestSupport {
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
-                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    new SuperAdminSessionVerifier(authSessionMapper, new com.athena.org.service.UserLookupService(userMapper), clock),
                     mcpProperties,
                     llmProperties,
                     clock);

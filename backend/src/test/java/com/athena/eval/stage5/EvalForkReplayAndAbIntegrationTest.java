@@ -314,7 +314,7 @@ class EvalForkReplayAndAbIntegrationTest {
                     ctx.mapper(EvalCheckpointSnapshotMapper.class),
                     new EvalSnapshotMaterializer(
                             ctx.mapper(EvalCheckpointSnapshotMapper.class),
-                            ctx.mapper(SessionMapper.class),
+                            new com.athena.session.service.SessionAccessService(ctx.mapper(SessionMapper.class)),
                             ctx.mapper(ThreadMapper.class),
                             ctx.mapper(ThreadBranchMapper.class),
                             ctx.mapper(CheckpointMapper.class),

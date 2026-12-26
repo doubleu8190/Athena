@@ -14,7 +14,7 @@ import com.athena.access.service.UserAccessSnapshotStore.SnapshotCacheStats;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Clock;
@@ -61,14 +61,14 @@ public class AccessPolicyService {
     }
 
     public AccessPolicyService(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
             ResourceVisibilityGrantMapper grantMapper,
             Clock clock) {
         this(
-                userMapper,
+                userLookupService,
                 departmentMapper,
                 userDepartmentMapper,
                 deptAdminScopeMapper,
@@ -83,7 +83,7 @@ public class AccessPolicyService {
     }
 
     public AccessPolicyService(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
@@ -92,14 +92,14 @@ public class AccessPolicyService {
             ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this(
                 new UserAccessSnapshotStore(
-                        userMapper,
+                        userLookupService,
                         departmentMapper,
                         userDepartmentMapper,
                         deptAdminScopeMapper,
                         clock,
                         redisTemplateProvider),
                 new VisibilityGrantService(
-                        userMapper,
+                        userLookupService,
                         departmentMapper,
                         userDepartmentMapper,
                         grantMapper,
@@ -107,7 +107,7 @@ public class AccessPolicyService {
     }
 
     AccessPolicyService(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
@@ -117,14 +117,14 @@ public class AccessPolicyService {
             BiConsumer<String, String> evictionPublisher) {
         this(
                 new UserAccessSnapshotStore(
-                        userMapper,
+                        userLookupService,
                         departmentMapper,
                         userDepartmentMapper,
                         deptAdminScopeMapper,
                         snapshotCache,
                         evictionPublisher),
                 new VisibilityGrantService(
-                        userMapper,
+                        userLookupService,
                         departmentMapper,
                         userDepartmentMapper,
                         grantMapper,

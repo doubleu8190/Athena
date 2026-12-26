@@ -29,7 +29,7 @@ import com.athena.message.model.MessageModels;
 import com.athena.security.model.AuthContext;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Instant;
@@ -55,7 +55,7 @@ public class EvalSessionImportService {
 
     private final EvalDatasetService datasetService;
     private final EvalCaseDraftMapper caseDraftMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ConversationMessageViewMapper messageMapper;
     private final ToolCallAuditMapper toolCallMapper;
     private final Clock clock;
@@ -64,13 +64,13 @@ public class EvalSessionImportService {
     public EvalSessionImportService(
             EvalDatasetService datasetService,
             EvalCaseDraftMapper caseDraftMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ConversationMessageViewMapper messageMapper,
             ToolCallAuditMapper toolCallMapper,
             Clock clock) {
         this.datasetService = datasetService;
         this.caseDraftMapper = caseDraftMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.clock = clock;
@@ -215,7 +215,7 @@ public class EvalSessionImportService {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_import_invalid");
         }
-        SessionEntity session = sessionMapper.selectById(rawSessionId.trim());
+        SessionEntity session = sessionAccessService.findById(rawSessionId.trim());
         if (session == null || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }

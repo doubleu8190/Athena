@@ -75,7 +75,7 @@ class UserMemoryControllerTest {
                 Clock clock) {
             com.athena.memory.service.MemoryRepository repo =
                     new com.athena.memory.service.MemoryRepository(
-                            memoryMapper, profileMapper, userMapper, projectMapper);
+                            memoryMapper, profileMapper, new com.athena.org.service.UserLookupService(userMapper), projectMapper);
             com.athena.memory.service.MemoryGraphStoreSync sync =
                     new com.athena.memory.service.MemoryGraphStoreSync(null, repo);
             com.athena.memory.service.MemoryRetrievalService retrieval =

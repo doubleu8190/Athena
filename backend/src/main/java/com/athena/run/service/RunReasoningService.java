@@ -5,7 +5,7 @@ import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -16,15 +16,15 @@ public class RunReasoningService {
 
     private final GraphRunMapper graphRunMapper;
     private final RunStepMetricMapper stepMetricMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
 
     public RunReasoningService(
             GraphRunMapper graphRunMapper,
             RunStepMetricMapper stepMetricMapper,
-            SessionMapper sessionMapper) {
+            SessionAccessService sessionAccessService) {
         this.graphRunMapper = graphRunMapper;
         this.stepMetricMapper = stepMetricMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
     }
 
     public ReasoningPage listRounds(
@@ -33,7 +33,7 @@ public class RunReasoningService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_reasoning_query_invalid");
         }
         GraphRunEntity run = graphRunMapper.selectById(runId);
-        SessionEntity session = sessionMapper.selectById(sessionId);
+        SessionEntity session = sessionAccessService.findById(sessionId);
         if (run == null
                 || !sessionId.equals(run.getSessionId())
                 || !ownerId.equals(run.getOwnerId())

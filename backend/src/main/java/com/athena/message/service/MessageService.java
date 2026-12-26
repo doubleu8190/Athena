@@ -7,10 +7,8 @@ import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.message.model.MessageModels.ConversationMessageListResponse;
 import com.athena.message.model.MessageModels.ConversationMessageResponse;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -30,18 +28,18 @@ public class MessageService {
     private final ConversationMessageViewMapper messageViewMapper;
     private final ThreadMapper threadMapper;
     private final RunStepMetricMapper stepMetricMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
 
     @Autowired
     public MessageService(
             ConversationMessageViewMapper messageViewMapper,
             ThreadMapper threadMapper,
             RunStepMetricMapper stepMetricMapper,
-            SessionMapper sessionMapper) {
+            SessionAccessService sessionAccessService) {
         this.messageViewMapper = messageViewMapper;
         this.threadMapper = threadMapper;
         this.stepMetricMapper = stepMetricMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
     }
 
     public ConversationMessageListResponse listConversation(
@@ -55,14 +53,7 @@ public class MessageService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_before_sequence");
         }
 
-        SessionEntity visibleSession = sessionMapper.selectOne(
-                new LambdaQueryWrapper<SessionEntity>()
-                        .eq(SessionEntity::getId, sessionId)
-                        .eq(SessionEntity::getOwnerId, viewerId)
-                        .isNull(SessionEntity::getDeletedAt));
-        if (visibleSession == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
-        }
+        sessionAccessService.requireVisibleSession(sessionId, viewerId);
 
         ThreadEntity thread = threadMapper.selectBySessionId(sessionId);
         if (thread == null || thread.getActiveBranchId() == null) {

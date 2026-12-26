@@ -16,7 +16,7 @@ import com.athena.preference.enums.UserMemorySource;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.storage.ObjectStorageService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.io.InputStream;
@@ -34,7 +34,7 @@ public class EvalTrialFixtureManager {
 
     private static final Logger log = LoggerFactory.getLogger(EvalTrialFixtureManager.class);
 
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final SessionFileMapper sessionFileMapper;
     private final UserMemoryMapper userMemoryMapper;
     private final EvalTrialMapper evalTrialMapper;
@@ -44,14 +44,14 @@ public class EvalTrialFixtureManager {
 
     @Autowired
     public EvalTrialFixtureManager(
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             SessionFileMapper sessionFileMapper,
             UserMemoryMapper userMemoryMapper,
             EvalTrialMapper evalTrialMapper,
             ObjectStorageService objectStorageService,
             MemoryService memoryService,
             Clock clock) {
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.sessionFileMapper = sessionFileMapper;
         this.userMemoryMapper = userMemoryMapper;
         this.evalTrialMapper = evalTrialMapper;
@@ -75,7 +75,7 @@ public class EvalTrialFixtureManager {
         session.setEvalTrialId(trial.getId());
         session.setCreatedAt(now);
         session.setUpdatedAt(now);
-        sessionMapper.insert(session);
+        sessionAccessService.insertSession(session);
 
         trial.setSessionId(session.getId());
         evalTrialMapper.updateById(trial);

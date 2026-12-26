@@ -2,7 +2,7 @@ package com.athena.memory.service;
 
 import com.athena.memory.model.MemoryModels;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.entity.UserWorkProfileEntity;
 import com.athena.preference.enums.MemoryCategory;
@@ -32,18 +32,18 @@ public class MemoryRepository {
 
     private final UserMemoryMapper memoryMapper;
     private final UserWorkProfileMapper profileMapper;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final ProjectMapper projectMapper;
 
     @Autowired
     public MemoryRepository(
             UserMemoryMapper memoryMapper,
             UserWorkProfileMapper profileMapper,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             ProjectMapper projectMapper) {
         this.memoryMapper = memoryMapper;
         this.profileMapper = profileMapper;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.projectMapper = projectMapper;
     }
 
@@ -163,7 +163,7 @@ public class MemoryRepository {
 
     public void lockUserForMemoryWrite(String userId) {
         // 锁定用户行，串行化同一用户的配额校验与精确去重写入
-        UserEntity lockedUser = userMapper.selectByIdForUpdate(userId);
+        UserEntity lockedUser = userLookupService.lockByIdForUpdate(userId);
         if (lockedUser == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "user_not_found");
         }

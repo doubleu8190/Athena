@@ -2,7 +2,7 @@ package com.athena.preference.service;
 
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.preference.entity.UserWorkProfileEntity;
 import com.athena.preference.mapper.UserWorkProfileMapper;
 import com.athena.preference.model.PreferenceModels;
@@ -21,15 +21,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class PreferenceService {
 
     private final UserWorkProfileMapper profileMapper;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final Clock clock;
 
     public PreferenceService(
             UserWorkProfileMapper profileMapper,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             Clock clock) {
         this.profileMapper = profileMapper;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.clock = clock;
     }
 
@@ -58,7 +58,7 @@ public class PreferenceService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_enabled_invalid");
         }
         // 锁定用户行，串行化同一用户的偏好 upsert 与显式记忆并发写入
-        UserEntity lockedUser = userMapper.selectByIdForUpdate(userId);
+        UserEntity lockedUser = userLookupService.lockByIdForUpdate(userId);
         if (lockedUser == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "user_not_found");
         }

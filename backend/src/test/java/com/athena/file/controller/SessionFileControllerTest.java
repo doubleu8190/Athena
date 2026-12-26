@@ -187,7 +187,7 @@ class SessionFileControllerTest {
                     SessionFileService brokenStorageService =
                             new SessionFileService(
                                     ctx.sessionFileMapper(),
-                                    ctx.sessionMapper(),
+                                    new com.athena.session.service.SessionAccessService(ctx.sessionMapper()),
                                     brokenStorage,
                                     ctx.transactionTemplate(),
                                     new com.athena.file.service.SessionFileTextReader(brokenStorage),

@@ -42,7 +42,7 @@ import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
 import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
@@ -63,7 +63,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RunService {
 
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ThreadMapper threadMapper;
     private final ThreadBranchMapper threadBranchMapper;
     private final GraphRunMapper graphRunMapper;
@@ -79,7 +79,7 @@ public class RunService {
 
     @Autowired
     public RunService(
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ThreadMapper threadMapper,
             ThreadBranchMapper threadBranchMapper,
             GraphRunMapper graphRunMapper,
@@ -92,7 +92,7 @@ public class RunService {
             TimeTravelService timeTravelService,
             RunQueryService runQueryService,
             Clock clock) {
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.graphRunMapper = graphRunMapper;
@@ -170,7 +170,7 @@ public class RunService {
         if (req == null || req.requestId() == null || req.requestId().isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_request_id_required");
         }
-        SessionEntity session = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
+        SessionEntity session = sessionAccessService.lockActiveByIdAndOwnerForUpdate(sessionId, ownerId);
         if (session == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
@@ -445,7 +445,7 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_text_invalid");
         }
 
-        SessionEntity session = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
+        SessionEntity session = sessionAccessService.lockActiveByIdAndOwnerForUpdate(sessionId, ownerId);
         if (session == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
@@ -618,7 +618,7 @@ public class RunService {
     }
 
     private SessionEntity requireVisibleSession(String sessionId, String ownerId) {
-        SessionEntity session = sessionMapper.selectById(sessionId);
+        SessionEntity session = sessionAccessService.findById(sessionId);
         if (session == null || !ownerId.equals(session.getOwnerId()) || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }

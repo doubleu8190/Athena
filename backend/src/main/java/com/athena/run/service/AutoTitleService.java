@@ -8,7 +8,7 @@ import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRequest;
 import com.athena.llm.client.LlmRole;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,17 +41,17 @@ public class AutoTitleService {
     private static final String SURROUNDING_QUOTES = "\"'`“”‘’「」『』《》〈〉【】";
     private static final String TRAILING_PUNCTUATION = "。，、；：！？.,;:!?…—-";
 
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ModelProfileService modelProfileService;
     private final LlmClient llmClient;
     private final Semaphore generationSlots = new Semaphore(MAX_CONCURRENT_GENERATIONS);
     private final Set<String> inFlightSessions = ConcurrentHashMap.newKeySet();
 
     public AutoTitleService(
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ModelProfileService modelProfileService,
             LlmClient llmClient) {
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
     }
@@ -104,7 +104,7 @@ public class AutoTitleService {
         if (ownerId == null || sessionId == null || userText == null || userText.isBlank()) {
             return;
         }
-        SessionEntity session = sessionMapper.selectById(sessionId);
+        SessionEntity session = sessionAccessService.findById(sessionId);
         if (session == null
                 || !ownerId.equals(session.getOwnerId())
                 || session.getDeletedAt() != null
@@ -143,7 +143,7 @@ public class AutoTitleService {
         }
 
         // 条件更新：仅在 title IS NULL AND deleted_at IS NULL 时写入，绝不覆盖用户手工标题
-        sessionMapper.setTitleIfEmpty(ownerId, sessionId, title);
+        sessionAccessService.setTitleIfEmpty(ownerId, sessionId, title);
     }
 
     public static String buildAutoTitleUserPrompt(String excerpt) {

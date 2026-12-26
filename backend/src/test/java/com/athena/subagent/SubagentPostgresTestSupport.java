@@ -106,7 +106,7 @@ public final class SubagentPostgresTestSupport {
                 ResourceVisibilityGrantMapper grantMapper,
                 Clock clock) {
             return new AccessPolicyService(
-                    userMapper,
+                    new com.athena.org.service.UserLookupService(userMapper),
                     departmentMapper,
                     userDepartmentMapper,
                     deptAdminScopeMapper,

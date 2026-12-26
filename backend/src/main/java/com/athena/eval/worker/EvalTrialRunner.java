@@ -36,7 +36,7 @@ import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.scheduler.GraphRunScheduler;
 import com.athena.message.model.MessageModels;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
@@ -75,7 +75,7 @@ public class EvalTrialRunner {
     private final EvalProperties evalProperties;
     private final Clock clock;
     private final EvalInterruptHandler interrupts;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final com.athena.run.service.RunService runService;
     private final EvalForkReplayExecutor forkReplayExecutor;
     private final GraphTrialEvidenceCollector evidenceCollector;
@@ -97,7 +97,7 @@ public class EvalTrialRunner {
             EvalProperties evalProperties,
             Clock clock,
             EvalInterruptHandler interrupts,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             EvalForkReplayExecutor forkReplayExecutor,
             GraphTrialEvidenceCollector evidenceCollector) {
         this.evalRunMapper = evalRunMapper;
@@ -114,7 +114,7 @@ public class EvalTrialRunner {
         this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
         this.interrupts = interrupts;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.forkReplayExecutor = forkReplayExecutor;
         this.evidenceCollector = evidenceCollector;
     }
@@ -218,7 +218,7 @@ public class EvalTrialRunner {
                 ? payload.contextSetup().runAsUserId()
                 : overrides.runAsUserId();
         if (effectiveRunAs != null) {
-            EvalAuthHelper.validateRunAsUser(userMapper, effectiveRunAs);
+            EvalAuthHelper.validateRunAsUser(userLookupService, effectiveRunAs);
         }
         String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
         int timeoutSeconds = resolveTrialTimeoutSeconds(budget);
@@ -282,7 +282,7 @@ public class EvalTrialRunner {
                 ? contextSetup.runAsUserId()
                 : overrides.runAsUserId();
         if (effectiveRunAs != null) {
-            EvalAuthHelper.validateRunAsUser(userMapper, effectiveRunAs);
+            EvalAuthHelper.validateRunAsUser(userLookupService, effectiveRunAs);
         }
         String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
         String sessionId = fixtureManager.createEvalSession(trial, ownerId, contextSetup.projectId(), versionCase);

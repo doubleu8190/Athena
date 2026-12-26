@@ -357,7 +357,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 runtimeFactory);
 
         env.runService = new RunService(
-                sessionMapper,
+                new com.athena.session.service.SessionAccessService(sessionMapper),
                 threadMapper,
                 threadBranchMapper,
                 graphRunMapper,
@@ -376,7 +376,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                         artifactStore),
                 Clock.systemUTC());
         env.streamService = new RunStreamService(
-                sessionMapper,
+                new com.athena.session.service.SessionAccessService(sessionMapper),
                 graphRunMapper,
                 ticketMapper,
                 null,

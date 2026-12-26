@@ -239,7 +239,7 @@ final class Stage3PostgresTestSupport {
                     interruptTicketActionMapper,
                     graphRunMapper,
                     routingResolver,
-                    userMapper,
+                    new com.athena.org.service.UserLookupService(userMapper),
                     null,
                     Clock.systemUTC());
             InterruptTimeoutScheduler timeoutScheduler =

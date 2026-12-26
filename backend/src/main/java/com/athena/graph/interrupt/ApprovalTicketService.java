@@ -20,7 +20,7 @@ import com.athena.graph.interrupt.ApprovalModels.ApprovalInboxResponse;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalTicketDetail;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalTicketSummary;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -46,7 +46,7 @@ public class ApprovalTicketService {
     private final InterruptTicketActionMapper actionMapper;
     private final GraphRunMapper graphRunMapper;
     private final InterruptRoutingResolver routingResolver;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final RunStreamNotifier runStreamNotifier;
     private final Clock clock;
 
@@ -56,14 +56,14 @@ public class ApprovalTicketService {
             InterruptTicketActionMapper actionMapper,
             GraphRunMapper graphRunMapper,
             InterruptRoutingResolver routingResolver,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             RunStreamNotifier runStreamNotifier) {
         this(
                 ticketMapper,
                 actionMapper,
                 graphRunMapper,
                 routingResolver,
-                userMapper,
+                userLookupService,
                 runStreamNotifier,
                 Clock.systemUTC());
     }
@@ -73,14 +73,14 @@ public class ApprovalTicketService {
             InterruptTicketActionMapper actionMapper,
             GraphRunMapper graphRunMapper,
             InterruptRoutingResolver routingResolver,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             RunStreamNotifier runStreamNotifier,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.actionMapper = actionMapper;
         this.graphRunMapper = graphRunMapper;
         this.routingResolver = routingResolver;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.runStreamNotifier = runStreamNotifier;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
@@ -232,7 +232,7 @@ public class ApprovalTicketService {
         if (targetActorId.isEmpty()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "reassign_target_required");
         }
-        UserEntity targetUser = userMapper.selectById(targetActorId);
+        UserEntity targetUser = userLookupService.findById(targetActorId);
         if (targetUser == null || targetUser.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "reassign_target_not_found");
         }

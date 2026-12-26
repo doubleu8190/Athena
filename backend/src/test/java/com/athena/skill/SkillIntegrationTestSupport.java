@@ -163,7 +163,7 @@ public final class SkillIntegrationTestSupport {
                 ResourceVisibilityGrantMapper grantMapper,
                 Clock clock) {
             return new AccessPolicyService(
-                    userMapper,
+                    new com.athena.org.service.UserLookupService(userMapper),
                     departmentMapper,
                     userDepartmentMapper,
                     deptAdminScopeMapper,
@@ -180,7 +180,7 @@ public final class SkillIntegrationTestSupport {
                 Clock clock) {
             return new SessionFileService(
                     sessionFileMapper,
-                    sessionMapper,
+                    new com.athena.session.service.SessionAccessService(sessionMapper),
                     objectStorageService,
                     transactionTemplate,
                     new com.athena.file.service.SessionFileTextReader(objectStorageService),

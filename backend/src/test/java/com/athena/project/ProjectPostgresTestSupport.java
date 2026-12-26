@@ -160,7 +160,12 @@ public final class ProjectPostgresTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
+            return new ProjectService(
+                    projectMapper,
+                    new com.athena.session.service.SessionAccessService(sessionMapper),
+                    clock,
+                    eventPublisher,
+                    null);
         }
     }
 
@@ -184,7 +189,12 @@ public final class ProjectPostgresTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
+            return new ProjectService(
+                    projectMapper,
+                    new com.athena.session.service.SessionAccessService(sessionMapper),
+                    clock,
+                    eventPublisher,
+                    null);
         }
 
         @Bean
@@ -197,7 +207,7 @@ public final class ProjectPostgresTestSupport {
                 Clock clock) {
             com.athena.memory.service.MemoryRepository repo =
                     new com.athena.memory.service.MemoryRepository(
-                            memoryMapper, profileMapper, userMapper, projectMapper);
+                            memoryMapper, profileMapper, new com.athena.org.service.UserLookupService(userMapper), projectMapper);
             com.athena.memory.service.MemoryGraphStoreSync sync =
                     new com.athena.memory.service.MemoryGraphStoreSync(null, repo);
             com.athena.memory.service.MemoryRetrievalService retrieval =

@@ -2,7 +2,7 @@ package com.athena.auth.service;
 
 import com.athena.auth.entity.AuthSessionUserEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
@@ -22,7 +22,7 @@ public class SuperAdminSessionVerifier {
     private final Clock clock;
 
     public SuperAdminSessionVerifier(
-            AuthSessionMapper authSessionMapper, UserMapper userMapper, Clock clock) {
+            AuthSessionMapper authSessionMapper, UserLookupService userLookupService, Clock clock) {
         this.authSessionMapper = authSessionMapper;
         this.clock = clock;
     }

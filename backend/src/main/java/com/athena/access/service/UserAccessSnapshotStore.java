@@ -9,7 +9,7 @@ import com.athena.org.enums.DepartmentStatus;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -56,7 +56,7 @@ public class UserAccessSnapshotStore {
 
     private static final Logger log = LoggerFactory.getLogger(UserAccessSnapshotStore.class);
 
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final DepartmentMapper departmentMapper;
     private final UserDepartmentMapper userDepartmentMapper;
     private final DeptAdminScopeMapper deptAdminScopeMapper;
@@ -65,14 +65,14 @@ public class UserAccessSnapshotStore {
 
     @Autowired
     public UserAccessSnapshotStore(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
             Clock clock,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this(
-                userMapper,
+                userLookupService,
                 departmentMapper,
                 userDepartmentMapper,
                 deptAdminScopeMapper,
@@ -86,13 +86,13 @@ public class UserAccessSnapshotStore {
     }
 
     UserAccessSnapshotStore(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
             SnapshotCache snapshotCache,
             BiConsumer<String, String> evictionPublisher) {
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
         this.deptAdminScopeMapper = deptAdminScopeMapper;
@@ -181,10 +181,7 @@ public class UserAccessSnapshotStore {
 
     @SuppressWarnings("null")
     private UserAccessSnapshot loadUserSnapshotFromDb(String normalizedUserId) {
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, normalizedUserId)
-                        .isNull(UserEntity::getDeletedAt));
+        UserEntity user = userLookupService.findActiveById(normalizedUserId);
         if (user == null) {
             return null;
         }

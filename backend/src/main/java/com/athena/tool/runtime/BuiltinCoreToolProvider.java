@@ -10,7 +10,7 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import java.util.ArrayList;
@@ -255,7 +255,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
   }
 
   private final BuiltinToolExecutor builtinToolExecutor;
-  private final SessionMapper sessionMapper;
+  private final SessionAccessService sessionAccessService;
   private final ToolArgumentsValidator argumentsValidator;
   private final ToolRetryExecutor retryExecutor;
   private final ToolProperties toolProperties;
@@ -263,12 +263,12 @@ public class BuiltinCoreToolProvider implements ToolProvider {
   @Autowired
   public BuiltinCoreToolProvider(
       BuiltinToolExecutor builtinToolExecutor,
-      SessionMapper sessionMapper,
+      SessionAccessService sessionAccessService,
       ToolArgumentsValidator argumentsValidator,
       ToolRetryExecutor retryExecutor,
       ToolProperties toolProperties) {
     this.builtinToolExecutor = builtinToolExecutor;
-    this.sessionMapper = sessionMapper;
+    this.sessionAccessService = sessionAccessService;
     this.argumentsValidator = argumentsValidator;
     this.retryExecutor = retryExecutor;
     this.toolProperties = toolProperties != null ? toolProperties : ToolProperties.defaults();
@@ -382,7 +382,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
       boolean allowRetry,
       ToolExecutionContext execCtx,
       Map<String, Object> args) {
-    SessionEntity session = execCtx.sessionId() != null ? sessionMapper.selectById(execCtx.sessionId())
+    SessionEntity session = execCtx.sessionId() != null ? sessionAccessService.findById(execCtx.sessionId())
         : null;
     // 保留 knowledgeBaseIds 的 null（未显式指定 -> 默认检索企业/部门库）与 []（显式跳过检索）语义
     BuiltinExecutionContext builtinCtx = new BuiltinExecutionContext(

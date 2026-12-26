@@ -4,7 +4,7 @@ import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserStatus;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -56,7 +56,7 @@ public class McpIdentityArgumentBinder {
     private static final String POLICY_REJECT = "reject";
     private static final String POLICY_OVERRIDE = "override";
 
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final SecurityProperties securityProperties;
 
     public record BindResult(
@@ -84,8 +84,8 @@ public class McpIdentityArgumentBinder {
     }
 
     @Autowired
-    public McpIdentityArgumentBinder(UserMapper userMapper, SecurityProperties securityProperties) {
-        this.userMapper = userMapper;
+    public McpIdentityArgumentBinder(UserLookupService userLookupService, SecurityProperties securityProperties) {
+        this.userLookupService = userLookupService;
         this.securityProperties = securityProperties != null ? securityProperties : SecurityProperties.defaults();
     }
 
@@ -242,7 +242,7 @@ public class McpIdentityArgumentBinder {
     }
 
     private Optional<UserEntity> loadActiveUser(String ownerId) {
-        UserEntity user = userMapper.selectById(ownerId);
+        UserEntity user = userLookupService.findById(ownerId);
         if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
             return Optional.empty();
         }

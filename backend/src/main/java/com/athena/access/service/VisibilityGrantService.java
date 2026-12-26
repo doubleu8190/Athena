@@ -18,9 +18,8 @@ import com.athena.org.entity.UserEntity;
 import com.athena.org.enums.DepartmentStatus;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.security.enums.UserRole;
-import com.athena.security.enums.UserStatus;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
@@ -44,19 +43,19 @@ public class VisibilityGrantService {
 
     private static final int GRANT_WRITE_BATCH_SIZE = 200;
 
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final DepartmentMapper departmentMapper;
     private final UserDepartmentMapper userDepartmentMapper;
     private final ResourceVisibilityGrantMapper grantMapper;
     private final Clock clock;
 
     public VisibilityGrantService(
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             ResourceVisibilityGrantMapper grantMapper,
             Clock clock) {
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
         this.grantMapper = grantMapper;
@@ -192,26 +191,8 @@ public class VisibilityGrantService {
             return List.of();
         }
         int safeLimit = Math.min(50, Math.max(1, limit));
-        LambdaQueryWrapper<UserEntity> qw = new LambdaQueryWrapper<UserEntity>()
-                .isNull(UserEntity::getDeletedAt)
-                .eq(UserEntity::getStatus, UserStatus.ACTIVE);
-        if (allowedUserIds != null) {
-            qw.in(UserEntity::getId, allowedUserIds);
-        }
         String keyword = query != null ? query.trim() : "";
-        if (!keyword.isEmpty()) {
-            qw.and(w -> w.like(UserEntity::getDisplayName, keyword)
-                    .or()
-                    .like(UserEntity::getEmail, keyword)
-                    .or()
-                    .like(UserEntity::getEmployeeNo, keyword)
-                    .or()
-                    .like(UserEntity::getId, keyword));
-        }
-        qw.orderByAsc(UserEntity::getDisplayName)
-                .orderByAsc(UserEntity::getId)
-                .last("LIMIT " + safeLimit);
-        List<UserEntity> users = userMapper.selectList(qw);
+        List<UserEntity> users = userLookupService.searchGrantableActiveUsers(allowedUserIds, keyword, safeLimit);
         return users.isEmpty() ? List.of() : toGrantableUserDtos(users);
     }
 
@@ -428,9 +409,7 @@ public class VisibilityGrantService {
         if (userIds.isEmpty()) {
             return grants;
         }
-        List<UserEntity> users = userMapper.selectList(
-                new LambdaQueryWrapper<UserEntity>()
-                        .in(UserEntity::getId, userIds));
+        List<UserEntity> users = userLookupService.findByIds(userIds);
         Map<String, UserEntity> byId = new HashMap<>(users.size());
         for (UserEntity user : users) {
             byId.put(user.getId(), user);
@@ -524,15 +503,7 @@ public class VisibilityGrantService {
         if (userIdsToCheck.isEmpty()) {
             return;
         }
-        List<UserEntity> users = userMapper.selectList(
-                new LambdaQueryWrapper<UserEntity>()
-                        .in(UserEntity::getId, userIdsToCheck)
-                        .isNull(UserEntity::getDeletedAt)
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE));
-        Set<String> activeUserIds = new HashSet<>(users.size());
-        for (UserEntity user : users) {
-            activeUserIds.add(user.getId());
-        }
+        Set<String> activeUserIds = userLookupService.findActiveUserIds(userIdsToCheck);
         for (String userId : userIdsToCheck) {
             if (!activeUserIds.contains(userId)) {
                 throw new DomainException(

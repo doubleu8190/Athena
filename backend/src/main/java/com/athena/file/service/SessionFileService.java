@@ -14,7 +14,7 @@ import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -120,7 +120,7 @@ public class SessionFileService {
     private static final ObjectMapper JSON_VALIDATOR = JacksonConfig.sharedJsonMapper();
 
     private final SessionFileMapper sessionFileMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final ObjectStorageService objectStorageService;
     private final TransactionTemplate transactionTemplate;
     private final SessionFileTextReader textReader;
@@ -129,13 +129,13 @@ public class SessionFileService {
     @Autowired
     public SessionFileService(
             SessionFileMapper sessionFileMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             ObjectStorageService objectStorageService,
             TransactionTemplate transactionTemplate,
             SessionFileTextReader textReader,
             Clock clock) {
         this.sessionFileMapper = sessionFileMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.objectStorageService = objectStorageService;
         this.transactionTemplate = transactionTemplate;
         this.textReader = textReader;
@@ -435,18 +435,11 @@ public class SessionFileService {
 
     @SuppressWarnings("null")
     private void requireVisibleSession(String sessionId, String ownerId) {
-        SessionEntity visible = sessionMapper.selectOne(
-                new LambdaQueryWrapper<SessionEntity>()
-                        .eq(SessionEntity::getId, sessionId)
-                        .eq(SessionEntity::getOwnerId, ownerId)
-                        .isNull(SessionEntity::getDeletedAt));
-        if (visible == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
-        }
+        SessionEntity visible = sessionAccessService.requireVisibleSession(sessionId, ownerId);
     }
 
     private void lockSessionForWrite(String sessionId, String ownerId) {
-        SessionEntity lockedSession = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
+        SessionEntity lockedSession = sessionAccessService.lockActiveByIdAndOwnerForUpdate(sessionId, ownerId);
         if (lockedSession == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }

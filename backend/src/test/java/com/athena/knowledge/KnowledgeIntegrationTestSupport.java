@@ -451,7 +451,7 @@ public final class KnowledgeIntegrationTestSupport {
                 ResourceVisibilityGrantMapper grantMapper,
                 Clock clock) {
             return new AccessPolicyService(
-                    userMapper,
+                    new com.athena.org.service.UserLookupService(userMapper),
                     departmentMapper,
                     userDepartmentMapper,
                     deptAdminScopeMapper,
@@ -465,7 +465,12 @@ public final class KnowledgeIntegrationTestSupport {
                 SessionMapper sessionMapper,
                 Clock clock,
                 ApplicationEventPublisher eventPublisher) {
-            return new ProjectService(projectMapper, sessionMapper, clock, eventPublisher, null);
+            return new ProjectService(
+                    projectMapper,
+                    new com.athena.session.service.SessionAccessService(sessionMapper),
+                    clock,
+                    eventPublisher,
+                    null);
         }
 
         @Bean

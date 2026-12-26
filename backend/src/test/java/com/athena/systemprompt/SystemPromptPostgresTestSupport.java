@@ -116,7 +116,7 @@ public final class SystemPromptPostgresTestSupport {
             return new SystemPromptService(
                     versionMapper,
                     settingMapper,
-                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    new SuperAdminSessionVerifier(authSessionMapper, new com.athena.org.service.UserLookupService(userMapper), clock),
                     clock);
         }
     }

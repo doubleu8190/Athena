@@ -11,7 +11,7 @@ import com.athena.project.model.ProjectModels.ProjectCreateRequest;
 import com.athena.project.model.ProjectModels.ProjectListResponse;
 import com.athena.project.model.ProjectModels.ProjectResponse;
 import com.athena.project.model.ProjectModels.ProjectUpdateRequest;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -44,7 +44,7 @@ public class ProjectService {
     public static final int MAX_PAGE_SIZE = 100;
 
     private final ProjectMapper projectMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
     private final GraphStore graphStore;
@@ -52,12 +52,12 @@ public class ProjectService {
     @Autowired
     public ProjectService(
             ProjectMapper projectMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             Clock clock,
             ApplicationEventPublisher eventPublisher,
             GraphStore graphStore) {
         this.projectMapper = projectMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.clock = clock;
         this.eventPublisher = eventPublisher;
         this.graphStore = graphStore;
@@ -197,16 +197,16 @@ public class ProjectService {
 
         if (detachSessions) {
             // 锁定该项目下全部未删除会话，确保检查活跃 Run 与解绑在同一事务内原子完成
-            List<String> boundSessionIds = sessionMapper.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
+            List<String> boundSessionIds = sessionAccessService.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
             if (!boundSessionIds.isEmpty()) {
-                long activeRuns = sessionMapper.countActiveRunsBySessionIds(boundSessionIds);
+                long activeRuns = sessionAccessService.countActiveRunsBySessionIds(boundSessionIds);
                 if (activeRuns > 0) {
                     throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
                 }
-                sessionMapper.detachProjectSessions(owner, projectId);
+                sessionAccessService.detachProjectSessions(owner, projectId);
             }
         } else {
-            boolean hasActiveSession = sessionMapper.hasActiveSessionForProject(owner, projectId);
+            boolean hasActiveSession = sessionAccessService.hasActiveSessionForProject(owner, projectId);
             if (hasActiveSession) {
                 throw new DomainException(HttpStatus.CONFLICT, "project_has_sessions");
             }

@@ -29,13 +29,12 @@ import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.DatasetUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetVersionResponse;
 import com.athena.maintenance.service.SessionPurgeService;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -76,10 +75,10 @@ public class EvalDatasetService {
     private final EvalRunMapper evalRunMapper;
     private final EvalTrialMapper evalTrialMapper;
     private final UserMemoryMapper userMemoryMapper;
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final SessionPurgeService sessionPurgeService;
     private final Clock clock;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
 
     public EvalDatasetService(
             EvalDatasetMapper datasetMapper,
@@ -89,10 +88,10 @@ public class EvalDatasetService {
             EvalRunMapper evalRunMapper,
             EvalTrialMapper evalTrialMapper,
             UserMemoryMapper userMemoryMapper,
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             SessionPurgeService sessionPurgeService,
             Clock clock,
-            UserMapper userMapper) {
+            UserLookupService userLookupService) {
         this.datasetMapper = datasetMapper;
         this.caseDraftMapper = caseDraftMapper;
         this.versionMapper = versionMapper;
@@ -100,10 +99,10 @@ public class EvalDatasetService {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.userMemoryMapper = userMemoryMapper;
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.sessionPurgeService = sessionPurgeService;
         this.clock = clock;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
     }
 
     @SuppressWarnings("null")
@@ -266,11 +265,7 @@ public class EvalDatasetService {
         if (trialIds.isEmpty()) {
             return sessionIds;
         }
-        List<SessionEntity> linkedSessions = sessionMapper.selectList(
-                new LambdaQueryWrapper<SessionEntity>()
-                        .select(SessionEntity::getId)
-                        .eq(SessionEntity::getOrigin, SessionOrigin.EVAL)
-                        .in(SessionEntity::getEvalTrialId, trialIds));
+        List<SessionEntity> linkedSessions = sessionAccessService.listEvalSessionIdsByTrialIds(trialIds);
         if (linkedSessions != null) {
             for (SessionEntity s : linkedSessions) {
                 if (s.getId() != null) {
@@ -309,7 +304,7 @@ public class EvalDatasetService {
         ensureCaseKeyUnique(datasetId, caseKey);
         EvalCaseValidator.validateContextSetup(request.contextSetup());
         if (request.contextSetup() != null) {
-            EvalAuthHelper.validateRunAsUser(userMapper, request.contextSetup().runAsUserId());
+            EvalAuthHelper.validateRunAsUser(userLookupService, request.contextSetup().runAsUserId());
         }
         EvalCaseValidator.validateTurns(request.turns());
         EvalCaseValidator.validateToolMocks(request.toolMocks());
@@ -539,7 +534,7 @@ public class EvalDatasetService {
     private void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseCreateRequest req) {
         if (req.contextSetup() != null) {
             EvalCaseValidator.validateContextSetup(req.contextSetup());
-            EvalAuthHelper.validateRunAsUser(userMapper, req.contextSetup().runAsUserId());
+            EvalAuthHelper.validateRunAsUser(userLookupService, req.contextSetup().runAsUserId());
             entity.setContextSetup(req.contextSetup());
         }
         if (req.turns() != null) {

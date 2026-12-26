@@ -38,7 +38,7 @@ class MemoryServiceTest {
 
     private static MemoryService createService(PgContext pg, MemoryIndexService indexService) {
         MemoryRepository repo = new MemoryRepository(
-                pg.memoryMapper(), pg.profileMapper(), pg.userMapper(), pg.projectMapper());
+                pg.memoryMapper(), pg.profileMapper(), new com.athena.org.service.UserLookupService(pg.userMapper()), pg.projectMapper());
         MemoryGraphStoreSync sync = new MemoryGraphStoreSync(null, repo);
         MemoryRetrievalService retrieval = new MemoryRetrievalService(repo, sync, indexService);
         return new MemoryService(

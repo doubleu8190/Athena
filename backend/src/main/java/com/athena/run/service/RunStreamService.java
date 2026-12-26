@@ -9,7 +9,7 @@ import com.athena.graph.runtime.StreamMode;
 import com.athena.run.service.RunStreamNotificationHub.Subscription;
 import com.athena.run.service.RunStreamProtocol.ParsedCursor;
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -35,7 +35,7 @@ public class RunStreamService {
 
     private static final Logger log = LoggerFactory.getLogger(RunStreamService.class);
 
-    private final SessionMapper sessionMapper;
+    private final SessionAccessService sessionAccessService;
     private final GraphRunMapper graphRunMapper;
     private final InterruptTicketMapper interruptTicketMapper;
     private final StringRedisTemplate redisTemplate;
@@ -45,14 +45,14 @@ public class RunStreamService {
 
     @Autowired
     public RunStreamService(
-            SessionMapper sessionMapper,
+            SessionAccessService sessionAccessService,
             GraphRunMapper graphRunMapper,
             InterruptTicketMapper interruptTicketMapper,
             @Nullable StringRedisTemplate redisTemplate,
             RunStreamNotificationHub notificationHub,
             ObjectMapper objectMapper,
             @Nullable RunStreamProperties properties) {
-        this.sessionMapper = sessionMapper;
+        this.sessionAccessService = sessionAccessService;
         this.graphRunMapper = graphRunMapper;
         this.interruptTicketMapper = interruptTicketMapper;
         this.redisTemplate = redisTemplate;
@@ -68,7 +68,7 @@ public class RunStreamService {
             String afterCursor,
             String modesParam,
             boolean isSuperAdmin) {
-        SessionEntity session = sessionMapper.selectById(sessionId);
+        SessionEntity session = sessionAccessService.findById(sessionId);
         if (session == null || !ownerId.equals(session.getOwnerId()) || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }

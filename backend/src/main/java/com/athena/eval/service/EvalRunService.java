@@ -36,7 +36,7 @@ import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.message.model.MessageModels;
-import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.UserLookupService;
 import com.athena.run.model.RunModels;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
@@ -71,7 +71,7 @@ public class EvalRunService {
     private final ConversationMessageViewMapper messageMapper;
     private final ToolCallAuditMapper toolCallMapper;
     private final Clock clock;
-    private final UserMapper userMapper;
+    private final UserLookupService userLookupService;
     private final EvalExperimentService experimentService;
     private final EvalRunComparisonService comparisonService;
 
@@ -85,7 +85,7 @@ public class EvalRunService {
             ConversationMessageViewMapper messageMapper,
             ToolCallAuditMapper toolCallMapper,
             Clock clock,
-            UserMapper userMapper,
+            UserLookupService userLookupService,
             EvalExperimentService experimentService,
             EvalRunComparisonService comparisonService) {
         this.datasetService = datasetService;
@@ -96,7 +96,7 @@ public class EvalRunService {
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.clock = clock;
-        this.userMapper = userMapper;
+        this.userLookupService = userLookupService;
         this.experimentService = experimentService;
         this.comparisonService = comparisonService;
     }
@@ -124,7 +124,7 @@ public class EvalRunService {
         validateBudget(request.budgetConfig());
         EvalExecutionOverrides.validate(request.executionOverrides());
         if (request.executionOverrides() != null) {
-            EvalAuthHelper.validateRunAsUser(userMapper, request.executionOverrides().runAsUserId());
+            EvalAuthHelper.validateRunAsUser(userLookupService, request.executionOverrides().runAsUserId());
         }
 
         Instant now = clock.instant();

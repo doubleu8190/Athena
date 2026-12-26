@@ -59,7 +59,7 @@ class ModelProfileServiceUpdateTest {
                                     ctx.profileMapper(),
                                     registry,
                                     new SuperAdminSessionVerifier(
-                                            ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
+                                            ctx.authSessionMapper(), new com.athena.org.service.UserLookupService(ctx.userMapper()), ctx.clock()),
                                     McpProperties.defaults(),
                                     new DataSourceTransactionManager(ctx.jdbc().getDataSource()),
                                     ctx.clock());
@@ -86,7 +86,7 @@ class ModelProfileServiceUpdateTest {
                                     ctx.policyVersionMapper(),
                                     ctx.currentPolicyMapper(),
                                     new SuperAdminSessionVerifier(
-                                            ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
+                                            ctx.authSessionMapper(), new com.athena.org.service.UserLookupService(ctx.userMapper()), ctx.clock()),
                                     McpProperties.defaults(),
                                     LlmProperties.defaults(),
                                     ctx.clock());

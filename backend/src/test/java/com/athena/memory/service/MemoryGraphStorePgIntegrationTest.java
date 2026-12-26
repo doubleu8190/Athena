@@ -82,7 +82,7 @@ class MemoryGraphStorePgIntegrationTest {
                     MemoryIndexService indexService = new NoopMemoryIndexService();
 
                     MemoryRepository repo = new MemoryRepository(
-                            memoryMapper, profileMapper, userMapper, projectMapper);
+                            memoryMapper, profileMapper, new com.athena.org.service.UserLookupService(userMapper), projectMapper);
                     MemoryGraphStoreSync sync = new MemoryGraphStoreSync(graphStore, repo);
                     MemoryRetrievalService retrieval = new MemoryRetrievalService(repo, sync, indexService);
                     MemoryService service = new MemoryService(

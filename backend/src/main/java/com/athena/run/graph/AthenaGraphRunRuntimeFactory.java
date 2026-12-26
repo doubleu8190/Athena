@@ -32,7 +32,6 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.sandbox.SandboxExecutionClient;
-import com.athena.subagent.service.SubagentService;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.service.SystemPromptService;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
@@ -119,57 +118,6 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         this.sessionFileMapper = sessionFileMapper;
         this.llmTurnPortFactory = llmTurnPortFactory;
         this.subagentResolverFactory = subagentResolverFactory;
-    }
-
-    // 兼容既有集成测试直接构造器
-    public AthenaGraphRunRuntimeFactory(
-            ModelProfileService modelProfileService,
-            LlmClient llmClient,
-            ToolExecutionBridge toolBridge,
-            McpIdentityArgumentBinder identityBinder,
-            ToolArgumentsValidator argumentsValidator,
-            GraphArtifactStore artifactStore,
-            ToolEffectLedgerMapper effectLedgerMapper,
-            GraphContextLoader contextLoader,
-            SubagentService subagentService,
-            RunWorkerProperties workerProperties,
-            @Nullable StringRedisTemplate redisTemplate,
-            GraphVersionResolver graphVersionResolver,
-            SandboxExecutionClient sandboxClient,
-            SystemPromptService systemPromptService,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            GraphStore graphStore,
-            AccessPolicyService accessPolicyService,
-            KnowledgeBaseMapper knowledgeBaseMapper,
-            SessionFileMapper sessionFileMapper) {
-        this(
-                modelProfileService,
-                llmClient,
-                toolBridge,
-                identityBinder,
-                argumentsValidator,
-                artifactStore,
-                effectLedgerMapper,
-                contextLoader,
-                workerProperties,
-                redisTemplate,
-                graphVersionResolver,
-                sandboxClient,
-                systemPromptService,
-                systemPromptVersionMapper,
-                graphStore,
-                accessPolicyService,
-                knowledgeBaseMapper,
-                sessionFileMapper,
-                new LlmTurnPortFactory(llmClient),
-                new SubagentGraphResolverFactory(
-                        subagentService,
-                        modelProfileService,
-                        toolBridge,
-                        contextLoader,
-                        llmClient,
-                        new LlmTurnPortFactory(llmClient),
-                        workerProperties));
     }
 
     @Override

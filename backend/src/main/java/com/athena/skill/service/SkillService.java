@@ -17,7 +17,6 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.enums.SkillRequestOperation;
-import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
@@ -35,8 +34,6 @@ import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
 import com.athena.skill.runtime.MarkdownSkillParser;
-import com.athena.skill.runtime.SkillPackageService;
-import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,7 +54,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Skill 全生命周期应用服务：用户可见目录、个人 Markdown 技能、企业技能包与执行排查。
@@ -90,31 +86,6 @@ public class SkillService {
         this.accessPolicyService = accessPolicyService;
         this.packageImportService = packageImportService;
         this.executionLogService = executionLogService;
-    }
-
-    // 兼容既有测试直接构造器
-    public SkillService(
-            SkillMapper skillMapper,
-            SkillVersionMapper versionMapper,
-            SkillExecutionMapper executionMapper,
-            MarkdownSkillParser markdownParser,
-            SkillPackageService packageService,
-            AccessPolicyService accessPolicyService,
-            ObjectStorageService objectStorageService,
-            TransactionTemplate transactionTemplate) {
-        this(
-                skillMapper,
-                versionMapper,
-                markdownParser,
-                accessPolicyService,
-                new SkillPackageImportService(
-                        skillMapper,
-                        versionMapper,
-                        markdownParser,
-                        packageService,
-                        accessPolicyService,
-                        transactionTemplate),
-                new SkillExecutionLogService(executionMapper, objectStorageService));
     }
 
     public SkillListResponse userDirectory(AuthContext actor) {

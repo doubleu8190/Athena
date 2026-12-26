@@ -27,7 +27,7 @@ class SessionFileServiceTest {
 
     private static SessionFileService offlineService() {
         return new SessionFileService(
-                null, null, null, null, Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC));
+                null, null, null, null, null, Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC));
     }
 
     @Test

@@ -153,6 +153,7 @@ public final class McpPostgresTestSupport {
                                         toolMapper,
                                         accessPolicyService,
                                         transportClient,
+                                        new com.athena.mcp.service.McpToolDiscoveryService(toolMapper, transportClient),
                                         new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                                         transactionTemplate,
                                         mcpProperties,

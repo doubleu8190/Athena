@@ -513,6 +513,8 @@ public final class KnowledgeIntegrationTestSupport {
                     objectStorageService,
                     documentParserService,
                     embeddingClient,
+                    new com.athena.knowledge.service.KnowledgeDocumentQueryService(
+                            knowledgeService, sourceMapper, documentMapper, versionMapper, objectStorageService),
                     transactionTemplate,
                     clock);
         }

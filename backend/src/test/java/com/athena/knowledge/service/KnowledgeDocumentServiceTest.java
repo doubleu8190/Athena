@@ -714,6 +714,12 @@ class KnowledgeDocumentServiceTest {
                                     storage,
                                     ctx.documentParserService(),
                                     ctx.embeddingClient(),
+                                    new KnowledgeDocumentQueryService(
+                                            ctx.knowledgeService(),
+                                            ctx.sourceMapper(),
+                                            ctx.documentMapper(),
+                                            ctx.versionMapper(),
+                                            storage),
                                     ctx.transactionTemplate(),
                                     ctx.clock());
 
@@ -789,6 +795,12 @@ class KnowledgeDocumentServiceTest {
                                     storage,
                                     ctx.documentParserService(),
                                     ctx.embeddingClient(),
+                                    new KnowledgeDocumentQueryService(
+                                            ctx.knowledgeService(),
+                                            ctx.sourceMapper(),
+                                            ctx.documentMapper(),
+                                            ctx.versionMapper(),
+                                            storage),
                                     ctx.transactionTemplate(),
                                     ctx.clock());
 
@@ -841,6 +853,12 @@ class KnowledgeDocumentServiceTest {
                                     storage,
                                     ctx.documentParserService(),
                                     ctx.embeddingClient(),
+                                    new KnowledgeDocumentQueryService(
+                                            ctx.knowledgeService(),
+                                            ctx.sourceMapper(),
+                                            ctx.documentMapper(),
+                                            ctx.versionMapper(),
+                                            storage),
                                     ctx.transactionTemplate(),
                                     ctx.clock());
                     ExecutorService executor = Executors.newFixedThreadPool(2);

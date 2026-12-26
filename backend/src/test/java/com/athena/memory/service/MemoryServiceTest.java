@@ -37,13 +37,17 @@ class MemoryServiceTest {
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private static MemoryService createService(PgContext pg, MemoryIndexService indexService) {
+        MemoryRepository repo = new MemoryRepository(
+                pg.memoryMapper(), pg.profileMapper(), pg.userMapper(), pg.projectMapper());
+        MemoryGraphStoreSync sync = new MemoryGraphStoreSync(null, repo);
+        MemoryRetrievalService retrieval = new MemoryRetrievalService(repo, sync, indexService);
         return new MemoryService(
-                pg.memoryMapper(),
-                pg.profileMapper(),
-                pg.userMapper(),
-                pg.projectMapper(),
+                repo,
+                sync,
+                retrieval,
+                new MemoryPromptRenderer(),
                 indexService,
-                FIXED_CLOCK, null);
+                FIXED_CLOCK);
     }
 
     @Test

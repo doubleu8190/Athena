@@ -2,24 +2,19 @@ package com.athena.memory.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.common.store.GraphStore;
 import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
-import com.athena.org.mapper.UserMapper;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.enums.MemoryCategory;
 import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
-import com.athena.preference.mapper.UserMemoryMapper;
-import com.athena.preference.mapper.UserWorkProfileMapper;
 import com.athena.preference.model.PreferenceModels;
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.event.ProjectDeletedEvent;
-import com.athena.project.mapper.ProjectMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Clock;
@@ -62,31 +57,6 @@ public class MemoryService {
         this.promptRenderer = promptRenderer;
         this.memoryIndexService = memoryIndexService;
         this.clock = clock;
-    }
-
-    // 兼容既有测试直接构造器，避免大面积修改测试装配代码
-    public MemoryService(
-            UserMemoryMapper memoryMapper,
-            UserWorkProfileMapper profileMapper,
-            UserMapper userMapper,
-            ProjectMapper projectMapper,
-            MemoryIndexService memoryIndexService,
-            Clock clock,
-            GraphStore graphStore) {
-        this(
-                new MemoryRepository(memoryMapper, profileMapper, userMapper, projectMapper),
-                new MemoryGraphStoreSync(
-                        graphStore,
-                        new MemoryRepository(memoryMapper, profileMapper, userMapper, projectMapper)),
-                new MemoryRetrievalService(
-                        new MemoryRepository(memoryMapper, profileMapper, userMapper, projectMapper),
-                        new MemoryGraphStoreSync(
-                                graphStore,
-                                new MemoryRepository(memoryMapper, profileMapper, userMapper, projectMapper)),
-                        memoryIndexService),
-                new MemoryPromptRenderer(),
-                memoryIndexService,
-                clock);
     }
 
     public boolean isMemoryEnabled(String userId) {

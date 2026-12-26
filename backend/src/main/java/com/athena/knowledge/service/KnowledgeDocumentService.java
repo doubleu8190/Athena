@@ -23,7 +23,6 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
 import com.athena.knowledge.pipeline.DocumentParserService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -34,8 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,6 +65,7 @@ public class KnowledgeDocumentService {
         private final ObjectStorageService objectStorageService;
         private final DocumentParserService documentParserService;
         private final RemoteEmbeddingClient embeddingClient;
+        private final KnowledgeDocumentQueryService queryService;
         private final TransactionTemplate transactionTemplate;
         private final Clock clock;
 
@@ -82,6 +80,7 @@ public class KnowledgeDocumentService {
                         ObjectStorageService objectStorageService,
                         DocumentParserService documentParserService,
                         RemoteEmbeddingClient embeddingClient,
+                        KnowledgeDocumentQueryService queryService,
                         TransactionTemplate transactionTemplate,
                         Clock clock) {
                 this.knowledgeService = knowledgeService;
@@ -92,6 +91,7 @@ public class KnowledgeDocumentService {
                 this.objectStorageService = objectStorageService;
                 this.documentParserService = documentParserService;
                 this.embeddingClient = embeddingClient;
+                this.queryService = queryService;
                 this.transactionTemplate = transactionTemplate;
                 this.clock = clock;
         }
@@ -324,48 +324,19 @@ public class KnowledgeDocumentService {
                         String requestHash) {
         }
 
-        /**
-         * 分页列出知识库文档并装配最新摘要版本。
-         */
         public KnowledgeDocumentListResponse listDocuments(
                         String ownerId, String baseId, int page, int pageSize) {
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                knowledgeService.requireViewableBase(owner, baseId);
-                if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
-                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
-                }
-                List<KnowledgeDocumentEntity> docs = documentMapper.listVisibleDocuments(
-                                owner, baseId, (page - 1) * pageSize, pageSize);
-                Map<String, KnowledgeDocumentVersionEntity> latestMap = loadLatestVersions(docs);
-                List<KnowledgeDocumentResponse> items = docs.stream()
-                                .map(d -> KnowledgeDocumentResponse.fromEntity(d, latestMap.get(d.getId())))
-                                .toList();
-                return new KnowledgeDocumentListResponse(items, page, pageSize);
+                return queryService.listDocuments(ownerId, baseId, page, pageSize);
         }
 
-        /**
-         * 读取单个文档详情与最新版本状态。
-         */
         public KnowledgeDocumentResponse getDocument(
                         String ownerId, String baseId, String documentId) {
-                KnowledgeDocumentEntity doc = requireVisibleDocument(ownerId, baseId, documentId, "document_not_found");
-                Map<String, KnowledgeDocumentVersionEntity> latest = loadLatestVersions(List.of(doc));
-                return KnowledgeDocumentResponse.fromEntity(doc, latest.get(doc.getId()));
+                return queryService.getDocument(ownerId, baseId, documentId);
         }
 
-        /**
-         * 列出文档全部历史版本（按创建时间倒序）。
-         */
-        @SuppressWarnings("null")
         public List<KnowledgeVersionResponse> listVersions(
                         String ownerId, String baseId, String documentId) {
-                requireVisibleDocument(ownerId, baseId, documentId, "document_not_found");
-                List<KnowledgeDocumentVersionEntity> versions = versionMapper.selectList(
-                                new LambdaQueryWrapper<KnowledgeDocumentVersionEntity>()
-                                                .eq(KnowledgeDocumentVersionEntity::getDocumentId, documentId)
-                                                .orderByDesc(KnowledgeDocumentVersionEntity::getCreatedAt)
-                                                .orderByDesc(KnowledgeDocumentVersionEntity::getId));
-                return versions.stream().map(KnowledgeVersionResponse::fromEntity).toList();
+                return queryService.listVersions(ownerId, baseId, documentId);
         }
 
         /**
@@ -426,7 +397,7 @@ public class KnowledgeDocumentService {
                         knowledgeService.enqueueIndexJob(
                                 owner, KnowledgeJobKind.REINDEX, doc.getActiveVersionId(), clock.instant());
                 }
-                Map<String, KnowledgeDocumentVersionEntity> latest = loadLatestVersions(List.of(doc));
+                Map<String, KnowledgeDocumentVersionEntity> latest = queryService.loadLatestVersions(List.of(doc));
                 return KnowledgeDocumentResponse.fromEntity(doc, latest.get(doc.getId()));
         }
 
@@ -453,47 +424,9 @@ public class KnowledgeDocumentService {
                 return doc;
         }
 
-        private KnowledgeDocumentEntity requireVisibleDocument(
-                        String ownerId, String baseId, String documentId, String notFoundCode) {
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                knowledgeService.requireViewableBase(owner, baseId);
-                KnowledgeDocumentEntity doc = documentMapper.findVisibleDocument(owner, baseId, documentId);
-                if (doc == null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, notFoundCode);
-                }
-                return doc;
-        }
-
-        /**
-         * 鉴权下载指定版本的原文或上传原件字节。
-         */
-        @SuppressWarnings("null")
         public DownloadedSource downloadSource(
                         String ownerId, String baseId, String documentId, String versionId) {
-                KnowledgeDocumentEntity doc = requireVisibleDocument(ownerId, baseId, documentId, "source_not_found");
-                KnowledgeDocumentVersionEntity version = versionMapper.selectOne(
-                                new LambdaQueryWrapper<KnowledgeDocumentVersionEntity>()
-                                                .eq(KnowledgeDocumentVersionEntity::getId, versionId)
-                                                .eq(KnowledgeDocumentVersionEntity::getDocumentId, documentId));
-                if (version == null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "source_not_found");
-                }
-                if (version.getSourceText() != null) {
-                        return new DownloadedSource(
-                                        doc.getTitle() + ".txt",
-                                        "text/plain; charset=utf-8",
-                                        version.getSourceText().getBytes(StandardCharsets.UTF_8));
-                }
-                if (version.getSourceId() == null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "source_not_found");
-                }
-                KnowledgeSourceEntity src = sourceMapper.selectById(version.getSourceId());
-                if (src == null || src.getObjectKey() == null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "source_not_found");
-                }
-                byte[] bytes = objectStorageService.getBytes(
-                                src.getObjectKey(), KnowledgeModels.MAX_ORIGINAL_BYTES);
-                return new DownloadedSource(src.getFilename(), src.getMimeType(), bytes);
+                return queryService.downloadSource(ownerId, baseId, documentId, versionId);
         }
 
         public record DownloadedSource(String filename, String mediaType, byte[] content) {
@@ -710,18 +643,6 @@ public class KnowledgeDocumentService {
                 req.setVersionId(verId);
                 req.setCreatedAt(now);
                 requestMapper.insertRequest(req);
-        }
-
-        private Map<String, KnowledgeDocumentVersionEntity> loadLatestVersions(
-                        List<KnowledgeDocumentEntity> docs) {
-                if (docs.isEmpty()) {
-                        return Map.of();
-                }
-                List<String> docIds = docs.stream().map(KnowledgeDocumentEntity::getId).toList();
-                return versionMapper.findLatestVersions(docIds).stream()
-                                .collect(Collectors.toMap(
-                                                KnowledgeDocumentVersionEntity::getDocumentId,
-                                                Function.identity()));
         }
 
         private static String statusUrl(String baseId, String docId) {

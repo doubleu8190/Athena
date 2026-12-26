@@ -27,6 +27,8 @@ class ArchitectureGuardrailTest {
 
     private static final Path BASELINE_PATH =
             Path.of("src/test/resources/architecture/legacy-cycle-edges-baseline.txt");
+    private static final Path CROSS_MODULE_MAPPER_BASELINE_PATH =
+            Path.of("src/test/resources/architecture/legacy-cross-module-mapper-baseline.txt");
 
     @Test
     void no_new_top_level_package_cycles() throws IOException {
@@ -212,6 +214,49 @@ class ArchitectureGuardrailTest {
                 violations.isEmpty(),
                 () -> "以下 DI 构造器或 @Autowired 方法参数引用了无条件注册的内部 Bean，禁止标注 @Nullable 或 required=false：\n"
                         + String.join("\n", violations));
+    }
+
+    @Test
+    void no_new_cross_module_mapper_dependencies() throws IOException {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        Set<String> actualEdges = new TreeSet<>();
+        for (JavaClass origin : classes) {
+            String fromMod = topLevelPackage(origin.getPackageName());
+            if (fromMod == null) {
+                continue;
+            }
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                JavaClass target = dep.getTargetClass();
+                String targetPkg = target.getPackageName();
+                String toMod = topLevelPackage(targetPkg);
+                if (toMod != null && !toMod.equals(fromMod)
+                        && targetPkg.equals("com.athena." + toMod + ".mapper")) {
+                    actualEdges.add(origin.getName() + " -> " + target.getName());
+                }
+            }
+        }
+
+        if (Boolean.getBoolean("architecture.updateBaseline")) {
+            Files.createDirectories(CROSS_MODULE_MAPPER_BASELINE_PATH.getParent());
+            Files.write(CROSS_MODULE_MAPPER_BASELINE_PATH, actualEdges, StandardCharsets.UTF_8);
+            return;
+        }
+
+        Set<String> baseline = loadBaseline(CROSS_MODULE_MAPPER_BASELINE_PATH);
+        Set<String> newEdges = new TreeSet<>(actualEdges);
+        newEdges.removeAll(baseline);
+
+        assertTrue(
+                newEdges.isEmpty(),
+                () ->
+                        "发现新增的跨模块 Mapper 直接依赖（共 "
+                                + newEdges.size()
+                                + " 条），禁止绕过属主服务访问其他模块 Mapper：\n"
+                                + String.join("\n", newEdges));
     }
 
     private static Map<String, Set<String>> buildTopLevelPackageGraph(JavaClasses classes) {

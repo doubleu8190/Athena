@@ -216,12 +216,16 @@ class SkillServiceTest {
                             new SkillService(
                                     ctx.skillMapper(),
                                     ctx.versionMapper(),
-                                    ctx.executionMapper(),
                                     ctx.markdownParser(),
-                                    recordingPackageService,
                                     ctx.accessPolicyService(),
-                                    ctx.objectStorageService(),
-                                    transactionTemplate(ctx));
+                                    new SkillPackageImportService(
+                                            ctx.skillMapper(),
+                                            ctx.versionMapper(),
+                                            ctx.markdownParser(),
+                                            recordingPackageService,
+                                            ctx.accessPolicyService(),
+                                            transactionTemplate(ctx)),
+                                    new SkillExecutionLogService(ctx.executionMapper(), ctx.objectStorageService()));
                     byte[] zip =
                             SkillIntegrationTestSupport.buildZip(
                                     Map.of(
@@ -297,12 +301,16 @@ class SkillServiceTest {
                             new SkillService(
                                     ctx.skillMapper(),
                                     ctx.versionMapper(),
-                                    ctx.executionMapper(),
                                     ctx.markdownParser(),
-                                    recordingPackageService,
                                     ctx.accessPolicyService(),
-                                    ctx.objectStorageService(),
-                                    transactionTemplate(ctx));
+                                    new SkillPackageImportService(
+                                            ctx.skillMapper(),
+                                            ctx.versionMapper(),
+                                            ctx.markdownParser(),
+                                            recordingPackageService,
+                                            ctx.accessPolicyService(),
+                                            transactionTemplate(ctx)),
+                                    new SkillExecutionLogService(ctx.executionMapper(), ctx.objectStorageService()));
                     ctx.jdbc()
                             .execute(
                                     "CREATE OR REPLACE FUNCTION fail_skill_version_insert_otx()"
@@ -376,12 +384,16 @@ class SkillServiceTest {
                             new SkillService(
                                     ctx.skillMapper(),
                                     ctx.versionMapper(),
-                                    ctx.executionMapper(),
                                     ctx.markdownParser(),
-                                    recordingPackageService,
                                     ctx.accessPolicyService(),
-                                    ctx.objectStorageService(),
-                                    transactionTemplate(ctx));
+                                    new SkillPackageImportService(
+                                            ctx.skillMapper(),
+                                            ctx.versionMapper(),
+                                            ctx.markdownParser(),
+                                            recordingPackageService,
+                                            ctx.accessPolicyService(),
+                                            transactionTemplate(ctx)),
+                                    new SkillExecutionLogService(ctx.executionMapper(), ctx.objectStorageService()));
                     byte[] zip =
                             SkillIntegrationTestSupport.buildZip(
                                     Map.of(
@@ -423,12 +435,16 @@ class SkillServiceTest {
                             new SkillService(
                                     ctx.skillMapper(),
                                     ctx.versionMapper(),
-                                    ctx.executionMapper(),
                                     ctx.markdownParser(),
-                                    recordingPackageService,
                                     ctx.accessPolicyService(),
-                                    ctx.objectStorageService(),
-                                    transactionTemplate(ctx));
+                                    new SkillPackageImportService(
+                                            ctx.skillMapper(),
+                                            ctx.versionMapper(),
+                                            ctx.markdownParser(),
+                                            recordingPackageService,
+                                            ctx.accessPolicyService(),
+                                            transactionTemplate(ctx)),
+                                    new SkillExecutionLogService(ctx.executionMapper(), ctx.objectStorageService()));
                     byte[] zip =
                             SkillIntegrationTestSupport.buildZip(
                                     Map.of(

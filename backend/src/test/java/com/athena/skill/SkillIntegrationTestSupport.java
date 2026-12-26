@@ -183,6 +183,7 @@ public final class SkillIntegrationTestSupport {
                     sessionMapper,
                     objectStorageService,
                     transactionTemplate,
+                    new com.athena.file.service.SessionFileTextReader(objectStorageService),
                     clock);
         }
 
@@ -224,12 +225,16 @@ public final class SkillIntegrationTestSupport {
             return new SkillService(
                     skillMapper,
                     versionMapper,
-                    executionMapper,
                     markdownParser,
-                    packageService,
                     accessPolicyService,
-                    objectStorageService,
-                    transactionTemplate);
+                    new com.athena.skill.service.SkillPackageImportService(
+                            skillMapper,
+                            versionMapper,
+                            markdownParser,
+                            packageService,
+                            accessPolicyService,
+                            transactionTemplate),
+                    new com.athena.skill.service.SkillExecutionLogService(executionMapper, objectStorageService));
         }
 
         @Bean

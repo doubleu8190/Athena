@@ -134,7 +134,11 @@ public final class SessionFileIntegrationTestSupport {
                                 TransactionTemplate transactionTemplate,
                                 Clock clock) {
                         return new SessionFileService(
-                                        sessionFileMapper, sessionMapper, objectStorageService, transactionTemplate,
+                                        sessionFileMapper,
+                                        sessionMapper,
+                                        objectStorageService,
+                                        transactionTemplate,
+                                        new com.athena.file.service.SessionFileTextReader(objectStorageService),
                                         clock);
                 }
         }

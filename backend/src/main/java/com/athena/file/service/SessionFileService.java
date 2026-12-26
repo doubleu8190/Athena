@@ -142,22 +142,6 @@ public class SessionFileService {
         this.clock = clock;
     }
 
-    // 兼容既有测试直接构造器
-    public SessionFileService(
-            SessionFileMapper sessionFileMapper,
-            SessionMapper sessionMapper,
-            ObjectStorageService objectStorageService,
-            TransactionTemplate transactionTemplate,
-            Clock clock) {
-        this(
-                sessionFileMapper,
-                sessionMapper,
-                objectStorageService,
-                transactionTemplate,
-                new SessionFileTextReader(objectStorageService),
-                clock);
-    }
-
     /**
      * 幂等上传会话文件：先校验安全文件名、大小、MIME 与内容签名，再写私有存储并在配额锁内落库。
      */

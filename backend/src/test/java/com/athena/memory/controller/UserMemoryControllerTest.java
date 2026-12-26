@@ -73,13 +73,20 @@ class UserMemoryControllerTest {
                 ProjectMapper projectMapper,
                 MemoryIndexService memoryIndexService,
                 Clock clock) {
+            com.athena.memory.service.MemoryRepository repo =
+                    new com.athena.memory.service.MemoryRepository(
+                            memoryMapper, profileMapper, userMapper, projectMapper);
+            com.athena.memory.service.MemoryGraphStoreSync sync =
+                    new com.athena.memory.service.MemoryGraphStoreSync(null, repo);
+            com.athena.memory.service.MemoryRetrievalService retrieval =
+                    new com.athena.memory.service.MemoryRetrievalService(repo, sync, memoryIndexService);
             return new MemoryService(
-                    memoryMapper,
-                    profileMapper,
-                    userMapper,
-                    projectMapper,
+                    repo,
+                    sync,
+                    retrieval,
+                    new com.athena.memory.service.MemoryPromptRenderer(),
                     memoryIndexService,
-                    clock, null);
+                    clock);
         }
     }
 

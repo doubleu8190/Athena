@@ -315,6 +315,15 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 return "SUB";
             }
         };
+        LlmTurnPortFactory llmTurnPortFactory = new LlmTurnPortFactory(stubLlm);
+        SubagentGraphResolverFactory subagentResolverFactory = new SubagentGraphResolverFactory(
+                null,
+                stubProfileService,
+                stubBridge,
+                stubContextLoader,
+                stubLlm,
+                llmTurnPortFactory,
+                RunWorkerProperties.defaults());
         AthenaGraphRunRuntimeFactory runtimeFactory = new AthenaGraphRunRuntimeFactory(
                 stubProfileService,
                 stubLlm,
@@ -324,7 +333,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 artifactStore,
                 ledgerMapper,
                 stubContextLoader,
-                null,
                 RunWorkerProperties.defaults(),
                 null,
                 null,
@@ -334,7 +342,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 graphStore,
                 null,
                 null,
-                null);
+                null,
+                llmTurnPortFactory,
+                subagentResolverFactory);
         GraphRunScheduler scheduler = new GraphRunScheduler(
                 graphRunMapper,
                 checkpointer,
@@ -352,14 +362,18 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 threadBranchMapper,
                 graphRunMapper,
                 ticketMapper,
-                auditMapper,
-                stepMetricMapper,
                 runRequestMapper,
                 promptSettingMapper,
                 stubProfileService,
-                artifactStore,
                 null,
-                null, null,
+                null,
+                null,
+                new com.athena.run.service.RunQueryService(
+                        graphRunMapper,
+                        ticketMapper,
+                        auditMapper,
+                        stepMetricMapper,
+                        artifactStore),
                 Clock.systemUTC());
         env.streamService = new RunStreamService(
                 sessionMapper,

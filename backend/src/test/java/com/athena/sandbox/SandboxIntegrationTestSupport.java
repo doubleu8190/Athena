@@ -154,7 +154,12 @@ public final class SandboxIntegrationTestSupport {
                 TransactionTemplate transactionTemplate,
                 Clock clock) {
             return new SessionFileService(
-                    sessionFileMapper, sessionMapper, objectStorageService, transactionTemplate, clock);
+                    sessionFileMapper,
+                    sessionMapper,
+                    objectStorageService,
+                    transactionTemplate,
+                    new com.athena.file.service.SessionFileTextReader(objectStorageService),
+                    clock);
         }
 
         @Bean

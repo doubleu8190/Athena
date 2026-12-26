@@ -183,12 +183,14 @@ class SessionFileControllerTest {
                             copyStoragePropertiesWithBucket(
                                     ctx.storageProperties(),
                                     "missing-bucket-" + UUID.randomUUID().toString().substring(0, 8));
+                    ObjectStorageService brokenStorage = new ObjectStorageService(brokenProps);
                     SessionFileService brokenStorageService =
                             new SessionFileService(
                                     ctx.sessionFileMapper(),
                                     ctx.sessionMapper(),
-                                    new ObjectStorageService(brokenProps),
+                                    brokenStorage,
                                     ctx.transactionTemplate(),
+                                    new com.athena.file.service.SessionFileTextReader(brokenStorage),
                                     ctx.clock());
                     MockMvc brokenMvc = buildMockMvc(brokenStorageService);
                     brokenMvc

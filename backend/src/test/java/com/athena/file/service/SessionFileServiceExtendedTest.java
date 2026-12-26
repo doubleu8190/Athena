@@ -24,7 +24,7 @@ class SessionFileServiceExtendedTest {
     void saveArtifact_offlineValidationGuards() {
         SessionFileService service =
                 new SessionFileService(
-                        null, null, null, null, Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC));
+                        null, null, null, null, null, Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC));
 
         assertThatThrownBy(
                         () ->

@@ -3,7 +3,6 @@ package com.athena.run.service;
 import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
-import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
@@ -18,8 +17,6 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.core.InterruptType;
-import com.athena.graph.projection.RunStepMetricMapper;
-import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
@@ -108,44 +105,6 @@ public class RunService {
         this.timeTravelService = timeTravelService;
         this.runQueryService = runQueryService;
         this.clock = clock;
-    }
-
-    // 兼容既有集成测试直接构造器
-    public RunService(
-            SessionMapper sessionMapper,
-            ThreadMapper threadMapper,
-            ThreadBranchMapper threadBranchMapper,
-            GraphRunMapper graphRunMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            ToolCallAuditMapper toolCallAuditMapper,
-            RunStepMetricMapper runStepMetricMapper,
-            RunRequestMapper runRequestMapper,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            GraphArtifactStore artifactStore,
-            AutoTitleService autoTitleService,
-            @Nullable StringRedisTemplate redisTemplate,
-            TimeTravelService timeTravelService,
-            Clock clock) {
-        this(
-                sessionMapper,
-                threadMapper,
-                threadBranchMapper,
-                graphRunMapper,
-                interruptTicketMapper,
-                runRequestMapper,
-                systemPromptSettingMapper,
-                modelProfileService,
-                autoTitleService,
-                redisTemplate,
-                timeTravelService,
-                new RunQueryService(
-                        graphRunMapper,
-                        interruptTicketMapper,
-                        toolCallAuditMapper,
-                        runStepMetricMapper,
-                        artifactStore),
-                clock);
     }
 
     @Transactional(rollbackFor = Exception.class)

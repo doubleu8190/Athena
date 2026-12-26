@@ -94,29 +94,6 @@ public class McpService {
                                 clock);
         }
 
-        // 兼容既有测试直接构造器
-        public McpService(
-                        McpServerMapper serverMapper,
-                        McpToolMapper toolMapper,
-                        AccessPolicyService accessPolicyService,
-                        McpTransportClient transportClient,
-                        SuperAdminSessionVerifier sessionVerifier,
-                        TransactionTemplate transactionTemplate,
-                        McpProperties mcpProperties,
-                        Clock clock) {
-                this(
-                                serverMapper,
-                                toolMapper,
-                                accessPolicyService,
-                                transportClient,
-                                new McpToolDiscoveryService(toolMapper, transportClient),
-                                sessionVerifier,
-                                transactionTemplate,
-                                SecretCipher.initCipher(mcpProperties),
-                                Ids::newId,
-                                clock);
-        }
-
         McpService(
                         McpServerMapper serverMapper,
                         McpToolMapper toolMapper,

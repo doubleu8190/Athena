@@ -81,14 +81,17 @@ class MemoryGraphStorePgIntegrationTest {
                     PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper, null);
                     MemoryIndexService indexService = new NoopMemoryIndexService();
 
+                    MemoryRepository repo = new MemoryRepository(
+                            memoryMapper, profileMapper, userMapper, projectMapper);
+                    MemoryGraphStoreSync sync = new MemoryGraphStoreSync(graphStore, repo);
+                    MemoryRetrievalService retrieval = new MemoryRetrievalService(repo, sync, indexService);
                     MemoryService service = new MemoryService(
-                            memoryMapper,
-                            profileMapper,
-                            userMapper,
-                            projectMapper,
+                            repo,
+                            sync,
+                            retrieval,
+                            new MemoryPromptRenderer(),
                             indexService,
-                            Clock.systemUTC(),
-                            graphStore);
+                            Clock.systemUTC());
 
                     SaveMemoryOutcome personal = service.saveMemory(
                             "u_owner", "偏好简明中文", "personal", null, "preference", true,

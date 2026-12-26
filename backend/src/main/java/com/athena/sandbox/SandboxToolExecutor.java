@@ -22,10 +22,12 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,13 +41,84 @@ import org.springframework.stereotype.Service;
 @Service
 public class SandboxToolExecutor {
 
-    private static final Logger log = LoggerFactory.getLogger(SandboxToolExecutor.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(SandboxToolExecutor.class);
+
+    private static final int STREAM_BUFFER_BYTES = 8192;
+    private static final String DEFAULT_RUNTIME = "python";
+    private static final String EMPTY_JSON_OBJECT = "{}";
+    private static final String EXECUTION_ID_PREFIX = "sbxexec";
+    private static final String LOG_KEY_PREFIX = "skill-logs/";
+    private static final String LOG_KEY_SUFFIX = ".log";
+    private static final String LOG_CONTENT_TYPE = "text/plain; charset=utf-8";
+
+    private static final String ARG_SCRIPT = "script";
+    private static final String ARG_RUNTIME = "runtime";
+    private static final String ARG_TIMEOUT_SECONDS = "timeout_seconds";
+    private static final String ARG_INPUT_FILE_IDS = "input_file_ids";
+
+    private static final String FIELD_STATUS = "status";
+    private static final String FIELD_EXECUTION_ID = "execution_id";
+    private static final String FIELD_RUNTIME = "runtime";
+    private static final String FIELD_EXIT_CODE = "exit_code";
+    private static final String FIELD_ARTIFACTS = "artifacts";
+    private static final String FIELD_SUMMARY = "summary";
+    private static final String FIELD_TRUNCATED = "truncated";
+
+    private static final String ERROR_ISOLATION_REQUIRED = "sandbox_isolation_required";
+    private static final String ERROR_CONTEXT_INVALID = "tool_context_invalid";
+    private static final String ERROR_SCRIPT_INVALID = "sandbox_script_invalid";
+    private static final String ERROR_SANDBOX_CANCELLED = "sandbox_cancelled";
+    private static final String ERROR_TOOL_CANCELLED = "tool_cancelled";
+    private static final String ERROR_EXECUTION_FAILED = "sandbox_execution_failed";
+    private static final String ERROR_EXECUTION_TIMEOUT = "sandbox_execution_timeout";
+    private static final String ERROR_FILE_NOT_FOUND = "session_file_not_found";
+    private static final String ERROR_INPUT_FILES_TOO_LARGE = "sandbox_input_files_too_large";
+    private static final String ERROR_FILE_STORAGE_UNAVAILABLE = "file_storage_unavailable";
+    private static final String ERROR_SANDBOX_BUSY = "sandbox_busy";
+    private static final String ERROR_SANDBOX_TIMEOUT = "sandbox_timeout";
+    private static final String ERROR_SANDBOX_AUTH_FAILED = "sandbox_auth_failed";
+    private static final String ERROR_SANDBOX_UNAVAILABLE = "sandbox_unavailable";
+    private static final String ERROR_SANDBOX_REQUEST_INVALID = "sandbox_request_invalid";
 
     private final SandboxProperties sandboxProperties;
     private final SandboxExecutionClient sandboxExecutionClient;
     private final SessionFileMapper sessionFileMapper;
     private final SessionFileService sessionFileService;
     private final ObjectStorageService objectStorageService;
+
+    private static final class InputFileBatchState {
+        private final long maxTotalBytes;
+        private final Set<String> allocatedLowerNames = new HashSet<>();
+        private final Map<String, Integer> nextSuffixByBase = new LinkedHashMap<>();
+        private long totalReadBytes;
+
+        private InputFileBatchState(long maxTotalBytes) {
+            this.maxTotalBytes = maxTotalBytes;
+        }
+
+        private long remainingBytes() {
+            return maxTotalBytes - totalReadBytes;
+        }
+
+        private void recordRead(long byteCount) {
+            totalReadBytes += byteCount;
+        }
+
+        private String allocateSafeFilename(String originalFilename) {
+            return SandboxModels.dedupeFilename(
+                    SandboxModels.sanitizeFlatFilename(originalFilename, true),
+                    allocatedLowerNames,
+                    nextSuffixByBase);
+        }
+    }
+
+    private record ArtifactPersistContext(
+            String sessionId,
+            String ownerId,
+            String toolCallRecordId,
+            long maxFileBytes,
+            long maxTotalBytes) {
+    }
 
     @Autowired
     public SandboxToolExecutor(
@@ -61,89 +134,59 @@ public class SandboxToolExecutor {
         this.objectStorageService = objectStorageService;
     }
 
-    /**
-     * 判断当前是否允许对外开放即时沙盒脚本执行（仅在开启工具开关且具备强隔离远程运行时可用）。
-     */
     public boolean isAvailable() {
         return sandboxProperties.toolEnabled()
                 && sandboxExecutionClient.isIsolatedRuntimeAvailable();
     }
 
-    /**
-     * 在隔离沙盒中执行模型编写的任意受控脚本，挂载会话输入文件并回收产出文件。
-     */
     public SandboxToolOutcome execute(SandboxToolInvocation invocation) {
-        SandboxToolOutcome guardError = checkPreconditions(invocation);
-        if (guardError != null) {
-            return guardError;
+        Optional<SandboxToolOutcome> preconditionError = checkPreconditions(invocation);
+        if (preconditionError.isPresent()) {
+            return preconditionError.get();
         }
-        Map<String, Object> safeArgs = invocation.arguments() != null ? invocation.arguments() : Map.of();
+        Map<String, Object> arguments = invocation.arguments() != null ? invocation.arguments() : Map.of();
 
         String runtime;
         try {
-            runtime = resolveRuntime(safeArgs);
-        } catch (DomainException e) {
+            runtime = resolveRuntime(arguments);
+        } catch (DomainException exception) {
             return SandboxToolOutcome.error(
-                    e.getCode(), "不支持的沙盒运行环境，仅支持 python、bash、sh、node、auto。");
+                    exception.getCode(), "不支持的沙盒运行环境，仅支持 python、bash、sh、node、auto。");
         }
 
-        SandboxToolOutcome scriptError = validateScript(safeArgs.get("script"));
-        if (scriptError != null) {
-            return scriptError;
+        Optional<SandboxToolOutcome> scriptError = validateScript(arguments.get(ARG_SCRIPT));
+        if (scriptError.isPresent()) {
+            return scriptError.get();
         }
-        String script = (String) safeArgs.get("script");
+        String script = (String) arguments.get(ARG_SCRIPT);
 
         Duration timeout = Duration.ofSeconds(SandboxModels.resolveTimeoutSeconds(
-                SandboxModels.extractExplicitTimeoutSeconds(safeArgs.get("timeout_seconds")),
+                SandboxModels.extractExplicitTimeoutSeconds(arguments.get(ARG_TIMEOUT_SECONDS)),
                 sandboxProperties));
         List<String> mergedInputIds = SandboxModels.mergeInputFileIds(
-                invocation.runInputFileIds(), safeArgs.get("input_file_ids"));
+                invocation.runInputFileIds(), arguments.get(ARG_INPUT_FILE_IDS));
 
         List<SandboxInputFile> inputFiles;
         try {
-            inputFiles = loadInputFiles(
-                    invocation.sessionId(), invocation.ownerId(), mergedInputIds);
-        } catch (DomainException e) {
-            return SandboxToolOutcome.error(e.getCode(), "沙盒输入文件加载失败或无权访问。");
+            inputFiles = loadInputFiles(invocation.sessionId(), invocation.ownerId(), mergedInputIds);
+        } catch (DomainException exception) {
+            return SandboxToolOutcome.error(exception.getCode(), "沙盒输入文件加载失败或无权访问。");
         }
 
-        String executionId = Ids.newId("sbxexec");
-        SandboxExecutionResult execResult;
-        try {
-            execResult = sandboxExecutionClient.execute(
-                    new SandboxExecutionRequest(
-                            executionId,
-                            runtime,
-                            null,
-                            null,
-                            script,
-                            "{}",
-                            timeout,
-                            inputFiles,
-                            invocation.idempotencyKey()),
-                    invocation.control());
-        } catch (DomainException e) {
-            if ("sandbox_cancelled".equals(e.getCode())) {
-                return SandboxToolOutcome.error("tool_cancelled", "工具调用已取消。");
-            }
-            return SandboxToolOutcome.error(e.getCode(), mapSandboxErrorMessage(e.getCode()));
-        } catch (Exception e) {
-            log.error("sandbox_execute_failed execution_id={}", executionId, e);
-            return SandboxToolOutcome.error("sandbox_execution_failed", "沙盒脚本执行失败。");
-        }
-
-        List<SavedArtifactInfo> savedArtifacts = persistArtifacts(
-                invocation.sessionId(),
-                invocation.ownerId(),
-                invocation.toolCallRecordId(),
-                execResult.artifacts());
-        uploadExecutionLogQuietly(invocation.runId(), executionId, execResult.output());
-        return buildExecutionOutcome(executionId, runtime, execResult, savedArtifacts);
+        String executionId = Ids.newId(EXECUTION_ID_PREFIX);
+        SandboxExecutionRequest request = new SandboxExecutionRequest(
+                executionId,
+                runtime,
+                null,
+                null,
+                script,
+                EMPTY_JSON_OBJECT,
+                timeout,
+                inputFiles,
+                invocation.idempotencyKey());
+        return invokeRemoteSandbox(invocation, runtime, executionId, request);
     }
 
-    /**
-     * 按实时会话归属权加载并校验待挂载到沙盒 /workspace/inputs 的输入文件集合。
-     */
     public List<SandboxInputFile> loadInputFiles(
             String sessionId, String ownerId, List<String> inputFileIds) {
         if (CommonUtils.isBlank(sessionId) || CommonUtils.isBlank(ownerId)) {
@@ -154,30 +197,16 @@ public class SandboxToolExecutor {
             return List.of();
         }
 
-        long maxTotalBytes = sandboxProperties.maxInputTotalBytes();
-        long totalRead = 0L;
-        List<SandboxInputFile> loaded = new ArrayList<>(uniqueIds.size());
-        Set<String> allocatedLower = new HashSet<>();
-        Map<String, Integer> nextSuffix = new LinkedHashMap<>();
-
+        InputFileBatchState batchState = new InputFileBatchState(sandboxProperties.maxInputTotalBytes());
+        List<SandboxInputFile> loadedFiles = new ArrayList<>(uniqueIds.size());
         for (String fileId : uniqueIds) {
-            SandboxInputFile loadedFile = loadSingleInputFile(
-                    sessionId,
-                    ownerId,
-                    fileId,
-                    totalRead,
-                    maxTotalBytes,
-                    allocatedLower,
-                    nextSuffix);
-            totalRead += loadedFile.content().length;
-            loaded.add(loadedFile);
+            SandboxInputFile loadedFile = loadSingleInputFile(sessionId, ownerId, fileId, batchState);
+            batchState.recordRead(loadedFile.content().length);
+            loadedFiles.add(loadedFile);
         }
-        return List.copyOf(loaded);
+        return List.copyOf(loadedFiles);
     }
 
-    /**
-     * 将沙盒输出的产物文件持久化到 session_files（source='artifact'），单个产物异常时不阻断主流程。
-     */
     public List<SavedArtifactInfo> persistArtifacts(
             String sessionId,
             String ownerId,
@@ -190,186 +219,209 @@ public class SandboxToolExecutor {
                 || CommonUtils.isBlank(toolCallRecordId)) {
             return List.of();
         }
-        int maxFiles = sandboxProperties.maxArtifacts();
-        long maxFileBytes = sandboxProperties.maxArtifactBytes();
-        long maxTotalBytes = sandboxProperties.maxArtifactsTotalBytes();
 
-        List<SavedArtifactInfo> saved = new ArrayList<>();
+        ArtifactPersistContext context = new ArtifactPersistContext(
+                sessionId,
+                ownerId,
+                toolCallRecordId,
+                sandboxProperties.maxArtifactBytes(),
+                sandboxProperties.maxArtifactsTotalBytes());
+        List<SavedArtifactInfo> savedArtifacts = new ArrayList<>();
         long totalPersistedBytes = 0L;
-        int count = Math.min(artifacts.size(), maxFiles);
-        for (int i = 0; i < count; i++) {
-            SandboxArtifactFile artifact = artifacts.get(i);
-            if (!isEligibleArtifact(artifact, totalPersistedBytes, maxFileBytes, maxTotalBytes, toolCallRecordId)) {
+        int artifactLimit = Math.min(artifacts.size(), sandboxProperties.maxArtifacts());
+
+        for (int index = 0; index < artifactLimit; index++) {
+            SandboxArtifactFile artifact = artifacts.get(index);
+            if (!isEligibleArtifact(artifact, totalPersistedBytes, context)) {
                 continue;
             }
-            SavedArtifactInfo info = persistSingleArtifact(sessionId, ownerId, toolCallRecordId, i, artifact);
-            if (info != null) {
+            Optional<SavedArtifactInfo> saved = persistSingleArtifact(context, index, artifact);
+            if (saved.isPresent()) {
                 totalPersistedBytes += artifact.content().length;
-                saved.add(info);
+                savedArtifacts.add(saved.get());
             }
         }
-        return List.copyOf(saved);
+        return List.copyOf(savedArtifacts);
+    }
+
+    private SandboxToolOutcome invokeRemoteSandbox(
+            SandboxToolInvocation invocation,
+            String runtime,
+            String executionId,
+            SandboxExecutionRequest request) {
+        SandboxExecutionResult executionResult;
+        try {
+            executionResult = sandboxExecutionClient.execute(request, invocation.control());
+        } catch (DomainException exception) {
+            if (ERROR_SANDBOX_CANCELLED.equals(exception.getCode())) {
+                return SandboxToolOutcome.error(ERROR_TOOL_CANCELLED, "工具调用已取消。");
+            }
+            return SandboxToolOutcome.error(exception.getCode(), mapSandboxErrorMessage(exception.getCode()));
+        } catch (Exception exception) {
+            LOGGER.error("sandbox_execute_failed execution_id={}", executionId, exception);
+            return SandboxToolOutcome.error(ERROR_EXECUTION_FAILED, "沙盒脚本执行失败。");
+        }
+
+        List<SavedArtifactInfo> savedArtifacts = persistArtifacts(
+                invocation.sessionId(),
+                invocation.ownerId(),
+                invocation.toolCallRecordId(),
+                executionResult.artifacts());
+        uploadExecutionLogQuietly(invocation.runId(), executionId, executionResult.output());
+        return buildExecutionOutcome(executionId, runtime, executionResult, savedArtifacts);
     }
 
     private SandboxInputFile loadSingleInputFile(
             String sessionId,
             String ownerId,
             String fileId,
-            long totalRead,
-            long maxTotalBytes,
-            Set<String> allocatedLower,
-            Map<String, Integer> nextSuffix) {
+            InputFileBatchState batchState) {
         SessionFileEntity entity = sessionFileMapper.getVisible(sessionId, ownerId, fileId);
         if (entity == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "session_file_not_found");
+            throw new DomainException(HttpStatus.NOT_FOUND, ERROR_FILE_NOT_FOUND);
         }
         long declaredSize = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
-        if (declaredSize < 0 || totalRead + declaredSize > maxTotalBytes) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_input_files_too_large");
+        if (declaredSize < 0 || declaredSize > batchState.remainingBytes()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, ERROR_INPUT_FILES_TOO_LARGE);
         }
-        byte[] content = readBoundedStream(entity.getObjectKey(), maxTotalBytes - totalRead);
-        String safeName = SandboxModels.dedupeFilename(
-                SandboxModels.sanitizeFlatFilename(entity.getFilename(), true),
-                allocatedLower,
-                nextSuffix);
+        byte[] content = readBoundedStream(entity.getObjectKey(), batchState.remainingBytes());
+        String safeName = batchState.allocateSafeFilename(entity.getFilename());
         return new SandboxInputFile(safeName, content);
     }
 
     private boolean isEligibleArtifact(
             SandboxArtifactFile artifact,
             long totalPersistedBytes,
-            long maxFileBytes,
-            long maxTotalBytes,
-            String toolCallRecordId) {
+            ArtifactPersistContext context) {
         if (artifact == null || artifact.content() == null || artifact.filename() == null) {
             return false;
         }
-        if (artifact.content().length > maxFileBytes
-                || totalPersistedBytes + artifact.content().length > maxTotalBytes) {
-            log.warn(
+        int contentLength = artifact.content().length;
+        if (contentLength > context.maxFileBytes()
+                || totalPersistedBytes + contentLength > context.maxTotalBytes()) {
+            LOGGER.warn(
                     "sandbox_artifact_skipped_too_large tool_call_id={} filename={} size={}",
-                    toolCallRecordId,
+                    context.toolCallRecordId(),
                     artifact.filename(),
-                    artifact.content().length);
+                    contentLength);
             return false;
         }
         return true;
     }
 
-    private SavedArtifactInfo persistSingleArtifact(
-            String sessionId,
-            String ownerId,
-            String toolCallRecordId,
+    private Optional<SavedArtifactInfo> persistSingleArtifact(
+            ArtifactPersistContext context,
             int index,
             SandboxArtifactFile artifact) {
         try {
-            SessionFileResponse res = sessionFileService.saveArtifact(
-                    sessionId,
-                    ownerId,
-                    toolCallRecordId,
+            SessionFileResponse savedFile = sessionFileService.saveArtifact(
+                    context.sessionId(),
+                    context.ownerId(),
+                    context.toolCallRecordId(),
                     index,
                     artifact.filename(),
                     artifact.content());
-            return new SavedArtifactInfo(
-                    res.id(), res.filename(), res.mimeType(), res.sizeBytes(), index);
-        } catch (Exception e) {
-            log.warn(
+            return Optional.of(new SavedArtifactInfo(
+                    savedFile.id(),
+                    savedFile.filename(),
+                    savedFile.mimeType(),
+                    savedFile.sizeBytes(),
+                    index));
+        } catch (Exception exception) {
+            // 单个产物持久化失败不阻断其余产物与主执行结果返回
+            LOGGER.warn(
                     "sandbox_artifact_persist_failed tool_call_id={} index={} filename={}",
-                    toolCallRecordId,
+                    context.toolCallRecordId(),
                     index,
                     artifact.filename(),
-                    e);
-            return null;
+                    exception);
+            return Optional.empty();
         }
     }
 
     private byte[] readBoundedStream(String objectKey, long maxBytes) {
-        try (InputStream in = objectStorageService.getStream(objectKey)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            long total = 0L;
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                total += read;
-                if (total > maxBytes) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_input_files_too_large");
+        try (InputStream inputStream = objectStorageService.getStream(objectKey)) {
+            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
+            byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+            long totalBytes = 0L;
+            int bytesRead;
+            while ((bytesRead = inputStream.read(buffer)) != -1) {
+                totalBytes += bytesRead;
+                if (totalBytes > maxBytes) {
+                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, ERROR_INPUT_FILES_TOO_LARGE);
                 }
-                out.write(buf, 0, read);
+                outputStream.write(buffer, 0, bytesRead);
             }
-            return out.toByteArray();
-        } catch (DomainException e) {
-            throw e;
-        } catch (IOException e) {
-            throw new DomainException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
+            return outputStream.toByteArray();
+        } catch (IOException exception) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, ERROR_FILE_STORAGE_UNAVAILABLE);
         }
     }
 
-    private SandboxToolOutcome checkPreconditions(SandboxToolInvocation invocation) {
+    private Optional<SandboxToolOutcome> checkPreconditions(SandboxToolInvocation invocation) {
         if (!isAvailable()) {
-            return SandboxToolOutcome.error(
-                    "sandbox_isolation_required", "即时脚本执行仅在远程隔离沙盒可用时启用。");
+            return Optional.of(SandboxToolOutcome.error(
+                    ERROR_ISOLATION_REQUIRED, "即时脚本执行仅在远程隔离沙盒可用时启用。"));
         }
         if (invocation == null || CommonUtils.isBlank(invocation.ownerId())) {
-            return SandboxToolOutcome.error("tool_context_invalid", "执行上下文缺少有效用户标识。");
+            return Optional.of(SandboxToolOutcome.error(
+                    ERROR_CONTEXT_INVALID, "执行上下文缺少有效用户标识。"));
         }
-        return null;
+        return Optional.empty();
     }
 
-    private static String resolveRuntime(Map<String, Object> safeArgs) {
-        String rawRuntime = safeArgs.get("runtime") instanceof String s ? s : "python";
+    private static String resolveRuntime(Map<String, Object> arguments) {
+        String rawRuntime = arguments.get(ARG_RUNTIME) instanceof String value ? value : DEFAULT_RUNTIME;
         return SandboxModels.normalizeRuntime(rawRuntime);
     }
 
-    private static SandboxToolOutcome validateScript(Object rawScript) {
+    private static Optional<SandboxToolOutcome> validateScript(Object rawScript) {
         if (!(rawScript instanceof String script) || script.isBlank() || script.indexOf('\0') >= 0) {
-            return SandboxToolOutcome.error("sandbox_script_invalid", "脚本内容不能为空且不得包含空字符。");
+            return Optional.of(SandboxToolOutcome.error(
+                    ERROR_SCRIPT_INVALID, "脚本内容不能为空且不得包含空字符。"));
         }
         if (script.length() > SandboxModels.MAX_INLINE_SCRIPT_CHARS) {
-            return SandboxToolOutcome.error(
-                    "sandbox_script_invalid",
-                    "脚本长度超过上限（" + SandboxModels.MAX_INLINE_SCRIPT_CHARS + " 字符）。");
+            return Optional.of(SandboxToolOutcome.error(
+                    ERROR_SCRIPT_INVALID,
+                    "脚本长度超过上限（" + SandboxModels.MAX_INLINE_SCRIPT_CHARS + " 字符）。"));
         }
-        return null;
+        return Optional.empty();
     }
 
-    @SuppressWarnings("null")
     private static SandboxToolOutcome buildExecutionOutcome(
             String executionId,
             String runtime,
-            SandboxExecutionResult execResult,
+            SandboxExecutionResult executionResult,
             List<SavedArtifactInfo> savedArtifacts) {
         String outputText = buildOutputText(
-                execResult.output(), savedArtifacts, execResult.artifactsTruncated());
-        boolean truncated = execResult.truncated()
-                || (execResult.output() != null
-                        && execResult.output().length() > SandboxModels.MAX_OUTPUT_CHARS);
+                executionResult.output(), savedArtifacts, executionResult.artifactsTruncated());
+        boolean truncated = executionResult.truncated()
+                || (executionResult.output() != null
+                        && executionResult.output().length() > SandboxModels.MAX_OUTPUT_CHARS);
 
-        if (execResult.timedOut()) {
-            String msg = outputText.isBlank() ? "沙盒脚本执行超时。" : outputText;
-            return SandboxToolOutcome.error("sandbox_execution_timeout", msg);
+        if (executionResult.timedOut()) {
+            String message = outputText.isBlank() ? "沙盒脚本执行超时。" : outputText;
+            return SandboxToolOutcome.error(ERROR_EXECUTION_TIMEOUT, message);
         }
-        if (execResult.exitCode() != 0) {
-            String msg = outputText.isBlank()
-                    ? "沙盒脚本退出码非零: " + execResult.exitCode()
+        if (executionResult.exitCode() != 0) {
+            String message = outputText.isBlank()
+                    ? "沙盒脚本退出码非零: " + executionResult.exitCode()
                     : outputText;
-            return SandboxToolOutcome.error("sandbox_execution_failed", msg);
+            return SandboxToolOutcome.error(ERROR_EXECUTION_FAILED, message);
         }
 
         Map<String, Object> outcome = new LinkedHashMap<>();
-        outcome.put("status", "ok");
-        outcome.put("execution_id", executionId);
-        outcome.put("runtime", runtime);
-        outcome.put("exit_code", execResult.exitCode());
-        outcome.put("artifacts", savedArtifacts.stream().map(SavedArtifactInfo::toMap).toList());
+        outcome.put(FIELD_STATUS, "ok");
+        outcome.put(FIELD_EXECUTION_ID, executionId);
+        outcome.put(FIELD_RUNTIME, runtime);
+        outcome.put(FIELD_EXIT_CODE, executionResult.exitCode());
+        outcome.put(FIELD_ARTIFACTS, savedArtifacts.stream().map(SavedArtifactInfo::toMap).toList());
         outcome.put(
-                "summary",
+                FIELD_SUMMARY,
                 savedArtifacts.isEmpty()
                         ? "沙盒脚本执行成功"
                         : "沙盒脚本执行成功，已生成 " + savedArtifacts.size() + " 个产出文件");
-        outcome.put("truncated", truncated);
+        outcome.put(FIELD_TRUNCATED, truncated);
         return SandboxToolOutcome.ok(outputText, outcome);
     }
 
@@ -377,17 +429,15 @@ public class SandboxToolExecutor {
         if (CommonUtils.isBlank(runId) || output == null || output.isEmpty()) {
             return;
         }
-        String logKey = "skill-logs/" + runId + "/" + executionId + ".log";
+        String logKey = LOG_KEY_PREFIX + runId + "/" + executionId + LOG_KEY_SUFFIX;
         try {
             byte[] logBytes = output.getBytes(StandardCharsets.UTF_8);
             if (logBytes.length > SandboxModels.MAX_LOG_BYTES) {
-                byte[] sliced = new byte[SandboxModels.MAX_LOG_BYTES];
-                System.arraycopy(logBytes, 0, sliced, 0, SandboxModels.MAX_LOG_BYTES);
-                logBytes = sliced;
+                logBytes = Arrays.copyOf(logBytes, SandboxModels.MAX_LOG_BYTES);
             }
-            objectStorageService.putBytes(logKey, logBytes, "text/plain; charset=utf-8");
-        } catch (Exception e) {
-            log.warn("sandbox_log_upload_failed execution_id={}", executionId, e);
+            objectStorageService.putBytes(logKey, logBytes, LOG_CONTENT_TYPE);
+        } catch (Exception exception) {
+            LOGGER.warn("sandbox_log_upload_failed execution_id={}", executionId, exception);
         }
     }
 
@@ -395,43 +445,43 @@ public class SandboxToolExecutor {
             String rawOutput,
             List<SavedArtifactInfo> savedArtifacts,
             boolean artifactsTruncated) {
-        String safe = rawOutput != null ? rawOutput : "";
-        if (safe.length() > SandboxModels.MAX_OUTPUT_CHARS) {
-            safe = safe.substring(0, SandboxModels.MAX_OUTPUT_CHARS);
+        String output = rawOutput != null ? rawOutput : "";
+        if (output.length() > SandboxModels.MAX_OUTPUT_CHARS) {
+            output = output.substring(0, SandboxModels.MAX_OUTPUT_CHARS);
         }
         if (savedArtifacts.isEmpty() && !artifactsTruncated) {
-            return safe;
+            return output;
         }
-        StringBuilder sb = new StringBuilder(safe);
-        if (!safe.isEmpty() && !safe.endsWith("\n")) {
-            sb.append('\n');
+        StringBuilder textBuilder = new StringBuilder(output);
+        if (!output.isEmpty() && !output.endsWith("\n")) {
+            textBuilder.append('\n');
         }
         if (!savedArtifacts.isEmpty()) {
-            sb.append("[沙盒产出文件已保存至会话文件]\n");
-            for (SavedArtifactInfo info : savedArtifacts) {
-                sb.append("- ")
-                        .append(info.filename())
+            textBuilder.append("[沙盒产出文件已保存至会话文件]\n");
+            for (SavedArtifactInfo artifactInfo : savedArtifacts) {
+                textBuilder.append("- ")
+                        .append(artifactInfo.filename())
                         .append(" (file_id=")
-                        .append(info.fileId())
+                        .append(artifactInfo.fileId())
                         .append(", mime_type=")
-                        .append(info.mimeType())
+                        .append(artifactInfo.mimeType())
                         .append(", size_bytes=")
-                        .append(info.sizeBytes())
+                        .append(artifactInfo.sizeBytes())
                         .append(")\n");
             }
         }
         if (artifactsTruncated) {
-            sb.append("[提示] 部分超出数量或体积限制的产出文件已被跳过。\n");
+            textBuilder.append("[提示] 部分超出数量或体积限制的产出文件已被跳过。\n");
         }
-        return sb.toString();
+        return textBuilder.toString();
     }
 
     private static String mapSandboxErrorMessage(String code) {
         return switch (code) {
-            case "sandbox_busy" -> "沙盒执行并发已满，请稍后重试。";
-            case "sandbox_timeout" -> "沙盒服务响应超时。";
-            case "sandbox_auth_failed", "sandbox_unavailable" -> "沙盒执行服务当前不可用。";
-            case "sandbox_request_invalid" -> "沙盒执行请求参数不合法。";
+            case ERROR_SANDBOX_BUSY -> "沙盒执行并发已满，请稍后重试。";
+            case ERROR_SANDBOX_TIMEOUT -> "沙盒服务响应超时。";
+            case ERROR_SANDBOX_AUTH_FAILED, ERROR_SANDBOX_UNAVAILABLE -> "沙盒执行服务当前不可用。";
+            case ERROR_SANDBOX_REQUEST_INVALID -> "沙盒执行请求参数不合法。";
             default -> "沙盒脚本执行失败。";
         };
     }

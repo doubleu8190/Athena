@@ -11,7 +11,6 @@ import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
-import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
@@ -20,7 +19,6 @@ import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.model.McpModels;
-import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpHttpConfigResponse;
 import com.athena.mcp.model.McpModels.McpSecretMetadataResponse;
 import com.athena.mcp.model.McpModels.McpServerConfig;
@@ -29,7 +27,6 @@ import com.athena.mcp.model.McpModels.McpServerListResponse;
 import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpServerToolListResponse;
-import com.athena.mcp.model.McpModels.McpServerToolResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
 import com.athena.mcp.model.McpModels.McpStdioConfigResponse;
 import com.athena.mcp.model.McpModels.StdioConfig;
@@ -42,8 +39,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,6 +63,7 @@ public class McpService {
         private final McpToolMapper toolMapper;
         private final AccessPolicyService accessPolicyService;
         private final McpTransportClient transportClient;
+        private final McpToolDiscoveryService toolDiscoveryService;
         private final TransactionTemplate transactionTemplate;
         private final SuperAdminSessionVerifier sessionVerifier;
         private final SecretCipher secretCipher;
@@ -75,6 +71,30 @@ public class McpService {
         private final Clock clock;
 
         @Autowired
+        public McpService(
+                        McpServerMapper serverMapper,
+                        McpToolMapper toolMapper,
+                        AccessPolicyService accessPolicyService,
+                        McpTransportClient transportClient,
+                        McpToolDiscoveryService toolDiscoveryService,
+                        SuperAdminSessionVerifier sessionVerifier,
+                        TransactionTemplate transactionTemplate,
+                        McpProperties mcpProperties,
+                        Clock clock) {
+                this(
+                                serverMapper,
+                                toolMapper,
+                                accessPolicyService,
+                                transportClient,
+                                toolDiscoveryService,
+                                sessionVerifier,
+                                transactionTemplate,
+                                SecretCipher.initCipher(mcpProperties),
+                                Ids::newId,
+                                clock);
+        }
+
+        // 兼容既有测试直接构造器
         public McpService(
                         McpServerMapper serverMapper,
                         McpToolMapper toolMapper,
@@ -89,6 +109,7 @@ public class McpService {
                                 toolMapper,
                                 accessPolicyService,
                                 transportClient,
+                                new McpToolDiscoveryService(toolMapper, transportClient),
                                 sessionVerifier,
                                 transactionTemplate,
                                 SecretCipher.initCipher(mcpProperties),
@@ -106,10 +127,35 @@ public class McpService {
                         SecretCipher secretCipher,
                         Function<String, String> idFactory,
                         Clock clock) {
+                this(
+                                serverMapper,
+                                toolMapper,
+                                accessPolicyService,
+                                transportClient,
+                                new McpToolDiscoveryService(toolMapper, transportClient),
+                                sessionVerifier,
+                                transactionTemplate,
+                                secretCipher,
+                                idFactory,
+                                clock);
+        }
+
+        McpService(
+                        McpServerMapper serverMapper,
+                        McpToolMapper toolMapper,
+                        AccessPolicyService accessPolicyService,
+                        McpTransportClient transportClient,
+                        McpToolDiscoveryService toolDiscoveryService,
+                        SuperAdminSessionVerifier sessionVerifier,
+                        TransactionTemplate transactionTemplate,
+                        SecretCipher secretCipher,
+                        Function<String, String> idFactory,
+                        Clock clock) {
                 this.serverMapper = serverMapper;
                 this.toolMapper = toolMapper;
                 this.accessPolicyService = accessPolicyService;
                 this.transportClient = transportClient;
+                this.toolDiscoveryService = toolDiscoveryService;
                 this.transactionTemplate = transactionTemplate;
                 this.sessionVerifier = sessionVerifier;
                 this.secretCipher = secretCipher;
@@ -140,8 +186,8 @@ public class McpService {
 
                 String serverId = idFactory.apply("mcp");
                 // 事务外执行远端工具发现，避免长耗时 I/O 持有数据库连接与行锁
-                List<PreparedTool> preparedTools =
-                        prepareTools(transportClient.discover(serverId, config, secrets));
+                List<McpToolDiscoveryService.PreparedTool> preparedTools =
+                        toolDiscoveryService.discoverAndPrepare(serverId, config, secrets, idFactory);
 
                 return executeAdminTx(
                                 actor,
@@ -163,7 +209,7 @@ public class McpService {
                         McpServerConfig config,
                         Map<String, String> secrets,
                         ResolvedVisibilityConfig visibility,
-                        List<PreparedTool> preparedTools) {
+                        List<McpToolDiscoveryService.PreparedTool> preparedTools) {
                 Instant now = clock.instant();
                 McpServerEntity entity = new McpServerEntity();
                 entity.setId(serverId);
@@ -181,7 +227,7 @@ public class McpService {
                 entity.setToolsDiscoveredAt(now);
                 serverMapper.insert(entity);
 
-                insertTools(serverId, preparedTools, now);
+                toolDiscoveryService.insertTools(serverId, preparedTools, now);
                 List<VisibilityGrant> grants = accessPolicyService.replaceResourceGrants(
                                 ResourceType.MCP_SERVER, serverId, visibility.grants());
                 return toServerResponse(entity, secrets.keySet(), grants);
@@ -262,8 +308,8 @@ public class McpService {
                                 existing.toAccessTarget(),
                                 false);
 
-                List<PreparedTool> preparedTools =
-                        prepareTools(transportClient.discover(serverId, config, secrets));
+                List<McpToolDiscoveryService.PreparedTool> preparedTools =
+                        toolDiscoveryService.discoverAndPrepare(serverId, config, secrets, idFactory);
 
                 return executeAdminTx(
                                 actor,
@@ -285,7 +331,7 @@ public class McpService {
                         McpServerConfig config,
                         Map<String, String> secrets,
                         ResolvedVisibilityConfig visibility,
-                        List<PreparedTool> preparedTools) {
+                        List<McpToolDiscoveryService.PreparedTool> preparedTools) {
                 McpServerEntity locked = lockActiveServer(serverId, expectedVersion);
                 Instant now = clock.instant();
                 locked.setName(normalizedName);
@@ -299,7 +345,7 @@ public class McpService {
                 locked.setConfigVersion(locked.getConfigVersion() + 1);
                 serverMapper.updateById(locked);
 
-                alignServerToolsInTx(serverId, preparedTools, now);
+                toolDiscoveryService.alignServerToolsInTx(serverId, preparedTools, now);
                 List<VisibilityGrant> grants = accessPolicyService.replaceResourceGrants(
                                 ResourceType.MCP_SERVER, serverId, visibility.grants());
                 evictServerSessionsAfterCommit(serverId);
@@ -331,7 +377,7 @@ public class McpService {
                         Map<String, String> validatedSecrets,
                         boolean finalEnabled,
                         ResolvedVisibilityConfig visibility,
-                        List<PreparedTool> preparedTools) {
+                        List<McpToolDiscoveryService.PreparedTool> preparedTools) {
         }
 
         private PatchPlan buildPatchPlan(
@@ -353,11 +399,10 @@ public class McpService {
                                 mergedSecrets);
                 ResolvedVisibilityConfig visibility = resolvePatchVisibility(
                                 accessPolicyService, actor, existing, patch);
-                List<PreparedTool> preparedTools = null;
+                List<McpToolDiscoveryService.PreparedTool> preparedTools = null;
                 if (patch.rediscover()) {
-                        List<DiscoveredMcpTool> discovered =
-                                transportClient.discover(existing.getId(), finalConfig, validatedSecrets);
-                        preparedTools = prepareTools(discovered);
+                        preparedTools = toolDiscoveryService.discoverAndPrepare(
+                                existing.getId(), finalConfig, validatedSecrets, idFactory);
                 }
                 boolean finalEnabled = patch.enabled() != null
                                 ? Boolean.TRUE.equals(patch.enabled())
@@ -380,7 +425,7 @@ public class McpService {
                         locked.setOwnerDepartmentId(plan.visibility().ownerDepartmentId());
                 }
                 if (plan.preparedTools() != null) {
-                        alignServerToolsInTx(serverId, plan.preparedTools(), now);
+                        toolDiscoveryService.alignServerToolsInTx(serverId, plan.preparedTools(), now);
                         locked.setToolsDiscoveredAt(now);
                 }
                 locked.setUpdatedAt(now);
@@ -439,8 +484,8 @@ public class McpService {
                 Map<String, String> secrets = decryptSecrets(existing);
 
                 // 事务外远端发现，避免占用 DB 连接与行锁
-                List<PreparedTool> preparedTools =
-                        prepareTools(transportClient.discover(serverId, config, secrets));
+                List<McpToolDiscoveryService.PreparedTool> preparedTools =
+                        toolDiscoveryService.discoverAndPrepare(serverId, config, secrets, idFactory);
 
                 return executeAdminTx(
                                 actor,
@@ -449,7 +494,7 @@ public class McpService {
                                         McpServerEntity locked = lockActiveServer(serverId,
                                                         readVersion);
                                         Instant now = clock.instant();
-                                        alignServerToolsInTx(serverId, preparedTools, now);
+                                        toolDiscoveryService.alignServerToolsInTx(serverId, preparedTools, now);
                                         locked.setToolsDiscoveredAt(now);
                                         locked.setUpdatedAt(now);
                                         locked.setConfigVersion(locked.getConfigVersion() + 1);
@@ -512,29 +557,12 @@ public class McpService {
         /**
          * 管理员：分页读取指定未软删 Server 名下的工具来源投影。
          */
-        @SuppressWarnings("null")
         public McpServerToolListResponse listServerTools(
                         AuthContext actor, String serverId, int page, int pageSize) {
                 requireSuperAdmin(actor);
                 validatePage(page, pageSize);
                 loadActiveServer(serverId);
-                long offset = (long) (page - 1) * pageSize;
-
-                Long total = toolMapper.selectCount(
-                                new LambdaQueryWrapper<McpToolEntity>()
-                                                .eq(McpToolEntity::getServerId, serverId));
-                long totalCount = total != null ? total : 0L;
-                if (totalCount == 0L || offset >= totalCount) {
-                        return new McpServerToolListResponse(List.of(), totalCount, page, pageSize);
-                }
-                List<McpToolEntity> rows = toolMapper.selectList(
-                                new LambdaQueryWrapper<McpToolEntity>()
-                                                .eq(McpToolEntity::getServerId, serverId)
-                                                .orderByAsc(McpToolEntity::getCreatedAt)
-                                                .orderByAsc(McpToolEntity::getId)
-                                                .last("LIMIT " + pageSize + " OFFSET " + offset));
-                List<McpServerToolResponse> items = rows.stream().map(McpModels::toServerToolResponse).toList();
-                return new McpServerToolListResponse(items, totalCount, page, pageSize);
+                return toolDiscoveryService.listServerTools(serverId, page, pageSize);
         }
 
         public Map<String, String> decryptServerSecrets(McpServerEntity row) {
@@ -554,133 +582,6 @@ public class McpService {
                         }
                         throw ex;
                 }
-        }
-
-        private record PreparedTool(
-                        String toolId,
-                        String functionName,
-                        String remoteName,
-                        String description,
-                        Map<String, Object> inputSchema,
-                        Map<String, Object> outputSchema,
-                        ToolSideEffectLevel sideEffectLevel) {
-        }
-
-        private List<PreparedTool> prepareTools(List<DiscoveredMcpTool> discovered) {
-                Set<String> seenRemoteNames = new HashSet<>();
-                List<PreparedTool> prepared = new ArrayList<>(discovered.size());
-                for (DiscoveredMcpTool tool : discovered) {
-                        if (!seenRemoteNames.add(tool.remoteName())) {
-                                throw new DomainException(HttpStatus.CONFLICT, "mcp_tool_conflict");
-                        }
-                        String toolId = idFactory.apply("tool");
-                        if (!toolId.startsWith("tool_")) {
-                                throw new DomainException(
-                                                HttpStatus.INTERNAL_SERVER_ERROR, "mcp_tool_id_factory_invalid");
-                        }
-                        String uuidHex = toolId.substring("tool_".length());
-                        String functionName = McpModels.FUNCTION_NAME_PREFIX + uuidHex;
-                        prepared.add(
-                                        new PreparedTool(
-                                                        toolId,
-                                                        functionName,
-                                                        tool.remoteName(),
-                                                        tool.description(),
-                                                        tool.inputSchema(),
-                                                        tool.outputSchema(),
-                                                        McpModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
-                }
-                return prepared;
-        }
-
-        private static final int TOOL_WRITE_BATCH_SIZE = 200;
-
-        private void insertTools(String serverId, List<PreparedTool> preparedTools, Instant createdAt) {
-                if (preparedTools == null || preparedTools.isEmpty()) {
-                        return;
-                }
-                List<McpToolEntity> entities = new ArrayList<>(preparedTools.size());
-                for (PreparedTool tool : preparedTools) {
-                        entities.add(newToolEntity(serverId, tool, createdAt));
-                }
-                insertToolEntitiesBatch(entities);
-        }
-
-        private void insertToolEntitiesBatch(List<McpToolEntity> entities) {
-                for (int start = 0; start < entities.size(); start += TOOL_WRITE_BATCH_SIZE) {
-                        int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, entities.size());
-                        toolMapper.insertBatch(entities.subList(start, end));
-                }
-        }
-
-        /**
-         * 按 remote_name 增量对齐工具快照：无损保留既有工具 ID、function_name、审批开关及业务展示元信息。
-         */
-        @SuppressWarnings("null")
-        private void alignServerToolsInTx(String serverId, List<PreparedTool> desiredTools, Instant now) {
-                List<McpToolEntity> existingRows = toolMapper.selectList(
-                                new LambdaQueryWrapper<McpToolEntity>()
-                                                .eq(McpToolEntity::getServerId, serverId));
-                Map<String, McpToolEntity> existingByRemote = new HashMap<>(existingRows.size());
-                Set<String> desiredRemoteNames = new HashSet<>(desiredTools.size());
-                for (PreparedTool pt : desiredTools) {
-                        desiredRemoteNames.add(pt.remoteName());
-                }
-                List<String> obsoleteToolIds = new ArrayList<>();
-                for (McpToolEntity old : existingRows) {
-                        if (!desiredRemoteNames.contains(old.getRemoteName())) {
-                                obsoleteToolIds.add(old.getId());
-                        } else {
-                                existingByRemote.put(old.getRemoteName(), old);
-                        }
-                }
-                if (!obsoleteToolIds.isEmpty()) {
-                        for (int start = 0; start < obsoleteToolIds.size(); start += TOOL_WRITE_BATCH_SIZE) {
-                                int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, obsoleteToolIds.size());
-                                toolMapper.delete(
-                                                new LambdaQueryWrapper<McpToolEntity>()
-                                                                .in(McpToolEntity::getId, obsoleteToolIds.subList(start, end)));
-                        }
-                }
-                List<McpToolEntity> toolsToInsert = new ArrayList<>();
-                List<McpToolEntity> toolsToUpdate = new ArrayList<>();
-                for (PreparedTool tool : desiredTools) {
-                        McpToolEntity existing = existingByRemote.get(tool.remoteName());
-                        if (existing == null) {
-                                toolsToInsert.add(newToolEntity(serverId, tool, now));
-                        } else {
-                                // 仅更新描述、输入/输出 Schema 以及缺失时的默认副作用等级，
-                                // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
-                                existing.setDescription(tool.description());
-                                existing.setInputSchema(tool.inputSchema());
-                                existing.setOutputSchema(tool.outputSchema());
-                                toolsToUpdate.add(existing);
-                        }
-                }
-                for (int start = 0; start < toolsToUpdate.size(); start += TOOL_WRITE_BATCH_SIZE) {
-                        int end = Math.min(start + TOOL_WRITE_BATCH_SIZE, toolsToUpdate.size());
-                        toolMapper.updateDiscoveredFieldsBatch(toolsToUpdate.subList(start, end));
-                }
-                if (!toolsToInsert.isEmpty()) {
-                        insertToolEntitiesBatch(toolsToInsert);
-                }
-        }
-
-        private static McpToolEntity newToolEntity(String serverId, PreparedTool tool, Instant createdAt) {
-                McpToolEntity entity = new McpToolEntity();
-                entity.setId(tool.toolId());
-                entity.setServerId(serverId);
-                entity.setRemoteName(tool.remoteName());
-                entity.setFunctionName(tool.functionName());
-                entity.setDescription(tool.description());
-                entity.setInputSchema(tool.inputSchema());
-                entity.setOutputSchema(tool.outputSchema());
-                entity.setRequiresApproval(false);
-                entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
-                entity.setDisplayName(null);
-                entity.setApprovalSummaryTemplate(null);
-                entity.setCreatedAt(createdAt);
-                return entity;
         }
 
         private void applySealedSecrets(

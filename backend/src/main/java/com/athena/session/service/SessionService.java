@@ -2,8 +2,8 @@ package com.athena.session.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.graph.checkpoint.entity.ThreadEntity;
-import com.athena.graph.checkpoint.mapper.ThreadMapper;
+import com.athena.common.session.SessionThreadQueryPort;
+import com.athena.common.session.SessionThreadQueryPort.SessionThreadRef;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
@@ -35,16 +35,16 @@ public class SessionService {
     public static final int MAX_PAGE_SIZE = 100;
 
     private final SessionMapper sessionMapper;
-    private final ThreadMapper threadMapper;
+    private final SessionThreadQueryPort threadQueryPort;
     private final Clock clock;
 
     @Autowired
     public SessionService(
             SessionMapper sessionMapper,
-            ThreadMapper threadMapper,
+            SessionThreadQueryPort threadQueryPort,
             Clock clock) {
         this.sessionMapper = sessionMapper;
-        this.threadMapper = threadMapper;
+        this.threadQueryPort = threadQueryPort;
         this.clock = clock;
     }
 
@@ -95,10 +95,12 @@ public class SessionService {
         }
         String threadId = null;
         String activeBranchId = null;
-        ThreadEntity thread = threadMapper.selectBySessionId(sid);
-        if (thread != null) {
-            threadId = thread.getId();
-            activeBranchId = thread.getActiveBranchId();
+        if (threadQueryPort != null) {
+            SessionThreadRef thread = threadQueryPort.findBySessionId(sid).orElse(null);
+            if (thread != null) {
+                threadId = thread.threadId();
+                activeBranchId = thread.activeBranchId();
+            }
         }
         return SessionResponse.fromEntity(entity, threadId, activeBranchId);
     }

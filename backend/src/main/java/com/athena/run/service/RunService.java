@@ -18,9 +18,7 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.core.InterruptType;
-import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
-import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
@@ -35,9 +33,7 @@ import com.athena.run.enums.RunRequestOperation;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.model.RunModels;
-import com.athena.run.model.RunModels.DecodedCursor;
 import com.athena.run.model.RunModels.RunEventListResponse;
-import com.athena.run.model.RunModels.RunEventResponse;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -45,7 +41,6 @@ import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
-import com.athena.run.model.RunModels.RunToolCallSummaryResponse;
 import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
 import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.session.entity.SessionEntity;
@@ -57,7 +52,6 @@ import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,18 +71,46 @@ public class RunService {
     private final ThreadBranchMapper threadBranchMapper;
     private final GraphRunMapper graphRunMapper;
     private final InterruptTicketMapper interruptTicketMapper;
-    private final ToolCallAuditMapper toolCallAuditMapper;
-    private final RunStepMetricMapper runStepMetricMapper;
     private final RunRequestMapper runRequestMapper;
     private final SystemPromptSettingMapper systemPromptSettingMapper;
     private final ModelProfileService modelProfileService;
-    private final GraphArtifactStore artifactStore;
     private final AutoTitleService autoTitleService;
     private final StringRedisTemplate redisTemplate;
     private final TimeTravelService timeTravelService;
+    private final RunQueryService runQueryService;
     private final Clock clock;
 
     @Autowired
+    public RunService(
+            SessionMapper sessionMapper,
+            ThreadMapper threadMapper,
+            ThreadBranchMapper threadBranchMapper,
+            GraphRunMapper graphRunMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            RunRequestMapper runRequestMapper,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            AutoTitleService autoTitleService,
+            @Nullable StringRedisTemplate redisTemplate,
+            TimeTravelService timeTravelService,
+            RunQueryService runQueryService,
+            Clock clock) {
+        this.sessionMapper = sessionMapper;
+        this.threadMapper = threadMapper;
+        this.threadBranchMapper = threadBranchMapper;
+        this.graphRunMapper = graphRunMapper;
+        this.interruptTicketMapper = interruptTicketMapper;
+        this.runRequestMapper = runRequestMapper;
+        this.systemPromptSettingMapper = systemPromptSettingMapper;
+        this.modelProfileService = modelProfileService;
+        this.autoTitleService = autoTitleService;
+        this.redisTemplate = redisTemplate;
+        this.timeTravelService = timeTravelService;
+        this.runQueryService = runQueryService;
+        this.clock = clock;
+    }
+
+    // 兼容既有集成测试直接构造器
     public RunService(
             SessionMapper sessionMapper,
             ThreadMapper threadMapper,
@@ -105,21 +127,25 @@ public class RunService {
             @Nullable StringRedisTemplate redisTemplate,
             TimeTravelService timeTravelService,
             Clock clock) {
-        this.sessionMapper = sessionMapper;
-        this.threadMapper = threadMapper;
-        this.threadBranchMapper = threadBranchMapper;
-        this.graphRunMapper = graphRunMapper;
-        this.interruptTicketMapper = interruptTicketMapper;
-        this.toolCallAuditMapper = toolCallAuditMapper;
-        this.runStepMetricMapper = runStepMetricMapper;
-        this.runRequestMapper = runRequestMapper;
-        this.systemPromptSettingMapper = systemPromptSettingMapper;
-        this.modelProfileService = modelProfileService;
-        this.artifactStore = artifactStore;
-        this.autoTitleService = autoTitleService;
-        this.redisTemplate = redisTemplate;
-        this.timeTravelService = timeTravelService;
-        this.clock = clock;
+        this(
+                sessionMapper,
+                threadMapper,
+                threadBranchMapper,
+                graphRunMapper,
+                interruptTicketMapper,
+                runRequestMapper,
+                systemPromptSettingMapper,
+                modelProfileService,
+                autoTitleService,
+                redisTemplate,
+                timeTravelService,
+                new RunQueryService(
+                        graphRunMapper,
+                        interruptTicketMapper,
+                        toolCallAuditMapper,
+                        runStepMetricMapper,
+                        artifactStore),
+                clock);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -145,22 +171,7 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_limit_invalid");
         }
         requireVisibleSession(sessionId, ownerId);
-        DecodedCursor decoded = RunModels.decodeCursor(cursor);
-        List<GraphRunEntity> rows = graphRunMapper.listBySessionCursor(
-                sessionId,
-                ownerId,
-                decoded != null ? decoded.createdAt() : null,
-                decoded != null ? decoded.id() : null,
-                limit + 1);
-        boolean hasMore = rows.size() > limit;
-        List<GraphRunEntity> page = hasMore ? rows.subList(0, limit) : rows;
-        String nextCursor = hasMore && !page.isEmpty()
-                ? RunModels.encodeCursor(page.getLast().getCreatedAt(), page.getLast().getId())
-                : null;
-        List<RunResponse> items = page.stream()
-                .map(run -> RunResponse.fromGraphRun(run, loadPendingTickets(run)))
-                .toList();
-        return new RunListResponse(items, nextCursor);
+        return runQueryService.listRuns(sessionId, ownerId, cursor, limit);
     }
 
     public RunResponse getRun(String sessionId, String ownerId, String runId) {
@@ -446,84 +457,19 @@ public class RunService {
     public RunEventListResponse listEvents(
             String sessionId, String ownerId, String runId, long afterSequence, int limit) {
         requireVisibleRun(sessionId, ownerId, runId);
-        List<RunStepMetricEntity> metrics = runStepMetricMapper.listByRunId(runId);
-        List<RunEventResponse> items = new ArrayList<>();
-        long seq = 0L;
-        for (RunStepMetricEntity metric : metrics) {
-            seq++;
-            if (seq <= afterSequence) {
-                continue;
-            }
-            if (items.size() >= limit) {
-                break;
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("checkpoint_ns", metric.getCheckpointNs());
-            payload.put("checkpoint_id", metric.getCheckpointId());
-            payload.put("superstep", metric.getSuperstep());
-            payload.put("node_id", metric.getNodeId());
-            payload.put("status", metric.getStatus());
-            payload.put("duration_ms", metric.getDurationMs());
-            items.add(new RunEventResponse(
-                    metric.getId(),
-                    runId,
-                    seq,
-                    "node_" + metric.getStatus().toLowerCase(),
-                    payload,
-                    metric.getCreatedAt()));
-        }
-        Long nextAfter = items.size() >= limit && !items.isEmpty() ? items.getLast().sequence() : null;
-        return new RunEventListResponse(items, nextAfter);
+        return runQueryService.listEvents(runId, afterSequence, limit);
     }
 
     public RunToolCallListResponse listToolCalls(
             String sessionId, String ownerId, String runId, long afterOrdinal, int limit) {
         requireVisibleRun(sessionId, ownerId, runId);
-        int safeLimit = Math.max(1, Math.min(RunModels.MAX_LIST_LIMIT, limit));
-        List<ToolCallAuditEntity> fetched = toolCallAuditMapper.listByRunAfterOrdinal(
-                runId, afterOrdinal, safeLimit + 1);
-        boolean hasMore = fetched.size() > safeLimit;
-        List<ToolCallAuditEntity> page = hasMore ? fetched.subList(0, safeLimit) : fetched;
-        List<RunToolCallSummaryResponse> items = page.stream()
-                .map(RunToolCallSummaryResponse::fromAudit)
-                .toList();
-        Long nextAfter = hasMore && !page.isEmpty() ? page.getLast().getOrdinal() : null;
-        return new RunToolCallListResponse(items, nextAfter);
+        return runQueryService.listToolCalls(runId, afterOrdinal, limit);
     }
 
     public RunToolCallDetailResponse getToolCall(
             String sessionId, String ownerId, String runId, String callId) {
         requireVisibleRun(sessionId, ownerId, runId);
-        ToolCallAuditEntity audit = toolCallAuditMapper.selectByRunAndCallId(runId, callId);
-        if (audit == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
-        }
-        String fullOutput = audit.getOutputText();
-        if (audit.getResultArtifactId() != null && audit.getThreadId() != null) {
-            fullOutput = artifactStore.readText(audit.getThreadId(), audit.getResultArtifactId())
-                    .orElse(fullOutput);
-        }
-        return new RunToolCallDetailResponse(
-                audit.getId(),
-                audit.getRunId(),
-                audit.getProtocolToolCallId() != null ? audit.getProtocolToolCallId() : audit.getId(),
-                audit.getOrdinal() == null ? 0L : audit.getOrdinal(),
-                audit.getToolId(),
-                audit.getFunctionName() != null ? audit.getFunctionName() : audit.getToolId(),
-                "mcp".equalsIgnoreCase(audit.getToolKind())
-                        ? com.athena.run.enums.ToolKind.MCP
-                        : com.athena.run.enums.ToolKind.BUILTIN,
-                RunModels.mapToolCallStatus(audit.getStatus()),
-                audit.getProposedArguments(),
-                audit.getApprovedArguments(),
-                audit.getApprovedBy(),
-                audit.getApprovedAt(),
-                audit.getSummaryText(),
-                fullOutput,
-                audit.getResultArtifactId(),
-                audit.getErrorCode(),
-                audit.getDurationMs(),
-                audit.getCreatedAt());
+        return runQueryService.getToolCall(runId, callId);
     }
 
     private RunResponse createRunInternal(

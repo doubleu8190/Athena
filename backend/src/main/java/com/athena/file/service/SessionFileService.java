@@ -123,6 +123,7 @@ public class SessionFileService {
     private final SessionMapper sessionMapper;
     private final ObjectStorageService objectStorageService;
     private final TransactionTemplate transactionTemplate;
+    private final SessionFileTextReader textReader;
     private final Clock clock;
 
     @Autowired
@@ -131,12 +132,30 @@ public class SessionFileService {
             SessionMapper sessionMapper,
             ObjectStorageService objectStorageService,
             TransactionTemplate transactionTemplate,
+            SessionFileTextReader textReader,
             Clock clock) {
         this.sessionFileMapper = sessionFileMapper;
         this.sessionMapper = sessionMapper;
         this.objectStorageService = objectStorageService;
         this.transactionTemplate = transactionTemplate;
+        this.textReader = textReader;
         this.clock = clock;
+    }
+
+    // 兼容既有测试直接构造器
+    public SessionFileService(
+            SessionFileMapper sessionFileMapper,
+            SessionMapper sessionMapper,
+            ObjectStorageService objectStorageService,
+            TransactionTemplate transactionTemplate,
+            Clock clock) {
+        this(
+                sessionFileMapper,
+                sessionMapper,
+                objectStorageService,
+                transactionTemplate,
+                new SessionFileTextReader(objectStorageService),
+                clock);
     }
 
     /**
@@ -308,18 +327,7 @@ public class SessionFileService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "session_file_range_invalid");
         }
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
-        String ext = extensionOf(entity.getFilename());
-        SessionFileResponse fileDto = SessionFileResponse.fromEntity(entity);
-
-        if (isTextExtension(ext)) {
-            long totalBytes = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
-            return readUtf8Slice(
-                    fileDto, entity.getObjectKey(), totalBytes, offset, limitBytes, "raw_text");
-        }
-        if (isExtractableExtension(ext)) {
-            return readExtractedDocument(entity, fileDto, offset, limitBytes);
-        }
-        throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");
+        return textReader.readText(entity, offset, limitBytes);
     }
 
     private SessionFileResponse storeAndPublishUpload(
@@ -397,56 +405,6 @@ public class SessionFileService {
         ensureSessionFileQuota(sessionId);
         sessionFileMapper.insert(candidate);
         return candidate;
-    }
-
-    private SessionFileContentResponse readExtractedDocument(
-            SessionFileEntity entity,
-            SessionFileResponse fileDto,
-            long offset,
-            int limitBytes) {
-        if (entity.getExtractionStatus() == FileExtractionStatus.FAILED) {
-            String code = entity.getExtractionErrorCode() != null
-                    ? entity.getExtractionErrorCode()
-                    : "document_parse_failed";
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
-        }
-        if (entity.getExtractionStatus() != FileExtractionStatus.READY
-                || entity.getExtractedTextObjectKey() == null
-                || entity.getExtractedTextBytes() == null) {
-            throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");
-        }
-        return readUtf8Slice(
-                fileDto,
-                entity.getExtractedTextObjectKey(),
-                entity.getExtractedTextBytes(),
-                offset,
-                limitBytes,
-                "extracted_document");
-    }
-
-    private SessionFileContentResponse readUtf8Slice(
-            SessionFileResponse fileDto,
-            String objectKey,
-            long totalBytes,
-            long offset,
-            int limitBytes,
-            String sourceKind) {
-        if (offset > totalBytes) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_offset_invalid");
-        }
-        byte[] chunk = offset == totalBytes
-                ? new byte[0]
-                : objectStorageService.getRange(objectKey, offset, limitBytes);
-        DecodedUtf8Prefix decoded = decodeUtf8Slice(chunk);
-        long nextOffset = offset + decoded.byteLength();
-        return new SessionFileContentResponse(
-                fileDto,
-                sourceKind,
-                offset,
-                nextOffset,
-                decoded.content(),
-                nextOffset >= totalBytes,
-                nextOffset < totalBytes);
     }
 
     private SessionFileResponse findExistingUploadOrThrow(
@@ -680,29 +638,6 @@ public class SessionFileService {
         }
 
         return deriveSafeFallbackArtifactMime(ext, content);
-    }
-
-    private static DecodedUtf8Prefix decodeUtf8Slice(byte[] chunk) {
-        if (chunk.length > 0 && (chunk[0] & 0xC0) == 0x80) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_offset_invalid");
-        }
-        int validLen = chunk.length;
-        while (validLen > 0) {
-            try {
-                return new DecodedUtf8Prefix(decodeStrictUtf8(chunk, validLen), validLen);
-            } catch (CharacterCodingException e) {
-                // 仅当末尾可能截断多字节 UTF-8 序列时回退最多 3 字节
-                if (chunk.length - validLen >= 3) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "file_content_not_text");
-                }
-                validLen--;
-            }
-        }
-        if (chunk.length > 0) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_range_too_small");
-        }
-        return new DecodedUtf8Prefix("", 0);
     }
 
     private static String sha256File(Path path) throws IOException {

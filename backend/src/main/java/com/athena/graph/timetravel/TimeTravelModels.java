@@ -25,7 +25,41 @@ public final class TimeTravelModels {
             Map<String, Object> newUserInput,
             boolean activateBranch,
             String evalTrialId,
-            Map<String, Object> metadata) {
+            Map<String, Object> metadata,
+            String checkpointNs,
+            String overridePromptVersionId) {
+
+        public ForkRequest(
+                String threadId,
+                String targetCheckpointId,
+                String sourceBranchId,
+                String branchName,
+                ForkReason forkReason,
+                Map<String, Object> statePatch,
+                String overrideModelProfileId,
+                String overrideGraphVersionId,
+                boolean resumeImmediately,
+                Map<String, Object> newUserInput,
+                boolean activateBranch,
+                String evalTrialId,
+                Map<String, Object> metadata) {
+            this(
+                    threadId,
+                    targetCheckpointId,
+                    sourceBranchId,
+                    branchName,
+                    forkReason,
+                    statePatch,
+                    overrideModelProfileId,
+                    overrideGraphVersionId,
+                    resumeImmediately,
+                    newUserInput,
+                    activateBranch,
+                    evalTrialId,
+                    metadata,
+                    "",
+                    null);
+        }
     }
 
     public record ForkResult(

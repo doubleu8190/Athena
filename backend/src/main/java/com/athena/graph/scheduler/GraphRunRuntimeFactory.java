@@ -3,6 +3,7 @@ package com.athena.graph.scheduler;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.core.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
+import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.store.StoreAccessContext;
 import java.util.Map;
@@ -16,11 +17,22 @@ public interface GraphRunRuntimeFactory {
             CapabilityPolicy rootPolicy,
             StoreAccessContext storeAccessContext,
             String sessionId,
-            boolean suppressRealtime) {
+            boolean suppressRealtime,
+            NodeExecutionServices nodeServices) {
 
         public ResolvedExecution {
             streamSink = streamSink == null ? GraphStreamSink.NOOP : streamSink;
             rootPolicy = rootPolicy == null ? CapabilityPolicy.defaults() : rootPolicy;
+        }
+
+        public ResolvedExecution(
+                CompiledGraph graph,
+                GraphStreamSink streamSink,
+                CapabilityPolicy rootPolicy,
+                StoreAccessContext storeAccessContext,
+                String sessionId,
+                boolean suppressRealtime) {
+            this(graph, streamSink, rootPolicy, storeAccessContext, sessionId, suppressRealtime, null);
         }
     }
 

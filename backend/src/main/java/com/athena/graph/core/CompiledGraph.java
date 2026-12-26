@@ -14,7 +14,9 @@ public record CompiledGraph(
         List<EdgeDefinition> edges,
         CapabilityPolicy defaultPolicy,
         int recursionLimit,
-        String irSha256) {
+        String irSha256,
+        Map<String, NodeDescriptor> nodeDescriptors,
+        List<EdgeDescriptor> edgeDescriptors) {
 
     public CompiledGraph {
         Objects.requireNonNull(graphVersionId, "graphVersionId");
@@ -24,9 +26,35 @@ public record CompiledGraph(
         channels = Collections.unmodifiableMap(new LinkedHashMap<>(channels));
         edges = List.copyOf(edges);
         defaultPolicy = defaultPolicy == null ? CapabilityPolicy.defaults() : defaultPolicy;
+        nodeDescriptors = nodeDescriptors == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(nodeDescriptors));
+        edgeDescriptors = edgeDescriptors == null ? List.of() : List.copyOf(edgeDescriptors);
         if (recursionLimit < 1) {
             throw new IllegalArgumentException("recursionLimit must be >= 1");
         }
+    }
+
+    public CompiledGraph(
+            String graphVersionId,
+            String entryNode,
+            Map<String, NodeDefinition> nodes,
+            Map<String, Channel<?, ?>> channels,
+            List<EdgeDefinition> edges,
+            CapabilityPolicy defaultPolicy,
+            int recursionLimit,
+            String irSha256) {
+        this(
+                graphVersionId,
+                entryNode,
+                nodes,
+                channels,
+                edges,
+                defaultPolicy,
+                recursionLimit,
+                irSha256,
+                Map.of(),
+                List.of());
     }
 
     public List<EdgeDefinition> outgoingEdges(String fromNode) {

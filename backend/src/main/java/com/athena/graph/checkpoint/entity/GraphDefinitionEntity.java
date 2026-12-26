@@ -12,9 +12,11 @@ public class GraphDefinitionEntity {
     private String id;
     private String slug;
     private String name;
+    private String description;
     private GraphKind kind;
     private String activeVersionId;
     private String createdBy;
+    private Instant archivedAt;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -42,6 +44,14 @@ public class GraphDefinitionEntity {
         this.name = name;
     }
 
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
     public GraphKind getKind() {
         return kind;
     }
@@ -64,6 +74,14 @@ public class GraphDefinitionEntity {
 
     public void setCreatedBy(String createdBy) {
         this.createdBy = createdBy;
+    }
+
+    public Instant getArchivedAt() {
+        return archivedAt;
+    }
+
+    public void setArchivedAt(Instant archivedAt) {
+        this.archivedAt = archivedAt;
     }
 
     public Instant getCreatedAt() {

@@ -241,10 +241,8 @@ public class GraphRunScheduler {
                             sessionId,
                             run.getGraphVersionId());
             RunTrigger trigger = toTrigger(run);
-
-            RunExecutionResult result =
-                    ExecutionRuntimeScope.callWith(
-                            ctx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore));
+            emitLeaseSwitchedIfRetry(streamSink, assignedWorker, epoch);
+            RunExecutionResult result = invokeRunner(resolved, ctx, graph, trigger);
             handleRunOutcome(run, assignedWorker, epoch, result, streamSink);
         } catch (GraphLeaseLostException e) {
             log.warn("graph_run_lease_lost run_id={} worker_id={} epoch={}", run.getId(), assignedWorker, epoch);
@@ -264,6 +262,39 @@ public class GraphRunScheduler {
             controlRegistry.unregister(run.getId(), token);
             Thread.interrupted();
         }
+    }
+
+    private void emitLeaseSwitchedIfRetry(
+            GraphStreamSink streamSink, String assignedWorker, long epoch) {
+        if (epoch <= 1) {
+            return;
+        }
+        streamSink.emit(
+                StreamMode.TRACE,
+                "lease_switched",
+                "",
+                0,
+                null,
+                Map.of(
+                        "previous_epoch", epoch - 1,
+                        "execution_epoch", epoch,
+                        "worker_id", assignedWorker));
+    }
+
+    private RunExecutionResult invokeRunner(
+            ResolvedExecution resolved,
+            ExecutionRuntimeContext ctx,
+            CompiledGraph graph,
+            RunTrigger trigger) throws Exception {
+        com.athena.graph.nodes.NodeExecutionServices nodeServices =
+                resolved != null ? resolved.nodeServices() : null;
+        if (nodeServices != null) {
+            return ScopedValue.where(com.athena.graph.nodes.NodeExecutionServices.CURRENT, nodeServices)
+                    .call(() -> ExecutionRuntimeScope.callWith(
+                            ctx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore)));
+        }
+        return ExecutionRuntimeScope.callWith(
+                ctx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore));
     }
 
     private void handleRunOutcome(

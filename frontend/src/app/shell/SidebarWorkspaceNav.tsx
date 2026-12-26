@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Workflow,
   Wrench,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -56,6 +57,8 @@ function AdminItemIcon({ icon }: { icon: ShellAdminIconKey }) {
       return <Bot aria-hidden="true" className={className} />;
     case "evals":
       return <FlaskConical aria-hidden="true" className={className} />;
+    case "studio":
+      return <Workflow aria-hidden="true" className={className} />;
     case "dept-knowledge":
       return <BookMarked aria-hidden="true" className={className} />;
   }

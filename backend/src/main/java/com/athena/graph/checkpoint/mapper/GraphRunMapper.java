@@ -309,4 +309,32 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "WHERE branch_id = #{branchId} "
                         + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")
         int countActiveByBranchId(@Param("branchId") String branchId);
+
+        @Select("<script>"
+                        + "SELECT gr.* FROM graph_runs gr "
+                        + "LEFT JOIN graph_versions gv ON gv.id = gr.graph_version_id "
+                        + "WHERE 1 = 1 "
+                        + "<if test='graphId != null and graphId != \"\"'>"
+                        + "AND gv.graph_id = #{graphId} "
+                        + "</if>"
+                        + "<if test='graphVersionId != null and graphVersionId != \"\"'>"
+                        + "AND gr.graph_version_id = #{graphVersionId} "
+                        + "</if>"
+                        + "<if test='status != null and status != \"\"'>"
+                        + "AND gr.status = #{status} "
+                        + "</if>"
+                        + "<if test='threadId != null and threadId != \"\"'>"
+                        + "AND gr.thread_id = #{threadId} "
+                        + "</if>"
+                        + "ORDER BY gr.created_at DESC, gr.id DESC "
+                        + "LIMIT #{limit} OFFSET #{offset}"
+                        + "</script>")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        List<GraphRunEntity> listStudioRuns(
+                        @Param("graphId") String graphId,
+                        @Param("graphVersionId") String graphVersionId,
+                        @Param("status") String status,
+                        @Param("threadId") String threadId,
+                        @Param("limit") int limit,
+                        @Param("offset") int offset);
 }

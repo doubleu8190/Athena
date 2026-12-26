@@ -41,7 +41,9 @@ public class GlobalExceptionHandler {
         } else {
             detail = ex.getCode();
         }
-        return ResponseEntity.status(ex.getStatus()).body(Map.of("detail", detail));
+        return ResponseEntity.status(ex.getStatus())
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(Map.of("detail", detail));
     }
 
     /**

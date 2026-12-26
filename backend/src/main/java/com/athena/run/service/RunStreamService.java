@@ -90,6 +90,24 @@ public class RunStreamService {
         return emitter;
     }
 
+    public SseEmitter streamRunById(
+            String actorId,
+            String runId,
+            String afterCursor,
+            String modesParam,
+            boolean isSuperAdmin) {
+        GraphRunEntity run = graphRunMapper.selectById(runId);
+        if (run == null || (!isSuperAdmin && !actorId.equals(run.getOwnerId()))) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
+        }
+        Set<StreamMode> modes = parseModes(modesParam, isSuperAdmin);
+        SseEmitter emitter = new SseEmitter(Math.max(30_000L, properties.maxConnectionDurationMs()));
+        Thread.ofVirtual()
+                .name("athena-graph-sse-", 0)
+                .start(() -> pumpStream(emitter, runId, afterCursor, modes));
+        return emitter;
+    }
+
     public Set<StreamMode> parseModes(String rawModes, boolean isSuperAdmin) {
         if (rawModes == null || rawModes.isBlank()) {
             return EnumSet.of(StreamMode.MESSAGES, StreamMode.UPDATES, StreamMode.CUSTOM);

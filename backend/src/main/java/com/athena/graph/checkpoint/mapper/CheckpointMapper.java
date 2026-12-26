@@ -53,4 +53,24 @@ public interface CheckpointMapper extends BaseMapper<CheckpointEntity> {
         List<CheckpointEntity> listByNamespacePrefix(
                         @Param("threadId") String threadId,
                         @Param("prefixPattern") String prefixPattern);
+
+        @Select("SELECT * FROM checkpoints "
+                        + "WHERE run_id = #{runId} "
+                        + "ORDER BY checkpoint_ns ASC, superstep ASC, created_at ASC, checkpoint_id ASC")
+        @ResultMap("mybatis-plus_CheckpointEntity")
+        List<CheckpointEntity> listByRunId(@Param("runId") String runId);
+
+        @Select("SELECT * FROM checkpoints "
+                        + "WHERE thread_id = #{threadId} "
+                        + "ORDER BY checkpoint_ns ASC, superstep ASC, created_at ASC, checkpoint_id ASC")
+        @ResultMap("mybatis-plus_CheckpointEntity")
+        List<CheckpointEntity> listAllByThreadId(@Param("threadId") String threadId);
+
+        @Select("SELECT * FROM checkpoints "
+                        + "WHERE checkpoint_id = #{checkpointId} AND checkpoint_ns = #{checkpointNs} "
+                        + "ORDER BY created_at DESC LIMIT 1")
+        @ResultMap("mybatis-plus_CheckpointEntity")
+        CheckpointEntity selectByCheckpointIdAndNs(
+                        @Param("checkpointId") String checkpointId,
+                        @Param("checkpointNs") String checkpointNs);
 }

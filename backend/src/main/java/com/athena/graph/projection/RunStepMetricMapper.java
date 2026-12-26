@@ -12,7 +12,7 @@ public interface RunStepMetricMapper extends BaseMapper<RunStepMetricEntity> {
 
     @Select("SELECT * FROM run_step_metrics "
             + "WHERE run_id = #{runId} "
-            + "ORDER BY superstep ASC, created_at ASC, id ASC")
+            + "ORDER BY checkpoint_ns ASC, superstep ASC, created_at ASC, id ASC")
     @ResultMap("mybatis-plus_RunStepMetricEntity")
     List<RunStepMetricEntity> listByRunId(@Param("runId") String runId);
 

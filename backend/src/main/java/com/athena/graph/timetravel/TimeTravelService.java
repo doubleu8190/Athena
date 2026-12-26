@@ -103,8 +103,10 @@ public class TimeTravelService {
             throw new DomainException(HttpStatus.FORBIDDEN, "time_travel_patch_forbidden");
         }
 
+        String effectiveNs = req.checkpointNs() == null ? GraphConstants.ROOT_NAMESPACE : req.checkpointNs();
         ThreadBranchEntity sourceBranch = requireSourceBranch(thread, req.sourceBranchId());
-        CheckpointEntity targetCheckpoint = resolveForkBaseCheckpoint(thread.getId(), req.targetCheckpointId(), hasStatePatch);
+        CheckpointEntity targetCheckpoint = resolveForkBaseCheckpoint(
+                thread.getId(), effectiveNs, req.targetCheckpointId(), hasStatePatch);
         String baseCheckpointId = targetCheckpoint == null ? null : targetCheckpoint.getCheckpointId();
         long forkAfterSeq = computeForkAfterSequence(thread.getId(), sourceBranch.getId(), targetCheckpoint);
         ForkReason forkReason = req.forkReason() == null ? ForkReason.USER_RETRY : req.forkReason();
@@ -120,7 +122,7 @@ public class TimeTravelService {
             GraphRunEntity run = insertForkRun(
                     thread, newBranch, sourceBranch.getId(), headCheckpointId, effectiveGraphVersionId, forkReason, req, hasStatePatch, now);
             headCheckpointId = applyStatePatchIfPresent(
-                    thread.getId(), newBranch.getId(), targetCheckpoint, run, effectiveGraphVersionId, req.statePatch(), hasStatePatch, headCheckpointId, now);
+                    thread.getId(), effectiveNs, newBranch.getId(), targetCheckpoint, run, effectiveGraphVersionId, req.statePatch(), hasStatePatch, headCheckpointId, now);
             if (req.resumeImmediately()) {
                 queuedRun = run;
             }
@@ -132,6 +134,7 @@ public class TimeTravelService {
 
     private String applyStatePatchIfPresent(
             String threadId,
+            String checkpointNs,
             String branchId,
             CheckpointEntity targetCheckpoint,
             GraphRunEntity run,
@@ -144,7 +147,7 @@ public class TimeTravelService {
             return fallbackHeadId;
         }
         CheckpointEntity patchCkpt = createPatchCheckpoint(
-                threadId, targetCheckpoint, run.getId(), graphVersionId, statePatch, now);
+                threadId, checkpointNs, targetCheckpoint, run.getId(), graphVersionId, statePatch, now);
         String newHeadId = patchCkpt.getCheckpointId();
         run.setBaseCheckpointId(newHeadId);
         run.setHeadCheckpointId(newHeadId);
@@ -190,8 +193,8 @@ public class TimeTravelService {
     }
 
     private CheckpointEntity resolveForkBaseCheckpoint(
-            String threadId, String targetCheckpointId, boolean hasStatePatch) {
-        CheckpointEntity target = resolveTargetCheckpoint(threadId, targetCheckpointId);
+            String threadId, String checkpointNs, String targetCheckpointId, boolean hasStatePatch) {
+        CheckpointEntity target = resolveTargetCheckpoint(threadId, checkpointNs, targetCheckpointId);
         if (target == null && targetCheckpointId != null && !targetCheckpointId.isBlank()) {
             throw new DomainException(HttpStatus.NOT_FOUND, "checkpoint_not_found");
         }
@@ -200,7 +203,7 @@ public class TimeTravelService {
                 && !hasStatePatch
                 && target.getParentCheckpointId() != null) {
             CheckpointEntity parent = checkpointMapper.selectByKey(
-                    threadId, GraphConstants.ROOT_NAMESPACE, target.getParentCheckpointId());
+                    threadId, checkpointNs, target.getParentCheckpointId());
             return parent != null ? parent : target;
         }
         return target;
@@ -266,6 +269,12 @@ public class TimeTravelService {
         }
         if (hasStatePatch) {
             triggerPayload.put("state_patch", req.statePatch());
+        }
+        if (req.overridePromptVersionId() != null && !req.overridePromptVersionId().isBlank()) {
+            triggerPayload.put("override_prompt_version_id", req.overridePromptVersionId().trim());
+        }
+        if (req.checkpointNs() != null && !req.checkpointNs().isEmpty()) {
+            triggerPayload.put("checkpoint_ns", req.checkpointNs());
         }
 
         GraphRunEntity run = new GraphRunEntity();
@@ -416,11 +425,13 @@ public class TimeTravelService {
 
     private CheckpointEntity createPatchCheckpoint(
             String threadId,
+            String checkpointNs,
             CheckpointEntity baseCheckpoint,
             String runId,
             String graphVersionId,
             Map<String, Object> statePatch,
             Instant now) {
+        String effectiveNs = checkpointNs == null ? GraphConstants.ROOT_NAMESPACE : checkpointNs;
         Map<String, Long> newVersions = new LinkedHashMap<>(
                 baseCheckpoint == null || baseCheckpoint.getChannelVersions() == null
                         ? Map.of()
@@ -434,7 +445,7 @@ public class TimeTravelService {
             Long existingVersion = newVersions.get(channelName);
             if (existingVersion != null) {
                 List<CheckpointBlobEntity> blobs = checkpointBlobMapper.selectByKeys(
-                        threadId, GraphConstants.ROOT_NAMESPACE, List.of(new BlobKey(channelName, existingVersion)));
+                        threadId, effectiveNs, List.of(new BlobKey(channelName, existingVersion)));
                 CheckpointBlobEntity existingBlob = blobs == null || blobs.isEmpty() ? null : blobs.getFirst();
                 if (existingBlob != null) {
                     codec = existingBlob.getCodec();
@@ -450,7 +461,7 @@ public class TimeTravelService {
             long blobVersion = checkpointBlobMapper.nextBlobVersion();
             CheckpointBlobEntity blob = new CheckpointBlobEntity();
             blob.setThreadId(threadId);
-            blob.setCheckpointNs(GraphConstants.ROOT_NAMESPACE);
+            blob.setCheckpointNs(effectiveNs);
             blob.setChannelName(channelName);
             blob.setVersion(blobVersion);
             blob.setCodec(codec);
@@ -465,7 +476,7 @@ public class TimeTravelService {
 
         CheckpointEntity patch = new CheckpointEntity();
         patch.setThreadId(threadId);
-        patch.setCheckpointNs(GraphConstants.ROOT_NAMESPACE);
+        patch.setCheckpointNs(effectiveNs);
         patch.setCheckpointId(Ids.newId("ckpt"));
         patch.setParentCheckpointId(baseCheckpoint == null ? null : baseCheckpoint.getCheckpointId());
         patch.setGraphVersionId(graphVersionId);
@@ -508,11 +519,11 @@ public class TimeTravelService {
         return 0L;
     }
 
-    private CheckpointEntity resolveTargetCheckpoint(String threadId, String checkpointId) {
+    private CheckpointEntity resolveTargetCheckpoint(String threadId, String checkpointNs, String checkpointId) {
         if (checkpointId == null || checkpointId.isBlank()) {
             return null;
         }
-        return checkpointMapper.selectByKey(threadId, GraphConstants.ROOT_NAMESPACE, checkpointId.trim());
+        return checkpointMapper.selectByKey(threadId, checkpointNs, checkpointId.trim());
     }
 
     private ThreadEntity requireVisibleThread(String threadId, String actorId, boolean isSuperAdmin) {

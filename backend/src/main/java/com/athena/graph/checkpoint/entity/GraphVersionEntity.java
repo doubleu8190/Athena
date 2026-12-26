@@ -1,11 +1,13 @@
 package com.athena.graph.checkpoint.entity;
 
+import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 @TableName(value = "graph_versions", autoResultMap = true)
@@ -20,8 +22,14 @@ public class GraphVersionEntity {
     private String irSha256;
     private GraphVersionStatus status;
     private String createdBy;
+    private String changeSummary;
+    @TableField(value = "ui_layout_json", typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> uiLayout;
+    @TableField(value = "diagnostics_json", typeHandler = JsonbListMapTypeHandler.class)
+    private List<Map<String, Object>> diagnostics;
     private Instant publishedAt;
     private Instant createdAt;
+    private Instant updatedAt;
 
     public String getId() {
         return id;
@@ -79,6 +87,30 @@ public class GraphVersionEntity {
         this.createdBy = createdBy;
     }
 
+    public String getChangeSummary() {
+        return changeSummary;
+    }
+
+    public void setChangeSummary(String changeSummary) {
+        this.changeSummary = changeSummary;
+    }
+
+    public Map<String, Object> getUiLayout() {
+        return uiLayout;
+    }
+
+    public void setUiLayout(Map<String, Object> uiLayout) {
+        this.uiLayout = uiLayout;
+    }
+
+    public List<Map<String, Object>> getDiagnostics() {
+        return diagnostics;
+    }
+
+    public void setDiagnostics(List<Map<String, Object>> diagnostics) {
+        this.diagnostics = diagnostics;
+    }
+
     public Instant getPublishedAt() {
         return publishedAt;
     }
@@ -93,5 +125,13 @@ public class GraphVersionEntity {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

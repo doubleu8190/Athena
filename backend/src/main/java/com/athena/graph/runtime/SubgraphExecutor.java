@@ -108,7 +108,18 @@ final class SubgraphExecutor {
         }
 
         CapabilityPolicy childPolicy = effectivePolicy.intersect(resolved.policy());
-        return runChildGraph(
+        long startedAt = System.currentTimeMillis();
+        ctx.streamSink().emit(
+                StreamMode.TRACE,
+                "subgraph_entered",
+                parentNs,
+                superstep,
+                node.id(),
+                Map.of(
+                        "child_checkpoint_ns", childNs,
+                        "child_graph_version_id", resolved.graph().graphVersionId(),
+                        "status", "RUNNING"));
+        TaskExecutionOutput output = runChildGraph(
                 runner,
                 resolved.graph(),
                 node.outputMapper(),
@@ -120,6 +131,19 @@ final class SubgraphExecutor {
                 checkpointer,
                 store,
                 childPolicy);
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
+        ctx.streamSink().emit(
+                StreamMode.TRACE,
+                "subgraph_exited",
+                parentNs,
+                superstep,
+                node.id(),
+                Map.of(
+                        "child_checkpoint_ns", childNs,
+                        "child_graph_version_id", resolved.graph().graphVersionId(),
+                        "status", output.interrupts().isEmpty() ? "COMPLETED" : "INTERRUPTED",
+                        "duration_ms", durationMs));
+        return output;
     }
 
     private static TaskExecutionOutput runChildGraph(

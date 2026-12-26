@@ -98,6 +98,16 @@ const AdminEvalsPage = lazy(() =>
     default: m.AdminEvalsPage,
   })),
 );
+const StudioListPage = lazy(() =>
+  import("../features/studio/StudioListPage").then((m) => ({
+    default: m.StudioListPage,
+  })),
+);
+const StudioWorkspacePage = lazy(() =>
+  import("../features/studio/StudioWorkspacePage").then((m) => ({
+    default: m.StudioWorkspacePage,
+  })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -190,6 +200,11 @@ export function AppRoutes() {
                   <Route element={<AdminToolsPage />} path="tools" />
                   <Route element={<AdminSubagentsPage />} path="subagents" />
                   <Route element={<AdminEvalsPage />} path="evals" />
+                  <Route element={<StudioListPage />} path="studio" />
+                  <Route
+                    element={<StudioWorkspacePage />}
+                    path="studio/:graphId"
+                  />
                 </Route>
               </Route>
             </Route>

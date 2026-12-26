@@ -31,6 +31,7 @@
         <jieba.version>1.0.2</jieba.version>
         <okhttp.version>4.12.0</okhttp.version>
         <json-schema-validator.version>1.5.9</json-schema-validator.version>
+        <cel.version>0.11.0</cel.version>
         <mcp-sdk.version>2.2.1</mcp-sdk.version>
         <openai-java.version>4.119.0</openai-java.version>
         <anthropic-java.version>3.25.0</anthropic-java.version>
@@ -168,6 +169,13 @@
             <groupId>com.networknt</groupId>
             <artifactId>json-schema-validator</artifactId>
             <version>${json-schema-validator.version}</version>
+        </dependency>
+
+        <!-- Google CEL Java（声明式图路由与映射表达式引擎） -->
+        <dependency>
+            <groupId>dev.cel</groupId>
+            <artifactId>cel</artifactId>
+            <version>${cel.version}</version>
         </dependency>
 
         <!-- Official MCP Java SDK -->

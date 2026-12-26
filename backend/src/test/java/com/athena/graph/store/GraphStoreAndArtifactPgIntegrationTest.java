@@ -1,5 +1,9 @@
 package com.athena.graph.store;
 
+import com.athena.common.store.StoreAccessContext;
+import com.athena.common.store.StoreItem;
+import com.athena.common.store.StoreSearchHit;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

@@ -20,7 +20,7 @@ import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.middleware.NodeStepMetricRecord;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.middleware.ToolAuditRecord;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;

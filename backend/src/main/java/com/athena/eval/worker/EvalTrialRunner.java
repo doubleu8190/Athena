@@ -21,17 +21,12 @@ import com.athena.eval.model.EvalCaseModels.AttachmentRef;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
-import com.athena.eval.model.EvalCaseModels.InitialMemory;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalAuthHelper;
 import com.athena.eval.service.EvalRunService;
-import com.athena.file.entity.SessionFileEntity;
-import com.athena.file.enums.FileExtractionStatus;
-import com.athena.file.enums.SessionFileSource;
-import com.athena.file.mapper.SessionFileMapper;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
@@ -40,23 +35,12 @@ import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.scheduler.GraphRunScheduler;
-import com.athena.memory.service.MemoryService;
 import com.athena.message.model.MessageModels;
 import com.athena.org.mapper.UserMapper;
-import com.athena.preference.entity.UserMemoryEntity;
-import com.athena.preference.enums.MemoryScope;
-import com.athena.preference.enums.UserMemorySource;
-import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.worker.RunExecutionOptions;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
-import com.athena.storage.ObjectStorageService;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -84,14 +68,10 @@ public class EvalTrialRunner {
     private final EvalVersionCaseMapper versionCaseMapper;
     private final EvalRunService evalRunService;
     private final EvalGraderEngine graderEngine;
-    private final SessionMapper sessionMapper;
+    private final EvalTrialFixtureManager fixtureManager;
     private final GraphRunMapper graphRunMapper;
     private final ConversationMessageViewMapper messageViewMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
-    private final UserMemoryMapper userMemoryMapper;
-    private final SessionFileMapper sessionFileMapper;
-    private final ObjectStorageService objectStorageService;
-    private final MemoryService memoryService;
     private final EvalProperties evalProperties;
     private final Clock clock;
     private final EvalInterruptHandler interrupts;
@@ -108,16 +88,12 @@ public class EvalTrialRunner {
             EvalVersionCaseMapper versionCaseMapper,
             EvalRunService evalRunService,
             EvalGraderEngine graderEngine,
-            SessionMapper sessionMapper,
+            EvalTrialFixtureManager fixtureManager,
             com.athena.run.service.RunService runService,
             GraphRunMapper graphRunMapper,
             GraphRunScheduler graphRunScheduler,
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
-            UserMemoryMapper userMemoryMapper,
-            SessionFileMapper sessionFileMapper,
-            ObjectStorageService objectStorageService,
-            MemoryService memoryService,
             EvalProperties evalProperties,
             Clock clock,
             EvalInterruptHandler interrupts,
@@ -129,16 +105,12 @@ public class EvalTrialRunner {
         this.versionCaseMapper = versionCaseMapper;
         this.evalRunService = evalRunService;
         this.graderEngine = graderEngine;
-        this.sessionMapper = sessionMapper;
+        this.fixtureManager = fixtureManager;
         this.runService = runService;
         this.graphRunMapper = graphRunMapper;
         this.runExecutor = graphRunScheduler != null ? graphRunScheduler::executeClaimedRun : null;
         this.messageViewMapper = messageViewMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
-        this.userMemoryMapper = userMemoryMapper;
-        this.sessionFileMapper = sessionFileMapper;
-        this.objectStorageService = objectStorageService;
-        this.memoryService = memoryService;
         this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
         this.interrupts = interrupts;
@@ -192,7 +164,7 @@ public class EvalTrialRunner {
             markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs, clock.instant(), false);
         } finally {
             graphRunMapper.terminateUnfinishedByEvalTrialId(trialId, "eval_trial_finished");
-            cleanupEvalMemories(trialId);
+            fixtureManager.cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
         }
     }
@@ -313,9 +285,9 @@ public class EvalTrialRunner {
             EvalAuthHelper.validateRunAsUser(userMapper, effectiveRunAs);
         }
         String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
-        String sessionId = createEvalSession(trial, ownerId, contextSetup.projectId(), versionCase);
-        seedInitialMemories(ownerId, contextSetup.projectId(), sessionId, trialId, contextSetup.initialMemories());
-        List<String> evalInputFileIds = cloneAttachments(
+        String sessionId = fixtureManager.createEvalSession(trial, ownerId, contextSetup.projectId(), versionCase);
+        fixtureManager.seedInitialMemories(ownerId, contextSetup.projectId(), sessionId, trialId, contextSetup.initialMemories());
+        List<String> evalInputFileIds = fixtureManager.cloneAttachments(
                 ownerId, sessionId, trialId, extractAttachmentIds(contextSetup));
 
         List<String> userTurns = extractUserTurns(payload.turns(), false);
@@ -482,102 +454,6 @@ public class EvalTrialRunner {
                 : evalProperties.defaultToolExecutionMode();
         EvalToolMockDecorator mockDecorator = new EvalToolMockDecorator(payload.toolMocks(), mode);
         return EvalExecutionOverrides.build(overrides, mockDecorator, size -> true);
-    }
-
-    private String createEvalSession(
-            EvalTrialEntity trial,
-            String ownerId,
-            String projectId,
-            EvalVersionCaseEntity versionCase) {
-        Instant now = clock.instant();
-        SessionEntity session = new SessionEntity();
-        session.setId(Ids.newId("ses"));
-        session.setOwnerId(ownerId);
-        session.setProjectId(projectId);
-        session.setTitle("[EVAL] " + versionCase.getCaseKey());
-        session.setOrigin(SessionOrigin.EVAL);
-        session.setEvalTrialId(trial.getId());
-        session.setCreatedAt(now);
-        session.setUpdatedAt(now);
-        sessionMapper.insert(session);
-
-        trial.setSessionId(session.getId());
-        evalTrialMapper.updateById(trial);
-        return session.getId();
-    }
-
-    private void seedInitialMemories(
-            String ownerId,
-            String projectId,
-            String sessionId,
-            String trialId,
-            List<InitialMemory> initialMemories) {
-        if (initialMemories == null || initialMemories.isEmpty()) {
-            return;
-        }
-        for (InitialMemory mem : initialMemories) {
-            if (mem == null || mem.content() == null || mem.content().isBlank()) {
-                continue;
-            }
-            String scope = mem.scope() != null ? mem.scope().value() : MemoryScope.PERSONAL.value();
-            memoryService.saveMemory(
-                    ownerId,
-                    mem.content(),
-                    scope,
-                    MemoryScope.PROJECT.value().equals(scope) ? projectId : null,
-                    mem.category(),
-                    mem.pinned(),
-                    UserMemorySource.MANUAL,
-                    sessionId,
-                    trialId);
-        }
-    }
-
-    private List<String> cloneAttachments(
-            String ownerId, String sessionId, String trialId, List<String> attachmentIds) {
-        List<String> cloned = new ArrayList<>();
-        if (attachmentIds == null || attachmentIds.isEmpty()) {
-            return cloned;
-        }
-        for (String srcId : attachmentIds) {
-            SessionFileEntity src = sessionFileMapper.selectById(srcId);
-            if (src == null) {
-                continue;
-            }
-            String newId = Ids.newId("file");
-            String newKey = "eval/" + trialId + "/" + newId + "/" + src.getFilename();
-            try (InputStream in = objectStorageService.getStream(src.getObjectKey())) {
-                byte[] bytes = in.readAllBytes();
-                objectStorageService.putBytes(newKey, bytes, src.getMimeType());
-                SessionFileEntity copy = new SessionFileEntity();
-                copy.setId(newId);
-                copy.setSessionId(sessionId);
-                copy.setOwnerId(ownerId);
-                copy.setSource(SessionFileSource.UPLOAD);
-                copy.setFilename(src.getFilename());
-                copy.setLabel(src.getLabel());
-                copy.setMimeType(src.getMimeType());
-                copy.setSizeBytes(src.getSizeBytes());
-                copy.setContentSha256(src.getContentSha256());
-                copy.setObjectKey(newKey);
-                copy.setExtractionStatus(FileExtractionStatus.NONE);
-                copy.setCreatedAt(clock.instant());
-                sessionFileMapper.insert(copy);
-                cloned.add(newId);
-            } catch (Exception e) {
-                log.warn("eval_attachment_clone_failed src={} err={}", srcId, e.getMessage());
-            }
-        }
-        return cloned;
-    }
-
-    private void cleanupEvalMemories(String trialId) {
-        try {
-            userMemoryMapper.delete(
-                    new LambdaQueryWrapper<UserMemoryEntity>()
-                            .eq(UserMemoryEntity::getEvalTrialId, trialId));
-        } catch (Exception ignored) {
-        }
     }
 
     private boolean isRunAborted(EvalRunEntity run) {

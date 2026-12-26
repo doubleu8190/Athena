@@ -32,7 +32,7 @@ class SandboxToolExecutorExtendedTest {
                 new RemoteHttpSandboxClient(props, new OkHttpClient());
         ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
         SandboxToolExecutor executor =
-                new SandboxToolExecutor(props, remoteClient, null, null, storage);
+                new SandboxToolExecutor(props, remoteClient, null, storage);
 
         assertThat(executor.execute(null).errorCode()).isEqualTo("tool_context_invalid");
         assertThat(
@@ -176,8 +176,8 @@ class SandboxToolExecutorExtendedTest {
                             new SandboxToolExecutor(
                                     ctx.sandboxProperties(),
                                     client,
-                                    ctx.sessionFileMapper(),
-                                    ctx.sessionFileService(),
+                                    new com.athena.file.service.DefaultSandboxFilePort(
+                                            ctx.sessionFileMapper(), ctx.sessionFileService()),
                                     brokenLogStorage);
 
                     SandboxToolOutcome ok =

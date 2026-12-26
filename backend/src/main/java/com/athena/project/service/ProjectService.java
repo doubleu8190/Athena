@@ -2,8 +2,8 @@ package com.athena.project.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.graph.store.GraphStore;
-import com.athena.graph.store.StoreAccessContext;
+import com.athena.common.store.GraphStore;
+import com.athena.common.store.StoreAccessContext;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.event.ProjectDeletedEvent;
 import com.athena.project.mapper.ProjectMapper;

@@ -3,8 +3,8 @@ package com.athena.graph.runtime;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.middleware.StepTelemetryCollector;
-import com.athena.graph.store.GraphStore;
-import com.athena.graph.store.StoreAccessContext;
+import com.athena.common.store.GraphStore;
+import com.athena.common.store.StoreAccessContext;
 import java.time.Instant;
 import java.util.Objects;
 

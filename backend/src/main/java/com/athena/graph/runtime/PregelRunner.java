@@ -3,7 +3,7 @@ package com.athena.graph.runtime;
 import com.athena.graph.checkpoint.Checkpointer;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 
 public interface PregelRunner {
 

@@ -1,9 +1,9 @@
 package com.athena.memory.service;
 
-import com.athena.graph.store.GraphStore;
-import com.athena.graph.store.StoreAccessContext;
-import com.athena.graph.store.StoreItem;
-import com.athena.graph.store.StoreSearchHit;
+import com.athena.common.store.GraphStore;
+import com.athena.common.store.StoreAccessContext;
+import com.athena.common.store.StoreItem;
+import com.athena.common.store.StoreSearchHit;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.enums.MemoryCategory;
 import com.athena.preference.enums.MemoryScope;

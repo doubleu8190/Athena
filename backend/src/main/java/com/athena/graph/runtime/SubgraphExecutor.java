@@ -11,7 +11,7 @@ import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphNodeDefinition;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 import java.util.List;
 import java.util.Map;
 

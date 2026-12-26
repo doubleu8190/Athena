@@ -15,6 +15,7 @@ import com.athena.graph.core.GraphLeaseLostException;
 import com.athena.graph.core.GraphRecursionLimitException;
 import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.middleware.StepTelemetryCollector;
+import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
@@ -24,7 +25,7 @@ import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.scheduler.GraphRunRuntimeFactory.ResolvedExecution;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
@@ -282,9 +283,9 @@ public class GraphRunScheduler {
             ExecutionRuntimeContext ctx,
             CompiledGraph graph,
             RunTrigger trigger) throws Exception {
-        com.athena.graph.nodes.NodeExecutionServices nodeServices = resolved != null ? resolved.nodeServices() : null;
+        NodeExecutionServices nodeServices = resolved != null ? resolved.nodeServices() : null;
         if (nodeServices != null) {
-            return ScopedValue.where(com.athena.graph.nodes.NodeExecutionServices.CURRENT, nodeServices)
+            return ScopedValue.where(NodeExecutionServices.CURRENT, nodeServices)
                     .call(() -> ExecutionRuntimeScope.callWith(
                             ctx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore)));
         }

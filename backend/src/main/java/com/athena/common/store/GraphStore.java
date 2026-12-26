@@ -1,4 +1,4 @@
-package com.athena.graph.store;
+package com.athena.common.store;
 
 import java.util.List;
 import java.util.Map;

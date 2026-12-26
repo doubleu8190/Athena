@@ -166,8 +166,7 @@ public final class SandboxIntegrationTestSupport {
             return new SandboxToolExecutor(
                     sandboxProperties,
                     new LocalProcessSandboxClient(sandboxProperties, com.athena.config.properties.SkillProperties.defaults()),
-                    sessionFileMapper,
-                    sessionFileService,
+                    new com.athena.file.service.DefaultSandboxFilePort(sessionFileMapper, sessionFileService),
                     objectStorageService);
         }
     }
@@ -301,8 +300,8 @@ public final class SandboxIntegrationTestSupport {
                                 new SandboxToolExecutor(
                                         remoteProps,
                                         client,
-                                        ctx.sessionFileMapper(),
-                                        ctx.sessionFileService(),
+                                        new com.athena.file.service.DefaultSandboxFilePort(
+                                                ctx.sessionFileMapper(), ctx.sessionFileService()),
                                         updatedCtx.objectStorageService());
                         action.run(updatedCtx, gateway, executor);
                     }

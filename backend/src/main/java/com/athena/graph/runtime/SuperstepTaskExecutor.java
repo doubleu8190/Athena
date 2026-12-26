@@ -22,7 +22,7 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.core.SubgraphNodeDefinition;
 import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.middleware.NodeInvocation;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;

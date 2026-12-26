@@ -5,7 +5,7 @@ import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.graph.runtime.GraphStreamSink;
-import com.athena.graph.store.StoreAccessContext;
+import com.athena.common.store.StoreAccessContext;
 import java.util.Map;
 
 @FunctionalInterface

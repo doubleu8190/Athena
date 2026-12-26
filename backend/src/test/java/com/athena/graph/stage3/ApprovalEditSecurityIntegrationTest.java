@@ -21,7 +21,7 @@ import com.athena.graph.middleware.tool.PostEditRevalidationInterceptor;
 import com.athena.graph.middleware.tool.ToolApprovalInterruptException;
 import com.athena.graph.middleware.tool.ToolInvocation;
 import com.athena.graph.middleware.tool.ToolInvocationResult;
-import com.athena.graph.store.StoreAccessContext;
+import com.athena.common.store.StoreAccessContext;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.List;

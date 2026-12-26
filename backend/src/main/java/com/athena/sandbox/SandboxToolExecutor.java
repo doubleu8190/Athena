@@ -3,10 +3,9 @@ package com.athena.sandbox;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.properties.SandboxProperties;
-import com.athena.file.entity.SessionFileEntity;
-import com.athena.file.mapper.SessionFileMapper;
-import com.athena.file.model.FileModels.SessionFileResponse;
-import com.athena.file.service.SessionFileService;
+import com.athena.common.file.SandboxFilePort;
+import com.athena.common.file.SandboxFilePort.SavedArtifact;
+import com.athena.common.file.SandboxFilePort.VisibleFile;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
@@ -82,8 +81,7 @@ public class SandboxToolExecutor {
 
     private final SandboxProperties sandboxProperties;
     private final SandboxExecutionClient sandboxExecutionClient;
-    private final SessionFileMapper sessionFileMapper;
-    private final SessionFileService sessionFileService;
+    private final SandboxFilePort sandboxFilePort;
     private final ObjectStorageService objectStorageService;
 
     private static final class InputFileBatchState {
@@ -124,13 +122,11 @@ public class SandboxToolExecutor {
     public SandboxToolExecutor(
             SandboxProperties sandboxProperties,
             SandboxExecutionClient sandboxExecutionClient,
-            SessionFileMapper sessionFileMapper,
-            SessionFileService sessionFileService,
+            SandboxFilePort sandboxFilePort,
             ObjectStorageService objectStorageService) {
         this.sandboxProperties = sandboxProperties;
         this.sandboxExecutionClient = sandboxExecutionClient;
-        this.sessionFileMapper = sessionFileMapper;
-        this.sessionFileService = sessionFileService;
+        this.sandboxFilePort = sandboxFilePort;
         this.objectStorageService = objectStorageService;
     }
 
@@ -276,16 +272,14 @@ public class SandboxToolExecutor {
             String ownerId,
             String fileId,
             InputFileBatchState batchState) {
-        SessionFileEntity entity = sessionFileMapper.getVisible(sessionId, ownerId, fileId);
-        if (entity == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, ERROR_FILE_NOT_FOUND);
-        }
-        long declaredSize = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
+        VisibleFile entity = sandboxFilePort.findVisibleFile(sessionId, ownerId, fileId)
+                .orElseThrow(() -> new DomainException(HttpStatus.NOT_FOUND, ERROR_FILE_NOT_FOUND));
+        long declaredSize = entity.sizeBytes() != null ? entity.sizeBytes() : 0L;
         if (declaredSize < 0 || declaredSize > batchState.remainingBytes()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, ERROR_INPUT_FILES_TOO_LARGE);
         }
-        byte[] content = readBoundedStream(entity.getObjectKey(), batchState.remainingBytes());
-        String safeName = batchState.allocateSafeFilename(entity.getFilename());
+        byte[] content = readBoundedStream(entity.objectKey(), batchState.remainingBytes());
+        String safeName = batchState.allocateSafeFilename(entity.filename());
         return new SandboxInputFile(safeName, content);
     }
 
@@ -314,7 +308,7 @@ public class SandboxToolExecutor {
             int index,
             SandboxArtifactFile artifact) {
         try {
-            SessionFileResponse savedFile = sessionFileService.saveArtifact(
+            SavedArtifact savedFile = sandboxFilePort.saveArtifact(
                     context.sessionId(),
                     context.ownerId(),
                     context.toolCallRecordId(),

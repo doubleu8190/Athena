@@ -2,7 +2,7 @@ package com.athena.memory.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
-import com.athena.graph.store.GraphStore;
+import com.athena.common.store.GraphStore;
 import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;

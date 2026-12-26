@@ -1,5 +1,10 @@
 package com.athena.graph.store;
 
+import com.athena.common.store.GraphStore;
+import com.athena.common.store.StoreAccessContext;
+import com.athena.common.store.StoreItem;
+import com.athena.common.store.StoreSearchHit;
+
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.ArrayList;

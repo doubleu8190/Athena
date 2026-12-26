@@ -196,8 +196,7 @@ public final class SkillIntegrationTestSupport {
             return new SandboxToolExecutor(
                     sandboxProperties,
                     sandboxExecutionClient,
-                    sessionFileMapper,
-                    sessionFileService,
+                    new com.athena.file.service.DefaultSandboxFilePort(sessionFileMapper, sessionFileService),
                     objectStorageService);
         }
 

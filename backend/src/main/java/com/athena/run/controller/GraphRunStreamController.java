@@ -1,4 +1,4 @@
-package com.athena.graph.controller;
+package com.athena.run.controller;
 
 import com.athena.run.service.RunStreamService;
 import com.athena.security.enums.UserRole;

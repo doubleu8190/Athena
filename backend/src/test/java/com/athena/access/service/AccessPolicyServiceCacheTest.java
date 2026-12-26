@@ -7,7 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
-import com.athena.access.service.AccessPolicyService.SnapshotCacheStats;
+import com.athena.access.service.UserAccessSnapshotStore.SnapshotCache;
+import com.athena.access.service.UserAccessSnapshotStore.SnapshotCacheStats;
 import com.athena.pubsub.RedisStreamConfig.RedisPubSubRegistrar;
 import com.athena.security.enums.UserRole;
 import java.nio.charset.StandardCharsets;
@@ -36,8 +37,8 @@ class AccessPolicyServiceCacheTest {
     @Test
     void cachesSnapshotWithinTtlAndExpiresWithShortTombstoneTtl() {
         MutableClock clock = new MutableClock(1_000_000L);
-        AccessPolicyService.SnapshotCache cache =
-                new AccessPolicyService.SnapshotCache(clock, 30_000L, 0L, 10, MISS_TTL_MILLIS);
+        SnapshotCache cache =
+                new SnapshotCache(clock, 30_000L, 0L, 10, MISS_TTL_MILLIS);
         AtomicInteger snapshotLoads = new AtomicInteger();
         AtomicInteger missingLoads = new AtomicInteger();
         Function<String, UserAccessSnapshot> loader = userId -> {
@@ -89,8 +90,8 @@ class AccessPolicyServiceCacheTest {
     @Test
     void coalescesConcurrentLoadsForSameKeyIntoSingleDatabaseRead() throws Exception {
         MutableClock clock = new MutableClock(1_000_000L);
-        AccessPolicyService.SnapshotCache cache =
-                new AccessPolicyService.SnapshotCache(clock, 30_000L, 0L, 10, MISS_TTL_MILLIS);
+        SnapshotCache cache =
+                new SnapshotCache(clock, 30_000L, 0L, 10, MISS_TTL_MILLIS);
         int threadCount = 8;
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch allStarted = new CountDownLatch(threadCount);
@@ -133,8 +134,8 @@ class AccessPolicyServiceCacheTest {
     @Test
     void evictsByCapacityWithoutScanningAllEntries() {
         MutableClock clock = new MutableClock(1_000_000L);
-        AccessPolicyService.SnapshotCache cache =
-                new AccessPolicyService.SnapshotCache(clock, 30_000L, 0L, 4, MISS_TTL_MILLIS);
+        SnapshotCache cache =
+                new SnapshotCache(clock, 30_000L, 0L, 4, MISS_TTL_MILLIS);
 
         for (int i = 0; i < 100; i++) {
             cache.get("u" + i, AccessPolicyServiceCacheTest::snapshot);
@@ -149,8 +150,8 @@ class AccessPolicyServiceCacheTest {
     @Test
     void evictUserSnapshotAndAllBroadcastToRedisWithoutLoopingOnLocalEvict() {
         MutableClock clock = new MutableClock(1_000_000L);
-        AccessPolicyService.SnapshotCache cache =
-                new AccessPolicyService.SnapshotCache(clock, 30_000L, 0L, 10);
+        SnapshotCache cache =
+                new SnapshotCache(clock, 30_000L, 0L, 10);
         List<String> published = new ArrayList<>();
         AccessPolicyService service = new AccessPolicyService(
                 null, null, null, null, null, clock, cache,
@@ -202,8 +203,8 @@ class AccessPolicyServiceCacheTest {
     @Test
     void evictAfterCommitRespectsTransactionCommitAndRollback() {
         MutableClock clock = new MutableClock(1_000_000L);
-        AccessPolicyService.SnapshotCache cache =
-                new AccessPolicyService.SnapshotCache(clock, 30_000L, 0L, 10);
+        SnapshotCache cache =
+                new SnapshotCache(clock, 30_000L, 0L, 10);
         List<String> published = new ArrayList<>();
         AccessPolicyService service = new AccessPolicyService(
                 null, null, null, null, null, clock, cache,

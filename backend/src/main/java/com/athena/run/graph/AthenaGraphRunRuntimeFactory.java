@@ -7,6 +7,7 @@ import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.mapper.SessionFileMapper;
+import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.mapper.ToolEffectLedgerMapper;
@@ -66,7 +67,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
 
-        public static final String CONVERSATION_GRAPH_VERSION_ID = "gv_athena_conversation_v1";
+        public static final String CONVERSATION_GRAPH_VERSION_ID = BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID;
         public static final String OPT_EXECUTION_OPTIONS = "execution_options";
         public static final String OPT_SUPPRESS_REALTIME = "suppress_realtime";
 
@@ -188,8 +189,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                 effectiveSystemPrompt,
                                                 promptCtx.frozenReference(),
                                                 execOptions != null && execOptions.compactionPolicy() != null
-                                                        ? execOptions.compactionPolicy()
-                                                        : CompactionPolicy.defaults(),
+                                                                ? execOptions.compactionPolicy()
+                                                                : CompactionPolicy.defaults(),
                                                 summarizer,
                                                 mainPolicy,
                                                 maxRounds,
@@ -265,8 +266,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         RunExecutionOptions execOptions,
                         GraphStreamSink streamSink,
                         boolean suppressRealtime) {
-                if (run.getGraphVersionId() == null
-                                || CONVERSATION_GRAPH_VERSION_ID.equals(run.getGraphVersionId())) {
+                if (run.getGraphVersionId() == null || CONVERSATION_GRAPH_VERSION_ID.equals(run.getGraphVersionId())) {
                         return Optional.empty();
                 }
                 Optional<CompiledGraph> declarative = graphVersionResolver.resolve(run.getGraphVersionId());
@@ -288,8 +288,9 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                 createResourceAccessPort(declRunView, toolOptions),
                                 Set.of(),
                                 effectLedger);
-                NodeExecutionServices.ToolInvocationBuilder invBuilder = (call, seq, nodeCtx) ->
-                                adapter.buildInvocation(declRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(), nodeCtx);
+                NodeExecutionServices.ToolInvocationBuilder invBuilder = (call, seq, nodeCtx) -> adapter
+                                .buildInvocation(declRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(),
+                                                nodeCtx);
                 NodeExecutionServices services = new NodeExecutionServices(
                                 run,
                                 llmClient,
@@ -355,7 +356,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                         allowedIds,
                                                         BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
                                                         forbidden));
-                        ToolRunView subRunView = GraphRunToolRunResolver.from(parentRun, nextDepth, allowedIds, subPolicy);
+                        ToolRunView subRunView = GraphRunToolRunResolver.from(parentRun, nextDepth, allowedIds,
+                                        subPolicy);
                         List<LlmToolDefinition> subTools = toolBridge.listToolsForRun(subRunView, toolOptions);
                         RuntimeModelProfile subProfile = resolveSubagentProfile(subagent, defaultProfile);
                         String subCacheKey = "athena:thread:" + parentRun.getThreadId() + ":sub:" + subagent.getSlug();
@@ -390,8 +392,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                                         subagent.getSystemPrompt()),
                                                         "",
                                                         execOptions != null && execOptions.compactionPolicy() != null
-                                                        ? execOptions.compactionPolicy()
-                                                        : CompactionPolicy.defaults(),
+                                                                        ? execOptions.compactionPolicy()
+                                                                        : CompactionPolicy.defaults(),
                                                         new LlmEpisodeSummarizer(llmClient, subProfile),
                                                         subPolicy,
                                                         Math.max(4, maxRounds * 3 + 4),

@@ -12,6 +12,7 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketActionMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
+import com.athena.graph.core.RunStreamNotifier;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalActionItem;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalDecisionRequest;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalDecisionResponse;
@@ -20,7 +21,6 @@ import com.athena.graph.interrupt.ApprovalModels.ApprovalTicketDetail;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalTicketSummary;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
-import com.athena.run.service.RunStreamProtocol;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,7 +33,6 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
@@ -49,7 +48,7 @@ public class ApprovalTicketService {
     private final GraphRunMapper graphRunMapper;
     private final InterruptRoutingResolver routingResolver;
     private final UserMapper userMapper;
-    private final StringRedisTemplate redisTemplate;
+    private final RunStreamNotifier runStreamNotifier;
     private final Clock clock;
 
     @Autowired
@@ -59,14 +58,14 @@ public class ApprovalTicketService {
             GraphRunMapper graphRunMapper,
             InterruptRoutingResolver routingResolver,
             UserMapper userMapper,
-            @Nullable StringRedisTemplate redisTemplate) {
+            @Nullable RunStreamNotifier runStreamNotifier) {
         this(
                 ticketMapper,
                 actionMapper,
                 graphRunMapper,
                 routingResolver,
                 userMapper,
-                redisTemplate,
+                runStreamNotifier,
                 Clock.systemUTC());
     }
 
@@ -76,14 +75,14 @@ public class ApprovalTicketService {
             GraphRunMapper graphRunMapper,
             InterruptRoutingResolver routingResolver,
             UserMapper userMapper,
-            StringRedisTemplate redisTemplate,
+            RunStreamNotifier runStreamNotifier,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.actionMapper = actionMapper;
         this.graphRunMapper = graphRunMapper;
         this.routingResolver = routingResolver;
         this.userMapper = userMapper;
-        this.redisTemplate = redisTemplate;
+        this.runStreamNotifier = runStreamNotifier;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
@@ -539,7 +538,7 @@ public class ApprovalTicketService {
             InterruptTicketStatus finalStatus,
             String resolvedBy,
             int remainingPendingCount) {
-        if (redisTemplate == null) {
+        if (runStreamNotifier == null) {
             return;
         }
         try {
@@ -554,8 +553,7 @@ public class ApprovalTicketService {
             fields.put("run_id", ticket.getRunId());
             fields.put("checkpoint_ns", ticket.getCheckpointNs() == null ? "" : ticket.getCheckpointNs());
             fields.put("payload_json", JacksonConfig.sharedJsonMapper().writeValueAsString(payload));
-            redisTemplate.opsForStream().add(RunStreamProtocol.streamKey(ticket.getRunId()), fields);
-            redisTemplate.convertAndSend(RunStreamProtocol.NOTIFY_CHANNEL, ticket.getRunId());
+            runStreamNotifier.publishInterruptEvent(ticket.getRunId(), fields);
         } catch (Exception e) {
             log.debug("interrupt_resolved_emit_failed ticket_id={} err={}", ticket.getId(), e.getMessage());
         }

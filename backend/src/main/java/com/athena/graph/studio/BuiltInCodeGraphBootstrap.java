@@ -8,11 +8,11 @@ import com.athena.graph.checkpoint.enums.GraphKind;
 import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
+import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.scheduler.GraphRegistry;
 import com.athena.graph.topology.BuiltInTopologies;
-import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -57,7 +57,7 @@ public class BuiltInCodeGraphBootstrap {
                     CONVERSATION_GRAPH_SLUG,
                     "Athena 主对话图",
                     "内置代码编排主对话图（只读快照）",
-                    AthenaGraphRunRuntimeFactory.CONVERSATION_GRAPH_VERSION_ID,
+                    BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID,
                     conversationSnapshotSpec());
 
             Map<String, CompiledGraph> templates = BuiltInTopologies.defaultTemplates();

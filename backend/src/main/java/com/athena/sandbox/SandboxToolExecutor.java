@@ -119,7 +119,8 @@ public class SandboxToolExecutor {
                             script,
                             "{}",
                             timeout,
-                            inputFiles),
+                            inputFiles,
+                            invocation.idempotencyKey()),
                     invocation.control());
         } catch (DomainException e) {
             if ("sandbox_cancelled".equals(e.getCode())) {

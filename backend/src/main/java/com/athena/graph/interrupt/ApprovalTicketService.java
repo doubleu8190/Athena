@@ -303,6 +303,11 @@ public class ApprovalTicketService {
                         run == null ? null : run.getStatus().value(),
                         remaining);
             }
+            Map<String, Object> mergedAllEdits = collectAllConsensusEdits(ticket.getId());
+            if (!mergedAllEdits.isEmpty()) {
+                isEdit = true;
+                validatedEditedArgs = validateAndMergeEditedPayload(ticket, mergedAllEdits);
+            }
         }
 
         InterruptTicketStatus finalStatus = isEdit
@@ -374,6 +379,33 @@ public class ApprovalTicketService {
 
     private void handleEscalate(InterruptTicketEntity ticket, Instant now) {
         Map<String, Object> esc = ticket.getEscalationPolicy() == null ? Map.of() : ticket.getEscalationPolicy();
+        int maxEscalations = esc.get("max_escalations") instanceof Number n && n.intValue() > 0
+                ? n.intValue()
+                : 1;
+        long previousEscalations = countEscalationActions(ticket.getId());
+        if (previousEscalations >= maxEscalations) {
+            String fallbackAction = esc.get("fallback_action") instanceof String s
+                    ? s.trim().toUpperCase(Locale.ROOT)
+                    : "EXPIRE";
+            InterruptTicketStatus terminalStatus = "REJECT".equals(fallbackAction)
+                    ? InterruptTicketStatus.REJECTED
+                    : InterruptTicketStatus.EXPIRED;
+            Map<String, Object> decision = new LinkedHashMap<>();
+            decision.put("decision", terminalStatus == InterruptTicketStatus.REJECTED ? "rejected" : "expired");
+            decision.put("reason", "escalation_limit_reached");
+            decision.put("resolved_at", now.toString());
+            ticketMapper.resolveTicket(ticket.getId(), terminalStatus.value(), null, decision, now);
+            insertAction(
+                    ticket.getId(),
+                    ticket.getInitiatorId(),
+                    terminalStatus.value(),
+                    null,
+                    null,
+                    "升级次数已达上限，自动结束",
+                    now);
+            maybeResumeRunAfterResolution(ticket, terminalStatus, null, now);
+            return;
+        }
         long extendSeconds = esc.get("extend_seconds") instanceof Number n && n.longValue() > 0L
                 ? n.longValue()
                 : 3600L;
@@ -397,6 +429,16 @@ public class ApprovalTicketService {
                 "已超时升级：" + escalated.summaryForInitiator(),
                 now);
         insertAction(ticket.getId(), ticket.getInitiatorId(), "ESCALATE", null, null, "审批超时自动升级", now);
+    }
+
+    private long countEscalationActions(String ticketId) {
+        List<InterruptTicketActionEntity> actions = actionMapper.listByTicketId(ticketId);
+        if (actions == null || actions.isEmpty()) {
+            return 0L;
+        }
+        return actions.stream()
+                .filter(a -> "ESCALATE".equalsIgnoreCase(a.getActionType()))
+                .count();
     }
 
     private ApprovalDecisionResponse maybeResumeRunAfterResolution(
@@ -448,8 +490,16 @@ public class ApprovalTicketService {
         if (allowedKeys.isEmpty() && ticket.getInterruptType() == InterruptType.PLAN_REVIEW) {
             allowedKeys.add("plan");
         }
+        if (allowedKeys.isEmpty()) {
+            String firstKey = editedPayload.keySet().stream().findFirst().orElse("");
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "editable_field_violation",
+                    firstKey,
+                    "edited_payload");
+        }
         for (String key : editedPayload.keySet()) {
-            if (!allowedKeys.isEmpty() && !allowedKeys.contains(key)) {
+            if (!allowedKeys.contains(key)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY,
                         "editable_field_violation",
@@ -466,6 +516,22 @@ public class ApprovalTicketService {
         }
         baseArgs.putAll(editedPayload);
         return baseArgs;
+    }
+
+    private Map<String, Object> collectAllConsensusEdits(String ticketId) {
+        List<InterruptTicketActionEntity> actions = actionMapper.listByTicketId(ticketId);
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (actions == null) {
+            return merged;
+        }
+        for (InterruptTicketActionEntity action : actions) {
+            if ("EDIT_APPROVE".equalsIgnoreCase(action.getActionType())
+                    && action.getEditedPayload() != null
+                    && !action.getEditedPayload().isEmpty()) {
+                merged.putAll(action.getEditedPayload());
+            }
+        }
+        return merged;
     }
 
     private void emitInterruptResolvedEvent(

@@ -24,7 +24,6 @@ import com.athena.graph.core.SubgraphResolver;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.middleware.ToolAuditRecord;
-import com.athena.graph.middleware.tool.ApprovalRoutingInterceptor;
 import com.athena.graph.middleware.tool.CircuitBreakerChannel;
 import com.athena.graph.middleware.tool.CircuitBreakerDelta;
 import com.athena.graph.middleware.tool.CircuitBreakerState;
@@ -33,6 +32,9 @@ import com.athena.graph.middleware.tool.ToolEffectLedgerSupport;
 import com.athena.graph.middleware.tool.ToolInterceptorChain;
 import com.athena.graph.middleware.tool.ToolInvocation;
 import com.athena.graph.middleware.tool.ToolInvocationResult;
+import com.athena.graph.middleware.tool.ToolResumeSupport;
+import com.athena.graph.middleware.tool.ToolResumeSupport.ResolvedToolResume;
+import com.athena.graph.middleware.tool.ToolResumeSupport.TerminalDecision;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmToolCall;
@@ -335,13 +337,14 @@ public final class ConversationGraphFactory {
             return StateUpdate.empty();
         }
 
-        String interruptId = ApprovalRoutingInterceptor.interruptIdFor(ctx, seq, call.name());
-        Object resumeRaw = ctx.resumePayloadFor(interruptId);
-        if (resumeRaw == null && call.id() != null && !call.id().isBlank()) {
-            resumeRaw = ctx.resumePayloadFor(call.id());
-        }
+        CircuitBreakerState cbState =
+                state.get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState cb
+                        ? cb
+                        : CircuitBreakerState.empty();
 
-        if (isRejectedDecision(resumeRaw)) {
+        ToolInvocation resolved = config.toolCallResolver().resolve(call, seq, state, ctx);
+        ResolvedToolResume resume = ToolResumeSupport.resolve(resolved, ctx, seq, call.name(), call.id());
+        if (resume.terminalDecision() == TerminalDecision.REJECTED) {
             recordRejectedAudit(ctx, call, seq);
             CanonicalHistoryEntry rejectedEntry = new CanonicalHistoryEntry(
                     resultSeq,
@@ -353,14 +356,21 @@ public final class ConversationGraphFactory {
                     Map.of("success", false, "rejected", true));
             return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(rejectedEntry)));
         }
+        if (resume.terminalDecision() == TerminalDecision.EXPIRED) {
+            recordRejectedAudit(ctx, call, seq);
+            CanonicalHistoryEntry expiredEntry = new CanonicalHistoryEntry(
+                    resultSeq,
+                    "tool",
+                    "工具调用审批已超时过期: " + call.name(),
+                    call.id(),
+                    call.name(),
+                    null,
+                    Map.of("success", false, "expired", true));
+            return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(expiredEntry)));
+        }
 
-        CircuitBreakerState cbState =
-                state.get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState cb
-                        ? cb
-                        : CircuitBreakerState.empty();
-
-        ToolInvocation resolved = config.toolCallResolver().resolve(call, seq, state, ctx);
-        ToolInvocation invocation = applyResumeDecision(resolved, resumeRaw).withCircuitBreakerState(cbState);
+        Object resumeRaw = resume.effectiveResumeRaw();
+        ToolInvocation invocation = resume.invocation().withCircuitBreakerState(cbState);
 
         try {
             ToolInvocationResult result = config.toolInterceptorChain().execute(invocation);
@@ -419,6 +429,17 @@ public final class ConversationGraphFactory {
             return new InterruptSignal(List.of(spec), Map.of());
         }
 
+        if (ToolResumeSupport.isExpiredDecision(resumeRaw)) {
+            CanonicalHistoryEntry expiredEntry = new CanonicalHistoryEntry(
+                    resultSeq,
+                    "tool",
+                    "用户输入等待已超时过期。",
+                    call.id(),
+                    call.name(),
+                    null,
+                    Map.of("success", false, "expired", true, "interaction", true));
+            return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(expiredEntry)));
+        }
         String answer = extractAnswerText(resumeRaw);
         CanonicalHistoryEntry toolEntry = new CanonicalHistoryEntry(
                 resultSeq,
@@ -464,6 +485,17 @@ public final class ConversationGraphFactory {
                     editableSchema,
                     Map.of("mode", "SESSION_OWNER"));
             return new InterruptSignal(List.of(spec), Map.of());
+        }
+        if (ToolResumeSupport.isExpiredDecision(resumeRaw)) {
+            CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
+                    resultSeq,
+                    "tool",
+                    "执行计划审阅已超时过期。",
+                    call.id(),
+                    call.name(),
+                    null,
+                    Map.of("success", false, "expired", true, "plan_review", true));
+            return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry)));
         }
         if (isRejectedDecision(resumeRaw)) {
             String comment = resumeRaw instanceof Map<?, ?> m && m.get("comment") instanceof String s ? s : "";
@@ -519,7 +551,12 @@ public final class ConversationGraphFactory {
 
     private static void recordResolvedApprovalAuditIfApplicable(
             NodeContext ctx, ToolInvocation invocation, Object resumeRaw, ToolInvocationResult result) {
+        // ArtifactOffloadInterceptor 已在身份参数重绑定完成后写入包含 ticket_id 与真实 approved_arguments 的审计记录，
+        // 避免此处用重绑定前的 invocation.arguments() 覆盖审计表。
         if (ctx == null || !(resumeRaw instanceof Map<?, ?> map)) {
+            return;
+        }
+        if (invocation.protocolToolCallId() != null && !invocation.protocolToolCallId().isBlank()) {
             return;
         }
         StepTelemetryCollector collector = ctx.telemetryCollector();

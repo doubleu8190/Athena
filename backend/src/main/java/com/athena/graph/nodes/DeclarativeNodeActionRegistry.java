@@ -17,7 +17,7 @@ public class DeclarativeNodeActionRegistry implements DeclarativeNodeActionFacto
             case "llm_node" -> LlmNodeExecutor.create(spec);
             case "tool_router_node" -> ToolRouterNodeExecutor.create(spec);
             case "tool_exec_node" -> ToolExecNodeExecutor.create(spec);
-            case "human_task_node" -> HumanTaskNodeExecutor.create(spec);
+            case "human_task_node" -> HumanTaskNodeExecutor.create(spec, celEngine);
             case "context_compact_node" -> ContextCompactNodeExecutor.create(spec);
             case "store_io_node" -> StoreIoNodeExecutor.create(spec, celEngine);
             case "branch_router_node" -> BranchRouterNodeExecutor.create(spec, celEngine);

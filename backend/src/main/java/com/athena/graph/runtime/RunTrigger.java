@@ -31,7 +31,20 @@ public sealed interface RunTrigger {
             String threadId,
             String branchId,
             String baseCheckpointId,
-            Map<String, Object> statePatch)
+            Map<String, Object> statePatch,
+            String checkpointNs)
             implements RunTrigger {
+
+        public ForkReplayTrigger {
+            checkpointNs = checkpointNs == null ? "" : checkpointNs;
+        }
+
+        public ForkReplayTrigger(
+                String threadId,
+                String branchId,
+                String baseCheckpointId,
+                Map<String, Object> statePatch) {
+            this(threadId, branchId, baseCheckpointId, statePatch, "");
+        }
     }
 }

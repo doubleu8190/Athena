@@ -66,6 +66,9 @@ import {
   useEvalTrials,
   usePublishEvalDatasetMutation,
 } from "./hooks";
+import { CheckpointImportDrawer } from "./CheckpointImportDrawer";
+import { ExperimentsPanel } from "./ExperimentsPanel";
+import { TrajectoryAssertionEditor } from "./TrajectoryAssertionEditor";
 import {
   evalRunStatusBadge,
   evalTrialStatusBadge,
@@ -76,7 +79,7 @@ import {
   type EvalRun,
 } from "./model";
 
-type EvalsTab = "datasets" | "runs";
+type EvalsTab = "datasets" | "experiments" | "runs";
 
 export function AdminEvalsPage() {
   const [activeTab, setActiveTab] = useState<EvalsTab>("datasets");
@@ -88,6 +91,7 @@ export function AdminEvalsPage() {
   const [createDatasetOpen, setCreateDatasetOpen] = useState(false);
   const [createCaseOpen, setCreateCaseOpen] = useState(false);
   const [createRunOpen, setCreateRunOpen] = useState(false);
+  const [importCkptOpen, setImportCkptOpen] = useState(false);
 
   const datasetsQuery = useEvalDatasets(1);
   const datasets = datasetsQuery.data?.items ?? [];
@@ -141,10 +145,24 @@ export function AdminEvalsPage() {
           </Button>
           <Button
             type="button"
+            variant={activeTab === "experiments" ? "primary" : "secondary"}
+            onClick={() => setActiveTab("experiments")}
+          >
+            A/B 实验台
+          </Button>
+          <Button
+            type="button"
             variant={activeTab === "runs" ? "primary" : "secondary"}
             onClick={() => setActiveTab("runs")}
           >
             实验运行与报告
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setImportCkptOpen(true)}
+          >
+            导入 Checkpoint 样本
           </Button>
           <Button
             type="button"
@@ -609,6 +627,14 @@ export function AdminEvalsPage() {
         />
       ) : null}
 
+      {activeTab === "experiments" ? <ExperimentsPanel /> : null}
+
+      <CheckpointImportDrawer
+        datasetId={activeDataset?.id}
+        onOpenChange={setImportCkptOpen}
+        open={importCkptOpen}
+      />
+
       <CreateRunDialog
         datasets={datasets}
         defaultDatasetId={activeDataset?.id}
@@ -723,6 +749,7 @@ function CreateCaseDialog({
   const [promptText, setPromptText] = useState("");
   const [keywords, setKeywords] = useState("");
   const [judgeRubric, setJudgeRubric] = useState("");
+  const [trajectoryGraders, setTrajectoryGraders] = useState<EvalCaseGraderDef[]>([]);
   const mutation = useCreateEvalCaseMutation();
 
   function handleSubmit(e: React.FormEvent) {
@@ -752,8 +779,10 @@ function CreateCaseDialog({
         name: "llm_rubric_judge",
         rubric: judgeRubric.trim(),
         pass_threshold: 0.7,
+        include_trajectory: trajectoryGraders.length > 0,
       });
     }
+    graders.push(...trajectoryGraders);
 
     mutation.mutate(
       {
@@ -773,6 +802,7 @@ function CreateCaseDialog({
           setPromptText("");
           setKeywords("");
           setJudgeRubric("");
+          setTrajectoryGraders([]);
           onOpenChange(false);
         },
       },
@@ -867,6 +897,10 @@ function CreateCaseDialog({
                 onChange={(e) => setJudgeRubric(e.target.value)}
               />
             </div>
+            <TrajectoryAssertionEditor
+              onChange={setTrajectoryGraders}
+              value={trajectoryGraders}
+            />
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>

@@ -67,6 +67,19 @@ public final class JacksonJsonStateCodec<T> implements StateCodec<T> {
 
     @Override
     public T decode(byte[] bytes, int sourceSchemaVersion) {
+        if (sourceSchemaVersion < 1) {
+            throw new GraphCheckpointException(
+                    "Invalid sourceSchemaVersion " + sourceSchemaVersion + " for codec " + codecId);
+        }
+        if (sourceSchemaVersion != schemaVersion) {
+            throw new GraphCheckpointException(
+                    "Schema version mismatch for codec "
+                            + codecId
+                            + ": expected v"
+                            + schemaVersion
+                            + " but got v"
+                            + sourceSchemaVersion);
+        }
         try {
             return mapper.readValue(bytes, javaType);
         } catch (IOException e) {

@@ -67,6 +67,9 @@ final class EvalToolMockDecorator implements ToolInterceptor {
     @Override
     public ToolExecutionResult intercept(
             String name, Map<String, Object> arguments, ToolInterceptTarget target) {
+        if (toolExecutionMode == EvalToolExecutionMode.ISOLATED_LIVE) {
+            return null;
+        }
         ToolExecutionResult mocked = match(name, arguments);
         if (mocked != null) {
             return mocked;

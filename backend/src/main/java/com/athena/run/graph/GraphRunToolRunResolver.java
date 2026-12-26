@@ -49,7 +49,8 @@ public class GraphRunToolRunResolver implements ToolRunResolver {
         Set<String> selectedSkillIds = readStringSet(metadata.get("selected_skill_ids"));
         List<String> inputFileIds = readStringList(metadata.get("input_file_ids"));
         List<String> knowledgeBaseIds = metadata.containsKey("knowledge_base_ids")
-                ? (metadata.get("knowledge_base_ids") == null ? null : readStringList(metadata.get("knowledge_base_ids")))
+                ? (metadata.get("knowledge_base_ids") == null ? null
+                        : readStringList(metadata.get("knowledge_base_ids")))
                 : null;
         String evalTrialId = run.getEvalTrialId();
         CapabilityPolicy policy = explicitPolicy != null

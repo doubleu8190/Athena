@@ -578,6 +578,8 @@ public class EvalDatasetService {
         vc.setTitle(draft.getTitle());
         vc.setCategory(draft.getCategory());
         vc.setSeverity(draft.getSeverity());
+        vc.setCaseKind(draft.getCaseKind());
+        vc.setCheckpointSnapshotId(draft.getCheckpointSnapshotId());
         vc.setSortOrder(draft.getSortOrder() != null ? draft.getSortOrder() : 0);
         vc.setPayload(payload);
         return vc;

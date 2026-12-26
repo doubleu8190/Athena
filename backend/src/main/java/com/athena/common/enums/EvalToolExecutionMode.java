@@ -8,7 +8,8 @@ import java.util.Locale;
 public enum EvalToolExecutionMode implements CodedEnum {
     MOCK_EXTERNAL("MOCK_EXTERNAL"),
     READ_ONLY_LIVE("READ_ONLY_LIVE"),
-    LIVE_WITH_MOCK("LIVE_WITH_MOCK");
+    LIVE_WITH_MOCK("LIVE_WITH_MOCK"),
+    ISOLATED_LIVE("ISOLATED_LIVE");
 
     @EnumValue
     private final String value;

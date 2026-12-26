@@ -70,8 +70,8 @@ public class MessageService {
             return new ConversationMessageListResponse(List.of(), null);
         }
 
-        List<ConversationMessageViewEntity> fetched = messageViewMapper.listBySessionBranchDesc(
-                sessionId, thread.getActiveBranchId(), beforeSequence, limit + 1);
+        List<ConversationMessageViewEntity> fetched = messageViewMapper.listAncestorChainMessagesDesc(
+                thread.getId(), thread.getActiveBranchId(), beforeSequence, limit + 1);
         boolean hasMore = fetched.size() > limit;
         List<ConversationMessageViewEntity> pageRows = new ArrayList<>(hasMore ? fetched.subList(0, limit) : fetched);
         Long nextBeforeSequence = hasMore && !pageRows.isEmpty() ? pageRows.getLast().getSequence() : null;

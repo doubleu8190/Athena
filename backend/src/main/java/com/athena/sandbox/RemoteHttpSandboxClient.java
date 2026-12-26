@@ -113,10 +113,14 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
         try {
             byte[] payloadBytes = JSON_MAPPER.writeValueAsBytes(buildPayload(request, timeoutSec));
-            Request httpReq = new Request.Builder()
+            Request.Builder reqBuilder = new Request.Builder()
                     .url(url)
                     .header("Content-Type", "application/json")
-                    .header("X-Sandbox-Token", authToken)
+                    .header("X-Sandbox-Token", authToken);
+            if (request.idempotencyKey() != null && !request.idempotencyKey().isBlank()) {
+                reqBuilder.header("X-Idempotency-Key", request.idempotencyKey().trim());
+            }
+            Request httpReq = reqBuilder
                     .post(
                             RequestBody.create(
                                     payloadBytes, HttpClientConfig.JSON_MEDIA_TYPE))
@@ -213,6 +217,9 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
         if (request.executionId() != null) {
             payload.put("execution_id", request.executionId());
         }
+        if (request.idempotencyKey() != null && !request.idempotencyKey().isBlank()) {
+            payload.put("idempotency_key", request.idempotencyKey().trim());
+        }
         payload.put("runtime", SandboxModels.normalizeRuntime(request.runtime()));
         if (request.entrypoint() != null && !request.entrypoint().isBlank()) {
             payload.put("entrypoint", request.entrypoint());
@@ -231,6 +238,9 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
                         ? request.parametersJson()
                         : "{}");
         payload.put("timeout_seconds", timeoutSec);
+        if (request.memoryLimitMb() != null && request.memoryLimitMb() > 0) {
+            payload.put("memory_limit_mb", request.memoryLimitMb());
+        }
         payload.put("input_files", buildInputFilesPayload(request.inputFiles()));
         return payload;
     }

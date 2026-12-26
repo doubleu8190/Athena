@@ -182,6 +182,21 @@ public class StudioDebugService {
         return entry;
     }
 
+    public Map<String, Object> getVersionSpec(String versionId) {
+        GraphVersionEntity version = graphVersionMapper.selectById(versionId);
+        if (version == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "graph_version_not_found");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("version_id", version.getId());
+        out.put("graph_id", version.getGraphId());
+        out.put("version_no", version.getVersionNo());
+        out.put("status", version.getStatus() == null ? null : version.getStatus().value());
+        out.put("spec", version.getSpec() == null ? Map.of() : version.getSpec());
+        out.put("ui_layout", version.getUiLayout() == null ? Map.of() : version.getUiLayout());
+        return out;
+    }
+
     public Map<String, Object> getArtifactContent(String artifactId) {
         GraphArtifactEntity entity = artifactMapper.selectById(artifactId);
         if (entity == null) {

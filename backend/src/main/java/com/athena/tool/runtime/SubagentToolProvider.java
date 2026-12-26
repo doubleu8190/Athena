@@ -47,7 +47,8 @@ public class SubagentToolProvider implements ToolProvider {
 
     @Override
     public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
-        if (run.effectiveDepth() >= SubagentModels.MAX_SUBAGENT_DEPTH) {
+        int maxDepth = SubagentModels.resolveMaxSubagentDepth(run.effectiveCapabilityPolicy());
+        if (run.effectiveDepth() >= maxDepth) {
             return List.of();
         }
         List<SubagentEntity> visibleSubagents = subagentService.listEnabledSubagentsForUser(run.ownerId()).stream()

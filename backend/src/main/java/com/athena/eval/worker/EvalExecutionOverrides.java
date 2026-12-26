@@ -1,6 +1,8 @@
 package com.athena.eval.worker;
 
+import com.athena.eval.model.EvalRunModels.CompactionPolicyOverride;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
+import com.athena.graph.context.CompactionPolicy;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutionOptions.ModelOptions;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
@@ -39,7 +41,26 @@ public final class EvalExecutionOverrides {
                         new RetrievalOptions(
                                 safe.topK(), safe.rerankEnabled(), safe.scoreThreshold()),
                         interceptor),
-                allowToolBatch);
+                allowToolBatch,
+                resolveCompactionPolicy(safe.compactionPolicy()));
+    }
+
+    static CompactionPolicy resolveCompactionPolicy(CompactionPolicyOverride override) {
+        if (override == null || (override.triggerRatio() == null && override.targetRatio() == null)) {
+            return null;
+        }
+        CompactionPolicy base = CompactionPolicy.defaults();
+        double trigger = override.triggerRatio() != null ? override.triggerRatio() : base.triggerRatio();
+        double target = override.targetRatio() != null ? override.targetRatio() : base.targetRatio();
+        if (trigger <= 0.0 || trigger >= 1.0 || target <= 0.0 || target >= trigger) {
+            throw invalid();
+        }
+        return new CompactionPolicy(
+                base.contextWindowTokens(),
+                trigger,
+                target,
+                base.microOffloadThresholdBytes(),
+                base.minRecentEntries());
     }
 
     public static void validate(ExecutionOverrides config) {
@@ -58,6 +79,56 @@ public final class EvalExecutionOverrides {
         validateIdList(config.skillIds());
         validateIdList(config.mcpServerIds());
         validateIdList(config.subagentIds());
+        resolveCompactionPolicy(config.compactionPolicy());
+        validateIsolatedEnvironment(config);
+    }
+
+    public static java.util.Map<String, Object> resolveRuntimeRouting(ExecutionOverrides config) {
+        if (config == null) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, Object> routing = new java.util.LinkedHashMap<>();
+        if (config.toolExecutionMode() != null) {
+            routing.put("eval_tool_execution_mode", config.toolExecutionMode().value());
+        }
+        var env = config.isolatedEnvironment();
+        if (env != null) {
+            if (env.databaseSchema() != null && !env.databaseSchema().isBlank()) {
+                routing.put("eval_isolated_db_schema", env.databaseSchema().trim());
+            }
+            if (env.sandboxEndpoint() != null && !env.sandboxEndpoint().isBlank()) {
+                routing.put("eval_isolated_sandbox_endpoint", env.sandboxEndpoint().trim());
+            }
+            if (!env.mcpServerEndpointOverrides().isEmpty()) {
+                routing.put("eval_isolated_mcp_endpoints", env.mcpServerEndpointOverrides());
+            }
+        }
+        return routing;
+    }
+
+    private static void validateIsolatedEnvironment(ExecutionOverrides config) {
+        var env = config.isolatedEnvironment();
+        if (env == null) {
+            return;
+        }
+        if (env.databaseSchema() != null && !env.databaseSchema().isBlank()
+                && !env.databaseSchema().trim().matches("^[a-zA-Z0-9_]{1,63}$")) {
+            throw invalid();
+        }
+        if (env.sandboxEndpoint() != null && !env.sandboxEndpoint().isBlank()
+                && !isHttpUrl(env.sandboxEndpoint().trim())) {
+            throw invalid();
+        }
+        for (java.util.Map.Entry<String, String> entry : env.mcpServerEndpointOverrides().entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank()
+                    || entry.getValue() == null || !isHttpUrl(entry.getValue().trim())) {
+                throw invalid();
+            }
+        }
+    }
+
+    private static boolean isHttpUrl(String url) {
+        return url.startsWith("http://") || url.startsWith("https://");
     }
 
     private static Set<String> toUnmodifiableSet(List<String> values) {

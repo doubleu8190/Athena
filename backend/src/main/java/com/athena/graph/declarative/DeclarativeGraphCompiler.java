@@ -124,6 +124,7 @@ public class DeclarativeGraphCompiler {
                 continue;
             }
             adjacency.computeIfAbsent(edge.from(), k -> new LinkedHashSet<>()).add(edge.to());
+            validateEdgeCondition(edge, pointer, diagnostics);
         }
 
         // 将 branch_router_node / human_task_node 的隐式跳转目标纳入可达性图。
@@ -143,6 +144,23 @@ public class DeclarativeGraphCompiler {
                         "/nodes",
                         node.id()));
             }
+        }
+    }
+
+    private void validateEdgeCondition(
+            EdgeSpec edge, String pointer, List<GraphDiagnostic> diagnostics) {
+        if (edge.condition() == null || edge.condition().isBlank()) {
+            return;
+        }
+        var condRes = celEngine.validateBoolean(edge.condition());
+        if (!condRes.valid()) {
+            diagnostics.add(GraphDiagnostic.error(
+                    "CEL_BOOL_INVALID",
+                    "条件边表达式无效: " + condRes.errorMessage(),
+                    edge.from(),
+                    edge.id(),
+                    pointer + "/condition",
+                    "condition"));
         }
     }
 
@@ -307,6 +325,8 @@ public class DeclarativeGraphCompiler {
                         "fan_out_expr"));
             }
         }
+        validateCelMapping(node.id(), cfg.get("input_mapping"), basePtr + "/input_mapping", "input_mapping", diagnostics);
+        validateCelMapping(node.id(), cfg.get("output_mapping"), basePtr + "/output_mapping", "output_mapping", diagnostics);
         String versionId = stringVal(cfg.get("graph_version_id"));
         String slug = stringVal(cfg.get("graph_slug"));
         if (versionId.isEmpty() && slug.isEmpty()) {
@@ -445,6 +465,59 @@ public class DeclarativeGraphCompiler {
                     null,
                     basePtr + "/operation",
                     "operation"));
+        }
+        validateOptionalCelExpr(node.id(), cfg, "key_expr", basePtr, diagnostics);
+        validateOptionalCelExpr(node.id(), cfg, "value_expr", basePtr, diagnostics);
+        validateOptionalCelExpr(node.id(), cfg, "query_expr", basePtr, diagnostics);
+    }
+
+    private void validateCelMapping(
+            String nodeId,
+            Object rawMap,
+            String pointer,
+            String fieldName,
+            List<GraphDiagnostic> diagnostics) {
+        if (!(rawMap instanceof Map<?, ?> map)) {
+            return;
+        }
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            String expr = stringVal(entry.getValue());
+            if (expr.isEmpty()) {
+                continue;
+            }
+            var res = celEngine.validateAny(expr);
+            if (!res.valid()) {
+                diagnostics.add(GraphDiagnostic.error(
+                        "CEL_EXPR_INVALID",
+                        fieldName + "." + key + " 表达式无效: " + res.errorMessage(),
+                        nodeId,
+                        null,
+                        pointer + "/" + key,
+                        fieldName + "." + key));
+            }
+        }
+    }
+
+    private void validateOptionalCelExpr(
+            String nodeId,
+            Map<String, Object> cfg,
+            String field,
+            String basePtr,
+            List<GraphDiagnostic> diagnostics) {
+        String expr = stringVal(cfg.get(field));
+        if (expr.isEmpty()) {
+            return;
+        }
+        var res = celEngine.validateAny(expr);
+        if (!res.valid()) {
+            diagnostics.add(GraphDiagnostic.error(
+                    "CEL_EXPR_INVALID",
+                    field + " 表达式无效: " + res.errorMessage(),
+                    nodeId,
+                    null,
+                    basePtr + "/" + field,
+                    field));
         }
     }
 

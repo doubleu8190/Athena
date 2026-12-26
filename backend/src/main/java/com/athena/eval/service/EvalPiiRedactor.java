@@ -90,6 +90,35 @@ public final class EvalPiiRedactor {
                 return new RedactionResult(current, List.copyOf(hits));
         }
 
+        public static Object redactObject(Object value, List<RedactionHit> collectedHits) {
+                if (value == null) {
+                        return null;
+                }
+                if (value instanceof String str) {
+                        RedactionResult res = redact(str);
+                        if (collectedHits != null && !res.hits().isEmpty()) {
+                                collectedHits.addAll(res.hits());
+                        }
+                        return res.redactedText();
+                }
+                if (value instanceof Map<?, ?> map) {
+                        Map<String, Object> out = new LinkedHashMap<>(map.size());
+                        for (Map.Entry<?, ?> entry : map.entrySet()) {
+                                String key = String.valueOf(entry.getKey());
+                                out.put(key, redactObject(entry.getValue(), collectedHits));
+                        }
+                        return out;
+                }
+                if (value instanceof List<?> list) {
+                        List<Object> out = new ArrayList<>(list.size());
+                        for (Object item : list) {
+                                out.add(redactObject(item, collectedHits));
+                        }
+                        return out;
+                }
+                return value;
+        }
+
         @SafeVarargs
         public static List<RedactionHit> mergeHits(List<RedactionHit>... hitLists) {
                 Map<String, RedactionHit> merged = new LinkedHashMap<>();

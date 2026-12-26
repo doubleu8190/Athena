@@ -299,7 +299,54 @@ public final class SandboxModels {
             String inlineScript,
             String parametersJson,
             Duration timeout,
-            List<SandboxInputFile> inputFiles) {
+            List<SandboxInputFile> inputFiles,
+            String idempotencyKey,
+            Integer memoryLimitMb) {
+
+        public SandboxExecutionRequest(
+                String executionId,
+                String runtime,
+                String entrypoint,
+                byte[] packageZipBytes,
+                String inlineScript,
+                String parametersJson,
+                Duration timeout,
+                List<SandboxInputFile> inputFiles,
+                String idempotencyKey) {
+            this(
+                    executionId,
+                    runtime,
+                    entrypoint,
+                    packageZipBytes,
+                    inlineScript,
+                    parametersJson,
+                    timeout,
+                    inputFiles,
+                    idempotencyKey,
+                    null);
+        }
+
+        public SandboxExecutionRequest(
+                String executionId,
+                String runtime,
+                String entrypoint,
+                byte[] packageZipBytes,
+                String inlineScript,
+                String parametersJson,
+                Duration timeout,
+                List<SandboxInputFile> inputFiles) {
+            this(
+                    executionId,
+                    runtime,
+                    entrypoint,
+                    packageZipBytes,
+                    inlineScript,
+                    parametersJson,
+                    timeout,
+                    inputFiles,
+                    null,
+                    null);
+        }
     }
 
     public record SandboxExecutionResult(
@@ -332,10 +379,30 @@ public final class SandboxModels {
             String toolCallRecordId,
             List<String> runInputFileIds,
             Map<String, Object> arguments,
-            com.athena.common.execution.ExecutionControl control) {
+            com.athena.common.execution.ExecutionControl control,
+            String idempotencyKey) {
 
         public SandboxToolInvocation {
             control = control != null ? control : com.athena.common.execution.ExecutionControl.NONE;
+        }
+
+        public SandboxToolInvocation(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String toolCallRecordId,
+                List<String> runInputFileIds,
+                Map<String, Object> arguments,
+                com.athena.common.execution.ExecutionControl control) {
+            this(
+                    runId,
+                    sessionId,
+                    ownerId,
+                    toolCallRecordId,
+                    runInputFileIds,
+                    arguments,
+                    control,
+                    null);
         }
 
         public SandboxToolInvocation(
@@ -352,7 +419,8 @@ public final class SandboxModels {
                     toolCallRecordId,
                     runInputFileIds,
                     arguments,
-                    com.athena.common.execution.ExecutionControl.NONE);
+                    com.athena.common.execution.ExecutionControl.NONE,
+                    null);
         }
     }
 

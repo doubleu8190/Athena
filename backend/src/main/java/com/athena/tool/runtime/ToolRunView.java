@@ -66,10 +66,10 @@ public record ToolRunView(
             return CapabilityPolicy.mainAgentDefault();
         }
         if (effectiveDepth() < SubagentModels.MAX_SUBAGENT_DEPTH) {
-            return CapabilityPolicy.builder()
-                    .deniedTools(SubagentModels.FORBIDDEN_TOOL_IDS)
-                    .allowApprovalTools(true)
-                    .build();
+            return CapabilityPolicy.subagentRestricted(
+                    allowedToolIds,
+                    BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
+                    Set.of());
         }
         return CapabilityPolicy.subagentRestricted(
                 allowedToolIds,

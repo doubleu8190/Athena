@@ -52,7 +52,8 @@ public final class BuiltInReducers {
         String mapCodec = JacksonJsonStateCodec.defaultCodecId(Map.class);
         String listCodec = JacksonJsonStateCodec.LIST_CODEC_PREFIX + Object.class.getName();
         return switch (key) {
-            case "append_history", "append_list" -> ReducerChannel.appendList(name, Object.class);
+            case "append_history", "append_list" -> new ReducerChannel<List<Object>, Object>(
+                    name, schemaVersion, listClass(), Object.class, listCodec, List::of, BuiltInReducers::appendList);
             case "merge_map" -> new ReducerChannel<Map<String, Object>, Object>(
                     name, schemaVersion, mapClass(), Object.class, mapCodec, LinkedHashMap::new, BuiltInReducers::mergeMap);
             case "sum_usage" -> new ReducerChannel<Map<String, Object>, Object>(
@@ -61,6 +62,19 @@ public final class BuiltInReducers {
                     name, schemaVersion, listClass(), Object.class, listCodec, List::of, BuiltInReducers::setUnion);
             default -> throw new IllegalArgumentException("Unsupported reducer: " + key);
         };
+    }
+
+    private static List<Object> appendList(List<Object> current, Object delta) {
+        List<Object> next = new ArrayList<>();
+        if (current != null) {
+            next.addAll(current);
+        }
+        if (delta instanceof List<?> list) {
+            next.addAll(list);
+        } else if (delta != null) {
+            next.add(delta);
+        }
+        return next;
     }
 
     @SuppressWarnings("unchecked")

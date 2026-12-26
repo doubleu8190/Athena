@@ -222,4 +222,123 @@ class ApprovalEditSecurityIntegrationTest {
                 revokedInvocation, inv -> ToolInvocationResult.ok("ok", null));
         assertEquals("post_edit_access_denied", denied.errorCode());
     }
+
+    @Test
+    void emptyEditableSchemaFailsClosedAndAllConsensusPreservesEdits() throws Exception {
+        Stage3PostgresTestSupport.withIsolatedSchema("s3_p0_edit", ctx -> {
+            ctx.seedUser("u_init", "member");
+            ctx.seedUser("u_app1", "dept_admin");
+            ctx.seedUser("u_app2", "super_admin");
+            ctx.seedThreadAndRootBranch("thr_p0", "br_p0", "u_init");
+
+            Instant now = Instant.now();
+            GraphRunEntity run = new GraphRunEntity();
+            run.setId("run_s3_p0");
+            run.setThreadId("thr_p0");
+            run.setBranchId("br_p0");
+            run.setGraphVersionId("gv_athena_conversation_v1");
+            run.setOwnerId("u_init");
+            run.setOrigin("user");
+            run.setTriggerType(GraphRunTriggerType.USER_MESSAGE);
+            run.setTriggerPayload(Map.of());
+            run.setStatus(GraphRunStatus.WAITING_FOR_INTERACTION);
+            run.setExecutionEpoch(1L);
+            run.setMaxAttempts(3);
+            run.setUsage(Map.of());
+            run.setQueuedAt(now);
+            run.setCreatedAt(now);
+            run.setUpdatedAt(now);
+            ctx.graphRunMapper().insert(run);
+
+            CheckpointEntity ckpt = new CheckpointEntity();
+            ckpt.setThreadId("thr_p0");
+            ckpt.setCheckpointNs("");
+            ckpt.setCheckpointId("ckpt_1");
+            ckpt.setGraphVersionId("gv_athena_conversation_v1");
+            ckpt.setRunId("run_s3_p0");
+            ckpt.setSuperstep(1);
+            ckpt.setStatus(CheckpointStatus.INTERRUPTED);
+            ckpt.setChannelVersions(Map.of());
+            ckpt.setVersionsSeen(Map.of());
+            ckpt.setNextFrontier(NextFrontier.empty());
+            ckpt.setMetadata(Map.of());
+            ckpt.setCreatedAt(now);
+            ctx.checkpointMapper().insert(ckpt);
+
+            InterruptTicketEntity emptyTicket = new InterruptTicketEntity();
+            emptyTicket.setId("tkt_empty_schema");
+            emptyTicket.setThreadId("thr_p0");
+            emptyTicket.setRunId("run_s3_p0");
+            emptyTicket.setCheckpointNs("");
+            emptyTicket.setCheckpointId("ckpt_1");
+            emptyTicket.setTaskId("task_1");
+            emptyTicket.setInitiatorId("u_init");
+            emptyTicket.setInterruptType(InterruptType.TOOL_APPROVAL);
+            emptyTicket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1")));
+            emptyTicket.setStatus(InterruptTicketStatus.PENDING);
+            emptyTicket.setApprovalMode("ANY");
+            emptyTicket.setAssignedActorIds(List.of("u_app1"));
+            emptyTicket.setAssignedRoleIds(List.of());
+            emptyTicket.setRequiredActorIds(List.of("u_app1"));
+            emptyTicket.setTimeoutAction("EXPIRE");
+            emptyTicket.setPayload(Map.of("proposed_arguments", Map.of("amount", 100)));
+            emptyTicket.setEditableSchema(Map.of());
+            emptyTicket.setCreatedAt(now);
+            emptyTicket.setUpdatedAt(now);
+            ctx.interruptTicketMapper().insert(emptyTicket);
+
+            DomainException failClosed = assertThrows(
+                    DomainException.class,
+                    () -> ctx.approvalTicketService().submitDecision(
+                            "tkt_empty_schema",
+                            "u_app1",
+                            "dept_admin",
+                            new ApprovalDecisionRequest("req_fc", "EDIT_APPROVE", Map.of("amount", 1), null, null, null)));
+            assertEquals("editable_field_violation", failClosed.getCode());
+
+            InterruptTicketEntity allTicket = new InterruptTicketEntity();
+            allTicket.setId("tkt_all_consensus");
+            allTicket.setThreadId("thr_p0");
+            allTicket.setRunId("run_s3_p0");
+            allTicket.setCheckpointNs("");
+            allTicket.setCheckpointId("ckpt_1");
+            allTicket.setTaskId("task_2");
+            allTicket.setInitiatorId("u_init");
+            allTicket.setInterruptType(InterruptType.TOOL_APPROVAL);
+            allTicket.setRoutingPolicy(Map.of("mode", "EXPLICIT_USERS", "actor_ids", List.of("u_app1", "u_app2")));
+            allTicket.setStatus(InterruptTicketStatus.PENDING);
+            allTicket.setApprovalMode("ALL");
+            allTicket.setAssignedActorIds(List.of("u_app1", "u_app2"));
+            allTicket.setAssignedRoleIds(List.of());
+            allTicket.setRequiredActorIds(List.of("u_app1", "u_app2"));
+            allTicket.setTimeoutAction("EXPIRE");
+            allTicket.setPayload(Map.of("proposed_arguments", Map.of("amount", 100, "currency", "CNY")));
+            allTicket.setEditableSchema(Map.of(
+                    "type", "object",
+                    "properties", Map.of("amount", Map.of("type", "number"))));
+            allTicket.setCreatedAt(now);
+            allTicket.setUpdatedAt(now);
+            ctx.interruptTicketMapper().insert(allTicket);
+
+            var r1 = ctx.approvalTicketService().submitDecision(
+                    "tkt_all_consensus",
+                    "u_app1",
+                    "dept_admin",
+                    new ApprovalDecisionRequest("req_a1", "EDIT_APPROVE", Map.of("amount", 50), null, "降额", null));
+            assertEquals("PENDING", r1.ticketStatus());
+
+            var r2 = ctx.approvalTicketService().submitDecision(
+                    "tkt_all_consensus",
+                    "u_app2",
+                    "super_admin",
+                    new ApprovalDecisionRequest("req_a2", "APPROVE", null, null, "同意", null));
+            assertEquals("EDITED_APPROVED", r2.ticketStatus());
+
+            InterruptTicketEntity resolved = ctx.interruptTicketMapper().selectById("tkt_all_consensus");
+            assertEquals(InterruptTicketStatus.EDITED_APPROVED, resolved.getStatus());
+            Map<?, ?> editedArgs = (Map<?, ?>) resolved.getDecision().get("edited_arguments");
+            assertEquals(50, ((Number) editedArgs.get("amount")).intValue());
+            assertEquals("CNY", editedArgs.get("currency"));
+        });
+    }
 }

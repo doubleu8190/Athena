@@ -6,10 +6,12 @@ import com.athena.config.properties.EvalProperties;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalRunStatus;
 import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
+import com.athena.eval.grader.GraphTrialEvidenceCollector;
 import com.athena.eval.grader.TrialEvidence;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
@@ -95,6 +97,8 @@ public class EvalTrialRunner {
     private final EvalInterruptHandler interrupts;
     private final UserMapper userMapper;
     private final com.athena.run.service.RunService runService;
+    private final EvalForkReplayExecutor forkReplayExecutor;
+    private final GraphTrialEvidenceCollector evidenceCollector;
     private EvalRunExecutorPort runExecutor;
 
     @Autowired
@@ -117,7 +121,9 @@ public class EvalTrialRunner {
             EvalProperties evalProperties,
             Clock clock,
             EvalInterruptHandler interrupts,
-            UserMapper userMapper) {
+            UserMapper userMapper,
+            @org.springframework.lang.Nullable EvalForkReplayExecutor forkReplayExecutor,
+            @org.springframework.lang.Nullable GraphTrialEvidenceCollector evidenceCollector) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -137,6 +143,34 @@ public class EvalTrialRunner {
         this.clock = clock;
         this.interrupts = interrupts;
         this.userMapper = userMapper;
+        this.forkReplayExecutor = forkReplayExecutor;
+        this.evidenceCollector = evidenceCollector;
+    }
+
+    public EvalTrialRunner(
+            EvalRunMapper evalRunMapper,
+            EvalTrialMapper evalTrialMapper,
+            EvalVersionCaseMapper versionCaseMapper,
+            EvalRunService evalRunService,
+            EvalGraderEngine graderEngine,
+            SessionMapper sessionMapper,
+            com.athena.run.service.RunService runService,
+            GraphRunMapper graphRunMapper,
+            GraphRunScheduler graphRunScheduler,
+            ConversationMessageViewMapper messageViewMapper,
+            ToolCallAuditMapper toolCallAuditMapper,
+            UserMemoryMapper userMemoryMapper,
+            SessionFileMapper sessionFileMapper,
+            ObjectStorageService objectStorageService,
+            MemoryService memoryService,
+            EvalProperties evalProperties,
+            Clock clock,
+            EvalInterruptHandler interrupts,
+            UserMapper userMapper) {
+        this(evalRunMapper, evalTrialMapper, versionCaseMapper, evalRunService, graderEngine,
+                sessionMapper, runService, graphRunMapper, graphRunScheduler, messageViewMapper,
+                toolCallAuditMapper, userMemoryMapper, sessionFileMapper, objectStorageService,
+                memoryService, evalProperties, clock, interrupts, userMapper, null, null);
     }
 
     EvalTrialRunner withExecutorPort(EvalRunExecutorPort port) {
@@ -174,7 +208,11 @@ public class EvalTrialRunner {
                 markTrialFailed(trial, "eval_version_case_missing", startNs, clock.instant(), false);
                 return;
             }
-            runTrialTurns(trial, evalRun, versionCase, trialStarted, startNs);
+            if (versionCase.getCaseKind() == EvalCaseKind.CHECKPOINT_FORK) {
+                runForkReplayTrial(trial, evalRun, versionCase, trialStarted, startNs);
+            } else {
+                runTrialTurns(trial, evalRun, versionCase, trialStarted, startNs);
+            }
         } catch (Exception ex) {
             log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
             markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs, clock.instant(), false);
@@ -200,25 +238,30 @@ public class EvalTrialRunner {
                 markTrialFailed(trial, "eval_version_case_missing", startNs, clock.instant(), false);
                 return;
             }
-            String sessionId = trial.getSessionId();
-            List<ConversationMessageViewEntity> messages = sessionId == null
-                    ? List.of()
-                    : messageViewMapper.listBySessionOrdered(sessionId);
-            List<ToolCallAuditEntity> toolCalls = sessionId == null
-                    ? List.of()
-                    : toolCallAuditMapper.listBySessionOrdered(sessionId);
-            String finalReply = extractLastAssistantReply(messages);
-            List<String> userTurns = extractUserTurns(versionCase.getPayload().turns(), false);
-            TrialEvidence evidence = new TrialEvidence(
-                    trialId,
-                    userTurns,
-                    finalReply,
-                    toolCalls,
-                    trial.getLatencyMs() == null ? 0L : trial.getLatencyMs(),
-                    trial.getInputTokens() == null ? 0 : trial.getInputTokens(),
-                    trial.getOutputTokens() == null ? 0 : trial.getOutputTokens(),
-                    versionCase.getPayload(),
-                    evalRun.getJudgeConfig());
+            TrialEvidence evidence;
+            if (evidenceCollector != null) {
+                evidence = evidenceCollector.collect(trial, evalRun, versionCase);
+            } else {
+                String sessionId = trial.getSessionId();
+                List<ConversationMessageViewEntity> messages = sessionId == null
+                        ? List.of()
+                        : messageViewMapper.listBySessionOrdered(sessionId);
+                List<ToolCallAuditEntity> toolCalls = sessionId == null
+                        ? List.of()
+                        : toolCallAuditMapper.listBySessionOrdered(sessionId);
+                String finalReply = extractLastAssistantReply(messages);
+                List<String> userTurns = extractUserTurns(versionCase.getPayload().turns(), false);
+                evidence = new TrialEvidence(
+                        trialId,
+                        userTurns,
+                        finalReply,
+                        toolCalls,
+                        trial.getLatencyMs() == null ? 0L : trial.getLatencyMs(),
+                        trial.getInputTokens() == null ? 0 : trial.getInputTokens(),
+                        trial.getOutputTokens() == null ? 0 : trial.getOutputTokens(),
+                        versionCase.getPayload(),
+                        evalRun.getJudgeConfig());
+            }
 
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
             trial.setStatus(EvalTrialStatus.COMPLETED);
@@ -235,6 +278,70 @@ public class EvalTrialRunner {
         } finally {
             evalRunService.refreshRunSummary(evalRunId);
         }
+    }
+
+    private void runForkReplayTrial(
+            EvalTrialEntity trial,
+            EvalRunEntity evalRun,
+            EvalVersionCaseEntity versionCase,
+            Instant trialStarted,
+            long startNs) {
+        if (forkReplayExecutor == null) {
+            markTrialFailed(trial, "eval_fork_replay_executor_unavailable", startNs, clock.instant(), false);
+            return;
+        }
+        EvalCasePayload payload = versionCase.getPayload();
+        ExecutionOverrides overrides = evalRun.getExecutionOverrides() != null
+                ? evalRun.getExecutionOverrides()
+                : ExecutionOverrides.EMPTY;
+        BudgetConfig budget = evalRun.getBudgetConfig();
+        String effectiveRunAs = payload.contextSetup().runAsUserId() != null
+                ? payload.contextSetup().runAsUserId()
+                : overrides.runAsUserId();
+        if (effectiveRunAs != null) {
+            EvalAuthHelper.validateRunAsUser(userMapper, effectiveRunAs);
+        }
+        String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
+        int timeoutSeconds = resolveTrialTimeoutSeconds(budget);
+        Instant deadline = trialStarted.plusSeconds(timeoutSeconds);
+        RunExecutionOptions options = buildExecutionOptions(trial.getId(), payload, overrides, budget);
+        Map<String, Object> runtimeOptions = Map.of(
+                AthenaGraphRunRuntimeFactory.OPT_EXECUTION_OPTIONS, options,
+                AthenaGraphRunRuntimeFactory.OPT_SUPPRESS_REALTIME, true);
+
+        EvalForkReplayExecutor.ForkReplayOutcome outcome = forkReplayExecutor.executeForkReplay(
+                trial, versionCase, ownerId, overrides, runtimeOptions, timeoutSeconds, deadline);
+
+        trial.setSessionId(outcome.sessionId());
+        trial.setThreadId(outcome.threadId());
+        trial.setBranchId(outcome.branchId());
+        trial.setBaseCheckpointId(outcome.baseCheckpointId());
+        trial.setHeadCheckpointId(outcome.headCheckpointId());
+        trial.setGraphVersionId(outcome.graphVersionId());
+        trial.setSuperstepCount(outcome.superstepCount());
+        trial.setVisitedNodes(outcome.visitedNodes());
+        trial.setVisitedSubgraphs(outcome.visitedSubgraphs());
+        trial.setLatencyMs(Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L));
+        trial.setInputTokens(outcome.inputTokens());
+        trial.setOutputTokens(outcome.outputTokens());
+        trial.setRunIds(outcome.runId() == null ? List.of() : List.of(outcome.runId()));
+        trial.setTrajectorySummary(outcome.trajectorySummary());
+
+        if (outcome.errorCode() != null) {
+            markTrialFailed(trial, outcome.errorCode(), startNs, clock.instant(), outcome.timedOut());
+            return;
+        }
+        boolean hasGraders = payload.graders() != null && !payload.graders().isEmpty();
+        if (!hasGraders) {
+            trial.setStatus(EvalTrialStatus.COMPLETED);
+            trial.setAutoPassed(true);
+            trial.setAutoScore(BigDecimal.ONE.setScale(4, RoundingMode.HALF_UP));
+            trial.setFinalPassed(true);
+            trial.setFinishedAt(clock.instant());
+        } else {
+            trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
+        }
+        evalTrialMapper.updateById(trial);
     }
 
     private void runTrialTurns(

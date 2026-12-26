@@ -1,6 +1,8 @@
 package com.athena.graph.context;
 
 import com.athena.common.execution.ExecutionControl;
+import com.athena.graph.runtime.CancellationToken;
+import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.llm.client.LlmClient;
 import com.athena.llm.client.LlmMessage;
 import com.athena.llm.client.LlmRequest;
@@ -21,22 +23,36 @@ public final class LlmEpisodeSummarizer implements EpisodeSummarizer {
     private final LlmClient llmClient;
     private final RuntimeModelProfile modelProfile;
     private final int maxTokens;
+    private final CancellationToken explicitCancellationToken;
 
     public LlmEpisodeSummarizer(LlmClient llmClient, RuntimeModelProfile modelProfile) {
-        this(llmClient, modelProfile, 1024);
+        this(llmClient, modelProfile, 1024, null);
     }
 
     public LlmEpisodeSummarizer(
             LlmClient llmClient, RuntimeModelProfile modelProfile, int maxTokens) {
+        this(llmClient, modelProfile, maxTokens, null);
+    }
+
+    public LlmEpisodeSummarizer(
+            LlmClient llmClient,
+            RuntimeModelProfile modelProfile,
+            int maxTokens,
+            CancellationToken cancellationToken) {
         this.llmClient = Objects.requireNonNull(llmClient, "llmClient");
         this.modelProfile = Objects.requireNonNull(modelProfile, "modelProfile");
         this.maxTokens = Math.max(128, maxTokens);
+        this.explicitCancellationToken = cancellationToken;
     }
 
     @Override
     public String summarize(List<CanonicalHistoryEntry> entries) {
         if (entries == null || entries.isEmpty()) {
             return "";
+        }
+        CancellationToken token = resolveCancellationToken();
+        if (token != null) {
+            token.throwIfCancelled();
         }
         String rawTranscript = EpisodeSummarizer.DETERMINISTIC.summarize(entries);
         try {
@@ -48,16 +64,28 @@ public final class LlmEpisodeSummarizer implements EpisodeSummarizer {
                     .temperature(0.0)
                     .timeoutSeconds(Math.max(5, modelProfile.requestTimeoutSeconds()))
                     .build();
+            ExecutionControl control = token == null ? ExecutionControl.NONE : token;
             LlmStreamResult result = llmClient.stream(
                     modelProfile, request, new LlmStreamListener() {
-                    }, ExecutionControl.NONE);
+                    }, control);
             String summary = result != null && result.content() != null
                     ? result.content().trim()
                     : "";
             return summary.isEmpty() ? rawTranscript : summary;
+        } catch (com.athena.graph.core.GraphCancelledException cancelled) {
+            throw cancelled;
         } catch (Exception e) {
             log.warn("llm_episode_summarizer_fallback err={}", e.getMessage());
             return rawTranscript;
         }
+    }
+
+    private CancellationToken resolveCancellationToken() {
+        if (explicitCancellationToken != null) {
+            return explicitCancellationToken;
+        }
+        return ExecutionRuntimeScope.currentOptional()
+                .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken)
+                .orElse(null);
     }
 }

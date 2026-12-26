@@ -1,5 +1,6 @@
 package com.athena.run.worker;
 
+import com.athena.graph.context.CompactionPolicy;
 import com.athena.llm.enums.ReasoningEffort;
 import com.athena.tool.runtime.ToolOptions;
 import java.util.Set;
@@ -10,10 +11,19 @@ public record RunExecutionOptions(
         ModelOptions model,
         PromptOptions prompts,
         ToolOptions tools,
-        IntPredicate allowToolBatch) {
+        IntPredicate allowToolBatch,
+        CompactionPolicy compactionPolicy) {
 
     public static final RunExecutionOptions DEFAULT = new RunExecutionOptions(
-            new ModelOptions(null, null, null, null), PromptOptions.DEFAULT, ToolOptions.DEFAULT, size -> true);
+            new ModelOptions(null, null, null, null), PromptOptions.DEFAULT, ToolOptions.DEFAULT, size -> true, null);
+
+    public RunExecutionOptions(
+            ModelOptions model,
+            PromptOptions prompts,
+            ToolOptions tools,
+            IntPredicate allowToolBatch) {
+        this(model, prompts, tools, allowToolBatch, null);
+    }
 
     public record ModelOptions(Integer maxTokens, Double temperature, Double topP, ReasoningEffort reasoningEffort) {
     }

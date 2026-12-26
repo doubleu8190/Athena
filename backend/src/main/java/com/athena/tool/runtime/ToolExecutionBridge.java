@@ -20,10 +20,34 @@ public interface ToolExecutionBridge {
             String argumentsJson,
             String toolCallRecordId,
             ToolOptions options,
-            ExecutionControl control) {
+            ExecutionControl control,
+            String idempotencyKey) {
 
         public ToolExecutionContext {
             control = control != null ? control : ExecutionControl.NONE;
+        }
+
+        public ToolExecutionContext(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String protocolToolCallId,
+                String toolName,
+                String argumentsJson,
+                String toolCallRecordId,
+                ToolOptions options,
+                ExecutionControl control) {
+            this(
+                    runId,
+                    sessionId,
+                    ownerId,
+                    protocolToolCallId,
+                    toolName,
+                    argumentsJson,
+                    toolCallRecordId,
+                    options,
+                    control,
+                    null);
         }
 
         public ToolExecutionContext(
@@ -44,7 +68,8 @@ public interface ToolExecutionBridge {
                     argumentsJson,
                     toolCallRecordId,
                     options,
-                    ExecutionControl.NONE);
+                    ExecutionControl.NONE,
+                    null);
         }
     }
 

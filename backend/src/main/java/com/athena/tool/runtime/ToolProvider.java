@@ -78,7 +78,13 @@ public interface ToolProvider {
 
         public ToolAccessQuery toAccessQuery() {
             return new ToolAccessQuery(
-                    toolId, functionName, serverId, tags, requiresApproval, approvalWorkflowAccess);
+                    toolId,
+                    functionName,
+                    serverId,
+                    tags,
+                    requiresApproval,
+                    approvalWorkflowAccess,
+                    sideEffectLevel);
         }
     }
 

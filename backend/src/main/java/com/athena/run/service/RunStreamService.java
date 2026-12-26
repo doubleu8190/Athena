@@ -201,6 +201,7 @@ public class RunStreamService {
             frame.put("event", eventName);
             frame.put("run_id", runId);
             frame.put("branch_id", value.getOrDefault("branch_id", ""));
+            frame.put("execution_epoch", parseLong(value.get("execution_epoch")));
             frame.put("checkpoint_ns", value.getOrDefault("checkpoint_ns", ""));
             frame.put("superstep", parseLong(value.get("superstep")));
             frame.put("node_id", value.getOrDefault("node_id", ""));
@@ -226,24 +227,46 @@ public class RunStreamService {
             case CANCELLED -> "run_cancelled";
             default -> "run_failed";
         };
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("run_id", run.getId());
-        data.put("status", run.getStatus().value());
-        if (run.getErrorCode() != null) {
-            data.put("error_code", run.getErrorCode());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("run_id", run.getId());
+        payload.put("status", run.getStatus().value());
+        if (run.getHeadCheckpointId() != null) {
+            payload.put("checkpoint_id", run.getHeadCheckpointId());
         }
-        emitter.send(SseEmitter.event().name(event).data(objectMapper.writeValueAsString(data)));
+        if (run.getErrorCode() != null) {
+            payload.put("error_code", run.getErrorCode());
+        }
+        Map<String, Object> envelope = buildEnvelope(StreamMode.UPDATES, event, run, payload);
+        emitter.send(SseEmitter.event().name(event).data(objectMapper.writeValueAsString(envelope)));
     }
 
     private void sendWaitingSnapshot(SseEmitter emitter, GraphRunEntity run) throws IOException {
         int pendingCount = interruptTicketMapper.selectPendingByRunId(run.getId()).size();
-        Map<String, Object> data = Map.of(
-                "run_id", run.getId(),
-                "status", run.getStatus().value(),
-                "interrupt_count", pendingCount);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("run_id", run.getId());
+        payload.put("status", run.getStatus().value());
+        payload.put("interrupt_count", pendingCount);
+        Map<String, Object> envelope = buildEnvelope(
+                StreamMode.UPDATES, "run_waiting_for_user_action", run, payload);
         emitter.send(SseEmitter.event()
                 .name("run_waiting_for_user_action")
-                .data(objectMapper.writeValueAsString(data)));
+                .data(objectMapper.writeValueAsString(envelope)));
+    }
+
+    private static Map<String, Object> buildEnvelope(
+            StreamMode mode, String event, GraphRunEntity run, Map<String, Object> payload) {
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("mode", mode.value());
+        frame.put("event", event);
+        frame.put("run_id", run.getId());
+        frame.put("branch_id", run.getBranchId() == null ? "" : run.getBranchId());
+        frame.put("execution_epoch", run.getExecutionEpoch() == null ? 0L : run.getExecutionEpoch());
+        frame.put("checkpoint_ns", "");
+        frame.put("superstep", 0L);
+        frame.put("node_id", "");
+        frame.put("seq", 0L);
+        frame.put("payload", payload);
+        return frame;
     }
 
     private Object parsePayload(Object raw) {

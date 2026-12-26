@@ -5,6 +5,7 @@ import com.athena.config.typehandler.JsonbTypeHandler;
 import java.time.Instant;
 import java.util.List;
 
+import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
@@ -51,6 +52,8 @@ public class EvalCaseDraftEntity {
     private List<GraderSpec> graders;
 
     private String sourceSessionId;
+    private EvalCaseKind caseKind;
+    private String checkpointSnapshotId;
     private Integer sortOrder;
     private Instant createdAt;
     private Instant updatedAt;
@@ -157,6 +160,22 @@ public class EvalCaseDraftEntity {
 
     public void setSourceSessionId(String sourceSessionId) {
         this.sourceSessionId = sourceSessionId;
+    }
+
+    public EvalCaseKind getCaseKind() {
+        return caseKind == null ? EvalCaseKind.CONVERSATION : caseKind;
+    }
+
+    public void setCaseKind(EvalCaseKind caseKind) {
+        this.caseKind = caseKind;
+    }
+
+    public String getCheckpointSnapshotId() {
+        return checkpointSnapshotId;
+    }
+
+    public void setCheckpointSnapshotId(String checkpointSnapshotId) {
+        this.checkpointSnapshotId = checkpointSnapshotId;
     }
 
     public Integer getSortOrder() {

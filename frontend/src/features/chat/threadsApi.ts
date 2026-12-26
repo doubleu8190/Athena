@@ -98,6 +98,16 @@ export async function listThreadBranches(
   return readJson<ThreadBranchTreeResponse>(resp);
 }
 
+export async function listSessionThreadBranches(
+  sessionId: string,
+): Promise<ThreadBranchTreeResponse> {
+  const resp = await fetch(
+    `/api/v1/threads/by-session/${encodeURIComponent(sessionId)}/branches`,
+    { credentials: "include" },
+  );
+  return readJson<ThreadBranchTreeResponse>(resp);
+}
+
 export async function activateThreadBranch(
   threadId: string,
   branchId: string,

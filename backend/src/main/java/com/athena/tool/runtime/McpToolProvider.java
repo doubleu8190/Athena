@@ -264,6 +264,7 @@ public class McpToolProvider implements ToolProvider {
                             callTimeout,
                             allowRetry,
                             operatorId,
+                            execCtx != null ? execCtx.idempotencyKey() : null,
                             control);
                     return buildMcpExecutionResult(tool, resultNode);
                 });

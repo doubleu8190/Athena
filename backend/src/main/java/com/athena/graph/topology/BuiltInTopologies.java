@@ -24,7 +24,74 @@ import java.util.function.Function;
 
 public final class BuiltInTopologies {
 
+    public static final String SUPERVISOR_MAP_REDUCE_VERSION_ID = "grv_builtin_supervisor_map_reduce_v1";
+    public static final String SWARM_HANDOFF_VERSION_ID = "grv_builtin_swarm_handoff_v1";
+    public static final String PLAN_AND_EXECUTE_VERSION_ID = "grv_builtin_plan_and_execute_v1";
+    public static final String ACTOR_CRITIC_VERSION_ID = "grv_builtin_actor_critic_v1";
+
     private BuiltInTopologies() {
+    }
+
+    public static Map<String, CompiledGraph> defaultTemplates() {
+        CompiledGraph defaultSpecialist = new StateGraphBuilder()
+                .channel(LastValueChannel.of("result", String.class, ""))
+                .addNode("work", (state, ctx) -> StateUpdate.of(Map.of("result", String.valueOf(state.inputPayload()))))
+                .addEdge("work", GraphConstants.END)
+                .entryPoint("work")
+                .compile("grv_builtin_specialist_v1");
+
+        CompiledGraph supervisor = supervisorMapReduce(
+                SUPERVISOR_MAP_REDUCE_VERSION_ID,
+                state -> List.of(new Send("specialist", Map.of("branch_id", "default", "input", state.inputPayload()))),
+                Map.of("specialist", defaultSpecialist),
+                Set.of("default"),
+                (state, ctx) -> StateUpdate.of(Map.of(
+                        "final_summary", String.valueOf(state.get("specialist_results")))),
+                CapabilityPolicy.defaults());
+
+        CompiledGraph swarm = swarmHandoff(
+                SWARM_HANDOFF_VERSION_ID,
+                "triage",
+                Map.of(
+                        "triage", (state, ctx) -> new Command(
+                                Map.of("active_agent", "specialist", "handoff_log", "triage->specialist"),
+                                "specialist",
+                                com.athena.graph.core.GraphScope.CURRENT),
+                        "specialist", (state, ctx) -> new Command(
+                                Map.of("result", String.valueOf(state.inputPayload())),
+                                GraphConstants.END,
+                                com.athena.graph.core.GraphScope.CURRENT)),
+                CapabilityPolicy.defaults(),
+                16);
+
+        CompiledGraph planExec = planAndExecute(
+                PLAN_AND_EXECUTE_VERSION_ID,
+                (state, ctx) -> StateUpdate.of(Map.of("plan", List.of(Map.of("step", 1, "task", state.inputPayload())))),
+                plan -> plan.stream().map(step -> new Send("executor", step)).toList(),
+                (state, ctx) -> StateUpdate.of(Map.of("step_results", Map.of("done", true, "input", state.inputPayload()))),
+                (state, ctx) -> new Command(
+                        Map.of("final_answer", String.valueOf(state.get("step_results"))),
+                        GraphConstants.END,
+                        com.athena.graph.core.GraphScope.CURRENT),
+                CapabilityPolicy.defaults(),
+                24);
+
+        CompiledGraph actorCritic = actorCritic(
+                ACTOR_CRITIC_VERSION_ID,
+                (state, ctx) -> {
+                    int rev = state.get("revision") instanceof Number n ? n.intValue() : 0;
+                    return StateUpdate.of(Map.of("draft", "draft-" + (rev + 1), "revision", rev + 1));
+                },
+                (state, ctx) -> StateUpdate.of(Map.of("verdict", "PASS", "critique", "ok")),
+                3,
+                CapabilityPolicy.defaults());
+
+        Map<String, CompiledGraph> templates = new java.util.LinkedHashMap<>();
+        templates.put(SUPERVISOR_MAP_REDUCE_VERSION_ID, supervisor);
+        templates.put(SWARM_HANDOFF_VERSION_ID, swarm);
+        templates.put(PLAN_AND_EXECUTE_VERSION_ID, planExec);
+        templates.put(ACTOR_CRITIC_VERSION_ID, actorCritic);
+        return java.util.Collections.unmodifiableMap(templates);
     }
 
     public static CompiledGraph supervisorMapReduce(
@@ -109,11 +176,15 @@ public final class BuiltInTopologies {
                 .addNode(
                         "plan_review",
                         (state, ctx) -> {
-                            Object decision = ctx.resumePayloadFor("plan_review_" + ctx.threadId());
+                            String interruptId = "plan_review:" + ctx.taskId();
+                            Object decision = ctx.resumePayloadFor(interruptId);
+                            if (decision == null) {
+                                decision = ctx.resumePayloadFor("plan_review_" + ctx.threadId());
+                            }
                             if (decision == null) {
                                 return InterruptSignal.of(
                                         new InterruptSpec(
-                                                "plan_review_" + ctx.threadId(),
+                                                interruptId,
                                                 InterruptType.PLAN_REVIEW,
                                                 Map.of("plan", state.get("plan")),
                                                 Map.of("plan", "array"),

@@ -66,6 +66,63 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
                 ctx, request.threadId(), request.branchId(), request.checkpointId(), request.stepMetrics(), now);
         insertToolAudits(
                 ctx, request.threadId(), request.branchId(), request.checkpointId(), request.toolAudits(), now);
+        insertInterruptCards(
+                ctx, request.threadId(), request.branchId(), request.checkpointId(), request.interrupts(), now);
+    }
+
+    private void insertInterruptCards(
+            ExecutionRuntimeContext ctx,
+            String threadId,
+            String branchId,
+            String checkpointId,
+            List<com.athena.graph.checkpoint.model.BubbledInterrupt> interrupts,
+            Instant now) {
+        if (interrupts == null || interrupts.isEmpty()) {
+            return;
+        }
+        long branchMax = messageViewMapper.selectMaxSequenceForBranch(branchId);
+        long forkBase = 0L;
+        if (threadBranchMapper != null) {
+            ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, threadId);
+            if (branch != null && branch.getForkAfterSequence() != null) {
+                forkBase = branch.getForkAfterSequence();
+            }
+        }
+        long nextSeq = Math.max(branchMax, forkBase) + 1L;
+        for (com.athena.graph.checkpoint.model.BubbledInterrupt interrupt : interrupts) {
+            var spec = interrupt.spec();
+            if (spec == null) {
+                continue;
+            }
+            Map<String, Object> cardPart = new java.util.LinkedHashMap<>();
+            cardPart.put("type", "interaction_card");
+            cardPart.put("interrupt_id", spec.interruptId());
+            cardPart.put("interrupt_type", spec.type().value());
+            cardPart.put("payload", spec.payload());
+            cardPart.put("editable_schema", spec.editableSchema());
+
+            Map<String, Object> meta = new java.util.LinkedHashMap<>();
+            meta.put("interrupt_id", spec.interruptId());
+            meta.put("interrupt_type", spec.type().value());
+            meta.put("checkpoint_ns", interrupt.checkpointNs());
+            meta.put("task_id", interrupt.taskId());
+
+            ConversationMessageViewEntity view = new ConversationMessageViewEntity();
+            view.setId(Ids.newId("cmv"));
+            view.setThreadId(threadId);
+            view.setBranchId(branchId);
+            view.setRunId(ctx.runId());
+            view.setSessionId(ctx.sessionId());
+            view.setCheckpointId(checkpointId);
+            view.setSequence(nextSeq++);
+            view.setRole("INTERACTION");
+            view.setStatus("PENDING");
+            view.setParts(List.of(cardPart));
+            view.setMetadata(meta);
+            view.setCreatedAt(now);
+            view.setCompletedAt(null);
+            messageViewMapper.insert(view);
+        }
     }
 
     private void insertStepMetrics(

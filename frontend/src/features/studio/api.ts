@@ -161,6 +161,17 @@ export function fetchStudioArtifact(
   );
 }
 
+export function fetchStudioVersionSpec(versionId: string): Promise<{
+  version_id: string;
+  graph_id: string;
+  version_no: number;
+  status: string | null;
+  spec: GraphSpec;
+  ui_layout: Record<string, unknown>;
+}> {
+  return apiJson(`/admin/studio/versions/${encodeURIComponent(versionId)}`);
+}
+
 export function forkStudioThread(
   threadId: string,
   body: {

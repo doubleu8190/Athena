@@ -27,6 +27,18 @@ public class EvalTrialEntity {
     private String versionCaseId;
     private Integer trialIndex;
     private String sessionId;
+    private String threadId;
+    private String branchId;
+    private String baseCheckpointId;
+    private String headCheckpointId;
+    private String graphVersionId;
+    private Integer superstepCount;
+
+    @TableField(value = "visited_nodes_json", typeHandler = StringListJsonbTypeHandler.class)
+    private List<String> visitedNodes;
+
+    @TableField(value = "visited_subgraphs_json", typeHandler = StringListJsonbTypeHandler.class)
+    private List<String> visitedSubgraphs;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
     private List<String> runIds;
@@ -96,6 +108,70 @@ public class EvalTrialEntity {
 
     public void setSessionId(String sessionId) {
         this.sessionId = sessionId;
+    }
+
+    public String getThreadId() {
+        return threadId;
+    }
+
+    public void setThreadId(String threadId) {
+        this.threadId = threadId;
+    }
+
+    public String getBranchId() {
+        return branchId;
+    }
+
+    public void setBranchId(String branchId) {
+        this.branchId = branchId;
+    }
+
+    public String getBaseCheckpointId() {
+        return baseCheckpointId;
+    }
+
+    public void setBaseCheckpointId(String baseCheckpointId) {
+        this.baseCheckpointId = baseCheckpointId;
+    }
+
+    public String getHeadCheckpointId() {
+        return headCheckpointId;
+    }
+
+    public void setHeadCheckpointId(String headCheckpointId) {
+        this.headCheckpointId = headCheckpointId;
+    }
+
+    public String getGraphVersionId() {
+        return graphVersionId;
+    }
+
+    public void setGraphVersionId(String graphVersionId) {
+        this.graphVersionId = graphVersionId;
+    }
+
+    public Integer getSuperstepCount() {
+        return superstepCount;
+    }
+
+    public void setSuperstepCount(Integer superstepCount) {
+        this.superstepCount = superstepCount;
+    }
+
+    public List<String> getVisitedNodes() {
+        return visitedNodes;
+    }
+
+    public void setVisitedNodes(List<String> visitedNodes) {
+        this.visitedNodes = visitedNodes;
+    }
+
+    public List<String> getVisitedSubgraphs() {
+        return visitedSubgraphs;
+    }
+
+    public void setVisitedSubgraphs(List<String> visitedSubgraphs) {
+        this.visitedSubgraphs = visitedSubgraphs;
     }
 
     public List<String> getRunIds() {

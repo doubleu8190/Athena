@@ -118,26 +118,103 @@ public final class ContextCompactionNode implements NodeAction {
         List<CanonicalHistoryEntry> changed = new ArrayList<>();
         for (int i = 0; i < cutoffIdx; i++) {
             CanonicalHistoryEntry entry = history.get(i);
-            if (entry.seq() < view.activeWindowStartSeq() || entry.isOffloaded()) {
+            if (entry.seq() < view.activeWindowStartSeq()) {
                 continue;
             }
-            if (!"tool".equalsIgnoreCase(entry.role()) || entry.content() == null) {
-                continue;
+            CanonicalHistoryEntry updated = tryOffloadEntry(threadId, entry);
+            if (updated != null) {
+                history.set(i, updated);
+                changed.add(updated);
             }
-            int byteSize = entry.content().getBytes(StandardCharsets.UTF_8).length;
-            if (byteSize < policy.microOffloadThresholdBytes()) {
-                continue;
-            }
-            ArtifactRef ref = artifactStore.storeText(
-                    threadId,
-                    entry.content(),
-                    "text/plain",
-                    GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
-            CanonicalHistoryEntry updated = entry.withArtifactRef(ref, ref.summary());
-            history.set(i, updated);
-            changed.add(updated);
         }
         return changed;
+    }
+
+    private CanonicalHistoryEntry tryOffloadEntry(String threadId, CanonicalHistoryEntry entry) {
+        String role = entry.role() == null ? "" : entry.role().toLowerCase();
+        if ("tool".equals(role)) {
+            return offloadContentIfOversized(threadId, entry, "text/plain");
+        }
+        if ("user".equals(role)) {
+            return offloadUserAttachmentsOrContent(threadId, entry);
+        }
+        if ("assistant".equals(role)) {
+            return offloadAssistantReasoning(threadId, entry);
+        }
+        return null;
+    }
+
+    private CanonicalHistoryEntry offloadContentIfOversized(
+            String threadId, CanonicalHistoryEntry entry, String mimeType) {
+        if (entry.isOffloaded() || entry.content() == null) {
+            return null;
+        }
+        int byteSize = entry.content().getBytes(StandardCharsets.UTF_8).length;
+        if (byteSize < policy.microOffloadThresholdBytes()) {
+            return null;
+        }
+        ArtifactRef ref = artifactStore.storeText(
+                threadId,
+                entry.content(),
+                mimeType,
+                GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
+        return entry.withArtifactRef(ref, ref.summary());
+    }
+
+    private CanonicalHistoryEntry offloadUserAttachmentsOrContent(
+            String threadId, CanonicalHistoryEntry entry) {
+        Map<String, Object> meta = entry.metadata();
+        Object rawAttachment = meta.get("attachment_text");
+        if (rawAttachment instanceof String attachmentText
+                && attachmentText.getBytes(StandardCharsets.UTF_8).length >= policy.microOffloadThresholdBytes()
+                && !meta.containsKey("attachment_artifact_ref")) {
+            ArtifactRef ref = artifactStore.storeText(
+                    threadId, attachmentText, "text/plain", GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
+            Map<String, Object> nextMeta = new LinkedHashMap<>(meta);
+            nextMeta.put("attachment_text", ref.summary());
+            nextMeta.put("attachment_artifact_ref", ref.artifactId());
+            return new CanonicalHistoryEntry(
+                    entry.seq(),
+                    entry.role(),
+                    entry.content(),
+                    entry.toolCallId(),
+                    entry.toolName(),
+                    entry.artifactRef() != null ? entry.artifactRef() : ref,
+                    nextMeta);
+        }
+        boolean hasAttachmentFlag = meta.containsKey("attachments")
+                || meta.containsKey("input_file_ids")
+                || Boolean.TRUE.equals(meta.get("has_attachments"));
+        if (hasAttachmentFlag) {
+            return offloadContentIfOversized(threadId, entry, "text/plain");
+        }
+        return null;
+    }
+
+    private CanonicalHistoryEntry offloadAssistantReasoning(
+            String threadId, CanonicalHistoryEntry entry) {
+        Map<String, Object> meta = entry.metadata();
+        Object rawReasoning = meta.get("reasoning_content");
+        if (!(rawReasoning instanceof String reasoning)
+                || meta.containsKey("reasoning_artifact_ref")) {
+            return null;
+        }
+        if (reasoning.getBytes(StandardCharsets.UTF_8).length < policy.microOffloadThresholdBytes()) {
+            return null;
+        }
+        ArtifactRef ref = artifactStore.storeText(
+                threadId, reasoning, "text/plain", GraphArtifactStore.DEFAULT_SUMMARY_MAX_CHARS);
+        Map<String, Object> nextMeta = new LinkedHashMap<>(meta);
+        nextMeta.put("reasoning_content", ref.summary());
+        nextMeta.put("reasoning_artifact_ref", ref.artifactId());
+        return new CanonicalHistoryEntry(
+                entry.seq(),
+                entry.role(),
+                entry.content(),
+                entry.toolCallId(),
+                entry.toolName(),
+                entry.artifactRef(),
+                nextMeta);
     }
 
     private WorkingContextView applyAutoFold(
@@ -157,9 +234,21 @@ public final class ContextCompactionNode implements NodeAction {
         List<ContextEpisode> episodes = new ArrayList<>(view.episodes());
         episodes.add(new ContextEpisode(Ids.newId("ep"), startSeq, endSeq, summary, summaryTokens));
 
+        WorkingStateLedger prevLedger = WorkingStateLedger.fromMap(view.workingLedger());
+        String goal = prevLedger.goal().isEmpty() ? extractFirstUserGoal(toFold) : prevLedger.goal();
+        List<String> completed = new ArrayList<>(prevLedger.completedSteps());
+        completed.add("folded_seq_" + startSeq + "_" + endSeq);
+        WorkingStateLedger nextLedger = new WorkingStateLedger(
+                goal,
+                completed,
+                prevLedger.activeConstraints(),
+                prevLedger.openQuestions(),
+                prevLedger.keyEntities(),
+                endSeq,
+                episodes.size(),
+                prevLedger.trimmedToSeq());
         Map<String, Object> ledger = new LinkedHashMap<>(view.workingLedger());
-        ledger.put("covered_through_seq", endSeq);
-        ledger.put("episode_count", episodes.size());
+        ledger.putAll(nextLedger.toMap());
 
         long nextWindowStart = endSeq + 1L;
         return new WorkingContextView(
@@ -171,21 +260,58 @@ public final class ContextCompactionNode implements NodeAction {
                 "auto");
     }
 
+    private String extractFirstUserGoal(List<CanonicalHistoryEntry> entries) {
+        for (CanonicalHistoryEntry entry : entries) {
+            if ("user".equalsIgnoreCase(entry.role()) && entry.content() != null && !entry.content().isBlank()) {
+                String text = entry.content().trim();
+                return text.length() <= 200 ? text : text.substring(0, 200) + "...";
+            }
+        }
+        return "";
+    }
+
     private WorkingContextView applyFallbackTrim(
             WorkingContextView view, List<CanonicalHistoryEntry> history) {
-        if (history.size() <= policy.minRecentEntries()) {
-            return null;
+        long newStartSeq = view.activeWindowStartSeq();
+        if (history.size() > policy.minRecentEntries()) {
+            int keepFromIdx = history.size() - policy.minRecentEntries();
+            long candidateSeq = history.get(keepFromIdx).seq();
+            if (candidateSeq > newStartSeq) {
+                newStartSeq = candidateSeq;
+            }
         }
-        int keepFromIdx = history.size() - policy.minRecentEntries();
-        long newStartSeq = history.get(keepFromIdx).seq();
-        if (newStartSeq <= view.activeWindowStartSeq()) {
+        List<ContextEpisode> trimmedEpisodes = new ArrayList<>(view.episodes());
+        int droppedEpisodes = 0;
+        WorkingContextView candidate = new WorkingContextView(
+                view.workingLedger(),
+                trimmedEpisodes,
+                newStartSeq,
+                newStartSeq,
+                view.compactionCount(),
+                "fallback");
+        while (trimmedEpisodes.size() > 1 && estimateTokens(candidate, history) > policy.targetTokens()) {
+            trimmedEpisodes.removeFirst();
+            droppedEpisodes++;
+            candidate = new WorkingContextView(
+                    view.workingLedger(),
+                    trimmedEpisodes,
+                    newStartSeq,
+                    newStartSeq,
+                    view.compactionCount(),
+                    "fallback");
+        }
+        if (newStartSeq <= view.activeWindowStartSeq() && droppedEpisodes == 0) {
             return null;
         }
         Map<String, Object> ledger = new LinkedHashMap<>(view.workingLedger());
         ledger.put("trimmed_to_seq", newStartSeq);
+        ledger.put("episode_count", trimmedEpisodes.size());
+        if (droppedEpisodes > 0) {
+            ledger.put("dropped_episodes", droppedEpisodes);
+        }
         return new WorkingContextView(
                 ledger,
-                view.episodes(),
+                trimmedEpisodes,
                 newStartSeq,
                 newStartSeq,
                 view.compactionCount(),

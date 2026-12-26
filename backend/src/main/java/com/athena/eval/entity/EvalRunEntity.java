@@ -27,6 +27,8 @@ public class EvalRunEntity {
     private String name;
     private String datasetId;
     private String datasetVersionId;
+    private String experimentId;
+    private String variantKey;
     private String baselineRunId;
     private Boolean baseline;
 
@@ -84,6 +86,22 @@ public class EvalRunEntity {
 
     public void setDatasetVersionId(String datasetVersionId) {
         this.datasetVersionId = datasetVersionId;
+    }
+
+    public String getExperimentId() {
+        return experimentId;
+    }
+
+    public void setExperimentId(String experimentId) {
+        this.experimentId = experimentId;
+    }
+
+    public String getVariantKey() {
+        return variantKey;
+    }
+
+    public void setVariantKey(String variantKey) {
+        this.variantKey = variantKey;
     }
 
     public String getBaselineRunId() {

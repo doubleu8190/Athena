@@ -2,6 +2,8 @@ package com.athena.graph.core;
 
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.middleware.StepTelemetryCollector;
+import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.store.GraphStore;
 import com.athena.graph.store.StoreAccessContext;
@@ -97,6 +99,10 @@ public record NodeContext(
     }
 
     public void checkCancelled() {
+        ExecutionRuntimeContext runtime = ExecutionRuntimeScope.currentOptional().orElse(null);
+        if (runtime != null && runtime.cancellationToken() != null) {
+            runtime.cancellationToken().throwIfCancelled();
+        }
         if (isCancelled()) {
             throw new GraphCancelledException("Execution cancelled at task " + taskId);
         }

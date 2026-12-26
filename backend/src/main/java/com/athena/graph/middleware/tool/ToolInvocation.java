@@ -105,7 +105,13 @@ public record ToolInvocation(
 
     public ToolAccessQuery toAccessQuery() {
         return new ToolAccessQuery(
-                toolId, functionName, serverId, tags, requiresApproval, approvalWorkflowAccess);
+                toolId,
+                functionName,
+                serverId,
+                tags,
+                requiresApproval,
+                approvalWorkflowAccess,
+                sideEffectLevel);
     }
 
     public ToolInvocation withBoundArguments(

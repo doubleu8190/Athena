@@ -4,6 +4,7 @@ import com.athena.common.Hashes;
 import com.athena.graph.core.CapabilityPolicy.ApprovalOverrideRule;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
+import com.athena.graph.core.NodeContext;
 import com.athena.graph.middleware.tool.IdentityParamBindingInterceptor.BoundArguments;
 import com.athena.graph.middleware.tool.IdentityParamBindingInterceptor.IdentityBindingPort;
 import com.athena.graph.middleware.tool.PolicyIntersectionInterceptor.ResourceAccessPort;
@@ -62,10 +63,39 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
 
         Optional<ApprovalOverrideRule> escalated = findEscalatedRule(effective);
         if (escalated.isPresent()) {
-            throw buildEscalationInterrupt(effective, escalated.get());
+            String escId = escalationInterruptIdFor(
+                    effective.nodeContext(),
+                    effective.toolCallSeq(),
+                    effective.functionName());
+            Object escResume = effective.nodeContext() != null
+                    ? effective.nodeContext().resumePayloadFor(escId)
+                    : null;
+            if (escResume == null) {
+                throw buildEscalationInterrupt(effective, escalated.get(), escId);
+            }
+            if (ToolResumeSupport.isRejectedDecision(escResume)
+                    || ToolResumeSupport.isExpiredDecision(escResume)) {
+                return ToolInvocationResult.error(
+                        "post_edit_escalation_denied",
+                        "修订后触发的升级审批已被拒绝或超时。");
+            }
         }
 
         return next.proceed(effective);
+    }
+
+    public static String escalationInterruptIdFor(
+            NodeContext ctx, int toolCallSeq, String functionName) {
+        String scope = ctx == null
+                ? ""
+                : ctx.threadId() + "|" + ctx.checkpointNs() + "|" + ctx.taskId() + "|";
+        String seed = scope + toolCallSeq + "|" + (functionName == null ? "" : functionName);
+        return "tkt_esc_" + Hashes.sha256Hex(seed).substring(0, 20);
+    }
+
+    public static String escalationInterruptIdFor(
+            NodeContext ctx, int toolCallSeq, String functionName, Map<String, Object> arguments) {
+        return escalationInterruptIdFor(ctx, toolCallSeq, functionName);
     }
 
     private static String resolveInitiatorActorId(ToolInvocation invocation) {
@@ -90,15 +120,13 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
     }
 
     private static ToolApprovalInterruptException buildEscalationInterrupt(
-            ToolInvocation effective, ApprovalOverrideRule rule) {
+            ToolInvocation effective, ApprovalOverrideRule rule, String id) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("reason", "post_edit_risk_escalation");
         payload.put("tool_id", effective.toolId() == null ? "" : effective.toolId());
         payload.put("function_name", effective.functionName());
         payload.put("proposed_arguments", effective.proposedArguments());
         payload.put("effective_arguments", effective.arguments());
-        String id = "tkt_esc_" + Hashes.sha256Hex(effective.functionName() + "|" + effective.arguments())
-                .substring(0, 20);
         return new ToolApprovalInterruptException(
                 new InterruptSpec(
                         id,

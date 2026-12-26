@@ -13,7 +13,9 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 评测运行任务（EvalRun）强类型配置与汇总指标模型（映射 eval_runs 表的 4 个 JSONB 字段）。
@@ -21,6 +23,30 @@ import java.util.List;
 public final class EvalRunModels {
 
     private EvalRunModels() {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CompactionPolicyOverride(
+            @DecimalMin("0.0") @DecimalMax("1.0") Double triggerRatio,
+            @DecimalMin("0.0") @DecimalMax("1.0") Double targetRatio) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IsolatedEnvironmentConfig(
+            String databaseSchema,
+            String sandboxEndpoint,
+            String sandboxAuthToken,
+            Map<String, String> mcpServerEndpointOverrides) {
+
+        public IsolatedEnvironmentConfig {
+            mcpServerEndpointOverrides = mcpServerEndpointOverrides == null
+                    ? Map.of()
+                    : Map.copyOf(mcpServerEndpointOverrides);
+        }
     }
 
     /**
@@ -45,11 +71,105 @@ public final class EvalRunModels {
             Boolean rerankEnabled,
             @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold,
             EvalToolExecutionMode toolExecutionMode,
-            String runAsUserId) {
+            String runAsUserId,
+            String graphVersionId,
+            String promptVersionId,
+            CompactionPolicyOverride compactionPolicy,
+            Map<String, Object> statePatch,
+            String targetNodeOverride,
+            Boolean crossVersionCompatibleConfirmed,
+            IsolatedEnvironmentConfig isolatedEnvironment) {
 
         public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
+
+        public ExecutionOverrides(
+                String modelProfileId,
+                Double temperature,
+                Double topP,
+                Integer maxTokens,
+                ReasoningEffort reasoningEffort,
+                String systemPromptOverride,
+                String projectInstructionsOverride,
+                List<String> skillIds,
+                List<String> mcpServerIds,
+                List<String> subagentIds,
+                Integer topK,
+                Boolean rerankEnabled,
+                Double scoreThreshold,
+                EvalToolExecutionMode toolExecutionMode,
+                String runAsUserId,
+                String graphVersionId,
+                String promptVersionId,
+                CompactionPolicyOverride compactionPolicy,
+                Map<String, Object> statePatch,
+                String targetNodeOverride,
+                Boolean crossVersionCompatibleConfirmed) {
+            this(
+                    modelProfileId,
+                    temperature,
+                    topP,
+                    maxTokens,
+                    reasoningEffort,
+                    systemPromptOverride,
+                    projectInstructionsOverride,
+                    skillIds,
+                    mcpServerIds,
+                    subagentIds,
+                    topK,
+                    rerankEnabled,
+                    scoreThreshold,
+                    toolExecutionMode,
+                    runAsUserId,
+                    graphVersionId,
+                    promptVersionId,
+                    compactionPolicy,
+                    statePatch,
+                    targetNodeOverride,
+                    crossVersionCompatibleConfirmed,
+                    null);
+        }
+
+        public ExecutionOverrides(
+                String modelProfileId,
+                Double temperature,
+                Double topP,
+                Integer maxTokens,
+                ReasoningEffort reasoningEffort,
+                String systemPromptOverride,
+                String projectInstructionsOverride,
+                List<String> skillIds,
+                List<String> mcpServerIds,
+                List<String> subagentIds,
+                Integer topK,
+                Boolean rerankEnabled,
+                Double scoreThreshold,
+                EvalToolExecutionMode toolExecutionMode,
+                String runAsUserId) {
+            this(
+                    modelProfileId,
+                    temperature,
+                    topP,
+                    maxTokens,
+                    reasoningEffort,
+                    systemPromptOverride,
+                    projectInstructionsOverride,
+                    skillIds,
+                    mcpServerIds,
+                    subagentIds,
+                    topK,
+                    rerankEnabled,
+                    scoreThreshold,
+                    toolExecutionMode,
+                    runAsUserId,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+        }
 
         public ExecutionOverrides(
                 String modelProfileId,
@@ -81,6 +201,12 @@ public final class EvalRunModels {
                     rerankEnabled,
                     scoreThreshold,
                     toolExecutionMode,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
                     null);
         }
 
@@ -90,6 +216,12 @@ public final class EvalRunModels {
             mcpServerIds = CommonUtils.copyNullableList(mcpServerIds);
             subagentIds = CommonUtils.copyNullableList(subagentIds);
             runAsUserId = CommonUtils.trimToNull(runAsUserId);
+            graphVersionId = CommonUtils.trimToNull(graphVersionId);
+            promptVersionId = CommonUtils.trimToNull(promptVersionId);
+            targetNodeOverride = CommonUtils.trimToNull(targetNodeOverride);
+            statePatch = statePatch == null || statePatch.isEmpty()
+                    ? null
+                    : Map.copyOf(new LinkedHashMap<>(statePatch));
         }
     }
 

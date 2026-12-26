@@ -13,7 +13,10 @@ public final class NodeInterceptorChain {
 
     public static NodeInterceptorChain defaults() {
         return new NodeInterceptorChain(
-                List.of(new BudgetGuardInterceptor(), new TelemetryTraceInterceptor()));
+                List.of(
+                        new BudgetGuardInterceptor(),
+                        RetryAndFallbackInterceptor.defaults(),
+                        new TelemetryTraceInterceptor()));
     }
 
     public NodeOutcome execute(NodeInvocation invocation) {

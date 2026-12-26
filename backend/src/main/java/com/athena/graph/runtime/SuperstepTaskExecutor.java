@@ -13,6 +13,7 @@ import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.GraphCancelledException;
 import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.GraphLeaseLostException;
+import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.core.GraphScope;
 import com.athena.graph.core.InterruptSignal;
 import com.athena.graph.core.InterruptSpec;
@@ -33,11 +34,21 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class SuperstepTaskExecutor {
+
+    private static final ScheduledExecutorService GRACE_SCHEDULER =
+            Executors.newSingleThreadScheduledExecutor(
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "athena-graph-interrupt-grace");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
 
     private final PregelRunner runner;
     private final long interruptGraceMillis;
@@ -126,8 +137,8 @@ final class SuperstepTaskExecutor {
         Thread ownerThread = Thread.currentThread();
         AtomicBoolean graceStarted = new AtomicBoolean(false);
         AtomicBoolean graceTimedOut = new AtomicBoolean(false);
-        ScheduledExecutorService graceTimer = Executors.newSingleThreadScheduledExecutor();
-        Duration scopeTimeout = resolveScopeTimeout(graph, pending);
+        AtomicReference<ScheduledFuture<?>> graceFuture = new AtomicReference<>();
+        Duration scopeTimeout = resolveScopeTimeout(graph, pending, inheritedPolicy);
 
         // StructuredTaskScope.open(Joiner) 在 owner 线程被中断或任一子任务返回 true 时取消剩余虚拟线程。
         try (AutoCloseable ignoredBind = ctx.cancellationToken().bind(ownerThread::interrupt);
@@ -161,7 +172,7 @@ final class SuperstepTaskExecutor {
                             completedInScope.put(task.taskId(), out);
                             if (!out.interrupts().isEmpty()
                                     && graceStarted.compareAndSet(false, true)) {
-                                graceTimer.schedule(
+                                ScheduledFuture<?> future = GRACE_SCHEDULER.schedule(
                                         () -> {
                                             if (completedInScope.size() < pending.size()) {
                                                 graceTimedOut.set(true);
@@ -170,6 +181,7 @@ final class SuperstepTaskExecutor {
                                         },
                                         interruptGraceMillis,
                                         TimeUnit.MILLISECONDS);
+                                graceFuture.set(future);
                             }
                             return out;
                         });
@@ -184,7 +196,10 @@ final class SuperstepTaskExecutor {
             }
             throw unwrapScopeException(e, ctx);
         } finally {
-            graceTimer.shutdownNow();
+            ScheduledFuture<?> future = graceFuture.getAndSet(null);
+            if (future != null) {
+                future.cancel(false);
+            }
         }
     }
 
@@ -217,7 +232,9 @@ final class SuperstepTaskExecutor {
             return new GraphExecutionException(
                     "superstep_timeout", "Superstep execution timed out", e);
         }
-        if (e instanceof GraphLeaseLostException || e instanceof GraphCancelledException) {
+        if (e instanceof GraphLeaseLostException
+                || e instanceof GraphCancelledException
+                || e instanceof GraphShutdownException) {
             return (RuntimeException) e;
         }
         if (e instanceof RuntimeException runtime) {
@@ -369,14 +386,21 @@ final class SuperstepTaskExecutor {
         };
     }
 
-    private Duration resolveScopeTimeout(CompiledGraph graph, List<ScheduledTask> pending) {
-        Duration max = graph.defaultPolicy().nodeTimeout();
+    private Duration resolveScopeTimeout(
+            CompiledGraph graph, List<ScheduledTask> pending, CapabilityPolicy inheritedPolicy) {
+        CapabilityPolicy base = inheritedPolicy == null
+                ? graph.defaultPolicy()
+                : inheritedPolicy.intersect(graph.defaultPolicy());
+        Duration min = base.nodeTimeout();
         for (ScheduledTask task : pending) {
             NodeDefinition def = graph.nodes().get(task.nodeId());
-            if (def != null && def.policy().nodeTimeout().compareTo(max) > 0) {
-                max = def.policy().nodeTimeout();
+            if (def != null) {
+                Duration candidate = base.intersect(def.policy()).nodeTimeout();
+                if (candidate.compareTo(min) < 0) {
+                    min = candidate;
+                }
             }
         }
-        return max;
+        return min;
     }
 }

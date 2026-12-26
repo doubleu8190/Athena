@@ -2,6 +2,8 @@ package com.athena.project.service;
 
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
+import com.athena.graph.store.GraphStore;
+import com.athena.graph.store.StoreAccessContext;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.event.ProjectDeletedEvent;
 import com.athena.project.mapper.ProjectMapper;
@@ -17,11 +19,15 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,16 +48,28 @@ public class ProjectService {
     private final SessionMapper sessionMapper;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
+    private final GraphStore graphStore;
 
     public ProjectService(
             ProjectMapper projectMapper,
             SessionMapper sessionMapper,
             Clock clock,
             ApplicationEventPublisher eventPublisher) {
+        this(projectMapper, sessionMapper, clock, eventPublisher, null);
+    }
+
+    @Autowired
+    public ProjectService(
+            ProjectMapper projectMapper,
+            SessionMapper sessionMapper,
+            Clock clock,
+            ApplicationEventPublisher eventPublisher,
+            @Nullable GraphStore graphStore) {
         this.projectMapper = projectMapper;
         this.sessionMapper = sessionMapper;
         this.clock = clock;
         this.eventPublisher = eventPublisher;
+        this.graphStore = graphStore;
     }
 
     /**
@@ -77,6 +95,7 @@ public class ProjectService {
         entity.setUpdatedAt(now);
         entity.setDeletedAt(null);
         projectMapper.insert(entity);
+        syncProjectInstructionsToGraphStore(entity);
         return ProjectResponse.fromEntity(entity);
     }
 
@@ -165,6 +184,7 @@ public class ProjectService {
         }
         existing.setUpdatedAt(now);
         projectMapper.updateProjectFields(existing);
+        syncProjectInstructionsToGraphStore(existing);
         return ProjectResponse.fromEntity(existing);
     }
 
@@ -203,6 +223,7 @@ public class ProjectService {
 
         // 清理项目与知识库绑定并发布项目删除事件以同步清理项目级记忆，随后执行软删除
         projectMapper.deleteProjectKnowledgeBindings(projectId, owner);
+        deleteProjectInstructionsFromGraphStore(owner, projectId);
         eventPublisher.publishEvent(new ProjectDeletedEvent(owner, projectId));
         Instant now = clock.instant();
         projectMapper.update(
@@ -282,6 +303,54 @@ public class ProjectService {
             seen.add(cleaned);
         }
         return new ArrayList<>(seen);
+    }
+
+    public String getProjectInstructionsFromStore(String ownerId, String projectId) {
+        if (graphStore != null && ownerId != null && projectId != null) {
+            StoreAccessContext access = StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+            var item = graphStore.get(projectInstructionsNamespace(projectId), "default", access);
+            if (item.isPresent()) {
+                Object val = item.get().value().get("instructions");
+                if (val instanceof String s) {
+                    return s;
+                }
+            }
+        }
+        ProjectEntity entity = projectMapper.selectById(projectId);
+        return entity != null && entity.getDeletedAt() == null && ownerId != null
+                && ownerId.equals(entity.getOwnerId())
+                ? entity.getInstructions()
+                : null;
+    }
+
+    private void syncProjectInstructionsToGraphStore(ProjectEntity entity) {
+        if (graphStore == null || entity == null || entity.getId() == null || entity.getOwnerId() == null) {
+            return;
+        }
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("project_id", entity.getId());
+        value.put("name", entity.getName() == null ? "" : entity.getName());
+        value.put("instructions", entity.getInstructions() == null ? "" : entity.getInstructions());
+        StoreAccessContext access = StoreAccessContext.user(entity.getOwnerId(), "default", Set.of(), Set.of());
+        graphStore.put(
+                projectInstructionsNamespace(entity.getId()),
+                "default",
+                value,
+                Map.of("source", "project_instructions"),
+                Map.of("owner_id", entity.getOwnerId()),
+                access);
+    }
+
+    private void deleteProjectInstructionsFromGraphStore(String ownerId, String projectId) {
+        if (graphStore == null || ownerId == null || projectId == null) {
+            return;
+        }
+        StoreAccessContext access = StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+        graphStore.delete(projectInstructionsNamespace(projectId), "default", access);
+    }
+
+    private static List<String> projectInstructionsNamespace(String projectId) {
+        return List.of("org", "default", "projects", projectId, "instructions");
     }
 
 }

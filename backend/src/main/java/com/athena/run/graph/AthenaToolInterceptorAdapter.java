@@ -178,6 +178,14 @@ public final class AthenaToolInterceptorAdapter {
                 : (invocation.nodeContext() != null
                         ? invocation.nodeContext().taskId() + "_" + invocation.toolCallSeq()
                         : "tc_" + invocation.toolCallSeq());
+        String idempotencyKey = invocation.nodeContext() != null
+                ? ToolEffectLedgerSupport.idempotencyKey(invocation.nodeContext(), invocation.toolCallSeq())
+                : callId;
+        com.athena.common.execution.ExecutionControl executionControl =
+                com.athena.graph.runtime.ExecutionRuntimeScope.currentOptional()
+                        .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken)
+                        .<com.athena.common.execution.ExecutionControl>map(token -> token)
+                        .orElse(com.athena.common.execution.ExecutionControl.NONE);
         ToolExecutionContext context = new ToolExecutionContext(
                 invocation.nodeContext() != null ? invocation.nodeContext().runId() : "",
                 runView != null ? runView.sessionId() : "",
@@ -186,7 +194,9 @@ public final class AthenaToolInterceptorAdapter {
                 invocation.functionName(),
                 toJson(invocation.arguments()),
                 callId,
-                options != null ? options : ToolOptions.DEFAULT);
+                options != null ? options : ToolOptions.DEFAULT,
+                executionControl,
+                idempotencyKey);
         ToolExecutionResult res = toolBridge.executeToolCall(runView, context);
         if (res.success()) {
             return ToolInvocationResult.ok(res.outputText(), res.outcome());

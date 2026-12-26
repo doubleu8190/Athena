@@ -70,6 +70,56 @@ public class PostgresGraphStore implements GraphStore {
     }
 
     @Override
+    public StoreItem put(
+            List<String> namespace,
+            String key,
+            Map<String, Object> value,
+            Map<String, Object> metadata,
+            Map<String, Object> acl,
+            StoreAccessContext accessContext) {
+        List<String> normalized = normalizeNamespace(namespace);
+        if (accessContext == null) {
+            throw new SecurityException("GraphStore write requires StoreAccessContext");
+        }
+        String nsPath = String.join("/", normalized);
+        Map<String, Object> effectiveAcl = validateAndNormalizeWriteAcl(
+                normalized, nsPath, key, acl, accessContext);
+        return put(normalized, key, value, metadata, effectiveAcl);
+    }
+
+    private Map<String, Object> validateAndNormalizeWriteAcl(
+            List<String> normalized,
+            String nsPath,
+            String key,
+            Map<String, Object> acl,
+            StoreAccessContext ctx) {
+        Map<String, Object> nextAcl = acl == null ? new LinkedHashMap<>() : new LinkedHashMap<>(acl);
+        if (ctx.superAdmin()) {
+            return nextAcl;
+        }
+        GraphStoreItemEntity existing = mapper.selectByKey(nsPath, key);
+        if (existing != null && !isAccessible(existing.getAcl(), ctx)) {
+            throw new SecurityException("Access denied updating GraphStore item: " + nsPath + "/" + key);
+        }
+        int usersIdx = normalized.indexOf("users");
+        if (usersIdx >= 0 && usersIdx + 1 < normalized.size()) {
+            String targetUserId = normalized.get(usersIdx + 1);
+            if (ctx.actorId() == null || !ctx.actorId().equals(targetUserId)) {
+                throw new SecurityException(
+                        "Cross-user GraphStore write denied for namespace: " + nsPath);
+            }
+        }
+        Object requestedOwner = nextAcl.get("owner_id");
+        if (requestedOwner != null && !String.valueOf(requestedOwner).equals(ctx.actorId())) {
+            throw new SecurityException("Cannot assign GraphStore item owner_id to another user");
+        }
+        if (nextAcl.isEmpty() && ctx.actorId() != null) {
+            nextAcl.put("owner_id", ctx.actorId());
+        }
+        return nextAcl;
+    }
+
+    @Override
     public Optional<StoreItem> get(
             List<String> namespace, String key, StoreAccessContext accessContext) {
         String nsPath = String.join("/", normalizeNamespace(namespace));
@@ -101,15 +151,20 @@ public class PostgresGraphStore implements GraphStore {
     @Override
     public List<StoreItem> listByPrefix(
             List<String> namespacePrefix, int limit, StoreAccessContext accessContext) {
+        if (accessContext == null) {
+            return List.of();
+        }
         String prefix = String.join("/", normalizeNamespace(namespacePrefix));
         int effectiveLimit = Math.max(1, limit);
-        List<GraphStoreItemEntity> rows =
-                mapper.selectByNamespacePrefix(prefix, prefix + "/%", effectiveLimit * 3);
-        return rows.stream()
-                .filter(row -> isAccessible(row.getAcl(), accessContext))
-                .limit(effectiveLimit)
-                .map(this::toItem)
-                .toList();
+        List<GraphStoreItemEntity> rows = mapper.selectAccessibleByNamespacePrefix(
+                prefix,
+                prefix + "/%",
+                accessContext.superAdmin(),
+                accessContext.actorId(),
+                List.copyOf(accessContext.departmentIds()),
+                List.copyOf(accessContext.roles()),
+                effectiveLimit);
+        return rows.stream().map(this::toItem).toList();
     }
 
     @Override
@@ -119,22 +174,28 @@ public class PostgresGraphStore implements GraphStore {
             Map<String, Object> filter,
             int topK,
             StoreAccessContext accessContext) {
+        if (accessContext == null) {
+            return List.of();
+        }
         String prefix = String.join("/", normalizeNamespace(namespacePrefix));
         int limit = Math.max(1, topK);
         String q = query == null ? "" : query.trim();
 
-        List<GraphStoreItemEntity> kwRows =
-                q.isEmpty()
-                        ? mapper.selectByNamespacePrefix(prefix, prefix + "/%", limit * 4)
-                        : mapper.searchByPrefixAndQuery(
-                                prefix, prefix + "/%", "%" + q + "%", limit * 4);
+        List<String> deptIds = List.copyOf(accessContext.departmentIds());
+        List<String> roles = List.copyOf(accessContext.roles());
+        int fetchLimit = filter == null || filter.isEmpty() ? limit * 2 : limit * 4;
+        List<GraphStoreItemEntity> kwRows = q.isEmpty()
+                ? mapper.selectAccessibleByNamespacePrefix(
+                        prefix, prefix + "/%", accessContext.superAdmin(), accessContext.actorId(), deptIds, roles, fetchLimit)
+                : mapper.searchAccessibleByPrefixAndQuery(
+                        prefix, prefix + "/%", "%" + q + "%", accessContext.superAdmin(), accessContext.actorId(), deptIds, roles, fetchLimit);
 
         Map<String, Double> rrfScores = new LinkedHashMap<>();
         Map<String, GraphStoreItemEntity> byId = new LinkedHashMap<>();
 
         int rank = 1;
         for (GraphStoreItemEntity row : kwRows) {
-            if (!isAccessible(row.getAcl(), accessContext) || !matchesFilter(row.getMetadata(), filter)) {
+            if (!matchesFilter(row.getMetadata(), filter)) {
                 continue;
             }
             String id = row.getNamespacePath() + "|" + row.getItemKey();

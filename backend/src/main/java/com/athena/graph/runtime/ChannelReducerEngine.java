@@ -36,6 +36,47 @@ public final class ChannelReducerEngine {
             Command parentCommand) {
     }
 
+    public record PartialWriteReduction(
+            Map<String, Object> channelValues,
+            Set<String> changedChannels,
+            Map<String, Long> channelVersions,
+            Map<String, Object> ephemeralValues) {
+    }
+
+    public static PartialWriteReduction reduceInterruptPartialWrites(
+            CompiledGraph graph,
+            Map<String, Object> currentValues,
+            Map<String, Long> currentVersions,
+            List<TaskExecutionOutput> outputs) {
+        List<TaskExecutionOutput> sorted =
+                outputs.stream()
+                        .filter(o -> !o.completed() && !o.interrupts().isEmpty() && !o.channelWrites().isEmpty())
+                        .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
+                        .toList();
+        if (sorted.isEmpty()) {
+            return new PartialWriteReduction(
+                    new LinkedHashMap<>(currentValues),
+                    Set.of(),
+                    new LinkedHashMap<>(currentVersions),
+                    Map.of());
+        }
+        Map<String, List<Object>> deltasByChannel = new LinkedHashMap<>();
+        for (TaskExecutionOutput output : sorted) {
+            for (Map.Entry<String, Object> write : output.channelWrites().entrySet()) {
+                deltasByChannel
+                        .computeIfAbsent(write.getKey(), ignored -> new ArrayList<>())
+                        .add(write.getValue());
+            }
+        }
+        Map<String, Object> nextValues = new LinkedHashMap<>(currentValues);
+        Map<String, Long> nextVersions = new LinkedHashMap<>(currentVersions);
+        Set<String> changedChannels = new LinkedHashSet<>();
+        Map<String, Object> ephemeralValues = new LinkedHashMap<>();
+        applyChannelDeltas(
+                graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
+        return new PartialWriteReduction(nextValues, changedChannels, nextVersions, ephemeralValues);
+    }
+
     @SuppressWarnings("unchecked")
     public static ReductionResult reduce(
             CompiledGraph graph,

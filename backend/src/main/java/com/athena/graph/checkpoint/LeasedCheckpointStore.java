@@ -413,13 +413,24 @@ public class LeasedCheckpointStore implements Checkpointer {
             if (ticket.getExpiresAt() != null) {
                 framePayload.put("expires_at", ticket.getExpiresAt().toString());
             }
-            ctx.streamSink().emit(
+            Runnable emitAction = () -> ctx.streamSink().emit(
                     StreamMode.UPDATES,
                     "interrupt_created",
                     interrupt.checkpointNs(),
                     0,
                     "interrupt",
                     framePayload);
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                emitAction.run();
+                            }
+                        });
+            } else {
+                emitAction.run();
+            }
         }
     }
 

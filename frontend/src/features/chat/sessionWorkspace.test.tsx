@@ -2243,7 +2243,7 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           answerCalls += 1;
           answerStarted.resolve();
           await answerGate.promise;
@@ -2254,7 +2254,7 @@ describe("Run 命令与真实状态", () => {
               status: "queued",
             },
           ];
-          return jsonResponse(runs[0]);
+          return jsonResponse({ ticket_id: "input-lock", status: "APPROVED" });
         }
         if (pathname.endsWith("/cancel")) {
           cancelCalls += 1;
@@ -2349,16 +2349,17 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           const body = JSON.parse(String(init?.body)) as {
             request_id: string;
-            inputs: Array<{ text: string }>;
+            answer?: string;
+            action: string;
           };
           requestIds.push(body.request_id);
-          expect(body.inputs[0]?.text).toBe("原始补充回答");
+          expect(body.answer).toBe("原始补充回答");
           answerStarted.resolve();
           await answerGate.promise;
-          return jsonResponse(responseRun);
+          return jsonResponse({ ticket_id: "input-stale-success", status: "APPROVED" });
         }
         throw new Error(`Unexpected write: ${pathname}`);
       },
@@ -2495,14 +2496,15 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           answerAttempt += 1;
           const body = JSON.parse(String(init?.body)) as {
             request_id: string;
-            inputs: Array<{ text: string }>;
+            answer?: string;
+            action: string;
           };
           requestIds.push(body.request_id);
-          expect(body.inputs[0]?.text).toBe("季度口径按自然季度");
+          expect(body.answer).toBe("季度口径按自然季度");
           if (answerAttempt === 1) {
             throw new TypeError("Failed to fetch");
           }
@@ -2513,7 +2515,7 @@ describe("Run 命令与真实状态", () => {
               status: "queued",
             },
           ];
-          return jsonResponse(runs[0]);
+          return jsonResponse({ ticket_id: "input-1", status: "APPROVED" });
         }
         throw new Error(`Unexpected write: ${pathname}`);
       },
@@ -2572,7 +2574,7 @@ describe("Run 命令与真实状态", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           runs = [
             {
               ...runs[0],
@@ -2657,38 +2659,35 @@ describe("审批与失败重试", () => {
       }),
     ];
     const submissions: Array<{
-      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
-      inputs?: Array<{
-        input_request_id: string;
-        text: string;
-      }>;
+      ticket_id: string;
+      action: string;
       request_id: string;
     }> = [];
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        const match = pathname.match(/\/approvals\/([^/]+)\/decision$/);
+        if (match) {
           const body = JSON.parse(String(init?.body)) as {
-            approvals?: Array<{
-              call_id: string;
-              decision: "approve" | "reject";
-            }>;
-            inputs?: Array<{
-              input_request_id: string;
-              text: string;
-            }>;
+            action: string;
             request_id: string;
           };
-          submissions.push(body);
-          runs = [
-            {
-              ...runs[0],
-              pending_approvals: [],
-              pending_interactions: [],
-              status: "queued",
-            },
-          ];
-          return jsonResponse(runs[0]);
+          submissions.push({
+            ticket_id: decodeURIComponent(match[1]),
+            action: body.action,
+            request_id: body.request_id,
+          });
+          if (submissions.length >= 2) {
+            runs = [
+              {
+                ...runs[0],
+                pending_approvals: [],
+                pending_interactions: [],
+                status: "queued",
+              },
+            ];
+          }
+          return jsonResponse({ ticket_id: match[1], status: "APPROVED" });
         }
         throw new Error(`Unexpected write: ${pathname}`);
       },
@@ -2731,12 +2730,11 @@ describe("审批与失败重试", () => {
     expect(within(dock).getByText("本批次已完成 2 / 2")).toBeInTheDocument();
     expect(submit).toBeEnabled();
     await user.click(submit);
-    await waitFor(() => expect(submissions).toHaveLength(1));
-    expect(submissions[0].approvals).toEqual([
-      { call_id: "call-record-1", decision: "approve" },
-      { call_id: "call-record-2", decision: "reject" },
+    await waitFor(() => expect(submissions).toHaveLength(2));
+    expect(submissions.map((s) => ({ ticket_id: s.ticket_id, action: s.action }))).toEqual([
+      { ticket_id: "call-record-1", action: "APPROVE" },
+      { ticket_id: "call-record-2", action: "REJECT" },
     ]);
-    expect(submissions[0].inputs).toEqual([]);
     expect(typeof submissions[0].request_id).toBe("string");
     expect(
       await screen.findByText("任务排队中，即将开始处理…"),
@@ -2783,24 +2781,30 @@ describe("审批与失败重试", () => {
     ];
     const submissionGate = deferred<Response>();
     const submissions: Array<{
-      approvals?: Array<{ call_id: string; decision: "approve" | "reject" }>;
+      ticket_id: string;
+      action: string;
       request_id: string;
     }> = [];
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname, _method, init) => {
-        if (!pathname.endsWith("/interactions/submit")) {
+        const match = pathname.match(/\/approvals\/([^/]+)\/decision$/);
+        if (!match) {
           throw new Error(`Unexpected write: ${pathname}`);
         }
         const body = JSON.parse(String(init?.body)) as {
-          approvals?: Array<{
-            call_id: string;
-            decision: "approve" | "reject";
-          }>;
+          action: string;
           request_id: string;
         };
-        submissions.push(body);
-        return submissionGate.promise;
+        submissions.push({
+          ticket_id: decodeURIComponent(match[1]),
+          action: body.action,
+          request_id: body.request_id,
+        });
+        if (submissions.length === 1) {
+          return submissionGate.promise;
+        }
+        return jsonResponse({ ticket_id: match[1], status: "APPROVED" });
       },
       messages: () => ({ items: [], next_before_sequence: null }),
     });
@@ -2819,10 +2823,8 @@ describe("审批与失败重试", () => {
     expect(submit).toBeEnabled();
     await user.click(submit);
     await waitFor(() => expect(submissions).toHaveLength(1));
-    expect(submissions[0].approvals).toEqual([
-      { call_id: "call-serial-1", decision: "approve" },
-      { call_id: "call-serial-2", decision: "approve" },
-    ]);
+    expect(submissions[0].ticket_id).toBe("call-serial-1");
+    expect(submissions[0].action).toBe("APPROVE");
     expect(typeof submissions[0].request_id).toBe("string");
 
     expect(
@@ -2850,14 +2852,16 @@ describe("审批与失败重试", () => {
       },
     ];
     await act(async () => {
-      submissionGate.resolve(jsonResponse(runs[0]));
+      submissionGate.resolve(
+        jsonResponse({ ticket_id: "call-serial-1", status: "APPROVED" }),
+      );
       await submissionGate.promise;
     });
 
     expect(
       await screen.findByText("任务排队中，即将开始处理…"),
     ).toBeInTheDocument();
-    expect(submissions).toHaveLength(1);
+    expect(submissions).toHaveLength(2);
     expect(
       screen.queryByRole("region", { name: "待处理交互" }),
     ).not.toBeInTheDocument();
@@ -2898,7 +2902,7 @@ describe("审批与失败重试", () => {
     installWorkspaceFetch({
       getRuns: () => runs,
       handleWrite: async (pathname) => {
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           approvalCalls += 1;
           approvalStarted.resolve();
           return approvalGate.promise;
@@ -2976,9 +2980,9 @@ describe("审批与失败重试", () => {
           runs = [{ ...runs[0], status: "cancelled" }];
           return jsonResponse(runs[0]);
         }
-        if (pathname.endsWith("/interactions/submit")) {
+        if (pathname.includes("/approvals/") && pathname.endsWith("/decision")) {
           approvalCalls += 1;
-          return jsonResponse(runs[0]);
+          return jsonResponse({ ticket_id: "call-cancel-lock", status: "APPROVED" });
         }
         throw new Error(`Unexpected write: ${pathname}`);
       },

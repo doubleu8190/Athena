@@ -90,6 +90,46 @@ const SUPPORTED_RUN_STREAM_EVENTS = new Set([
   "run_event",
   "heartbeat",
   "stream_interrupted",
+  "run_completed",
+  "run_failed",
+  "run_cancelled",
+  "run_waiting_for_user_action",
+  "superstep_completed",
+  "tool_started",
+  "tool_completed",
+  "interrupt_raised",
+  "interrupt_resolved",
+  "lease_switched",
+]);
+
+const GRAPH_TERMINAL_EVENTS: Record<string, RunStatus> = {
+  run_completed: "completed",
+  run_failed: "failed",
+  run_cancelled: "cancelled",
+};
+
+function buildSyntheticGraphSnapshot(status: RunStatus): RunSnapshotPayload {
+  return {
+    assistant_message_id: null,
+    event_sequence: 0,
+    events: [],
+    events_after_sequence: null,
+    events_complete: true,
+    messages: [],
+    messages_before_sequence: null,
+    messages_complete: false,
+    response_message_id: null,
+    snapshot_mode: "reconcile",
+    status,
+  };
+}
+
+const GRAPH_RECONCILE_EVENTS = new Set([
+  "superstep_completed",
+  "tool_started",
+  "tool_completed",
+  "interrupt_raised",
+  "interrupt_resolved",
 ]);
 
 export const REASONING_FLUSH_INTERVAL_MS = 80;
@@ -162,28 +202,51 @@ function dispatchWireEvent(
   }
   if (eventName === "text_delta") {
     const epoch = data.execution_epoch;
+    const isGraphEnvelope = typeof data.mode === "string";
+    const resolvedEpoch =
+      typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
+        ? epoch
+        : isGraphEnvelope
+          ? (handlers.currentEpoch ?? 1)
+          : null;
+    const rawText =
+      isRecord(payload) && typeof payload.text === "string"
+        ? payload.text
+        : typeof data.text === "string"
+          ? data.text
+          : "";
     if (
       data.run_id === handlers.runId &&
-      typeof epoch === "number" &&
-      Number.isSafeInteger(epoch) &&
-      epoch === handlers.currentEpoch &&
-      isRecord(payload) &&
-      typeof payload.text === "string" &&
-      payload.text
+      resolvedEpoch !== null &&
+      resolvedEpoch === handlers.currentEpoch &&
+      rawText
     ) {
-      const deltaSeq =
+      const payloadSeq =
+        isRecord(payload) &&
         typeof payload.delta_sequence === "number" &&
         Number.isSafeInteger(payload.delta_sequence) &&
         payload.delta_sequence > 0
           ? payload.delta_sequence
           : undefined;
+      const envelopeSeq =
+        typeof data.seq === "number" &&
+        Number.isSafeInteger(data.seq) &&
+        data.seq > 0
+          ? data.seq
+          : undefined;
+      const deltaSeq = payloadSeq ?? envelopeSeq;
       const roundNo =
+        isRecord(payload) &&
         typeof payload.round_no === "number" &&
         Number.isSafeInteger(payload.round_no) &&
         payload.round_no > 0
           ? payload.round_no
-          : undefined;
-      handlers.enqueueTextDelta(payload.text, epoch, deltaSeq, roundNo, eventId);
+          : typeof data.superstep === "number" &&
+              Number.isSafeInteger(data.superstep) &&
+              data.superstep >= 0
+            ? data.superstep + 1
+            : undefined;
+      handlers.enqueueTextDelta(rawText, resolvedEpoch, deltaSeq, roundNo, eventId);
     }
     return null;
   }
@@ -592,6 +655,76 @@ export function useRunStream({
         return;
       }
       const epoch = data.execution_epoch;
+      const isGraphEnvelope = typeof data.mode === "string";
+      if (
+        isGraphEnvelope &&
+        data.run_id === runId &&
+        typeof epoch === "number" &&
+        Number.isSafeInteger(epoch) &&
+        epoch >= 0
+      ) {
+        const currentEpoch = executionEpochRef.current.epoch;
+        if (currentEpoch === null) {
+          executionEpochRef.current = { runId, epoch };
+          reasoningEpoch = epoch;
+          snapshotReceived = true;
+          inBootstrapRef.current = false;
+          dispatch({ cacheComplete: true, epoch, type: "stream_resumed" });
+        } else if (epoch > currentEpoch) {
+          discardPendingText();
+          clearPendingReasoning();
+          clearLiveReasoning(sessionId, runId);
+          lastAppliedDeltaSeqRef.current = 0;
+          executionEpochRef.current = { runId, epoch };
+          reasoningEpoch = epoch;
+          dispatch({ cacheComplete: true, epoch, type: "stream_resumed" });
+        }
+      }
+      if (message.event === "lease_switched") {
+        return;
+      }
+      if (message.event in GRAPH_TERMINAL_EVENTS && data.run_id === runId) {
+        const terminalStatus = GRAPH_TERMINAL_EVENTS[message.event];
+        const effectiveEpoch =
+          typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
+            ? epoch
+            : (executionEpochRef.current.epoch ?? 1);
+        flushPendingText();
+        clearPendingReasoning();
+        clearLiveReasoning(sessionId, runId);
+        const syntheticSnapshot = buildSyntheticGraphSnapshot(terminalStatus);
+        dispatch({ epoch: effectiveEpoch, payload: syntheticSnapshot, type: "snapshot" });
+        snapshotRef.current?.(syntheticSnapshot);
+        reasoningChangedRef.current?.(runId);
+        closeConnection();
+        dispatch({ type: "closed" });
+        reconcileRef.current?.({ forceMessages: true });
+        return;
+      }
+      if (message.event === "run_waiting_for_user_action" && data.run_id === runId) {
+        const effectiveEpoch =
+          typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
+            ? epoch
+            : (executionEpochRef.current.epoch ?? 1);
+        flushPendingText();
+        const syntheticSnapshot = buildSyntheticGraphSnapshot("waiting_for_user_action");
+        dispatch({ epoch: effectiveEpoch, payload: syntheticSnapshot, type: "snapshot" });
+        snapshotRef.current?.(syntheticSnapshot);
+        reasoningChangedRef.current?.(runId);
+        closeConnection();
+        dispatch({ type: "closed" });
+        reconcileRef.current?.({ forceMessages: true });
+        return;
+      }
+      if (GRAPH_RECONCILE_EVENTS.has(message.event) && data.run_id === runId) {
+        if (message.id) {
+          connection?.confirmEventId(message.id);
+        }
+        reconcileRef.current?.({
+          forceMessages: message.event === "superstep_completed",
+        });
+        return;
+      }
       if (message.event === "stream_resumed") {
         if (
           data.run_id === runId &&
@@ -637,33 +770,58 @@ export function useRunStream({
         return;
       }
       if (message.event === "reasoning_delta") {
+        const resolvedEpoch =
+          typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
+            ? epoch
+            : isGraphEnvelope
+              ? (executionEpochRef.current.epoch ?? 1)
+              : null;
         if (
           data.run_id === runId &&
-          typeof epoch === "number" &&
-          Number.isSafeInteger(epoch) &&
-          epoch === executionEpochRef.current.epoch &&
-          isRecord(data.payload)
+          resolvedEpoch !== null &&
+          resolvedEpoch === executionEpochRef.current.epoch
         ) {
-          const { round_no: round, text, delta_sequence: deltaSeq } = data.payload;
-          if (
-            typeof deltaSeq === "number" &&
-            Number.isSafeInteger(deltaSeq) &&
-            deltaSeq > 0
-          ) {
+          const payloadObj = isRecord(data.payload) ? data.payload : {};
+          const rawRound = payloadObj.round_no;
+          const round =
+            typeof rawRound === "number" && Number.isSafeInteger(rawRound) && rawRound > 0
+              ? rawRound
+              : isGraphEnvelope &&
+                  typeof data.superstep === "number" &&
+                  Number.isSafeInteger(data.superstep) &&
+                  data.superstep >= 0
+                ? data.superstep + 1
+                : isGraphEnvelope
+                  ? 1
+                  : null;
+          const text =
+            typeof payloadObj.text === "string"
+              ? payloadObj.text
+              : typeof data.text === "string"
+                ? data.text
+                : "";
+          const deltaSeq =
+            typeof payloadObj.delta_sequence === "number" &&
+            Number.isSafeInteger(payloadObj.delta_sequence) &&
+            payloadObj.delta_sequence > 0
+              ? payloadObj.delta_sequence
+              : typeof data.seq === "number" &&
+                  Number.isSafeInteger(data.seq) &&
+                  data.seq > 0
+                ? data.seq
+                : undefined;
+          if (deltaSeq !== undefined) {
             if (deltaSeq <= lastAppliedDeltaSeqRef.current) {
               return;
             }
             lastAppliedDeltaSeqRef.current = deltaSeq;
           }
           if (
-            typeof round === "number" &&
-            Number.isSafeInteger(round) &&
-            round > 0 &&
+            round !== null &&
             !savedReasoningRoundsRef.current.has(round) &&
-            typeof text === "string" &&
             text
           ) {
-            reasoningEpoch = epoch;
+            reasoningEpoch = resolvedEpoch;
             pendingReasoning.set(round, (pendingReasoning.get(round) ?? "") + text);
             reasoningTimer ??= setTimeout(
               flushReasoning,

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,6 +27,19 @@ public class RuleGraderEvaluator {
 
     private static final Cache<String, Pattern> REGEX_CACHE =
             Caffeine.newBuilder().maximumSize(256).build();
+
+    private final TrajectoryAssertionGrader trajectoryGrader;
+
+    public RuleGraderEvaluator() {
+        this(new TrajectoryAssertionGrader(new EvalCelAssertionEngine()));
+    }
+
+    @Autowired
+    public RuleGraderEvaluator(TrajectoryAssertionGrader trajectoryGrader) {
+        this.trajectoryGrader = trajectoryGrader != null
+                ? trajectoryGrader
+                : new TrajectoryAssertionGrader(new EvalCelAssertionEngine());
+    }
 
     private record RuleOutcome(boolean passed, String reasoning, GraderEvidence evidence) {
     }
@@ -55,7 +69,7 @@ public class RuleGraderEvaluator {
         return result;
     }
 
-    private static RuleOutcome evaluateRule(
+    private RuleOutcome evaluateRule(
             EvalGraderRule rule,
             Map<String, Object> params,
             String reply,
@@ -71,6 +85,18 @@ public class RuleGraderEvaluator {
             case TOOL_NOT_CALLED -> evaluateToolNotCalled(params, evidence);
             case MAX_LATENCY_MS -> evaluateMaxLatency(params, evidence);
             case MAX_TOKENS -> evaluateMaxTokens(params, evidence);
+            case NODE_VISITED,
+                 NODE_NOT_VISITED,
+                 NODE_ORDER,
+                 SUBGRAPH_VISITED,
+                 MAX_SUPERSTEPS,
+                 MAX_COST_USD,
+                 INTERRUPT_ASSERTION,
+                 CHANNEL_SCHEMA_VALID,
+                 CEL_ASSERTION -> {
+                TrajectoryAssertionGrader.AssertionResult res = trajectoryGrader.evaluate(rule, params, evidence);
+                yield new RuleOutcome(res.passed(), res.reasoning(), GraderEvidence.trajectory(res.details()));
+            }
         };
     }
 

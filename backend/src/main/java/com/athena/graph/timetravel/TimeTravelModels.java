@@ -27,7 +27,43 @@ public final class TimeTravelModels {
             String evalTrialId,
             Map<String, Object> metadata,
             String checkpointNs,
-            String overridePromptVersionId) {
+            String overridePromptVersionId,
+            boolean confirmGraphMigration) {
+
+        public ForkRequest(
+                String threadId,
+                String targetCheckpointId,
+                String sourceBranchId,
+                String branchName,
+                ForkReason forkReason,
+                Map<String, Object> statePatch,
+                String overrideModelProfileId,
+                String overrideGraphVersionId,
+                boolean resumeImmediately,
+                Map<String, Object> newUserInput,
+                boolean activateBranch,
+                String evalTrialId,
+                Map<String, Object> metadata,
+                String checkpointNs,
+                String overridePromptVersionId) {
+            this(
+                    threadId,
+                    targetCheckpointId,
+                    sourceBranchId,
+                    branchName,
+                    forkReason,
+                    statePatch,
+                    overrideModelProfileId,
+                    overrideGraphVersionId,
+                    resumeImmediately,
+                    newUserInput,
+                    activateBranch,
+                    evalTrialId,
+                    metadata,
+                    checkpointNs,
+                    overridePromptVersionId,
+                    false);
+        }
 
         public ForkRequest(
                 String threadId,
@@ -58,7 +94,8 @@ public final class TimeTravelModels {
                     evalTrialId,
                     metadata,
                     "",
-                    null);
+                    null,
+                    false);
         }
     }
 

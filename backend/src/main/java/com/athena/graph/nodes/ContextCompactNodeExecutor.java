@@ -1,11 +1,15 @@
 package com.athena.graph.nodes;
 
+import com.athena.config.JacksonConfig;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.context.CanonicalHistoryEntry;
 import com.athena.graph.context.CompactionPolicy;
 import com.athena.graph.context.ContextCompactionNode;
 import com.athena.graph.context.ContextProjector;
 import com.athena.graph.context.EpisodeSummarizer;
+import com.athena.graph.context.LlmEpisodeSummarizer;
+import com.athena.graph.context.WorkingContextView;
+import com.athena.graph.core.DefaultNodeStateView;
 import com.athena.graph.core.NodeAction;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeOutcome;
@@ -14,8 +18,11 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.llm.client.TokenCounter;
+import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class ContextCompactNodeExecutor {
@@ -28,35 +35,67 @@ public final class ContextCompactNodeExecutor {
         String outputChannel = cfg.get("output_channel") instanceof String s && !s.isBlank()
                 ? s.trim()
                 : ContextCompactionNode.WORKING_CONTEXT_CHANNEL;
-        double triggerRatio = clampRatio(cfg.get("trigger_ratio"), 0.75, 0.1, 0.99);
-        double targetRatio = clampRatio(cfg.get("target_ratio"), 0.50, 0.05, triggerRatio - 0.01);
-        int minRecent = cfg.get("preserve_recent_turns") instanceof Number n ? Math.max(1, n.intValue()) : 4;
-        int windowTokens = cfg.get("context_window_tokens") instanceof Number n ? Math.max(1024, n.intValue()) : 32768;
-        CompactionPolicy policy = new CompactionPolicy(
-                windowTokens, triggerRatio, targetRatio, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES, minRecent);
-        return (state, ctx) -> execute(spec.id(), outputChannel, policy, state, ctx);
+        String policyId = cfg.get("compression_policy_id") instanceof String s ? s.trim() : "";
+        CompactionPolicy policy = resolvePolicy(policyId, cfg);
+        boolean useLlmSummarizer = Boolean.TRUE.equals(cfg.get("use_llm_summarizer"));
+        String summarizerProfileId = cfg.get("summarizer_model_profile_id") instanceof String s
+                ? s.trim()
+                : "";
+        return (state, ctx) -> execute(
+                spec.id(), outputChannel, policy, useLlmSummarizer, summarizerProfileId, state, ctx);
+    }
+
+    private static CompactionPolicy resolvePolicy(String policyId, Map<String, Object> cfg) {
+        CompactionPolicy base = switch (policyId.toLowerCase(Locale.ROOT)) {
+            case "aggressive" -> new CompactionPolicy(
+                    16384, 0.60, 0.35, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES, 2);
+            case "conservative" -> new CompactionPolicy(
+                    65536, 0.85, 0.65, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES, 6);
+            default -> new CompactionPolicy(
+                    32768, 0.75, 0.50, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES, 4);
+        };
+        double triggerRatio = clampRatio(cfg.get("trigger_ratio"), base.triggerRatio(), 0.1, 0.99);
+        double targetRatio = clampRatio(
+                cfg.get("target_ratio"), base.targetRatio(), 0.05, triggerRatio - 0.01);
+        int minRecent = cfg.get("preserve_recent_turns") instanceof Number n
+                ? Math.max(1, n.intValue())
+                : base.minRecentEntries();
+        int windowTokens = cfg.get("context_window_tokens") instanceof Number n
+                ? Math.max(1024, n.intValue())
+                : base.contextWindowTokens();
+        return new CompactionPolicy(
+                windowTokens, triggerRatio, targetRatio, base.microOffloadThresholdBytes(), minRecent);
     }
 
     private static NodeOutcome execute(
             String nodeId,
             String outputChannel,
             CompactionPolicy policy,
+            boolean useLlmSummarizer,
+            String summarizerProfileId,
             NodeStateView state,
             NodeContext ctx) {
-        Object rawHistory = state.get(ContextCompactionNode.CANONICAL_HISTORY_CHANNEL);
-        boolean hasTypedHistory = rawHistory instanceof List<?> list
-                && !list.isEmpty()
-                && list.getFirst() instanceof CanonicalHistoryEntry;
-        if (hasTypedHistory) {
+        List<CanonicalHistoryEntry> history = coerceHistory(
+                state.get(ContextCompactionNode.CANONICAL_HISTORY_CHANNEL));
+        if (!history.isEmpty()) {
+            WorkingContextView working = coerceWorkingContext(
+                    state.get(ContextCompactionNode.WORKING_CONTEXT_CHANNEL));
+            Map<String, Object> typedValues = new LinkedHashMap<>(state.snapshot());
+            typedValues.put(ContextCompactionNode.CANONICAL_HISTORY_CHANNEL, history);
+            typedValues.put(ContextCompactionNode.WORKING_CONTEXT_CHANNEL, working);
+            NodeStateView typedState = new DefaultNodeStateView(
+                    typedValues, Map.of(), state.inputPayload());
+
+            EpisodeSummarizer summarizer = resolveSummarizer(useLlmSummarizer, summarizerProfileId);
             ContextCompactionNode delegate = new ContextCompactionNode(
                     policy,
                     new TokenCounter(),
                     new ContextProjector(),
                     ctx.artifactStore(),
-                    EpisodeSummarizer.DETERMINISTIC,
+                    summarizer,
                     "",
                     "");
-            NodeOutcome outcome = delegate.execute(state, ctx);
+            NodeOutcome outcome = delegate.execute(typedState, ctx);
             if (outcome instanceof StateUpdate update && !update.writes().isEmpty()) {
                 Map<String, Object> writes = new LinkedHashMap<>(update.writes());
                 if (!ContextCompactionNode.WORKING_CONTEXT_CHANNEL.equals(outputChannel)
@@ -75,6 +114,54 @@ public final class ContextCompactNodeExecutor {
             return new StateUpdate(Map.of(outputChannel, Map.of("compacted", false, "stage", "noop")));
         }
         return StateUpdate.empty();
+    }
+
+    private static EpisodeSummarizer resolveSummarizer(
+            boolean useLlmSummarizer, String summarizerProfileId) {
+        if (!useLlmSummarizer && (summarizerProfileId == null || summarizerProfileId.isBlank())) {
+            return EpisodeSummarizer.DETERMINISTIC;
+        }
+        NodeExecutionServices services = NodeExecutionServices.current().orElse(null);
+        if (services == null || services.llmClient() == null || services.modelProfileService() == null) {
+            return EpisodeSummarizer.DETERMINISTIC;
+        }
+        String profileId = !summarizerProfileId.isBlank()
+                ? summarizerProfileId
+                : (services.run() != null ? services.run().getModelProfileId() : null);
+        if (profileId == null || profileId.isBlank()) {
+            return EpisodeSummarizer.DETERMINISTIC;
+        }
+        try {
+            RuntimeModelProfile profile = services.modelProfileService().resolveRuntimeCredentials(profileId);
+            return new LlmEpisodeSummarizer(services.llmClient(), profile);
+        } catch (RuntimeException ignored) {
+            return EpisodeSummarizer.DETERMINISTIC;
+        }
+    }
+
+    private static List<CanonicalHistoryEntry> coerceHistory(Object rawHistory) {
+        if (!(rawHistory instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<CanonicalHistoryEntry> entries = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof CanonicalHistoryEntry entry) {
+                entries.add(entry);
+            } else if (item instanceof Map<?, ?>) {
+                entries.add(JacksonConfig.sharedJsonMapper().convertValue(item, CanonicalHistoryEntry.class));
+            }
+        }
+        return entries;
+    }
+
+    private static WorkingContextView coerceWorkingContext(Object rawWorking) {
+        if (rawWorking instanceof WorkingContextView view) {
+            return view;
+        }
+        if (rawWorking instanceof Map<?, ?>) {
+            return JacksonConfig.sharedJsonMapper().convertValue(rawWorking, WorkingContextView.class);
+        }
+        return WorkingContextView.empty();
     }
 
     private static void emitCompactionTrace(

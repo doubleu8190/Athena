@@ -69,6 +69,9 @@ public final class ArtifactOffloadInterceptor implements ToolInterceptor {
         }
         String summaryText = extractSummary(result);
         String outputText = truncateText(result.outputText(), 4000);
+        String ticketId = invocation.approvalMetadata().get("ticket_id") instanceof String s && !s.isBlank()
+                ? s
+                : null;
         collector.recordToolAudit(
                 new ToolAuditRecord(
                         Ids.newId("aud"),
@@ -82,6 +85,7 @@ public final class ArtifactOffloadInterceptor implements ToolInterceptor {
                         invocation.approved() ? invocation.arguments() : null,
                         invocation.approvedBy(),
                         invocation.approvedAt(),
+                        ticketId,
                         result.artifactRef() == null ? null : result.artifactRef().artifactId(),
                         summaryText,
                         outputText,

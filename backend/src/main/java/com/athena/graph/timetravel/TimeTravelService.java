@@ -55,6 +55,13 @@ public class TimeTravelService {
     private final GraphRunMapper graphRunMapper;
     private final ConversationMessageViewMapper messageViewMapper;
     private final Clock clock;
+    private com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper;
+
+    @Autowired(required = false)
+    public void setGraphVersionMapper(
+            @org.springframework.lang.Nullable com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper) {
+        this.graphVersionMapper = graphVersionMapper;
+    }
 
     @Autowired
     public TimeTravelService(
@@ -115,6 +122,7 @@ public class TimeTravelService {
         ThreadBranchEntity newBranch = insertForkBranch(
                 thread.getId(), sourceBranch.getId(), baseCheckpointId, forkAfterSeq, forkReason, req, now);
         String effectiveGraphVersionId = resolveEffectiveGraphVersionId(thread, targetCheckpoint, req.overrideGraphVersionId());
+        validateCrossGraphMigrationIfNeeded(targetCheckpoint, effectiveGraphVersionId, req);
 
         String headCheckpointId = baseCheckpointId;
         GraphRunEntity queuedRun = null;
@@ -238,6 +246,34 @@ public class TimeTravelService {
         return newBranch;
     }
 
+    private void validateCrossGraphMigrationIfNeeded(
+            CheckpointEntity targetCheckpoint, String effectiveGraphVersionId, ForkRequest req) {
+        if (req.overrideGraphVersionId() == null || req.overrideGraphVersionId().isBlank()) {
+            return;
+        }
+        String sourceVersionId = targetCheckpoint == null ? null : targetCheckpoint.getGraphVersionId();
+        boolean isCrossVersion = sourceVersionId != null
+                && !sourceVersionId.isBlank()
+                && !sourceVersionId.equals(effectiveGraphVersionId);
+        if (!isCrossVersion) {
+            return;
+        }
+        boolean confirmed = req.confirmGraphMigration()
+                || req.forkReason() == ForkReason.EVAL_REPLAY
+                || (req.metadata() != null && Boolean.TRUE.equals(req.metadata().get("confirm_graph_migration")));
+        if (!confirmed) {
+            throw new DomainException(
+                    HttpStatus.CONFLICT, "graph_version_migration_confirmation_required");
+        }
+        if (graphVersionMapper != null) {
+            var targetVer = graphVersionMapper.selectById(effectiveGraphVersionId);
+            if (targetVer == null) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "override_graph_version_not_found");
+            }
+        }
+    }
+
     private static String resolveEffectiveGraphVersionId(
             ThreadEntity thread, CheckpointEntity target, String overrideGraphVersionId) {
         if (overrideGraphVersionId != null && !overrideGraphVersionId.isBlank()) {
@@ -269,6 +305,9 @@ public class TimeTravelService {
         }
         if (hasStatePatch) {
             triggerPayload.put("state_patch", req.statePatch());
+        }
+        if (req.checkpointNs() != null && !req.checkpointNs().isBlank()) {
+            triggerPayload.put("checkpoint_ns", req.checkpointNs().trim());
         }
         if (req.overridePromptVersionId() != null && !req.overridePromptVersionId().isBlank()) {
             triggerPayload.put("override_prompt_version_id", req.overridePromptVersionId().trim());

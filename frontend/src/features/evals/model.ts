@@ -54,6 +54,204 @@ export interface EvalCaseGraderDef {
   reference_answer?: string;
   pass_threshold?: number;
   weight?: number;
+  include_trajectory?: boolean;
+}
+
+export interface EvalArtifactPreview {
+  id: string;
+  mime_type: string;
+  byte_size: number;
+  sha256: string;
+}
+
+export interface EvalRedactionHit {
+  type: string;
+  placeholder: string;
+  count: number;
+}
+
+export interface EvalCheckpointPreviewResponse {
+  thread_id: string;
+  checkpoint_id: string;
+  checkpoint_ns: string;
+  graph_version_id: string;
+  superstep: number;
+  redaction_applied: boolean;
+  redaction_hits: EvalRedactionHit[];
+  channels: Record<string, unknown>;
+  artifacts: EvalArtifactPreview[];
+  subgraph_namespaces: string[];
+  suggested_graders: EvalCaseGraderDef[];
+}
+
+export interface EvalCheckpointSnapshotResponse {
+  id: string;
+  source_thread_id: string | null;
+  source_run_id: string | null;
+  source_checkpoint_id: string | null;
+  source_checkpoint_ns: string;
+  source_graph_version_id: string;
+  entry_node_id: string | null;
+  superstep: number;
+  redaction_applied: boolean;
+  redaction_summary: Record<string, unknown>[];
+  channel_keys: string[];
+  artifacts: EvalArtifactPreview[];
+  subgraph_namespaces: string[];
+  draft_case_id: string | null;
+  created_by: string;
+  created_at: string;
+}
+
+export type EvalExperimentMode = "dataset_ab" | "checkpoint_fork_replay";
+export type EvalExperimentStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "partial_failed"
+  | "failed"
+  | "cancelled";
+
+export interface EvalVariantSummary {
+  id: string;
+  variant_key: string;
+  label: string;
+  is_control: boolean;
+  eval_run_id: string;
+  eval_run_status: string | null;
+  override_graph_version_id: string | null;
+  override_model_profile_id: string | null;
+  override_prompt_version_id: string | null;
+  total_trials: number;
+  completed_trials: number;
+  passed_trials: number;
+  pass_rate: number;
+  mean_score: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  avg_supersteps: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_cost_usd: number | string;
+}
+
+export interface EvalExperiment {
+  id: string;
+  name: string;
+  description: string | null;
+  mode: EvalExperimentMode;
+  dataset_id: string | null;
+  dataset_version_id: string | null;
+  control_variant_id: string | null;
+  status: EvalExperimentStatus;
+  variants: EvalVariantSummary[];
+  summary_diff: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface EvalExperimentListResponse {
+  items: EvalExperiment[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface EvalVariantDelta {
+  variant_key: string;
+  pass_rate_delta: number;
+  mean_score_delta: number;
+  p50_latency_delta_ms: number;
+  avg_supersteps_delta: number;
+  cost_delta_usd: number | string;
+  improved_count: number;
+  regressed_count: number;
+  unchanged_count: number;
+}
+
+export interface EvalCaseVariantOutcome {
+  variant_key: string;
+  trial_id: string;
+  status: string | null;
+  passed: boolean | null;
+  score: number | null;
+  latency_ms: number | null;
+  avg_supersteps: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | string | null;
+  visited_nodes: string[];
+  added_nodes: string[];
+  removed_nodes: string[];
+  branch_id: string | null;
+  thread_id: string | null;
+  head_checkpoint_id: string | null;
+}
+
+export interface EvalCaseComparisonRow {
+  case_key: string;
+  title: string;
+  outcome_kind: "improved" | "regressed" | "diverged" | "unchanged" | string;
+  variants: Record<string, EvalCaseVariantOutcome>;
+}
+
+export interface EvalExperimentReportResponse {
+  experiment: EvalExperiment;
+  deltas: EvalVariantDelta[];
+  cases: EvalCaseComparisonRow[];
+}
+
+export interface EvalBranchDiffResponse {
+  experiment_id: string;
+  case_key: string;
+  control_variant_key: string;
+  treatment_variant_key: string;
+  control_thread_id: string | null;
+  control_branch_id: string | null;
+  control_head_checkpoint_id: string | null;
+  treatment_thread_id: string | null;
+  treatment_branch_id: string | null;
+  treatment_head_checkpoint_id: string | null;
+  control_nodes: string[];
+  treatment_nodes: string[];
+  added_nodes: string[];
+  removed_nodes: string[];
+  first_divergent_index: number | null;
+  channel_diffs: {
+    channel: string;
+    status: "ADDED" | "REMOVED" | "MODIFIED" | "UNCHANGED" | string;
+    before?: unknown;
+    after?: unknown;
+  }[];
+}
+
+export interface EvalForkReplayInput {
+  name: string;
+  description?: string;
+  samples: {
+    snapshot_id?: string;
+    thread_id?: string;
+    checkpoint_id?: string;
+    checkpoint_ns?: string;
+    target_node_id?: string;
+    case_key?: string;
+    title?: string;
+    apply_redaction?: boolean;
+  }[];
+  variants: {
+    variant_key: string;
+    label: string;
+    is_control: boolean;
+    execution_overrides: Record<string, unknown>;
+  }[];
+  graders?: EvalCaseGraderDef[];
+  trials_per_case?: number;
+}
+
+export interface EvalAssertionValidateResponse {
+  valid: boolean;
+  errors: string[];
 }
 
 export interface EvalCase {

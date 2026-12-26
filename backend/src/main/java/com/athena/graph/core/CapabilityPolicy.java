@@ -26,11 +26,16 @@ public record CapabilityPolicy(
         List<ApprovalOverrideRule> approvalOverrides,
         DataBoundary dataBoundary) {
 
+    private static final com.athena.graph.declarative.CelExpressionEngine APPROVAL_CEL_ENGINE =
+            new com.athena.graph.declarative.CelExpressionEngine();
+
     public record ApprovalOverrideRule(
             String toolPattern,
             Map<String, Object> argConditions,
             boolean requireApproval,
-            Map<String, Object> routingPolicy) {
+            Map<String, Object> routingPolicy,
+            String conditionExpr,
+            String sideEffectLevel) {
 
         public ApprovalOverrideRule {
             Objects.requireNonNull(toolPattern, "toolPattern");
@@ -40,20 +45,42 @@ public record CapabilityPolicy(
             routingPolicy = routingPolicy == null
                     ? Map.of()
                     : Collections.unmodifiableMap(new LinkedHashMap<>(routingPolicy));
+            conditionExpr = conditionExpr == null || conditionExpr.isBlank() ? null : conditionExpr.trim();
+            sideEffectLevel = sideEffectLevel == null || sideEffectLevel.isBlank()
+                    ? null
+                    : sideEffectLevel.trim().toLowerCase(Locale.ROOT);
+        }
+
+        public ApprovalOverrideRule(
+                String toolPattern,
+                Map<String, Object> argConditions,
+                boolean requireApproval,
+                Map<String, Object> routingPolicy) {
+            this(toolPattern, argConditions, requireApproval, routingPolicy, null, null);
         }
 
         public boolean matches(ToolAccessQuery query, Map<String, Object> arguments) {
             if (!matchesAnyPattern(Set.of(toolPattern), query)) {
                 return false;
             }
-            if (argConditions.isEmpty()) {
-                return true;
+            if (sideEffectLevel != null && !matchesSideEffectClass(sideEffectLevel, query.sideEffectLevel())) {
+                return false;
             }
             Map<String, Object> args = arguments == null ? Map.of() : arguments;
-            for (Map.Entry<String, Object> entry : argConditions.entrySet()) {
-                if (!Objects.equals(entry.getValue(), args.get(entry.getKey()))) {
-                    return false;
+            if (!argConditions.isEmpty()) {
+                for (Map.Entry<String, Object> entry : argConditions.entrySet()) {
+                    if (!Objects.equals(entry.getValue(), args.get(entry.getKey()))) {
+                        return false;
+                    }
                 }
+            }
+            if (conditionExpr != null) {
+                Map<String, Object> state = new LinkedHashMap<>();
+                state.put("args", args);
+                state.put("tool_id", query.toolId() == null ? "" : query.toolId());
+                state.put("function_name", query.functionName() == null ? "" : query.functionName());
+                state.put("side_effect", query.sideEffectLevel() == null ? "" : query.sideEffectLevel());
+                return APPROVAL_CEL_ENGINE.evalBoolean(conditionExpr, state, args, Map.of());
             }
             return true;
         }
@@ -115,10 +142,24 @@ public record CapabilityPolicy(
             String serverId,
             Set<String> tags,
             boolean requiresApproval,
-            boolean approvalWorkflowAccess) {
+            boolean approvalWorkflowAccess,
+            String sideEffectLevel) {
 
         public ToolAccessQuery {
             tags = tags == null ? Set.of() : Set.copyOf(tags);
+            sideEffectLevel = sideEffectLevel == null || sideEffectLevel.isBlank()
+                    ? null
+                    : sideEffectLevel.trim().toLowerCase(Locale.ROOT);
+        }
+
+        public ToolAccessQuery(
+                String toolId,
+                String functionName,
+                String serverId,
+                Set<String> tags,
+                boolean requiresApproval,
+                boolean approvalWorkflowAccess) {
+            this(toolId, functionName, serverId, tags, requiresApproval, approvalWorkflowAccess, null);
         }
 
         public static ToolAccessQuery of(
@@ -127,7 +168,7 @@ public record CapabilityPolicy(
                 boolean requiresApproval,
                 boolean approvalWorkflowAccess) {
             return new ToolAccessQuery(
-                    toolId, functionName, null, Set.of(), requiresApproval, approvalWorkflowAccess);
+                    toolId, functionName, null, Set.of(), requiresApproval, approvalWorkflowAccess, null);
         }
     }
 
@@ -422,13 +463,21 @@ public record CapabilityPolicy(
     }
 
     private static boolean matchesAnyPattern(Set<String> patterns, ToolAccessQuery query) {
+        List<String> candidates = buildToolPatternCandidates(query);
+        for (String pattern : patterns) {
+            for (String candidate : candidates) {
+                if (patternMatchesText(pattern, candidate)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<String> buildToolPatternCandidates(ToolAccessQuery query) {
         List<String> candidates = new ArrayList<>();
-        if (query.toolId() != null && !query.toolId().isBlank()) {
-            candidates.add(query.toolId());
-        }
-        if (query.functionName() != null && !query.functionName().isBlank()) {
-            candidates.add(query.functionName());
-        }
+        addIfNotBlank(candidates, query.toolId());
+        addIfNotBlank(candidates, query.functionName());
         if (query.serverId() != null && !query.serverId().isBlank()) {
             candidates.add("mcp:" + query.serverId() + ":*");
             if (query.functionName() != null && !query.functionName().isBlank()) {
@@ -440,17 +489,43 @@ public record CapabilityPolicy(
                 candidates.add("tag:" + tag);
             }
         }
-        for (String pattern : patterns) {
-            for (String candidate : candidates) {
-                if (patternMatchesText(pattern, candidate)) {
-                    return true;
-                }
-            }
+        if (query.sideEffectLevel() != null && !query.sideEffectLevel().isBlank()) {
+            String normalized = query.sideEffectLevel().toLowerCase(Locale.ROOT);
+            candidates.add("side_effect:" + normalized);
+            candidates.add("class:" + normalizeReadWriteClass(normalized));
         }
-        return false;
+        return candidates;
     }
 
-    private static boolean patternMatchesText(String pattern, String text) {
+    private static void addIfNotBlank(List<String> list, String value) {
+        if (value != null && !value.isBlank()) {
+            list.add(value);
+        }
+    }
+
+    private static boolean matchesSideEffectClass(String required, String actual) {
+        if (actual == null || actual.isBlank()) {
+            return false;
+        }
+        String req = required.trim().toLowerCase(Locale.ROOT);
+        String act = actual.trim().toLowerCase(Locale.ROOT);
+        if (req.equals(act) || patternMatchesText(req, act)) {
+            return true;
+        }
+        return normalizeReadWriteClass(req).equals(normalizeReadWriteClass(act));
+    }
+
+    private static String normalizeReadWriteClass(String level) {
+        if (level == null || level.isBlank()) {
+            return "read";
+        }
+        return switch (level.trim().toLowerCase(Locale.ROOT)) {
+            case "read", "read_only", "readonly", "none" -> "read";
+            default -> "write";
+        };
+    }
+
+    public static boolean patternMatchesText(String pattern, String text) {
         if (pattern == null || text == null) {
             return false;
         }

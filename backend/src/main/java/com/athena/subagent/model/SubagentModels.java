@@ -38,9 +38,21 @@ public final class SubagentModels {
         public static final int MAX_SUBAGENT_TIMEOUT_SECONDS = 1800;
         public static final int MAX_SUBAGENT_MODEL_PROFILE_ID_LENGTH = 64;
         public static final int MAX_SUBAGENT_TOOL_ID_LENGTH = 128;
-        public static final int MAX_SUBAGENT_DEPTH = 1;
+        public static final int MAX_SUBAGENT_DEPTH = 4;
         public static final int MAX_SUBAGENTS_PER_ROUND = 5;
         public static final int MAX_SUBAGENTS_PER_RUN = 10;
+
+        public static int resolveMaxSubagentDepth(com.athena.graph.core.CapabilityPolicy policy) {
+                if (policy == null) {
+                        return MAX_SUBAGENT_DEPTH;
+                }
+                if (policy.deniedTools().contains(DISPATCH_SUBAGENTS_TOOL_ID)
+                                || policy.deniedTools().contains(DISPATCH_SUBAGENTS_FUNCTION_NAME)) {
+                        return 0;
+                }
+                int budgetDriven = Math.max(1, policy.maxSupersteps() / 8);
+                return Math.min(MAX_SUBAGENT_DEPTH, budgetDriven);
+        }
         public static final String ERROR_SUBAGENT_ROUND_LIMIT_EXCEEDED = "subagent_round_dispatch_limit_exceeded";
         public static final String ERROR_SUBAGENT_TOTAL_LIMIT_EXCEEDED = "subagent_total_dispatch_limit_exceeded";
 

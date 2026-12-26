@@ -1,15 +1,17 @@
 package com.athena.graph.runtime;
 
+import com.athena.common.execution.ExecutionControl;
 import com.athena.common.execution.ExecutionStopReason;
 import com.athena.graph.core.GraphCancelledException;
 import com.athena.graph.core.GraphLeaseLostException;
+import com.athena.graph.core.GraphShutdownException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
-public final class CancellationToken {
+public final class CancellationToken implements ExecutionControl {
 
     private final String runId;
     private final String workerId;
@@ -72,6 +74,9 @@ public final class CancellationToken {
         }
         if (reason == ExecutionStopReason.LEASE_LOST) {
             throw new GraphLeaseLostException(runId, workerId, executionEpoch);
+        }
+        if (reason == ExecutionStopReason.SHUTDOWN) {
+            throw new GraphShutdownException(runId, workerId, executionEpoch);
         }
         throw new GraphCancelledException("Graph run cancelled: reason=" + reason);
     }

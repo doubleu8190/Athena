@@ -112,6 +112,19 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "lease_expires_at = NULL, "
                         + "queued_at = clock_timestamp(), "
                         + "updated_at = clock_timestamp() "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} AND execution_epoch = #{epoch} "
+                        + "AND status = 'RUNNING'")
+        int releaseLeaseForRequeueFenced(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("epoch") long epoch);
+
+        @Update("UPDATE graph_runs SET "
+                        + "status = 'QUEUED', "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "queued_at = clock_timestamp(), "
+                        + "updated_at = clock_timestamp() "
                         + "WHERE status = 'RUNNING' AND lease_expires_at < clock_timestamp() "
                         + "AND execution_epoch < max_attempts")
         int requeueLeaseExpiredRuns();

@@ -16,7 +16,16 @@ public enum EvalGraderRule implements CodedEnum {
     TOOL_CALLED("tool_called"),
     TOOL_NOT_CALLED("tool_not_called"),
     MAX_LATENCY_MS("max_latency_ms"),
-    MAX_TOKENS("max_tokens");
+    MAX_TOKENS("max_tokens"),
+    NODE_VISITED("node_visited"),
+    NODE_NOT_VISITED("node_not_visited"),
+    NODE_ORDER("node_order"),
+    SUBGRAPH_VISITED("subgraph_visited"),
+    MAX_SUPERSTEPS("max_supersteps"),
+    MAX_COST_USD("max_cost_usd"),
+    INTERRUPT_ASSERTION("interrupt_assertion"),
+    CHANNEL_SCHEMA_VALID("channel_schema_valid"),
+    CEL_ASSERTION("cel_assertion");
 
     @EnumValue
     private final String value;

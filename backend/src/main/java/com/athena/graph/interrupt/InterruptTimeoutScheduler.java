@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class InterruptTimeoutScheduler {
@@ -38,6 +39,7 @@ public class InterruptTimeoutScheduler {
     }
 
     @Scheduled(fixedDelayString = "${athena.graph.interrupt-timeout-scan-ms:30000}")
+    @Transactional(rollbackFor = Exception.class)
     public int scanAndProcessExpiredTickets() {
         Instant now = clock.instant();
         List<InterruptTicketEntity> expired =

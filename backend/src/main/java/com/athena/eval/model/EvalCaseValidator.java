@@ -1,7 +1,12 @@
 package com.athena.eval.model;
 
 import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.grader.EvalCelAssertionEngine;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.SpecVersion;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.athena.config.JacksonConfig;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalCaseModels.AttachmentRef;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
@@ -24,6 +29,11 @@ public final class EvalCaseValidator {
     public static final int MAX_CASE_KEY_LENGTH = 128;
     public static final int MAX_TITLE_LENGTH = 255;
     public static final int MAX_CATEGORY_LENGTH = 64;
+
+    private static final EvalCelAssertionEngine CEL_ENGINE = new EvalCelAssertionEngine();
+    private static final JsonSchemaFactory SCHEMA_FACTORY =
+            JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
+    private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
 
     private EvalCaseValidator() {
     }
@@ -185,9 +195,42 @@ public final class EvalCaseValidator {
             case TOOL_CALLED, TOOL_NOT_CALLED -> validateToolNameParam(params.get("tool_name"));
             case MAX_LATENCY_MS -> validateNonNegativeLongParam(params, "max_ms");
             case MAX_TOKENS -> validateNonNegativeIntParam(params, "max_tokens");
-            case CONTAINS_KEYWORDS, NOT_CONTAINS -> {
-                // contains_keywords / not_contains 允许空关键词列表，无需额外必填校验
+            case MAX_SUPERSTEPS -> validateNonNegativeIntParam(params, "max_supersteps");
+            case CEL_ASSERTION -> validateCelAssertionParam(params.get("expr"));
+            case CHANNEL_SCHEMA_VALID -> validateChannelSchemaParam(params);
+            case CONTAINS_KEYWORDS,
+                 NOT_CONTAINS,
+                 NODE_VISITED,
+                 NODE_NOT_VISITED,
+                 NODE_ORDER,
+                 SUBGRAPH_VISITED,
+                 MAX_COST_USD,
+                 INTERRUPT_ASSERTION -> {
+                // 允许空集合或可选参数
             }
+        }
+    }
+
+    private static void validateCelAssertionParam(Object rawExpr) {
+        if (!(rawExpr instanceof String expr) || expr.isBlank()) {
+            throw invalid("eval_case_cel_assertion_invalid");
+        }
+        EvalCelAssertionEngine.ValidationResult res = CEL_ENGINE.validateBoolean(expr);
+        if (!res.valid()) {
+            throw invalid("eval_case_cel_assertion_invalid", "expr", res.errorMessage());
+        }
+    }
+
+    private static void validateChannelSchemaParam(Map<String, Object> params) {
+        Object channel = params.get("channel");
+        Object schema = params.get("json_schema");
+        if (!(channel instanceof String s) || s.isBlank() || schema == null) {
+            throw invalid("eval_case_channel_schema_invalid");
+        }
+        try {
+            SCHEMA_FACTORY.getSchema(JSON.valueToTree(schema));
+        } catch (Exception e) {
+            throw invalid("eval_case_channel_schema_invalid", "json_schema", e.getMessage());
         }
     }
 

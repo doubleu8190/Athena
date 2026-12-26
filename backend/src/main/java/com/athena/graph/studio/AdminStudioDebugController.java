@@ -79,6 +79,14 @@ public class AdminStudioDebugController {
         return studioDebugService.getArtifactContent(artifactId);
     }
 
+    @GetMapping("/versions/{version_id}")
+    public Map<String, Object> getVersionSpec(
+            HttpServletRequest request,
+            @PathVariable("version_id") String versionId) {
+        requireSuperAdmin(request);
+        return studioDebugService.getVersionSpec(versionId);
+    }
+
     @PostMapping("/threads/{thread_id}/fork")
     public ResponseEntity<ForkResult> forkThread(
             HttpServletRequest request,

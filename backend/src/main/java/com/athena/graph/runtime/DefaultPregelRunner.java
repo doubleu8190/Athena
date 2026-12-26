@@ -58,14 +58,23 @@ public class DefaultPregelRunner implements PregelRunner {
     public RunExecutionResult execute(
             CompiledGraph graph, RunTrigger trigger, Checkpointer checkpointer) {
         return executeInNamespace(
-                graph, GraphConstants.ROOT_NAMESPACE, trigger, checkpointer, null, null);
+                graph, resolveEntryNamespace(trigger), trigger, checkpointer, null, null);
     }
 
     @Override
     public RunExecutionResult execute(
             CompiledGraph graph, RunTrigger trigger, Checkpointer checkpointer, GraphStore store) {
         return executeInNamespace(
-                graph, GraphConstants.ROOT_NAMESPACE, trigger, checkpointer, store, null);
+                graph, resolveEntryNamespace(trigger), trigger, checkpointer, store, null);
+    }
+
+    private static String resolveEntryNamespace(RunTrigger trigger) {
+        if (trigger instanceof RunTrigger.ForkReplayTrigger fork
+                && fork.checkpointNs() != null
+                && !fork.checkpointNs().isBlank()) {
+            return fork.checkpointNs();
+        }
+        return GraphConstants.ROOT_NAMESPACE;
     }
 
     @Override
@@ -149,6 +158,7 @@ public class DefaultPregelRunner implements PregelRunner {
                         superstep,
                         executedSteps,
                         tasks,
+                        outputs,
                         currentValues,
                         currentVersions,
                         currentSeen,
@@ -194,6 +204,7 @@ public class DefaultPregelRunner implements PregelRunner {
             int superstep,
             int executedSteps,
             List<ScheduledTask> plannedTasks,
+            List<TaskExecutionOutput> outputs,
             Map<String, Object> preStepValues,
             Map<String, Long> preStepVersions,
             Map<String, Map<String, Long>> preStepSeen,
@@ -201,13 +212,18 @@ public class DefaultPregelRunner implements PregelRunner {
             ChannelReducerEngine.ReductionResult reduction,
             Checkpointer checkpointer,
             ExecutionRuntimeContext ctx) {
-        // 中断快照冻结进入本超步前的状态与本超步原始任务列表，避免恢复时兄弟增量被重复归约。
+        // 中断快照冻结进入本超步前的状态与原始任务列表，同时应用中断任务显式提交的 partialWrites。
+        ChannelReducerEngine.PartialWriteReduction partial =
+                ChannelReducerEngine.reduceInterruptPartialWrites(
+                        graph, preStepValues, preStepVersions, outputs);
         List<Send> suspendedSends = plannedTasks.stream()
                 .map(task -> new Send(task.nodeId(), task.inputPayload()))
                 .toList();
-        Map<String, Object> currentEphemeral = preStepParent == null || preStepParent.nextFrontier() == null
-                ? Map.of()
-                : preStepParent.nextFrontier().ephemeralValues();
+        Map<String, Object> currentEphemeral = new LinkedHashMap<>();
+        if (preStepParent != null && preStepParent.nextFrontier() != null) {
+            currentEphemeral.putAll(preStepParent.nextFrontier().ephemeralValues());
+        }
+        currentEphemeral.putAll(partial.ephemeralValues());
         NextFrontier suspendedFrontier = new NextFrontier(suspendedSends, List.of(), currentEphemeral, Map.of());
         StepTelemetryCollector collector = ctx.telemetryCollector();
         List<NodeStepMetricRecord> metrics = collector == null ? List.of() : collector.drainStepMetrics();
@@ -230,9 +246,9 @@ public class DefaultPregelRunner implements PregelRunner {
                         parentCheckpointId,
                         persistedGraphVersionId,
                         superstep,
-                        preStepValues,
-                        Set.of(),
-                        preStepVersions,
+                        partial.channelValues(),
+                        partial.changedChannels(),
+                        partial.channelVersions(),
                         preStepSeen,
                         suspendedFrontier,
                         metadata,
@@ -267,7 +283,7 @@ public class DefaultPregelRunner implements PregelRunner {
         return RunExecutionResult.interrupted(
                 targetCheckpointId,
                 executedSteps + 1,
-                preStepValues,
+                partial.channelValues(),
                 reduction.interrupts(),
                 usage);
     }

@@ -36,6 +36,10 @@ import {
   InteractionDockCard,
   type InteractionDockGroup,
 } from "./InteractionDockCard";
+import {
+  SessionBranchBar,
+  SessionInterruptOverlayDock,
+} from "./SessionGraphControls";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
 import { SubagentDetailDrawer } from "./SubagentDetailDrawer";
 import { useSessionChatController } from "./useSessionChatController";
@@ -516,6 +520,8 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         sessionId={sessionId}
       />
 
+      <SessionBranchBar disabled={isActive} sessionId={sessionId} />
+
       {/* 中间唯一纵向滚动区：消除嵌套滚动条，消息居中 max-w-[780px]。 */}
       <ChatMessageList
         autoScrollRequest={autoScrollRequest}
@@ -549,9 +555,15 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         transientUnfinished={transientUnfinished}
       />
 
-      {/* 底部固定吸底区：统一停靠交互卡片（审批/用户输入） + 命令反馈 + 一体化输入器。 */}
+      {/* 底部固定吸底区：统一停靠交互卡片（审批/用户输入/计划审阅/改参审批） + 命令反馈 + 一体化输入器。 */}
       <div className="shrink-0 bg-canvas">
         <div className="mx-auto w-full max-w-[780px] px-4 pt-1 pb-3 sm:px-6">
+          <SessionInterruptOverlayDock
+            runId={currentRunId}
+            sessionId={sessionId}
+            waiting={status === "waiting_for_user_action"}
+          />
+
           <InteractionDockCard
             focusedRunId={focusedDockRunId}
             groups={interactionDockGroups}

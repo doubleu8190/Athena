@@ -384,6 +384,7 @@ public class RunService {
             if (ticket == null) {
                 throw new DomainException(HttpStatus.NOT_FOUND, "interaction_ticket_not_found");
             }
+            requireActorCanApproveTicket(ticket, ownerId);
             validateSandboxHashIfRequired(ticket, item);
             boolean approve = item.decision() == ApprovalDecision.APPROVE;
             InterruptTicketStatus status = approve ? InterruptTicketStatus.APPROVED : InterruptTicketStatus.REJECTED;
@@ -397,6 +398,23 @@ public class RunService {
             count++;
         }
         return count;
+    }
+
+    private void requireActorCanApproveTicket(InterruptTicketEntity ticket, String actorId) {
+        if ("ALL".equalsIgnoreCase(ticket.getApprovalMode())) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "cross_role_approval_required");
+        }
+        List<String> assignedActors = ticket.getAssignedActorIds();
+        List<String> assignedRoles = ticket.getAssignedRoleIds();
+        boolean hasActorRestriction = assignedActors != null && !assignedActors.isEmpty();
+        boolean hasRoleRestriction = assignedRoles != null && !assignedRoles.isEmpty();
+        if (!hasActorRestriction && !hasRoleRestriction) {
+            return;
+        }
+        if (hasActorRestriction && actorId != null && assignedActors.contains(actorId)) {
+            return;
+        }
+        throw new DomainException(HttpStatus.FORBIDDEN, "approval_actor_forbidden");
     }
 
     private int resolveInputItems(

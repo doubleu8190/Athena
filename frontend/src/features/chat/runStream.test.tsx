@@ -2322,4 +2322,80 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     });
     expect(switchedState.finalOutputText).toBeNull();
   });
+
+  it("支持 Graph Engine 多模式 SSE 信封（text_delta + run_completed）且无需旧 snapshot 帧", async () => {
+    const sseFetch = createFakeSseFetch();
+    const onReconcile = vi.fn();
+
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        onReconcile,
+        runId: "run-graph-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+
+    await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
+    const stream = FakeSseStream.instances[0];
+
+    await act(async () => {
+      stream.emit("text_delta", {
+        branch_id: "br-1",
+        checkpoint_ns: "",
+        event: "text_delta",
+        execution_epoch: 1,
+        mode: "messages",
+        node_id: "llm_node",
+        payload: { text: "你好，" },
+        run_id: "run-graph-1",
+        seq: 1,
+        superstep: 0,
+        text: "你好，",
+      }, "1-0");
+      stream.emit("text_delta", {
+        branch_id: "br-1",
+        checkpoint_ns: "",
+        event: "text_delta",
+        execution_epoch: 1,
+        mode: "messages",
+        node_id: "llm_node",
+        payload: { text: "图引擎！" },
+        run_id: "run-graph-1",
+        seq: 2,
+        superstep: 0,
+        text: "图引擎！",
+      }, "2-0");
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.transientText).toBe("你好，图引擎！");
+    });
+
+    await act(async () => {
+      stream.emit("run_completed", {
+        branch_id: "br-1",
+        checkpoint_ns: "",
+        event: "run_completed",
+        execution_epoch: 1,
+        mode: "updates",
+        node_id: "",
+        payload: {
+          checkpoint_id: "ckpt-9",
+          run_id: "run-graph-1",
+          status: "completed",
+        },
+        run_id: "run-graph-1",
+        seq: 3,
+        superstep: 1,
+      }, "3-0");
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("completed");
+      expect(result.current.state.connection).toBe("closed");
+    });
+    expect(onReconcile).toHaveBeenCalledWith({ forceMessages: true });
+  });
 });

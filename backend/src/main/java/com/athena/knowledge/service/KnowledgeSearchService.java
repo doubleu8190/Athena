@@ -2,6 +2,11 @@ package com.athena.knowledge.service;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.graph.core.CapabilityPolicy;
+import com.athena.graph.runtime.ExecutionRuntimeScope;
+import com.athena.graph.store.GraphStore;
+import com.athena.graph.store.StoreAccessContext;
+import com.athena.graph.store.StoreSearchHit;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.client.RemoteRerankClient;
@@ -63,6 +68,30 @@ public class KnowledgeSearchService {
     private final double semanticMinScore;
     private final RemoteRerankClient rerankClient;
     private final QdrantClient qdrant;
+    private final GraphStore graphStore;
+
+    public KnowledgeSearchService(
+            KnowledgeService knowledgeService,
+            KnowledgeBaseMapper baseMapper,
+            KnowledgeChunkMapper chunkMapper,
+            ChineseTokenizer tokenizer,
+            RemoteEmbeddingClient embeddingClient,
+            TokenCounter tokenCounter,
+            KnowledgeWorkerProperties workerProperties,
+            RemoteRerankClient rerankClient,
+            QdrantClient qdrant) {
+        this(
+                knowledgeService,
+                baseMapper,
+                chunkMapper,
+                tokenizer,
+                embeddingClient,
+                tokenCounter,
+                workerProperties,
+                rerankClient,
+                qdrant,
+                null);
+    }
 
     @Autowired
     public KnowledgeSearchService(
@@ -74,7 +103,8 @@ public class KnowledgeSearchService {
             TokenCounter tokenCounter,
             KnowledgeWorkerProperties workerProperties,
             RemoteRerankClient rerankClient,
-            QdrantClient qdrant) {
+            QdrantClient qdrant,
+            @org.springframework.lang.Nullable GraphStore graphStore) {
         this.knowledgeService = knowledgeService;
         this.baseMapper = baseMapper;
         this.chunkMapper = chunkMapper;
@@ -84,6 +114,47 @@ public class KnowledgeSearchService {
         this.semanticMinScore = workerProperties.semanticMinScore();
         this.rerankClient = rerankClient;
         this.qdrant = qdrant;
+        this.graphStore = graphStore;
+    }
+
+    public List<StoreSearchHit> searchViaGraphStore(
+            String ownerId,
+            List<String> baseIds,
+            String query,
+            int limit,
+            StoreAccessContext accessContext) {
+        if (graphStore == null || query == null || query.isBlank()) {
+            return List.of();
+        }
+        StoreAccessContext effectiveAccess = accessContext != null
+                ? accessContext
+                : StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+        List<String> allowedBases = filterByPolicyBoundary(baseIds);
+        if (allowedBases != null && allowedBases.isEmpty()) {
+            return List.of();
+        }
+        if (allowedBases == null || allowedBases.size() > 1) {
+            List<StoreSearchHit> hits = graphStore.search(
+                    List.of("org", "default", "knowledge"),
+                    query.trim(),
+                    Map.of(),
+                    Math.max(1, limit),
+                    effectiveAccess);
+            if (allowedBases == null) {
+                return hits;
+            }
+            Set<String> allowedSet = Set.copyOf(allowedBases);
+            return hits.stream()
+                    .filter(hit -> hit.item().namespace().size() >= 4
+                            && allowedSet.contains(hit.item().namespace().get(3)))
+                    .toList();
+        }
+        return graphStore.search(
+                List.of("org", "default", "knowledge", allowedBases.getFirst()),
+                query.trim(),
+                Map.of(),
+                Math.max(1, limit),
+                effectiveAccess);
     }
 
     /**
@@ -119,8 +190,9 @@ public class KnowledgeSearchService {
         String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
         String normalizedQuery = validateSearchParams(baseIds, query, limit, contextBudget);
 
-        List<String> effectiveBases = resolveInitialReadableBases(owner, baseIds, skipAccessCheck);
-        if (effectiveBases.isEmpty()) {
+        List<String> effectiveBases = filterByPolicyBoundary(
+                resolveInitialReadableBases(owner, baseIds, skipAccessCheck));
+        if (effectiveBases == null || effectiveBases.isEmpty()) {
             return new SearchResult(List.of(), List.of(), List.of());
         }
 
@@ -159,6 +231,21 @@ public class KnowledgeSearchService {
 
         return finalizeHits(
                 normalizedQuery, ordered, limit, contextBudget, rerankEnabled, scoreThreshold, channels, degraded);
+    }
+
+    private List<String> filterByPolicyBoundary(List<String> baseIds) {
+        if (baseIds == null) {
+            return null;
+        }
+        CapabilityPolicy policy = ExecutionRuntimeScope.currentOptional()
+                .map(com.athena.graph.runtime.ExecutionRuntimeContext::rootPolicy)
+                .orElse(null);
+        if (policy == null || policy.dataBoundary() == null) {
+            return baseIds;
+        }
+        return baseIds.stream()
+                .filter(kbId -> policy.dataBoundary().allowsKnowledgeBase(kbId))
+                .toList();
     }
 
     private String validateSearchParams(List<String> baseIds, String query, int limit, int contextBudget) {

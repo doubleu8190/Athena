@@ -1,10 +1,12 @@
 package com.athena.run.graph;
 
+import com.athena.access.service.AccessPolicyService;
 import com.athena.common.BuiltinToolIds;
 import com.athena.common.execution.ExecutionControl;
 import com.athena.common.execution.ExecutionStopReason;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
+import com.athena.file.mapper.SessionFileMapper;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.mapper.ToolEffectLedgerMapper;
@@ -24,6 +26,7 @@ import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.scheduler.GraphRunRuntimeFactory;
 import com.athena.graph.store.GraphStore;
 import com.athena.graph.store.StoreAccessContext;
+import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.sandbox.SandboxExecutionClient;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.service.SystemPromptService;
@@ -83,6 +86,9 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private SystemPromptService systemPromptService;
         private SystemPromptVersionMapper systemPromptVersionMapper;
         private GraphStore graphStore;
+        private AccessPolicyService accessPolicyService;
+        private KnowledgeBaseMapper knowledgeBaseMapper;
+        private SessionFileMapper sessionFileMapper;
 
         @Autowired(required = false)
         public void setDeclarativeServices(
@@ -96,6 +102,16 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 this.systemPromptService = systemPromptService;
                 this.systemPromptVersionMapper = systemPromptVersionMapper;
                 this.graphStore = graphStore;
+        }
+
+        @Autowired(required = false)
+        public void setResourceAccessServices(
+                        @Nullable AccessPolicyService accessPolicyService,
+                        @Nullable KnowledgeBaseMapper knowledgeBaseMapper,
+                        @Nullable SessionFileMapper sessionFileMapper) {
+                this.accessPolicyService = accessPolicyService;
+                this.knowledgeBaseMapper = knowledgeBaseMapper;
+                this.sessionFileMapper = sessionFileMapper;
         }
 
         @Autowired
@@ -146,7 +162,10 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 RuntimeModelProfile modelProfile = modelProfileService
                                 .resolveRuntimeCredentials(run.getModelProfileId());
                 LoadedPromptContext promptCtx = contextLoader.loadMainContext(run, execOptions.prompts());
-                CapabilityPolicy mainPolicy = CapabilityPolicy.mainAgentDefault();
+                String effectiveSystemPrompt = resolveOverrideSystemPrompt(run, promptCtx.systemPrompt());
+                StoreAccessContext accessContext = buildStoreAccessContext(run.getOwnerId());
+                CapabilityPolicy userRbacPolicy = buildUserRbacPolicy(run.getOwnerId(), accessContext);
+                CapabilityPolicy mainPolicy = userRbacPolicy.intersect(CapabilityPolicy.mainAgentDefault());
                 ToolRunView mainRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), mainPolicy);
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
                 List<LlmToolDefinition> mainTools = toolBridge.listToolsForRun(mainRunView, toolOptions);
@@ -157,7 +176,11 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolInterceptorChain mainChain = adapter.buildChain(
-                                mainRunView, toolOptions, (actor, inv) -> true, Set.of(), effectLedger);
+                                mainRunView,
+                                toolOptions,
+                                createResourceAccessPort(mainRunView, toolOptions),
+                                Set.of(),
+                                effectLedger);
                 ToolCallResolver mainResolver = (call, seq, state, ctx) -> adapter.buildInvocation(mainRunView,
                                 toolOptions, call, seq, ctx.effectivePolicy(), ctx);
 
@@ -168,15 +191,17 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 SubgraphResolver subagentResolver = subagentService == null
                                 ? null
                                 : buildSubagentResolver(run, modelProfile, toolOptions, execOptions, adapter,
-                                                effectLedger);
+                                                effectLedger, 1);
 
                 int maxRounds = Math.max(4, workerProperties.subagentDefaultMaxLlmRequests() * 3 + 6);
                 CompiledGraph graph = ConversationGraphFactory.build(
                                 new ConversationGraphFactory.Config(
                                                 CONVERSATION_GRAPH_VERSION_ID,
-                                                promptCtx.systemPrompt(),
+                                                effectiveSystemPrompt,
                                                 promptCtx.frozenReference(),
-                                                CompactionPolicy.defaults(),
+                                                execOptions != null && execOptions.compactionPolicy() != null
+                                                        ? execOptions.compactionPolicy()
+                                                        : CompactionPolicy.defaults(),
                                                 summarizer,
                                                 mainPolicy,
                                                 maxRounds,
@@ -189,11 +214,65 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                 1,
                                                 cacheKey));
 
-                StoreAccessContext accessContext = run.getOwnerId() == null
-                                ? null
-                                : StoreAccessContext.user(run.getOwnerId(), "", Set.of(), Set.of());
                 return new ResolvedExecution(
                                 graph, streamSink, mainPolicy, accessContext, run.getSessionId(), suppressRealtime);
+        }
+
+        private String resolveOverrideSystemPrompt(GraphRunEntity run, String fallbackPrompt) {
+                if (run == null || run.getTriggerPayload() == null || systemPromptVersionMapper == null) {
+                        return fallbackPrompt;
+                }
+                Object rawId = run.getTriggerPayload().get("override_prompt_version_id");
+                if (!(rawId instanceof String promptVersionId) || promptVersionId.isBlank()) {
+                        return fallbackPrompt;
+                }
+                var entity = systemPromptVersionMapper.selectById(promptVersionId.trim());
+                if (entity != null && entity.getContent() != null && !entity.getContent().isBlank()) {
+                        return entity.getContent();
+                }
+                return fallbackPrompt;
+        }
+
+        private StoreAccessContext buildStoreAccessContext(String ownerId) {
+                if (ownerId == null || ownerId.isBlank()) {
+                        return null;
+                }
+                if (accessPolicyService == null) {
+                        return StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+                }
+                try {
+                        var snapshot = accessPolicyService.getUserSnapshot(ownerId);
+                        if (snapshot == null || !snapshot.isActive()) {
+                                return StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+                        }
+                        if (snapshot.role() == com.athena.security.enums.UserRole.SUPER_ADMIN) {
+                                return StoreAccessContext.superAdmin(ownerId, "default");
+                        }
+                        java.util.Set<String> depts = new java.util.LinkedHashSet<>();
+                        if (snapshot.directDepartmentIds() != null) {
+                                depts.addAll(snapshot.directDepartmentIds());
+                        }
+                        if (snapshot.ancestorDepartmentIds() != null) {
+                                depts.addAll(snapshot.ancestorDepartmentIds());
+                        }
+                        Set<String> roles = snapshot.role() == null ? Set.of() : Set.of(snapshot.role().value());
+                        return StoreAccessContext.user(ownerId, "default", depts, roles);
+                } catch (RuntimeException e) {
+                        return StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
+                }
+        }
+
+        private CapabilityPolicy buildUserRbacPolicy(String ownerId, StoreAccessContext access) {
+                if (access == null || access.superAdmin() || ownerId == null || ownerId.isBlank()) {
+                        return CapabilityPolicy.defaults();
+                }
+                Set<String> allowedPrefixes = Set.of(
+                                "org/default/users/" + ownerId,
+                                "org/default/projects",
+                                "org/default/knowledge");
+                return CapabilityPolicy.builder()
+                                .dataBoundary(new CapabilityPolicy.DataBoundary(null, allowedPrefixes))
+                                .build();
         }
 
         private Optional<ResolvedExecution> resolveDeclarativeExecution(
@@ -211,18 +290,22 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         return Optional.empty();
                 }
                 CompiledGraph target = declarative.get();
-                StoreAccessContext access = run.getOwnerId() == null
-                                ? null
-                                : StoreAccessContext.user(run.getOwnerId(), "", Set.of(), Set.of());
+                StoreAccessContext access = buildStoreAccessContext(run.getOwnerId());
+                CapabilityPolicy effectiveRootPolicy = buildUserRbacPolicy(run.getOwnerId(), access)
+                                .intersect(target.defaultPolicy());
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
-                ToolRunView declRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), target.defaultPolicy());
+                ToolRunView declRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), effectiveRootPolicy);
                 ToolEffectLedgerSupport effectLedger = effectLedgerMapper == null
                                 ? null
                                 : new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
                 AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolInterceptorChain declChain = adapter.buildChain(
-                                declRunView, toolOptions, (actor, inv) -> true, Set.of(), effectLedger);
+                                declRunView,
+                                toolOptions,
+                                createResourceAccessPort(declRunView, toolOptions),
+                                Set.of(),
+                                effectLedger);
                 NodeExecutionServices.ToolInvocationBuilder invBuilder = (call, seq, nodeCtx) ->
                                 adapter.buildInvocation(declRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(), nodeCtx);
                 NodeExecutionServices services = new NodeExecutionServices(
@@ -244,7 +327,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 return Optional.of(new ResolvedExecution(
                                 target,
                                 streamSink,
-                                target.defaultPolicy(),
+                                effectiveRootPolicy,
                                 access,
                                 run.getSessionId(),
                                 suppressRealtime,
@@ -257,7 +340,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         ToolOptions toolOptions,
                         RunExecutionOptions execOptions,
                         AthenaToolInterceptorAdapter adapter,
-                        ToolEffectLedgerSupport effectLedger) {
+                        ToolEffectLedgerSupport effectLedger,
+                        int nextDepth) {
                 return (parentState, ctx) -> {
                         String argsJson = parentState.inputPayload().get("arguments_json") instanceof String s
                                         ? s
@@ -280,11 +364,16 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         Set<String> allowedIds = subagent.getAllowedToolIds() == null
                                         ? Set.of()
                                         : Set.copyOf(subagent.getAllowedToolIds());
-                        CapabilityPolicy subPolicy = CapabilityPolicy.subagentRestricted(
-                                        allowedIds,
-                                        BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
-                                        SubagentModels.FORBIDDEN_TOOL_IDS);
-                        ToolRunView subRunView = GraphRunToolRunResolver.from(parentRun, 1, allowedIds, subPolicy);
+                        int maxDepth = SubagentModels.resolveMaxSubagentDepth(ctx.effectivePolicy());
+                        Set<String> forbidden = nextDepth >= maxDepth
+                                        ? SubagentModels.FORBIDDEN_TOOL_IDS
+                                        : Set.of();
+                        CapabilityPolicy subPolicy = ctx.effectivePolicy().intersect(
+                                        CapabilityPolicy.subagentRestricted(
+                                                        allowedIds,
+                                                        BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
+                                                        forbidden));
+                        ToolRunView subRunView = GraphRunToolRunResolver.from(parentRun, nextDepth, allowedIds, subPolicy);
                         List<LlmToolDefinition> subTools = toolBridge.listToolsForRun(subRunView, toolOptions);
                         RuntimeModelProfile subProfile = resolveSubagentProfile(subagent, defaultProfile);
                         String subCacheKey = "athena:thread:" + parentRun.getThreadId() + ":sub:" + subagent.getSlug();
@@ -292,19 +381,35 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                         parentRun.getSessionId(), subProfile, subTools, execOptions, subCacheKey,
                                         false);
                         ToolInterceptorChain subChain = adapter.buildChain(
-                                        subRunView, toolOptions, (actor, inv) -> true, Set.of(), effectLedger);
+                                        subRunView,
+                                        toolOptions,
+                                        createResourceAccessPort(subRunView, toolOptions),
+                                        Set.of(),
+                                        effectLedger);
                         ToolCallResolver subResolver = (call, seq, state, nodeCtx) -> adapter.buildInvocation(
                                         subRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(), nodeCtx);
                         int maxRounds = subagent.getMaxLlmRequests() != null && subagent.getMaxLlmRequests() > 0
                                         ? subagent.getMaxLlmRequests()
                                         : workerProperties.subagentDefaultMaxLlmRequests();
+                        SubgraphResolver nestedResolver = nextDepth < maxDepth
+                                        ? buildSubagentResolver(
+                                                        parentRun,
+                                                        subProfile,
+                                                        toolOptions,
+                                                        execOptions,
+                                                        adapter,
+                                                        effectLedger,
+                                                        nextDepth + 1)
+                                        : null;
                         CompiledGraph subGraph = ConversationGraphFactory.build(
                                         new ConversationGraphFactory.Config(
                                                         "subagent_" + subagent.getId(),
                                                         contextLoader.loadSubagentSystemPrompt(
                                                                         subagent.getSystemPrompt()),
                                                         "",
-                                                        CompactionPolicy.defaults(),
+                                                        execOptions != null && execOptions.compactionPolicy() != null
+                                                        ? execOptions.compactionPolicy()
+                                                        : CompactionPolicy.defaults(),
                                                         new LlmEpisodeSummarizer(llmClient, subProfile),
                                                         subPolicy,
                                                         Math.max(4, maxRounds * 3 + 4),
@@ -312,12 +417,23 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                         subResolver,
                                                         subChain,
                                                         Map.of(),
-                                                        null,
+                                                        nestedResolver,
                                                         effectLedger,
                                                         1,
                                                         subCacheKey));
                         return new ResolvedSubgraph(subGraph, Map.of("user_text", task), subPolicy);
                 };
+        }
+
+        private AthenaResourceAccessPort createResourceAccessPort(
+                        ToolRunView runView, ToolOptions toolOptions) {
+                return new AthenaResourceAccessPort(
+                                toolBridge,
+                                runView,
+                                toolOptions,
+                                accessPolicyService,
+                                knowledgeBaseMapper,
+                                sessionFileMapper);
         }
 
         private RuntimeModelProfile resolveSubagentProfile(
@@ -340,6 +456,18 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         String promptCacheKey,
                         boolean emitDeltas) {
                 return (messages, ctx) -> {
+                        if (!ctx.effectivePolicy().allowsModel(profile.id())
+                                        && !ctx.effectivePolicy().allowsModel(profile.model())) {
+                                throw new com.athena.graph.core.GraphExecutionException(
+                                                "model_not_allowed",
+                                                "CapabilityPolicy forbids model profile: " + profile.id());
+                        }
+                        var effort = options.model().reasoningEffort();
+                        if (effort != null && !ctx.effectivePolicy().allowsReasoningEffort(effort.name())) {
+                                throw new com.athena.graph.core.GraphExecutionException(
+                                                "reasoning_effort_not_allowed",
+                                                "CapabilityPolicy forbids reasoning effort: " + effort.name());
+                        }
                         long startNs = System.nanoTime();
                         long[] ttftMs = { -1L };
                         LlmRequest request = LlmRequest.builder()

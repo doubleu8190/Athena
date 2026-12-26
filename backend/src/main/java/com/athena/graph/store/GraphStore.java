@@ -13,6 +13,16 @@ public interface GraphStore {
             Map<String, Object> metadata,
             Map<String, Object> acl);
 
+    default StoreItem put(
+            List<String> namespace,
+            String key,
+            Map<String, Object> value,
+            Map<String, Object> metadata,
+            Map<String, Object> acl,
+            StoreAccessContext accessContext) {
+        return put(namespace, key, value, metadata, acl);
+    }
+
     Optional<StoreItem> get(
             List<String> namespace, String key, StoreAccessContext accessContext);
 

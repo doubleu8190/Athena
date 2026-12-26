@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { fetchStudioVersionSpec } from "../api";
 import { GraphCanvas } from "../editor/GraphCanvas";
 import type {
   GraphSpec,
@@ -23,6 +24,11 @@ export function LiveTopologyView({
   onSelectCheckpoint,
 }: LiveTopologyViewProps) {
   const [activeNamespace, setActiveNamespace] = useState<string>("");
+  const [subgraphSpecs, setSubgraphSpecs] = useState<Record<string, GraphSpec>>(
+    {},
+  );
+  const [loadingSubgraph, setLoadingSubgraph] = useState(false);
+
   const namespaces = Array.from(
     new Set(["", ...checkpoints.map((c) => c.checkpoint_ns || "")]),
   );
@@ -32,21 +38,74 @@ export function LiveTopologyView({
     [checkpoints, activeNamespace],
   );
 
+  const activeSubgraphVersionId = useMemo(() => {
+    if (!activeNamespace) {
+      return null;
+    }
+    const sample = nsCheckpoints[0];
+    if (!sample) {
+      return null;
+    }
+    const metaSubVer = sample.metadata?.subgraph_version_id;
+    if (typeof metaSubVer === "string" && metaSubVer.trim()) {
+      return metaSubVer.trim();
+    }
+    return sample.graph_version_id || null;
+  }, [activeNamespace, nsCheckpoints]);
+
+  useEffect(() => {
+    if (
+      !activeNamespace ||
+      !activeSubgraphVersionId ||
+      subgraphSpecs[activeSubgraphVersionId]
+    ) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingSubgraph(true);
+    fetchStudioVersionSpec(activeSubgraphVersionId)
+      .then((res) => {
+        if (!cancelled && res.spec && Array.isArray(res.spec.nodes)) {
+          setSubgraphSpecs((prev) => ({
+            ...prev,
+            [activeSubgraphVersionId]: res.spec,
+          }));
+        }
+      })
+      .catch(() => {
+        // 子图无持久化版本快照时回退展示主图拓扑。
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingSubgraph(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNamespace, activeSubgraphVersionId, subgraphSpecs]);
+
+  const activeSpec =
+    activeNamespace &&
+    activeSubgraphVersionId &&
+    subgraphSpecs[activeSubgraphVersionId]
+      ? subgraphSpecs[activeSubgraphVersionId]
+      : spec;
+
   const filteredStatuses = useMemo(() => {
     if (!activeNamespace) {
       return liveStatuses;
     }
-    const childGraphVer = nsCheckpoints[0]?.graph_version_id;
     const summary: Record<string, LiveNodeStatus> = {};
-    if (childGraphVer) {
-      for (const n of spec.nodes) {
-        if (n.type === "subgraph_node") {
-          summary[n.id] = "SUCCEEDED";
-        }
+    for (const n of activeSpec.nodes) {
+      if (liveStatuses[n.id]) {
+        summary[n.id] = liveStatuses[n.id];
+      } else if (activeSpec === spec && n.type === "subgraph_node") {
+        summary[n.id] = "SUCCEEDED";
       }
     }
     return summary;
-  }, [activeNamespace, liveStatuses, nsCheckpoints, spec.nodes]);
+  }, [activeNamespace, activeSpec, liveStatuses, spec]);
 
   return (
     <div className="flex h-full flex-col gap-2">
@@ -90,18 +149,19 @@ export function LiveTopologyView({
         <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-subtle/40 px-3 py-1.5 text-[11px] text-text-secondary">
           <span className="font-mono">
             子图命名空间: {activeNamespace}
+            {activeSpec !== spec ? ` (${activeSpec.name || activeSpec.slug})` : ""}
           </span>
           <span>
-            {nsCheckpoints.length} 个快照
-            {nsCheckpoints[0]?.graph_version_id
-              ? ` · 版本 ${nsCheckpoints[0].graph_version_id.slice(0, 12)}`
+            {loadingSubgraph ? "加载子图拓扑中..." : `${nsCheckpoints.length} 个快照`}
+            {activeSubgraphVersionId
+              ? ` · 版本 ${activeSubgraphVersionId.slice(0, 12)}`
               : ""}
           </span>
         </div>
       )}
 
       <div className="min-h-[380px] flex-1">
-        <GraphCanvas liveStatuses={filteredStatuses} readOnly spec={spec} />
+        <GraphCanvas liveStatuses={filteredStatuses} readOnly spec={activeSpec} />
       </div>
     </div>
   );

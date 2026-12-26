@@ -18,12 +18,15 @@ public final class McpIdentitySigner {
     public static final String HEADER_OPERATOR_ID = "X-Athena-Operator-Id";
     public static final String HEADER_TIMESTAMP = "X-Athena-Timestamp";
     public static final String HEADER_SIGNATURE = "X-Athena-Signature";
+    public static final String HEADER_IDEMPOTENCY_KEY = "X-Idempotency-Key";
     public static final String SECRET_KEY_SIGNING_SECRET = "X-Athena-Signing-Secret";
     public static final String REACTOR_CONTEXT_OPERATOR_KEY = "athena.mcp.operator_id";
+    public static final String REACTOR_CONTEXT_IDEMPOTENCY_KEY = "athena.mcp.idempotency_key";
 
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final HexFormat HEX_FORMAT = HexFormat.of();
     private static final ThreadLocal<String> CURRENT_OPERATOR_ID = new ThreadLocal<>();
+    private static final ThreadLocal<String> CURRENT_IDEMPOTENCY_KEY = new ThreadLocal<>();
 
     private McpIdentitySigner() {
     }
@@ -53,12 +56,42 @@ public final class McpIdentitySigner {
         }
     }
 
+    public static final class ScopedIdempotencyKey implements AutoCloseable {
+        private final String previous;
+
+        private ScopedIdempotencyKey(String idempotencyKey) {
+            this.previous = CURRENT_IDEMPOTENCY_KEY.get();
+            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                CURRENT_IDEMPOTENCY_KEY.set(idempotencyKey.trim());
+            } else {
+                CURRENT_IDEMPOTENCY_KEY.remove();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (previous != null) {
+                CURRENT_IDEMPOTENCY_KEY.set(previous);
+            } else {
+                CURRENT_IDEMPOTENCY_KEY.remove();
+            }
+        }
+    }
+
     public static ScopedOperator bindOperator(String operatorId) {
         return new ScopedOperator(operatorId);
     }
 
     public static String currentOperatorId() {
         return CURRENT_OPERATOR_ID.get();
+    }
+
+    public static ScopedIdempotencyKey bindIdempotencyKey(String idempotencyKey) {
+        return new ScopedIdempotencyKey(idempotencyKey);
+    }
+
+    public static String currentIdempotencyKey() {
+        return CURRENT_IDEMPOTENCY_KEY.get();
     }
 
     public static String resolveSigningSecret(Map<String, String> serverSecrets, String globalSecret) {

@@ -62,7 +62,8 @@ public class LlmJudgeGrader {
         double passThreshold = graderDef != null ? graderDef.effectivePassThreshold() : 0.7;
         String rubric = resolveRubric(graderDef);
         String referenceAnswer = graderDef != null ? graderDef.referenceAnswer() : null;
-        String prompt = buildJudgePrompt(evidence, rubric, referenceAnswer);
+        boolean includeTrajectory = graderDef != null && graderDef.shouldIncludeTrajectory();
+        String prompt = buildJudgePrompt(evidence, rubric, referenceAnswer, includeTrajectory);
 
         EvalGraderResultEntity result = createBaseResult(trialId, graderName, judgeModelId, now);
         Integer inputTokens = null;
@@ -188,8 +189,8 @@ public class LlmJudgeGrader {
         return null;
     }
 
-    private static String buildJudgePrompt(
-            TrialEvidence evidence, String rubric, String referenceAnswer) {
+    static String buildJudgePrompt(
+            TrialEvidence evidence, String rubric, String referenceAnswer, boolean includeTrajectory) {
         StringBuilder sb = new StringBuilder();
         sb.append("## 评分标准 (Rubric)\n").append(rubric).append("\n\n");
         if (referenceAnswer != null && !referenceAnswer.isBlank()) {
@@ -202,9 +203,28 @@ public class LlmJudgeGrader {
         }
         sb.append("\n## 工具调用轨迹\n");
         appendToolCalls(sb, evidence.toolCalls());
+        if (includeTrajectory && evidence.graphEvidence() != null) {
+            appendGraphTrajectory(sb, evidence.graphEvidence());
+        }
         sb.append("\n## 被测助手最终回复\n")
                 .append(evidence.finalAssistantReply() != null ? evidence.finalAssistantReply() : "(空)");
         return sb.toString();
+    }
+
+    private static void appendGraphTrajectory(StringBuilder sb, GraphTrialEvidence graph) {
+        sb.append("\n## 图执行轨迹摘要\n");
+        sb.append("- superstep_count: ").append(graph.superstepCount()).append('\n');
+        sb.append("- visited_nodes: ").append(graph.visitedNodes()).append('\n');
+        if (!graph.visitedSubgraphs().isEmpty()) {
+            sb.append("- visited_subgraphs: ").append(graph.visitedSubgraphs()).append('\n');
+        }
+        if (!graph.interrupts().isEmpty()) {
+            List<String> types = graph.interrupts().stream()
+                    .map(t -> t.getInterruptType() == null ? "UNKNOWN" : t.getInterruptType().name())
+                    .toList();
+            sb.append("- interrupts: ").append(types).append('\n');
+        }
+        sb.append("- cached_input_tokens: ").append(graph.cachedInputTokens()).append('\n');
     }
 
     private static void appendToolCalls(StringBuilder sb, List<ToolCallAuditEntity> calls) {

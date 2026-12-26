@@ -349,17 +349,35 @@ public class MemoryService {
         }
         int safeLimit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, limit));
 
-        IndexSearchResult indexResult = searchIndexCandidates(
-                userId,
-                activeProjectId,
-                effectiveScope,
-                normalizedCategory,
-                pinnedFilter,
-                normalizedQuery,
-                safeLimit,
-                timeoutMs,
-                effectiveTrialId);
-        List<UserMemoryEntity> orderedRows = indexResult.rows();
+        List<UserMemoryEntity> orderedRows = List.of();
+        boolean degraded = false;
+        String fallbackReason = null;
+
+        if (graphStore != null && effectiveTrialId == null) {
+            orderedRows = searchViaGraphStore(
+                    userId,
+                    activeProjectId,
+                    effectiveScope,
+                    normalizedCategory,
+                    pinnedFilter,
+                    normalizedQuery,
+                    safeLimit);
+        }
+        if (orderedRows.isEmpty()) {
+            IndexSearchResult indexResult = searchIndexCandidates(
+                    userId,
+                    activeProjectId,
+                    effectiveScope,
+                    normalizedCategory,
+                    pinnedFilter,
+                    normalizedQuery,
+                    safeLimit,
+                    timeoutMs,
+                    effectiveTrialId);
+            orderedRows = indexResult.rows();
+            degraded = indexResult.degraded();
+            fallbackReason = indexResult.fallbackReason();
+        }
         if (orderedRows.size() < safeLimit) {
             orderedRows = mergePostgresFallback(
                     orderedRows,
@@ -371,7 +389,7 @@ public class MemoryService {
                     normalizedQuery,
                     safeLimit,
                     effectiveTrialId,
-                    indexResult.degraded());
+                    degraded);
         }
 
         Map<String, String> projectNames = resolveProjectNames(userId, orderedRows);
@@ -382,7 +400,76 @@ public class MemoryService {
                                 row, lookupProjectName(projectNames, row.getProjectId())))
                 .toList();
         return new SearchMemoriesOutcome(
-                responses, indexResult.degraded(), indexResult.fallbackReason());
+                responses, degraded, fallbackReason);
+    }
+
+    private List<UserMemoryEntity> searchViaGraphStore(
+            String userId,
+            String activeProjectId,
+            String effectiveScope,
+            String normalizedCategory,
+            Boolean pinnedFilter,
+            String normalizedQuery,
+            int safeLimit) {
+        List<String> prefix = "project".equals(effectiveScope) && activeProjectId != null
+                ? List.of("org", "default", "users", userId, "projects", activeProjectId, "memories")
+                : List.of("org", "default", "users", userId);
+        StoreAccessContext access = StoreAccessContext.user(userId, "default", Set.of(), Set.of());
+        List<com.athena.graph.store.StoreSearchHit> hits = graphStore.search(
+                prefix, normalizedQuery, Map.of(), safeLimit * 2, access);
+        if (hits == null || hits.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = hits.stream()
+                .map(hit -> hit.item().key())
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<UserMemoryEntity> entities = memoryMapper.selectList(
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getUserId, userId)
+                        .in(UserMemoryEntity::getId, ids)
+                        .isNull(UserMemoryEntity::getEvalTrialId));
+        Map<String, UserMemoryEntity> byId = entities.stream()
+                .collect(Collectors.toMap(UserMemoryEntity::getId, Function.identity(), (a, b) -> a));
+        List<UserMemoryEntity> ordered = new ArrayList<>();
+        for (String id : ids) {
+            UserMemoryEntity row = byId.get(id);
+            if (row == null) {
+                continue;
+            }
+            if (!matchesMemoryFilters(row, effectiveScope, activeProjectId, normalizedCategory, pinnedFilter)) {
+                continue;
+            }
+            ordered.add(row);
+            if (ordered.size() >= safeLimit) {
+                break;
+            }
+        }
+        return ordered;
+    }
+
+    private boolean matchesMemoryFilters(
+            UserMemoryEntity row,
+            String effectiveScope,
+            String activeProjectId,
+            String normalizedCategory,
+            Boolean pinnedFilter) {
+        if ("personal".equals(effectiveScope) && row.getScope() != MemoryScope.PERSONAL) {
+            return false;
+        }
+        if ("project".equals(effectiveScope)
+                && (row.getScope() != MemoryScope.PROJECT || !Objects.equals(activeProjectId, row.getProjectId()))) {
+            return false;
+        }
+        if (normalizedCategory != null
+                && (row.getCategory() == null || !normalizedCategory.equalsIgnoreCase(row.getCategory().value()))) {
+            return false;
+        }
+        return pinnedFilter == null || Objects.equals(pinnedFilter, Boolean.TRUE.equals(row.getPinned()));
     }
 
     /**
@@ -540,15 +627,16 @@ public class MemoryService {
                 row.getId(),
                 value,
                 Map.of("source", "user_memory"),
-                Map.of("owner_id", row.getUserId()));
+                Map.of("owner_id", row.getUserId()),
+                StoreAccessContext.user(row.getUserId(), "default", Set.of(), Set.of()));
     }
 
     private void deleteProjectMemoriesFromGraphStore(String userId, String projectId) {
         if (graphStore == null) {
             return;
         }
-        List<String> namespace = List.of("user", userId, "project", projectId, "memories");
-        StoreAccessContext access = StoreAccessContext.user(userId, "", Set.of(), Set.of());
+        List<String> namespace = List.of("org", "default", "users", userId, "projects", projectId, "memories");
+        StoreAccessContext access = StoreAccessContext.user(userId, "default", Set.of(), Set.of());
         List<com.athena.graph.store.StoreItem> items = graphStore.listByPrefix(namespace, 1000, access);
         for (com.athena.graph.store.StoreItem item : items) {
             graphStore.delete(item.namespace(), item.key(), access);
@@ -559,7 +647,7 @@ public class MemoryService {
         if (graphStore == null || row == null || row.getUserId() == null) {
             return;
         }
-        StoreAccessContext access = StoreAccessContext.user(row.getUserId(), "", Set.of(), Set.of());
+        StoreAccessContext access = StoreAccessContext.user(row.getUserId(), "default", Set.of(), Set.of());
         graphStore.delete(memoryNamespace(row), row.getId(), access);
     }
 
@@ -567,9 +655,9 @@ public class MemoryService {
         if (row.getScope() == MemoryScope.PROJECT
                 && row.getProjectId() != null
                 && !row.getProjectId().isBlank()) {
-            return List.of("user", row.getUserId(), "project", row.getProjectId(), "memories");
+            return List.of("org", "default", "users", row.getUserId(), "projects", row.getProjectId(), "memories");
         }
-        return List.of("user", row.getUserId(), "memories");
+        return List.of("org", "default", "users", row.getUserId(), "memories");
     }
 
     private UserMemoryEntity lockAccessibleMemory(

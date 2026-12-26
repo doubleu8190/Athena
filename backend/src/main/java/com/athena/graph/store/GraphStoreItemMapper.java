@@ -67,4 +67,52 @@ public interface GraphStoreItemMapper extends BaseMapper<GraphStoreItemEntity> {
             @Param("likePrefix") String likePrefix,
             @Param("queryPattern") String queryPattern,
             @Param("limit") int limit);
+
+    @Select("SELECT * FROM graph_store_items "
+            + "WHERE (namespace_path = #{prefix} OR namespace_path LIKE #{likePrefix}) "
+            + "AND (#{superAdmin} = TRUE "
+            + "  OR LOWER(COALESCE(acl->>'visibility', '')) = 'company' "
+            + "  OR (#{actorId} IS NOT NULL AND acl->>'owner_id' = #{actorId}) "
+            + "  OR (jsonb_typeof(acl->'department_ids') = 'array' AND EXISTS ("
+            + "        SELECT 1 FROM jsonb_array_elements_text(acl->'department_ids') d "
+            + "        WHERE d = ANY(#{departmentIds,typeHandler=com.athena.config.typehandler.StringArrayTypeHandler}))) "
+            + "  OR (jsonb_typeof(acl->'role_ids') = 'array' AND EXISTS ("
+            + "        SELECT 1 FROM jsonb_array_elements_text(acl->'role_ids') r "
+            + "        WHERE r = ANY(#{roles,typeHandler=com.athena.config.typehandler.StringArrayTypeHandler})))) "
+            + "ORDER BY updated_at DESC, item_key ASC "
+            + "LIMIT #{limit}")
+    @ResultMap("mybatis-plus_GraphStoreItemEntity")
+    List<GraphStoreItemEntity> selectAccessibleByNamespacePrefix(
+            @Param("prefix") String prefix,
+            @Param("likePrefix") String likePrefix,
+            @Param("superAdmin") boolean superAdmin,
+            @Param("actorId") String actorId,
+            @Param("departmentIds") List<String> departmentIds,
+            @Param("roles") List<String> roles,
+            @Param("limit") int limit);
+
+    @Select("SELECT * FROM graph_store_items "
+            + "WHERE (namespace_path = #{prefix} OR namespace_path LIKE #{likePrefix}) "
+            + "AND search_text ILIKE #{queryPattern} "
+            + "AND (#{superAdmin} = TRUE "
+            + "  OR LOWER(COALESCE(acl->>'visibility', '')) = 'company' "
+            + "  OR (#{actorId} IS NOT NULL AND acl->>'owner_id' = #{actorId}) "
+            + "  OR (jsonb_typeof(acl->'department_ids') = 'array' AND EXISTS ("
+            + "        SELECT 1 FROM jsonb_array_elements_text(acl->'department_ids') d "
+            + "        WHERE d = ANY(#{departmentIds,typeHandler=com.athena.config.typehandler.StringArrayTypeHandler}))) "
+            + "  OR (jsonb_typeof(acl->'role_ids') = 'array' AND EXISTS ("
+            + "        SELECT 1 FROM jsonb_array_elements_text(acl->'role_ids') r "
+            + "        WHERE r = ANY(#{roles,typeHandler=com.athena.config.typehandler.StringArrayTypeHandler})))) "
+            + "ORDER BY updated_at DESC, item_key ASC "
+            + "LIMIT #{limit}")
+    @ResultMap("mybatis-plus_GraphStoreItemEntity")
+    List<GraphStoreItemEntity> searchAccessibleByPrefixAndQuery(
+            @Param("prefix") String prefix,
+            @Param("likePrefix") String likePrefix,
+            @Param("queryPattern") String queryPattern,
+            @Param("superAdmin") boolean superAdmin,
+            @Param("actorId") String actorId,
+            @Param("departmentIds") List<String> departmentIds,
+            @Param("roles") List<String> roles,
+            @Param("limit") int limit);
 }

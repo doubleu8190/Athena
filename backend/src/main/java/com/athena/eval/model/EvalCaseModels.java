@@ -9,6 +9,7 @@ import java.util.Map;
 
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.enums.EvalApprovalAction;
+import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.enums.EvalGraderType;
@@ -53,6 +54,8 @@ public final class EvalCaseModels {
             String title,
             String category,
             EvalCaseSeverity severity,
+            EvalCaseKind caseKind,
+            String checkpointSnapshotId,
             @Valid ContextSetup contextSetup,
             List<@Valid EvalTurn> turns,
             List<@Valid ToolMockRule> toolMocks,
@@ -65,13 +68,43 @@ public final class EvalCaseModels {
                 null,
                 null,
                 null,
+                EvalCaseKind.CONVERSATION,
+                null,
                 ContextSetup.EMPTY,
                 List.of(),
                 List.of(),
                 ApprovalPolicy.EMPTY,
                 List.of());
 
+        public EvalCasePayload(
+                String caseId,
+                String caseKey,
+                String title,
+                String category,
+                EvalCaseSeverity severity,
+                ContextSetup contextSetup,
+                List<EvalTurn> turns,
+                List<ToolMockRule> toolMocks,
+                ApprovalPolicy approvalPolicy,
+                List<GraderSpec> graders) {
+            this(
+                    caseId,
+                    caseKey,
+                    title,
+                    category,
+                    severity,
+                    EvalCaseKind.CONVERSATION,
+                    null,
+                    contextSetup,
+                    turns,
+                    toolMocks,
+                    approvalPolicy,
+                    graders);
+        }
+
         public EvalCasePayload {
+            caseKind = caseKind != null ? caseKind : EvalCaseKind.CONVERSATION;
+            checkpointSnapshotId = normalizeBlank(checkpointSnapshotId);
             contextSetup = contextSetup != null ? contextSetup : ContextSetup.EMPTY;
             turns = copyList(turns);
             toolMocks = copyList(toolMocks);
@@ -86,6 +119,8 @@ public final class EvalCaseModels {
                     draft.getTitle(),
                     draft.getCategory(),
                     draft.getSeverity(),
+                    draft.getCaseKind(),
+                    draft.getCheckpointSnapshotId(),
                     draft.getContextSetup(),
                     draft.getTurns(),
                     draft.getToolMocks(),
@@ -307,7 +342,31 @@ public final class EvalCaseModels {
             String modelProfileId,
             String rubric,
             String referenceAnswer,
-            @DecimalMin("0.0") @DecimalMax("1.0") Double passThreshold) {
+            @DecimalMin("0.0") @DecimalMax("1.0") Double passThreshold,
+            Boolean includeTrajectory) {
+
+        public GraderSpec(
+                EvalGraderType type,
+                String name,
+                Double weight,
+                EvalGraderRule rule,
+                Map<String, Object> params,
+                String modelProfileId,
+                String rubric,
+                String referenceAnswer,
+                Double passThreshold) {
+            this(
+                    type,
+                    name,
+                    weight,
+                    rule,
+                    params,
+                    modelProfileId,
+                    rubric,
+                    referenceAnswer,
+                    passThreshold,
+                    null);
+        }
 
         public GraderSpec {
             type = type != null ? type : EvalGraderType.RULE;
@@ -320,6 +379,10 @@ public final class EvalCaseModels {
 
         public boolean isLlmJudge() {
             return type == EvalGraderType.LLM_JUDGE;
+        }
+
+        public boolean shouldIncludeTrajectory() {
+            return Boolean.TRUE.equals(includeTrajectory);
         }
 
         public String effectiveName(int index) {
@@ -340,7 +403,7 @@ public final class EvalCaseModels {
         }
 
         public static GraderSpec rule(String name, EvalGraderRule rule, Map<String, Object> params) {
-            return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null);
+            return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null, null);
         }
     }
 

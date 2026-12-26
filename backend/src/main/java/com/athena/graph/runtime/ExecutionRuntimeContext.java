@@ -23,7 +23,8 @@ public record ExecutionRuntimeContext(
         CapabilityPolicy rootPolicy,
         StepTelemetryCollector telemetryCollector,
         String sessionId,
-        String rootGraphVersionId) {
+        String rootGraphVersionId,
+        IdempotencyScope idempotencyScope) {
 
     public ExecutionRuntimeContext {
         Objects.requireNonNull(runId, "runId");
@@ -38,6 +39,44 @@ public record ExecutionRuntimeContext(
         telemetryCollector = telemetryCollector == null
                 ? new StepTelemetryCollector()
                 : telemetryCollector;
+        idempotencyScope = idempotencyScope == null
+                ? IdempotencyScope.root(threadId, runId)
+                : idempotencyScope;
+    }
+
+    public ExecutionRuntimeContext(
+            String runId,
+            String threadId,
+            String branchId,
+            String workerId,
+            long executionEpoch,
+            CancellationToken cancellationToken,
+            GraphStreamSink streamSink,
+            Instant deadlineAt,
+            GraphStore graphStore,
+            StoreAccessContext storeAccessContext,
+            GraphArtifactStore artifactStore,
+            CapabilityPolicy rootPolicy,
+            StepTelemetryCollector telemetryCollector,
+            String sessionId,
+            String rootGraphVersionId) {
+        this(
+                runId,
+                threadId,
+                branchId,
+                workerId,
+                executionEpoch,
+                cancellationToken,
+                streamSink,
+                deadlineAt,
+                graphStore,
+                storeAccessContext,
+                artifactStore,
+                rootPolicy,
+                telemetryCollector,
+                sessionId,
+                rootGraphVersionId,
+                null);
     }
 
     public ExecutionRuntimeContext(

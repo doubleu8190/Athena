@@ -76,6 +76,7 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("item_ref", idKey);
             payload.put("namespace_path", namespacePath);
+            payload.put("namespace_prefixes", expandNamespacePrefixes(namespacePath));
             payload.put("item_key", itemKey);
             payload.put("index_text", indexText);
 
@@ -114,10 +115,8 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             initialize();
             String indexQuery = tokenizeForQuery(query);
             Map<String, Object> filter = Map.of(
-                    "should",
-                    List.of(
-                            Map.of("key", "namespace_path", "match", Map.of("value", namespacePrefix)),
-                            Map.of("key", "namespace_path", "match", Map.of("text", namespacePrefix + "/"))));
+                    "must",
+                    List.of(Map.of("key", "namespace_prefixes", "match", Map.of("value", namespacePrefix))));
             int branchLimit = Math.max(topK * 2, 12);
             List<Map<String, Object>> branches = new ArrayList<>();
             if (!indexQuery.isBlank()) {
@@ -176,6 +175,7 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             }
             rest.ensureCollectionExists(SEARCH_TIMEOUT_MS);
             rest.createPayloadIndex("namespace_path", "keyword", SEARCH_TIMEOUT_MS);
+            rest.createPayloadIndex("namespace_prefixes", "keyword", SEARCH_TIMEOUT_MS);
             rest.createPayloadIndex("item_key", "keyword", SEARCH_TIMEOUT_MS);
             rest.createPayloadIndex("item_ref", "keyword", SEARCH_TIMEOUT_MS);
             rest.createBm25TextIndex(2048, SEARCH_TIMEOUT_MS);
@@ -183,6 +183,26 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
         } finally {
             initLock.unlock();
         }
+    }
+
+    public static List<String> expandNamespacePrefixes(String namespacePath) {
+        if (namespacePath == null || namespacePath.isBlank()) {
+            return List.of();
+        }
+        String[] segments = namespacePath.split("/");
+        List<String> prefixes = new ArrayList<>(segments.length);
+        StringBuilder current = new StringBuilder();
+        for (String seg : segments) {
+            if (seg.isBlank()) {
+                continue;
+            }
+            if (!current.isEmpty()) {
+                current.append('/');
+            }
+            current.append(seg);
+            prefixes.add(current.toString());
+        }
+        return prefixes;
     }
 
     private String tokenizeForDocument(String raw) {

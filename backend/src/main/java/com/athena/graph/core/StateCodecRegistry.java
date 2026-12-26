@@ -7,7 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -17,11 +17,25 @@ public final class StateCodecRegistry {
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<StateUpcaster>> upcasters = new ConcurrentHashMap<>();
     private final ObjectMapper mapper = JacksonConfig.sharedJsonMapper();
 
+    public StateCodecRegistry() {
+        this(List.of());
+    }
+
+    @Autowired(required = false)
+    public StateCodecRegistry(List<StateUpcaster> initialUpcasters) {
+        if (initialUpcasters != null) {
+            initialUpcasters.forEach(this::registerUpcaster);
+        }
+    }
+
     public void registerCodec(StateCodec<?> codec) {
         codecs.put(codec.codecId(), codec);
     }
 
     public void registerUpcaster(StateUpcaster upcaster) {
+        if (upcaster == null) {
+            return;
+        }
         upcasters
                 .computeIfAbsent(upcaster.codecId(), ignored -> new CopyOnWriteArrayList<>())
                 .add(upcaster);
@@ -36,7 +50,7 @@ public final class StateCodecRegistry {
     public <T> T decode(String codecId, int sourceSchemaVersion, byte[] rawBytes, Channel<T, ?> channel) {
         StateCodec<T> codec = resolveCodec(channel, codecId);
         byte[] upgraded = applyUpcasters(codecId, sourceSchemaVersion, codec.schemaVersion(), rawBytes);
-        return codec.decode(upgraded, sourceSchemaVersion);
+        return codec.decode(upgraded, codec.schemaVersion());
     }
 
     @SuppressWarnings("unchecked")
@@ -70,12 +84,31 @@ public final class StateCodecRegistry {
 
     private byte[] applyUpcasters(
             String codecId, int sourceVersion, int targetVersion, byte[] rawBytes) {
-        if (sourceVersion >= targetVersion) {
+        if (sourceVersion < 1) {
+            throw new GraphCheckpointException(
+                    "Invalid source schema version " + sourceVersion + " for codec '" + codecId + "'");
+        }
+        if (sourceVersion > targetVersion) {
+            throw new GraphCheckpointException(
+                    "Incompatible schema version for codec '"
+                            + codecId
+                            + "': source v"
+                            + sourceVersion
+                            + " > target v"
+                            + targetVersion);
+        }
+        if (sourceVersion == targetVersion) {
             return rawBytes;
         }
         List<StateUpcaster> chain = upcasters.get(codecId);
         if (chain == null || chain.isEmpty()) {
-            return rawBytes;
+            throw new GraphCheckpointException(
+                    "Missing upcaster chain for codec '"
+                            + codecId
+                            + "' from v"
+                            + sourceVersion
+                            + " to v"
+                            + targetVersion);
         }
         byte[] current = rawBytes;
         int currentVersion = sourceVersion;

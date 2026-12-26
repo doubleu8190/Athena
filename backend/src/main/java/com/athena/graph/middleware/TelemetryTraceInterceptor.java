@@ -2,6 +2,7 @@ package com.athena.graph.middleware;
 
 import com.athena.graph.core.GraphCancelledException;
 import com.athena.graph.core.GraphExecutionException;
+import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.core.InterruptSignal;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeOutcome;
@@ -37,6 +38,10 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
                     nodeId,
                     Map.of("duration_ms", durationMs, "status", status));
             return outcome;
+        } catch (GraphShutdownException e) {
+            long durationMs = elapsedMs(startNs);
+            recordMetric(ctx, nodeId, durationMs, "INTERRUPTED", "worker_shutdown");
+            throw e;
         } catch (GraphCancelledException e) {
             long durationMs = elapsedMs(startNs);
             recordMetric(ctx, nodeId, durationMs, "CANCELLED", "run_cancelled");

@@ -135,6 +135,12 @@ final class McpModernProtocolSupport {
                         headers.set(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
                         headers.set(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
                     }
+                    String idemKey = reactorCtx.getOrDefault(
+                            McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY,
+                            McpIdentitySigner.currentIdempotencyKey());
+                    if (idemKey != null && !idemKey.isBlank()) {
+                        headers.set(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
+                    }
                     return Mono.empty();
                 }));
         return builder.build();
@@ -211,6 +217,7 @@ final class McpModernProtocolSupport {
             long deadlineNanos) {
         Duration remaining = remainingTimeout(deadlineNanos, false);
         String operatorId = McpIdentitySigner.currentOperatorId();
+        String idempotencyKey = McpIdentitySigner.currentIdempotencyKey();
         Mono<McpSchema.CallToolOutcome> callMono = client.tool(remoteName)
                 .arguments(arguments)
                 .roundTimeout(remaining)
@@ -219,6 +226,10 @@ final class McpModernProtocolSupport {
         if (operatorId != null && !operatorId.isBlank()) {
             callMono = callMono.contextWrite(
                     ctx -> ctx.put(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId));
+        }
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            callMono = callMono.contextWrite(
+                    ctx -> ctx.put(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY, idempotencyKey));
         }
         McpSchema.CallToolOutcome outcome = awaitWithinDeadline(callMono, deadlineNanos, false);
         if (outcome instanceof McpSchema.CallToolResult result) {

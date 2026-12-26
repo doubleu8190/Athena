@@ -351,6 +351,30 @@ public class McpTransportClient {
             boolean allowOperationRetry,
             String operatorId,
             ExecutionControl control) {
+        return callTool(
+                serverId,
+                config,
+                secrets,
+                remoteName,
+                arguments,
+                timeout,
+                allowOperationRetry,
+                operatorId,
+                null,
+                control);
+    }
+
+    public JsonNode callTool(
+            String serverId,
+            McpServerConfig config,
+            Map<String, String> secrets,
+            String remoteName,
+            Map<String, Object> arguments,
+            Duration timeout,
+            boolean allowOperationRetry,
+            String operatorId,
+            String idempotencyKey,
+            ExecutionControl control) {
         ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
         if (effectiveControl.isCancelled()) {
             throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "mcp_tool_cancelled");
@@ -358,7 +382,9 @@ public class McpTransportClient {
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
         try (AutoCloseable controlScope = McpAwaitSupport.bindScope(effectiveControl);
-                McpIdentitySigner.ScopedOperator ignored = McpIdentitySigner.bindOperator(operatorId)) {
+                McpIdentitySigner.ScopedOperator ignoredOp = McpIdentitySigner.bindOperator(operatorId);
+                McpIdentitySigner.ScopedIdempotencyKey ignoredIdem =
+                        McpIdentitySigner.bindIdempotencyKey(idempotencyKey)) {
             return withPooledClient(
                     serverId,
                     config,
@@ -530,20 +556,36 @@ public class McpTransportClient {
                             req.setHeader(k, v);
                         }
                     });
-                    Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
-                    String opId = (ctxOp instanceof String s && !s.isBlank())
-                            ? s.trim()
-                            : McpIdentitySigner.currentOperatorId();
-                    if (opId != null && signingSecret != null) {
-                        String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
-                        McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
-                                signingSecret, opId, method, routePath, java.time.Instant.now());
-                        req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
-                        req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
-                        req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
-                    }
+                    applyClassicIdentityHeaders(req, method, endpointUri, signingSecret, ctx);
                 });
         return builder.build();
+    }
+
+    private static void applyClassicIdentityHeaders(
+            java.net.http.HttpRequest.Builder req,
+            String method,
+            URI endpointUri,
+            String signingSecret,
+            io.modelcontextprotocol.common.McpTransportContext ctx) {
+        Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
+        String opId = (ctxOp instanceof String s && !s.isBlank())
+                ? s.trim()
+                : McpIdentitySigner.currentOperatorId();
+        if (opId != null && signingSecret != null) {
+            String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
+            McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
+                    signingSecret, opId, method, routePath, java.time.Instant.now());
+            req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
+            req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
+            req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
+        }
+        Object ctxIdem = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY) : null;
+        String idemKey = (ctxIdem instanceof String s && !s.isBlank())
+                ? s.trim()
+                : McpIdentitySigner.currentIdempotencyKey();
+        if (idemKey != null && !idemKey.isBlank()) {
+            req.setHeader(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
+        }
     }
 
     private McpClientTransport buildStdioTransport(
@@ -1389,13 +1431,20 @@ public class McpTransportClient {
                     .arguments(arguments)
                     .build();
             String operatorId = McpIdentitySigner.currentOperatorId();
+            String idempotencyKey = McpIdentitySigner.currentIdempotencyKey();
             reactor.core.publisher.Mono<McpSchema.CallToolResult> callMono = built.client().callTool(request);
+            Map<String, Object> transportCtx = new java.util.LinkedHashMap<>();
             if (operatorId != null && !operatorId.isBlank()) {
+                transportCtx.put(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId);
+            }
+            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                transportCtx.put(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY, idempotencyKey);
+            }
+            if (!transportCtx.isEmpty()) {
                 callMono = callMono.contextWrite(
                         ctx -> ctx.put(
                                 io.modelcontextprotocol.common.McpTransportContext.KEY,
-                                io.modelcontextprotocol.common.McpTransportContext.create(
-                                        Map.of(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId))));
+                                io.modelcontextprotocol.common.McpTransportContext.create(transportCtx)));
             }
             McpSchema.CallToolResult result = awaitWithinDeadline(callMono, deadlineNanos, false);
             if (result == null) {

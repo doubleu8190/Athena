@@ -1,3 +1,4 @@
+import { apiJson } from "../../shared/api/client";
 import { newRequestId } from "../../shared/lib/requestId";
 import type {
   ApprovalDecisionRequest,
@@ -43,7 +44,7 @@ export async function getApprovalTicket(
   return readJson<ApprovalTicketDetail>(resp);
 }
 
-export async function submitApprovalDecision(
+export function submitApprovalDecision(
   ticketId: string,
   body: Omit<ApprovalDecisionRequest, "request_id"> & { request_id?: string },
 ): Promise<ApprovalDecisionResponse> {
@@ -55,14 +56,11 @@ export async function submitApprovalDecision(
     comment: body.comment,
     answer: body.answer,
   };
-  const resp = await fetch(
-    `${API_BASE}/${encodeURIComponent(ticketId)}/decision`,
+  return apiJson<ApprovalDecisionResponse>(
+    `/approvals/${encodeURIComponent(ticketId)}/decision`,
     {
-      body: JSON.stringify(payload),
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
+      body: payload,
       method: "POST",
     },
   );
-  return readJson<ApprovalDecisionResponse>(resp);
 }

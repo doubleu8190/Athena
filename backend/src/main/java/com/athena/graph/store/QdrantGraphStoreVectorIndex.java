@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 import okhttp3.OkHttpClient;
 import org.slf4j.Logger;
@@ -21,12 +22,28 @@ import org.springframework.stereotype.Component;
 @Component
 public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
 
-    private static final Logger log = LoggerFactory.getLogger(QdrantGraphStoreVectorIndex.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(QdrantGraphStoreVectorIndex.class);
+
     private static final String POINT_ID_NAMESPACE = "athena:graph_store:";
     private static final String KEY_SEPARATOR = "|";
-    private static final long SEARCH_TIMEOUT_MS = 2000L;
+    private static final String REST_LOG_PREFIX = "qdrant_graph_store";
+    private static final String UPSERT_POINTS_PATH = "/points?wait=true";
+    private static final String DELETE_POINTS_PATH = "/points/delete?wait=true";
 
-    private final QdrantRestSupport rest;
+    private static final String VECTOR_DENSE = "dense";
+    private static final String FIELD_ITEM_REF = "item_ref";
+    private static final String FIELD_NAMESPACE_PATH = "namespace_path";
+    private static final String FIELD_NAMESPACE_PREFIXES = "namespace_prefixes";
+    private static final String FIELD_ITEM_KEY = "item_key";
+    private static final String FIELD_INDEX_TEXT = "index_text";
+    private static final String INDEX_TYPE_KEYWORD = "keyword";
+
+    private static final long SEARCH_TIMEOUT_MS = 2000L;
+    private static final int BRANCH_LIMIT_MULTIPLIER = 2;
+    private static final int MIN_BRANCH_LIMIT = 12;
+    private static final int BM25_MAX_TOKENS = 2048;
+
+    private final QdrantRestSupport restClient;
     private final TextEmbeddingPort embeddingPort;
     private final SearchTextTokenizer tokenizer;
     private final ReentrantLock initLock = new ReentrantLock();
@@ -39,14 +56,14 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             OkHttpClient http,
             TextEmbeddingPort embeddingPort,
             SearchTextTokenizer tokenizer) {
-        this.rest = new QdrantRestSupport(
+        this.restClient = new QdrantRestSupport(
                 qdrantProperties.url(),
                 qdrantProperties.graphStoreCollection(),
                 qdrantProperties.apiKey(),
                 embeddingProperties.dimensions(),
                 qdrantProperties.timeoutSeconds(),
                 http,
-                "qdrant_graph_store",
+                REST_LOG_PREFIX,
                 (code, cause) -> cause == null
                         ? new QdrantRestSupport.QdrantRestException(code)
                         : new QdrantRestSupport.QdrantRestException(code, cause));
@@ -56,109 +73,146 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
 
     @Override
     public String upsert(String namespacePath, String itemKey, String searchText) {
-        if (namespacePath == null || itemKey == null || namespacePath.isBlank() || itemKey.isBlank()) {
+        if (hasInvalidItemKey(namespacePath, itemKey)) {
             return null;
         }
         try {
             initialize();
-            String idKey = namespacePath + KEY_SEPARATOR + itemKey;
-            String pointId = QdrantRestSupport.pointId(POINT_ID_NAMESPACE, idKey);
-            String indexText = tokenizeForDocument(searchText);
-            Map<String, Object> vector = new LinkedHashMap<>();
-            if (searchText != null && !searchText.isBlank()) {
-                List<float[]> vectors = embeddingPort.embed(List.of(searchText), SEARCH_TIMEOUT_MS);
-                if (vectors != null && !vectors.isEmpty() && vectors.getFirst() != null) {
-                    rest.validateVector(vectors.getFirst());
-                    vector.put("dense", vectors.getFirst());
-                }
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("item_ref", idKey);
-            payload.put("namespace_path", namespacePath);
-            payload.put("namespace_prefixes", expandNamespacePrefixes(namespacePath));
-            payload.put("item_key", itemKey);
-            payload.put("index_text", indexText);
+            String itemRef = namespacePath + KEY_SEPARATOR + itemKey;
+            String pointId = QdrantRestSupport.pointId(POINT_ID_NAMESPACE, itemRef);
 
-            Map<String, Object> point = Map.of("id", pointId, "vector", vector, "payload", payload);
-            rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", List.of(point)), false, 0));
+            Map<String, Object> vectors = new LinkedHashMap<>();
+            embedSingleVector(searchText).ifPresent(vector -> vectors.put(VECTOR_DENSE, vector));
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put(FIELD_ITEM_REF, itemRef);
+            payload.put(FIELD_NAMESPACE_PATH, namespacePath);
+            payload.put(FIELD_NAMESPACE_PREFIXES, expandNamespacePrefixes(namespacePath));
+            payload.put(FIELD_ITEM_KEY, itemKey);
+            payload.put(FIELD_INDEX_TEXT, tokenizeForDocument(searchText));
+
+            Map<String, Object> point = Map.of("id", pointId, "vector", vectors, "payload", payload);
+            restClient.completed(
+                    restClient.request("PUT", UPSERT_POINTS_PATH, Map.of("points", List.of(point)), false, 0));
             return pointId;
-        } catch (Exception e) {
-            log.warn("graph_store_vector_upsert_degraded ns={} key={} err={}", namespacePath, itemKey, e.getMessage());
+        } catch (Exception exception) {
+            LOGGER.warn("graph_store_vector_upsert_degraded ns={} key={}", namespacePath, itemKey, exception);
             return null;
         }
     }
 
     @Override
     public void delete(String namespacePath, String itemKey) {
-        if (namespacePath == null || itemKey == null || namespacePath.isBlank() || itemKey.isBlank()) {
+        if (hasInvalidItemKey(namespacePath, itemKey)) {
             return;
         }
         try {
             String pointId = QdrantRestSupport.pointId(POINT_ID_NAMESPACE, namespacePath + KEY_SEPARATOR + itemKey);
-            JsonNode result = rest.request(
-                    "POST", "/points/delete?wait=true", Map.of("points", List.of(pointId)), true, 0);
+            JsonNode result = restClient.request(
+                    "POST", DELETE_POINTS_PATH, Map.of("points", List.of(pointId)), true, 0);
             if (result != null) {
-                rest.completed(result);
+                restClient.completed(result);
             }
-        } catch (Exception e) {
-            log.warn("graph_store_vector_delete_degraded ns={} key={} err={}", namespacePath, itemKey, e.getMessage());
+        } catch (Exception exception) {
+            LOGGER.warn("graph_store_vector_delete_degraded ns={} key={}", namespacePath, itemKey, exception);
         }
     }
 
     @Override
     public List<ScoredRef> search(String namespacePrefix, String query, int topK) {
-        if (namespacePrefix == null || query == null || query.isBlank() || topK <= 0) {
+        if (namespacePrefix == null || isBlank(query) || topK <= 0) {
             return List.of();
         }
         try {
             initialize();
-            String indexQuery = tokenizeForQuery(query);
-            Map<String, Object> filter = Map.of(
-                    "must",
-                    List.of(Map.of("key", "namespace_prefixes", "match", Map.of("value", namespacePrefix))));
-            int branchLimit = Math.max(topK * 2, 12);
-            List<Map<String, Object>> branches = new ArrayList<>();
-            if (!indexQuery.isBlank()) {
-                branches.add(Map.of(
-                        "query", Map.of("text", indexQuery),
-                        "using", "index_text",
-                        "filter", filter,
-                        "limit", branchLimit));
-            }
-            List<float[]> vectors = embeddingPort.embed(List.of(query), SEARCH_TIMEOUT_MS);
-            if (vectors != null && !vectors.isEmpty() && vectors.getFirst() != null) {
-                rest.validateVector(vectors.getFirst());
-                branches.add(Map.of(
-                        "query", vectors.getFirst(),
-                        "using", "dense",
-                        "filter", filter,
-                        "limit", branchLimit));
-            }
-            List<ScoredPoint> points = rest.queryPoints(branches, topK, "item_ref", SEARCH_TIMEOUT_MS);
+            int branchLimit = Math.max(topK * BRANCH_LIMIT_MULTIPLIER, MIN_BRANCH_LIMIT);
+            List<Map<String, Object>> branches = buildSearchBranches(namespacePrefix, query, branchLimit);
+            List<ScoredPoint> points = restClient.queryPoints(branches, topK, FIELD_ITEM_REF, SEARCH_TIMEOUT_MS);
             return points.stream()
-                    .map(p -> toScoredRef(namespacePrefix, p))
-                    .filter(ref -> ref != null)
+                    .flatMap(point -> toScoredRef(namespacePrefix, point).stream())
                     .toList();
-        } catch (Exception e) {
-            log.warn("graph_store_vector_search_degraded prefix={} err={}", namespacePrefix, e.getMessage());
+        } catch (Exception exception) {
+            LOGGER.warn("graph_store_vector_search_degraded prefix={}", namespacePrefix, exception);
             return List.of();
         }
     }
 
-    private ScoredRef toScoredRef(String namespacePrefix, ScoredPoint point) {
+    public static List<String> expandNamespacePrefixes(String namespacePath) {
+        if (isBlank(namespacePath)) {
+            return List.of();
+        }
+        String[] segments = namespacePath.split("/");
+        List<String> prefixes = new ArrayList<>(segments.length);
+        StringBuilder currentPrefix = new StringBuilder();
+        for (String segment : segments) {
+            if (segment.isBlank()) {
+                continue;
+            }
+            if (!currentPrefix.isEmpty()) {
+                currentPrefix.append('/');
+            }
+            currentPrefix.append(segment);
+            prefixes.add(currentPrefix.toString());
+        }
+        return prefixes;
+    }
+
+    private List<Map<String, Object>> buildSearchBranches(
+            String namespacePrefix, String query, int branchLimit) {
+        Map<String, Object> filter = buildNamespaceFilter(namespacePrefix);
+        List<Map<String, Object>> branches = new ArrayList<>();
+
+        String indexQuery = tokenizeForQuery(query);
+        if (!indexQuery.isBlank()) {
+            branches.add(Map.of(
+                    "query", Map.of("text", indexQuery),
+                    "using", FIELD_INDEX_TEXT,
+                    "filter", filter,
+                    "limit", branchLimit));
+        }
+        embedSingleVector(query).ifPresent(vector -> branches.add(Map.of(
+                "query", vector,
+                "using", VECTOR_DENSE,
+                "filter", filter,
+                "limit", branchLimit)));
+        return branches;
+    }
+
+    private static Map<String, Object> buildNamespaceFilter(String namespacePrefix) {
+        return Map.of(
+                "must",
+                List.of(Map.of(
+                        "key", FIELD_NAMESPACE_PREFIXES,
+                        "match", Map.of("value", namespacePrefix))));
+    }
+
+    private Optional<float[]> embedSingleVector(String text) {
+        if (isBlank(text)) {
+            return Optional.empty();
+        }
+        List<float[]> vectors = embeddingPort.embed(List.of(text), SEARCH_TIMEOUT_MS);
+        if (vectors == null || vectors.isEmpty() || vectors.getFirst() == null) {
+            return Optional.empty();
+        }
+        float[] vector = vectors.getFirst();
+        restClient.validateVector(vector);
+        return Optional.of(vector);
+    }
+
+    private Optional<ScoredRef> toScoredRef(String namespacePrefix, ScoredPoint point) {
         if (point == null || point.id() == null) {
-            return null;
+            return Optional.empty();
         }
-        int sep = point.id().lastIndexOf(KEY_SEPARATOR);
-        if (sep <= 0 || sep >= point.id().length() - 1) {
-            return null;
+        int separatorIndex = point.id().lastIndexOf(KEY_SEPARATOR);
+        if (separatorIndex <= 0 || separatorIndex >= point.id().length() - 1) {
+            return Optional.empty();
         }
-        String ns = point.id().substring(0, sep);
-        if (!ns.equals(namespacePrefix) && !ns.startsWith(namespacePrefix + "/")) {
-            return null;
+        String namespacePath = point.id().substring(0, separatorIndex);
+        if (!namespacePath.equals(namespacePrefix) && !namespacePath.startsWith(namespacePrefix + "/")) {
+            return Optional.empty();
         }
-        String key = point.id().substring(sep + 1);
-        return new ScoredRef(ns, key, point.score());
+        String itemKey = point.id().substring(separatorIndex + 1);
+        return Optional.of(new ScoredRef(namespacePath, itemKey, point.score()));
     }
 
     private void initialize() {
@@ -170,49 +224,31 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
             if (initialized) {
                 return;
             }
-            rest.ensureCollectionExists(SEARCH_TIMEOUT_MS);
-            rest.createPayloadIndex("namespace_path", "keyword", SEARCH_TIMEOUT_MS);
-            rest.createPayloadIndex("namespace_prefixes", "keyword", SEARCH_TIMEOUT_MS);
-            rest.createPayloadIndex("item_key", "keyword", SEARCH_TIMEOUT_MS);
-            rest.createPayloadIndex("item_ref", "keyword", SEARCH_TIMEOUT_MS);
-            rest.createBm25TextIndex(2048, SEARCH_TIMEOUT_MS);
+            restClient.ensureCollectionExists(SEARCH_TIMEOUT_MS);
+            restClient.createPayloadIndex(FIELD_NAMESPACE_PATH, INDEX_TYPE_KEYWORD, SEARCH_TIMEOUT_MS);
+            restClient.createPayloadIndex(FIELD_NAMESPACE_PREFIXES, INDEX_TYPE_KEYWORD, SEARCH_TIMEOUT_MS);
+            restClient.createPayloadIndex(FIELD_ITEM_KEY, INDEX_TYPE_KEYWORD, SEARCH_TIMEOUT_MS);
+            restClient.createPayloadIndex(FIELD_ITEM_REF, INDEX_TYPE_KEYWORD, SEARCH_TIMEOUT_MS);
+            restClient.createBm25TextIndex(BM25_MAX_TOKENS, SEARCH_TIMEOUT_MS);
             initialized = true;
         } finally {
             initLock.unlock();
         }
     }
 
-    public static List<String> expandNamespacePrefixes(String namespacePath) {
-        if (namespacePath == null || namespacePath.isBlank()) {
-            return List.of();
-        }
-        String[] segments = namespacePath.split("/");
-        List<String> prefixes = new ArrayList<>(segments.length);
-        StringBuilder current = new StringBuilder();
-        for (String seg : segments) {
-            if (seg.isBlank()) {
-                continue;
-            }
-            if (!current.isEmpty()) {
-                current.append('/');
-            }
-            current.append(seg);
-            prefixes.add(current.toString());
-        }
-        return prefixes;
+    private String tokenizeForDocument(String text) {
+        return isBlank(text) ? "" : tokenizer.buildSearchDocumentText(text);
     }
 
-    private String tokenizeForDocument(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        return tokenizer.buildSearchDocumentText(raw);
+    private String tokenizeForQuery(String text) {
+        return isBlank(text) ? "" : tokenizer.buildQueryText(tokenizer.tokenize(text));
     }
 
-    private String tokenizeForQuery(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        return tokenizer.buildQueryText(tokenizer.tokenize(raw));
+    private static boolean hasInvalidItemKey(String namespacePath, String itemKey) {
+        return isBlank(namespacePath) || isBlank(itemKey);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

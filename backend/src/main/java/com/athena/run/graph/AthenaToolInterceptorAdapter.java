@@ -1,12 +1,13 @@
 package com.athena.run.graph;
 
 import com.athena.common.Hashes;
-import com.athena.config.JacksonConfig;
-import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.common.execution.ExecutionControl;
 import com.athena.common.policy.ApprovalConditionEvaluator;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.graph.declarative.CelApprovalConditionEvaluator;
+import com.athena.config.JacksonConfig;
+import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.declarative.CelApprovalConditionEvaluator;
 import com.athena.graph.middleware.tool.ArtifactOffloadInterceptor;
 import com.athena.graph.middleware.tool.CircuitBreakerInterceptor;
 import com.athena.graph.middleware.tool.IdentityParamBindingInterceptor.BoundArguments;
@@ -18,6 +19,8 @@ import com.athena.graph.middleware.tool.ToolExecutionPort;
 import com.athena.graph.middleware.tool.ToolInterceptorChain;
 import com.athena.graph.middleware.tool.ToolInvocation;
 import com.athena.graph.middleware.tool.ToolInvocationResult;
+import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.llm.client.LlmToolCall;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
 import com.athena.tool.runtime.McpIdentityArgumentBinder.BindResult;
@@ -32,12 +35,19 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import org.springframework.lang.Nullable;
 
 public final class AthenaToolInterceptorAdapter {
+
+    private static final String TOOL_SANDBOX_EXECUTE = "sandbox_execute";
+    private static final String ARG_SCRIPT = "script";
+    private static final String META_SCRIPT_SHA256 = "script_sha256";
+    private static final String TOOL_KIND_MCP = "mcp";
+    private static final String TOOL_KIND_BUILTIN = "builtin";
+    private static final String DEFAULT_SIDE_EFFECT_LEVEL = "read";
 
     private final ToolExecutionBridge toolBridge;
     private final McpIdentityArgumentBinder identityBinder;
@@ -86,77 +96,92 @@ public final class AthenaToolInterceptorAdapter {
             int seq,
             CapabilityPolicy effectivePolicy,
             NodeContext context) {
-        ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
-        Optional<ToolDescriptor> descOpt = toolBridge != null
-                ? toolBridge.findDescriptor(runView, call.name(), effectiveOptions)
-                : Optional.empty();
+        ToolDescriptor descriptor = findDescriptor(runView, call.name(), options);
         Map<String, Object> args = fromJson(call.argumentsJson());
-        String toolId = descOpt.map(ToolDescriptor::toolId).orElse(call.name());
-        String serverId = descOpt.map(ToolDescriptor::serverId).orElse(null);
-        String toolKind = serverId != null && !serverId.isBlank() ? "mcp" : "builtin";
-        Set<String> tags = descOpt.map(ToolDescriptor::tags).orElse(Set.of());
-        String sideEffectLevel = descOpt.map(ToolDescriptor::sideEffectLevel).orElse("read");
-        boolean requiresApproval = descOpt.map(ToolDescriptor::requiresApproval).orElse(false);
-        boolean approvalWorkflowAccess = descOpt.map(ToolDescriptor::approvalWorkflowAccess).orElse(false);
-        Map<String, Object> inputSchema = descOpt.map(ToolDescriptor::inputSchema).orElse(Map.of());
+        Map<String, Object> approvalMetadata = buildApprovalMetadata(call.name(), args);
+        return toInitialInvocation(call, seq, descriptor, args, approvalMetadata, effectivePolicy, context);
+    }
 
-        Map<String, Object> approvalMetadata = new LinkedHashMap<>();
-        if ("sandbox_execute".equals(call.name()) && args.get("script") instanceof String script) {
-            approvalMetadata.put(
-                    "script_sha256",
-                    Hashes.sha256Hex(script.getBytes(StandardCharsets.UTF_8)));
+    @Nullable
+    private ToolDescriptor findDescriptor(ToolRunView runView, String toolName, @Nullable ToolOptions options) {
+        if (toolBridge == null) {
+            return null;
         }
+        ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
+        return toolBridge.findDescriptor(runView, toolName, effectiveOptions).orElse(null);
+    }
 
-        return new ToolInvocation(
-                toolId,
-                call.name(),
-                call.id(),
-                toolKind,
-                seq,
-                serverId,
-                tags,
-                sideEffectLevel,
-                requiresApproval,
-                approvalWorkflowAccess,
-                inputSchema,
-                args,
-                args,
-                approvalMetadata,
-                Set.of(),
-                false,
-                false,
-                null,
-                null,
-                effectivePolicy,
-                context,
-                seq,
-                null);
+    private static Map<String, Object> buildApprovalMetadata(String functionName, Map<String, Object> args) {
+        if (!TOOL_SANDBOX_EXECUTE.equals(functionName)) {
+            return Map.of();
+        }
+        if (!(args.get(ARG_SCRIPT) instanceof String script)) {
+            return Map.of();
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(META_SCRIPT_SHA256, Hashes.sha256Hex(script.getBytes(StandardCharsets.UTF_8)));
+        return metadata;
+    }
+
+    private static ToolInvocation toInitialInvocation(
+            LlmToolCall call,
+            int seq,
+            @Nullable ToolDescriptor descriptor,
+            Map<String, Object> args,
+            Map<String, Object> approvalMetadata,
+            CapabilityPolicy effectivePolicy,
+            NodeContext context) {
+        String serverId = descriptor != null ? descriptor.serverId() : null;
+        String toolKind = serverId != null && !serverId.isBlank() ? TOOL_KIND_MCP : TOOL_KIND_BUILTIN;
+        return ToolInvocation.builder()
+                .toolId(descriptor != null ? descriptor.toolId() : call.name())
+                .functionName(call.name())
+                .protocolToolCallId(call.id())
+                .toolKind(toolKind)
+                .ordinal(seq)
+                .serverId(serverId)
+                .tags(descriptor != null ? descriptor.tags() : Set.of())
+                .sideEffectLevel(descriptor != null ? descriptor.sideEffectLevel() : DEFAULT_SIDE_EFFECT_LEVEL)
+                .requiresApproval(descriptor != null && descriptor.requiresApproval())
+                .approvalWorkflowAccess(descriptor != null && descriptor.approvalWorkflowAccess())
+                .inputSchema(descriptor != null ? descriptor.inputSchema() : Map.of())
+                .arguments(args)
+                .proposedArguments(args)
+                .approvalMetadata(approvalMetadata)
+                .effectivePolicy(effectivePolicy)
+                .nodeContext(context)
+                .toolCallSeq(seq)
+                .build();
     }
 
     private BoundArguments bindIdentity(
             ToolRunView runView, ToolInvocation invocation, Set<String> lockedFields) {
-        Set<String> effectiveLocked = new java.util.LinkedHashSet<>();
+        Set<String> effectiveLocked = collectLockedFields(invocation, lockedFields);
+        if (identityBinder == null || runView == null) {
+            return BoundArguments.ok(invocation.arguments(), effectiveLocked);
+        }
+        String runId = invocation.nodeContext() != null ? invocation.nodeContext().runId() : "";
+        BindResult result = identityBinder.bindArgumentsJson(
+                runId,
+                runView.ownerId(),
+                invocation.toolId(),
+                invocation.inputSchema(),
+                toJson(invocation.arguments()));
+        if (!result.ok()) {
+            return BoundArguments.error(result.errorCode(), result.errorMessage());
+        }
+        return BoundArguments.ok(fromJson(result.effectiveArgumentsJson()), effectiveLocked);
+    }
+
+    private Set<String> collectLockedFields(ToolInvocation invocation, @Nullable Set<String> lockedFields) {
+        Set<String> effectiveLocked = new LinkedHashSet<>();
         if (lockedFields != null) {
             effectiveLocked.addAll(lockedFields);
         }
         if (identityBinder != null) {
             effectiveLocked.addAll(identityBinder.resolveLockedFields(invocation.inputSchema()));
         }
-        if (identityBinder == null || runView == null) {
-            return BoundArguments.ok(invocation.arguments(), Set.copyOf(effectiveLocked));
-        }
-        String rawJson = toJson(invocation.arguments());
-        BindResult result = identityBinder.bindArgumentsJson(
-                invocation.nodeContext() != null ? invocation.nodeContext().runId() : "",
-                runView.ownerId(),
-                invocation.toolId(),
-                invocation.inputSchema(),
-                rawJson);
-        if (!result.ok()) {
-            return BoundArguments.error(result.errorCode(), result.errorMessage());
-        }
-        Map<String, Object> boundMap = fromJson(result.effectiveArgumentsJson());
-        return BoundArguments.ok(boundMap, Set.copyOf(effectiveLocked));
+        return Set.copyOf(effectiveLocked);
     }
 
     private String validateSchema(Map<String, Object> arguments, Map<String, Object> schema) {
@@ -169,21 +194,11 @@ public final class AthenaToolInterceptorAdapter {
 
     private ToolInvocationResult executeViaBridge(
             ToolRunView runView, ToolOptions options, ToolInvocation invocation) {
-        String callId = invocation.protocolToolCallId() != null && !invocation.protocolToolCallId().isBlank()
-                ? invocation.protocolToolCallId()
-                : (invocation.nodeContext() != null
-                        ? invocation.nodeContext().taskId() + "_" + invocation.toolCallSeq()
-                        : "tc_" + invocation.toolCallSeq());
-        String idempotencyKey = invocation.nodeContext() != null
-                ? ToolEffectLedgerSupport.idempotencyKey(invocation.nodeContext(), invocation.toolCallSeq())
-                : callId;
-        com.athena.common.execution.ExecutionControl executionControl = com.athena.graph.runtime.ExecutionRuntimeScope
-                .currentOptional()
-                .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken).<com.athena.common.execution.ExecutionControl>map(
-                        token -> token)
-                .orElse(com.athena.common.execution.ExecutionControl.NONE);
+        NodeContext nodeContext = invocation.nodeContext();
+        String callId = resolveCallId(invocation, nodeContext);
+        String idempotencyKey = resolveIdempotencyKey(nodeContext, invocation.toolCallSeq(), callId);
         ToolExecutionContext context = new ToolExecutionContext(
-                invocation.nodeContext() != null ? invocation.nodeContext().runId() : "",
+                nodeContext != null ? nodeContext.runId() : "",
                 runView != null ? runView.sessionId() : "",
                 runView != null ? runView.ownerId() : "",
                 callId,
@@ -191,13 +206,37 @@ public final class AthenaToolInterceptorAdapter {
                 toJson(invocation.arguments()),
                 callId,
                 options != null ? options : ToolOptions.DEFAULT,
-                executionControl,
+                resolveExecutionControl(),
                 idempotencyKey);
         ToolExecutionResult res = toolBridge.executeToolCall(runView, context);
         if (res.success()) {
             return ToolInvocationResult.ok(res.outputText(), res.outcome());
         }
         return ToolInvocationResult.error(res.errorCode(), res.outputText());
+    }
+
+    private static String resolveCallId(ToolInvocation invocation, @Nullable NodeContext nodeContext) {
+        String protocolCallId = invocation.protocolToolCallId();
+        if (protocolCallId != null && !protocolCallId.isBlank()) {
+            return protocolCallId;
+        }
+        if (nodeContext != null) {
+            return nodeContext.taskId() + "_" + invocation.toolCallSeq();
+        }
+        return "tc_" + invocation.toolCallSeq();
+    }
+
+    private static String resolveIdempotencyKey(
+            @Nullable NodeContext nodeContext, int toolCallSeq, String fallbackCallId) {
+        return nodeContext != null
+                ? ToolEffectLedgerSupport.idempotencyKey(nodeContext, toolCallSeq)
+                : fallbackCallId;
+    }
+
+    private static ExecutionControl resolveExecutionControl() {
+        return ExecutionRuntimeScope.currentOptional()
+                .<ExecutionControl>map(ExecutionRuntimeContext::cancellationToken)
+                .orElse(ExecutionControl.NONE);
     }
 
     private static String toJson(Map<String, Object> map) {

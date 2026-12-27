@@ -195,4 +195,179 @@ public record ToolInvocation(
                 toolCallSeq,
                 state);
     }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public static final class Builder {
+
+        private String toolId;
+        private String functionName;
+        private String protocolToolCallId;
+        private String toolKind;
+        private long ordinal;
+        private boolean ordinalSet;
+        private String serverId;
+        private Set<String> tags = Set.of();
+        private String sideEffectLevel;
+        private boolean requiresApproval;
+        private boolean approvalWorkflowAccess;
+        private Map<String, Object> inputSchema = Map.of();
+        private Map<String, Object> arguments = Map.of();
+        private Map<String, Object> proposedArguments;
+        private Map<String, Object> approvalMetadata = Map.of();
+        private Set<String> lockedFields = Set.of();
+        private boolean approved;
+        private boolean resumedAfterEdit;
+        private String approvedBy;
+        private Instant approvedAt;
+        private CapabilityPolicy effectivePolicy;
+        private NodeContext nodeContext;
+        private int toolCallSeq;
+        private CircuitBreakerState circuitBreakerState;
+
+        public Builder toolId(String toolId) {
+            this.toolId = toolId;
+            return this;
+        }
+
+        public Builder functionName(String functionName) {
+            this.functionName = functionName;
+            return this;
+        }
+
+        public Builder protocolToolCallId(String protocolToolCallId) {
+            this.protocolToolCallId = protocolToolCallId;
+            return this;
+        }
+
+        public Builder toolKind(String toolKind) {
+            this.toolKind = toolKind;
+            return this;
+        }
+
+        public Builder ordinal(long ordinal) {
+            this.ordinal = ordinal;
+            this.ordinalSet = true;
+            return this;
+        }
+
+        public Builder serverId(String serverId) {
+            this.serverId = serverId;
+            return this;
+        }
+
+        public Builder tags(Set<String> tags) {
+            this.tags = tags;
+            return this;
+        }
+
+        public Builder sideEffectLevel(String sideEffectLevel) {
+            this.sideEffectLevel = sideEffectLevel;
+            return this;
+        }
+
+        public Builder requiresApproval(boolean requiresApproval) {
+            this.requiresApproval = requiresApproval;
+            return this;
+        }
+
+        public Builder approvalWorkflowAccess(boolean approvalWorkflowAccess) {
+            this.approvalWorkflowAccess = approvalWorkflowAccess;
+            return this;
+        }
+
+        public Builder inputSchema(Map<String, Object> inputSchema) {
+            this.inputSchema = inputSchema;
+            return this;
+        }
+
+        public Builder arguments(Map<String, Object> arguments) {
+            this.arguments = arguments;
+            return this;
+        }
+
+        public Builder proposedArguments(Map<String, Object> proposedArguments) {
+            this.proposedArguments = proposedArguments;
+            return this;
+        }
+
+        public Builder approvalMetadata(Map<String, Object> approvalMetadata) {
+            this.approvalMetadata = approvalMetadata;
+            return this;
+        }
+
+        public Builder lockedFields(Set<String> lockedFields) {
+            this.lockedFields = lockedFields;
+            return this;
+        }
+
+        public Builder approved(boolean approved) {
+            this.approved = approved;
+            return this;
+        }
+
+        public Builder resumedAfterEdit(boolean resumedAfterEdit) {
+            this.resumedAfterEdit = resumedAfterEdit;
+            return this;
+        }
+
+        public Builder approvedBy(String approvedBy) {
+            this.approvedBy = approvedBy;
+            return this;
+        }
+
+        public Builder approvedAt(Instant approvedAt) {
+            this.approvedAt = approvedAt;
+            return this;
+        }
+
+        public Builder effectivePolicy(CapabilityPolicy effectivePolicy) {
+            this.effectivePolicy = effectivePolicy;
+            return this;
+        }
+
+        public Builder nodeContext(NodeContext nodeContext) {
+            this.nodeContext = nodeContext;
+            return this;
+        }
+
+        public Builder toolCallSeq(int toolCallSeq) {
+            this.toolCallSeq = toolCallSeq;
+            return this;
+        }
+
+        public Builder circuitBreakerState(CircuitBreakerState circuitBreakerState) {
+            this.circuitBreakerState = circuitBreakerState;
+            return this;
+        }
+
+        public ToolInvocation build() {
+            return new ToolInvocation(
+                    toolId,
+                    functionName,
+                    protocolToolCallId,
+                    toolKind,
+                    ordinalSet ? ordinal : toolCallSeq,
+                    serverId,
+                    tags,
+                    sideEffectLevel,
+                    requiresApproval,
+                    approvalWorkflowAccess,
+                    inputSchema,
+                    arguments,
+                    proposedArguments,
+                    approvalMetadata,
+                    lockedFields,
+                    approved,
+                    resumedAfterEdit,
+                    approvedBy,
+                    approvedAt,
+                    effectivePolicy,
+                    nodeContext,
+                    toolCallSeq,
+                    circuitBreakerState);
+        }
+    }
 }

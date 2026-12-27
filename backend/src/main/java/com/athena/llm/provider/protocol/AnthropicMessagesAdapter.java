@@ -31,8 +31,8 @@ import com.anthropic.models.messages.ToolChoiceAny;
 import com.anthropic.models.messages.ToolChoiceAuto;
 import com.anthropic.models.messages.ToolUseBlock;
 import com.anthropic.models.messages.Usage;
-import com.athena.config.HttpClientConfig;
 import com.athena.common.execution.ExecutionControl;
+import com.athena.config.HttpClientConfig;
 import com.athena.llm.client.LlmClientException;
 import com.athena.llm.client.LlmCompleteResult;
 import com.athena.llm.client.LlmFinishReason;
@@ -59,8 +59,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
@@ -75,9 +77,6 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.springframework.stereotype.Component;
 
-/**
- * Anthropic Messages 协议适配器（基于官方 com.anthropic:anthropic-java SDK）。
- */
 @Component
 public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
 
@@ -86,6 +85,81 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
     public static final int MAX_TOOL_CALLS = 8;
     public static final int MAX_TOOL_ARGUMENT_BYTES = 64 * 1024;
     public static final int MAX_ACCUMULATED_TEXT_CHARS = 2 * 1024 * 1024;
+
+    private static final int MAX_CONNECT_TIMEOUT_SECONDS = 15;
+    private static final int HTTP_UNAUTHORIZED = 401;
+    private static final int HTTP_FORBIDDEN = 403;
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+
+    private static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
+    private static final String VERSION_PATH_SUFFIX = "/v1";
+    private static final String HEADER_API_KEY = "x-api-key";
+    private static final String HEADER_AUTHORIZATION = "Authorization";
+    private static final String HEADER_ANTHROPIC_VERSION = "anthropic-version";
+    private static final String HEADER_REQUEST_ID = "request-id";
+    private static final Set<String> RESERVED_HEADERS = Set.of(
+            "authorization", "x-api-key", "content-type", "anthropic-version");
+    private static final Set<String> METHODS_REQUIRING_BODY = Set.of("POST", "PUT", "PATCH");
+
+    private record TimeoutConfig(int readSeconds, int totalSeconds) {
+        Duration connectTimeout() {
+            return Duration.ofSeconds(Math.min(MAX_CONNECT_TIMEOUT_SECONDS, Math.max(1, readSeconds)));
+        }
+
+        Duration readTimeout() {
+            return Duration.ofSeconds(Math.max(1, readSeconds));
+        }
+
+        Duration callTimeout() {
+            return Duration.ofSeconds(Math.max(1, totalSeconds));
+        }
+    }
+
+    // 集中管理流式取消与超时状态，避免在 buildSdkClient / consumeStream 间传递多个原子引用
+    private static final class StreamAbortState {
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicBoolean totalTimedOut = new AtomicBoolean(false);
+        private final AtomicReference<Call> activeCallRef = new AtomicReference<>();
+        private final AtomicReference<AutoCloseable> activeStreamRef = new AtomicReference<>();
+
+        void trackCall(Call call) {
+            activeCallRef.set(call);
+            if (cancelled.get() || totalTimedOut.get()) {
+                call.cancel();
+            }
+        }
+
+        void trackStream(AutoCloseable stream) {
+            activeStreamRef.set(stream);
+        }
+
+        void markCancelled(LlmStreamWatchdog watchdog) {
+            cancelled.set(true);
+            watchdog.abortActiveStream(activeCallRef, activeStreamRef);
+        }
+
+        ScheduledFuture<?> scheduleTotalTimeout(LlmStreamWatchdog watchdog, int totalTimeoutSeconds) {
+            return watchdog.scheduleTotalTimeout(
+                    totalTimeoutSeconds, totalTimedOut, activeCallRef, activeStreamRef);
+        }
+
+        void checkNotAborted() {
+            if (cancelled.get()) {
+                throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
+            }
+            if (totalTimedOut.get()) {
+                throw new LlmClientException("llm_timeout", "LLM stream total timeout");
+            }
+        }
+
+        boolean isCancelled() {
+            return cancelled.get();
+        }
+
+        boolean isTotalTimedOut() {
+            return totalTimedOut.get();
+        }
+    }
 
     private final OkHttpClient baseHttpClient;
     private final SafePublicDns safePublicDns;
@@ -126,10 +200,7 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                     runtime,
                     authScheme,
                     extraHeaders,
-                    timeoutSeconds,
-                    timeoutSeconds,
-                    null,
-                    null,
+                    new TimeoutConfig(timeoutSeconds, timeoutSeconds),
                     null);
             MessageCreateParams params = buildParams(runtime, request);
             Message message = sdkClient.messages().create(params);
@@ -138,10 +209,10 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                     message.stopReason().map(StopReason::asString).orElse(null));
             LlmUsage usage = parseUsage(message.usage());
             return new LlmCompleteResult(content, finishReason, usage);
-        } catch (LlmClientException e) {
-            throw e;
-        } catch (Exception e) {
-            throw mapSdkException(e, false, false);
+        } catch (LlmClientException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw mapSdkException(ex, false, false);
         }
     }
 
@@ -159,34 +230,22 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         if (effectiveControl.isCancelled()) {
             throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
         }
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        AtomicBoolean totalTimedOut = new AtomicBoolean(false);
-        AtomicReference<Call> activeCallRef = new AtomicReference<>();
-        AtomicReference<AutoCloseable> activeStreamRef = new AtomicReference<>();
-
+        StreamAbortState abortState = new StreamAbortState();
         AnthropicClient sdkClient = buildSdkClient(
                 runtime,
                 authScheme,
                 extraHeaders,
-                readTimeoutSeconds,
-                totalTimeoutSeconds,
-                activeCallRef,
-                cancelled,
-                totalTimedOut);
+                new TimeoutConfig(readTimeoutSeconds, totalTimeoutSeconds),
+                abortState);
         MessageCreateParams params = buildParams(runtime, request);
 
-        ScheduledFuture<?> totalTimeoutFuture = watchdog.scheduleTotalTimeout(
-                totalTimeoutSeconds, totalTimedOut, activeCallRef, activeStreamRef);
-        try (AutoCloseable cancelGuard = effectiveControl.bind(() -> {
-            cancelled.set(true);
-            watchdog.abortActiveStream(activeCallRef, activeStreamRef);
-        })) {
-            return consumeStream(
-                    sdkClient, params, listener, cancelled, totalTimedOut, activeStreamRef);
-        } catch (LlmClientException e) {
-            throw e;
-        } catch (Exception e) {
-            throw mapSdkException(e, cancelled.get(), totalTimedOut.get());
+        ScheduledFuture<?> totalTimeoutFuture = abortState.scheduleTotalTimeout(watchdog, totalTimeoutSeconds);
+        try (AutoCloseable cancelGuard = effectiveControl.bind(() -> abortState.markCancelled(watchdog))) {
+            return consumeStream(sdkClient, params, listener, abortState);
+        } catch (LlmClientException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw mapSdkException(ex, abortState.isCancelled(), abortState.isTotalTimedOut());
         } finally {
             watchdog.cancelFutureSafely(totalTimeoutFuture);
         }
@@ -196,30 +255,19 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
             AnthropicClient sdkClient,
             MessageCreateParams params,
             LlmStreamListener listener,
-            AtomicBoolean cancelled,
-            AtomicBoolean totalTimedOut,
-            AtomicReference<AutoCloseable> activeStreamRef) {
+            StreamAbortState abortState) {
         StreamAccumulator accumulator = new StreamAccumulator(listener);
         try (StreamResponse<RawMessageStreamEvent> streamResponse =
                 sdkClient.messages().createStreaming(params)) {
-            activeStreamRef.set(streamResponse);
-            checkAbortState(cancelled, totalTimedOut);
-            Iterator<RawMessageStreamEvent> it = streamResponse.stream().iterator();
-            while (it.hasNext()) {
-                checkAbortState(cancelled, totalTimedOut);
-                accumulator.acceptEvent(it.next());
+            abortState.trackStream(streamResponse);
+            abortState.checkNotAborted();
+            Iterator<RawMessageStreamEvent> iterator = streamResponse.stream().iterator();
+            while (iterator.hasNext()) {
+                abortState.checkNotAborted();
+                accumulator.acceptEvent(iterator.next());
             }
-            checkAbortState(cancelled, totalTimedOut);
+            abortState.checkNotAborted();
             return accumulator.toResult();
-        }
-    }
-
-    private static void checkAbortState(AtomicBoolean cancelled, AtomicBoolean totalTimedOut) {
-        if (cancelled.get()) {
-            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
-        }
-        if (totalTimedOut.get()) {
-            throw new LlmClientException("llm_timeout", "LLM stream total timeout");
         }
     }
 
@@ -227,29 +275,21 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
             RuntimeModelProfile runtime,
             ProviderAuthScheme authScheme,
             Map<String, String> extraHeaders,
-            int readTimeoutSec,
-            int totalTimeoutSec,
-            AtomicReference<Call> activeCallRef,
-            AtomicBoolean cancelled,
-            AtomicBoolean totalTimedOut) {
+            TimeoutConfig timeouts,
+            StreamAbortState abortState) {
         String baseUrl = normalizeBaseUrl(runtime.baseUrl());
         String apiKey = runtime.apiKey() != null ? runtime.apiKey() : "";
         OkHttpClient.Builder clientBuilder = baseHttpClient
                 .newBuilder()
-                .connectTimeout(Duration.ofSeconds(Math.min(15, Math.max(1, readTimeoutSec))))
-                .readTimeout(Duration.ofSeconds(Math.max(1, readTimeoutSec)))
-                .callTimeout(Duration.ofSeconds(Math.max(1, totalTimeoutSec)))
+                .connectTimeout(timeouts.connectTimeout())
+                .readTimeout(timeouts.readTimeout())
+                .callTimeout(timeouts.callTimeout())
                 .dns(safePublicDns)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .addInterceptor(chain -> {
-                    if (activeCallRef != null) {
-                        Call call = chain.call();
-                        activeCallRef.set(call);
-                        if ((cancelled != null && cancelled.get())
-                                || (totalTimedOut != null && totalTimedOut.get())) {
-                            call.cancel();
-                        }
+                    if (abortState != null) {
+                        abortState.trackCall(chain.call());
                     }
                     Request rewritten = rewriteAuthAndHeaders(
                             chain.request(), authScheme, apiKey, extraHeaders);
@@ -258,8 +298,8 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         ClientOptions options = ClientOptions.builder()
                 .httpClient(new OkHttpAnthropicHttpClient(clientBuilder.build()))
                 .baseUrl(baseUrl)
-                .putHeader("x-api-key", apiKey)
-                .putHeader("anthropic-version", StandardAnthropicDriver.ANTHROPIC_VERSION)
+                .putHeader(HEADER_API_KEY, apiKey)
+                .putHeader(HEADER_ANTHROPIC_VERSION, StandardAnthropicDriver.ANTHROPIC_VERSION)
                 .maxRetries(0)
                 .build();
         return new AnthropicClientImpl(options);
@@ -270,51 +310,54 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
             ProviderAuthScheme authScheme,
             String apiKey,
             Map<String, String> extraHeaders) {
-        Request.Builder rb = original.newBuilder();
+        Request.Builder requestBuilder = original.newBuilder();
         if (authScheme == ProviderAuthScheme.BEARER_TOKEN) {
-            rb.removeHeader("x-api-key")
-                    .removeHeader("Authorization")
-                    .header("Authorization", "Bearer " + apiKey);
+            requestBuilder.removeHeader(HEADER_API_KEY)
+                    .removeHeader(HEADER_AUTHORIZATION)
+                    .header(HEADER_AUTHORIZATION, "Bearer " + apiKey);
         } else {
-            rb.removeHeader("Authorization")
-                    .removeHeader("x-api-key")
-                    .header("x-api-key", apiKey);
+            requestBuilder.removeHeader(HEADER_AUTHORIZATION)
+                    .removeHeader(HEADER_API_KEY)
+                    .header(HEADER_API_KEY, apiKey);
         }
-        if (extraHeaders != null) {
-            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                String k = entry.getKey();
-                String v = entry.getValue();
-                if (k == null || k.isBlank() || v == null || v.isBlank()) {
-                    continue;
-                }
-                if ("authorization".equalsIgnoreCase(k)
-                        || "x-api-key".equalsIgnoreCase(k)
-                        || "content-type".equalsIgnoreCase(k)
-                        || "anthropic-version".equalsIgnoreCase(k)) {
-                    continue;
-                }
-                rb.header(k.strip(), v.strip());
-            }
-        }
-        return rb.build();
+        applyExtraHeaders(requestBuilder, extraHeaders);
+        return requestBuilder.build();
     }
 
-    MessageCreateParams buildParams(RuntimeModelProfile runtime, LlmRequest req) {
-        long maxTokens = resolveMaxTokens(runtime, req);
-        MessageCreateParams.Builder b = MessageCreateParams.builder()
+    private static void applyExtraHeaders(
+            Request.Builder requestBuilder, Map<String, String> extraHeaders) {
+        if (extraHeaders == null) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+            String headerName = entry.getKey();
+            String headerValue = entry.getValue();
+            if (headerName == null || headerName.isBlank() || headerValue == null || headerValue.isBlank()) {
+                continue;
+            }
+            if (RESERVED_HEADERS.contains(headerName.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            requestBuilder.header(headerName.strip(), headerValue.strip());
+        }
+    }
+
+    MessageCreateParams buildParams(RuntimeModelProfile runtime, LlmRequest request) {
+        long maxTokens = resolveMaxTokens(runtime, request);
+        MessageCreateParams.Builder paramsBuilder = MessageCreateParams.builder()
                 .model(runtime.model())
                 .maxTokens(maxTokens);
-        applySamplingOptions(b, runtime, req);
-        String systemPrompt = normalizer.buildSystemPrompt(req.messages(), req.responseFormat());
-        normalizer.applySystemPrompt(b, systemPrompt);
-        normalizer.applyMessages(b, req.messages());
-        applyTools(b, req);
-        return b.build();
+        applySamplingOptions(paramsBuilder, runtime, request);
+        String systemPrompt = normalizer.buildSystemPrompt(request.messages(), request.responseFormat());
+        normalizer.applySystemPrompt(paramsBuilder, systemPrompt);
+        normalizer.applyMessages(paramsBuilder, request.messages());
+        applyTools(paramsBuilder, request);
+        return paramsBuilder.build();
     }
 
-    private static long resolveMaxTokens(RuntimeModelProfile runtime, LlmRequest req) {
-        if (req.maxTokens() != null && req.maxTokens() > 0) {
-            return req.maxTokens();
+    private static long resolveMaxTokens(RuntimeModelProfile runtime, LlmRequest request) {
+        if (request.maxTokens() != null && request.maxTokens() > 0) {
+            return request.maxTokens();
         }
         if (runtime.maxOutputTokens() > 0) {
             return runtime.maxOutputTokens();
@@ -323,48 +366,47 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
     }
 
     private static void applySamplingOptions(
-            MessageCreateParams.Builder b, RuntimeModelProfile runtime, LlmRequest req) {
-        Double effectiveTemp = req.temperature() != null ? req.temperature() : runtime.temperature();
+            MessageCreateParams.Builder paramsBuilder, RuntimeModelProfile runtime, LlmRequest request) {
+        Double effectiveTemp = request.temperature() != null ? request.temperature() : runtime.temperature();
         if (effectiveTemp != null) {
             double clamped = Math.max(0.0, Math.min(1.0, effectiveTemp));
-            b.putAdditionalBodyProperty("temperature", JsonValue.from(clamped));
-        } else if (req.topP() != null) {
-            b.putAdditionalBodyProperty("top_p", JsonValue.from(req.topP()));
+            paramsBuilder.putAdditionalBodyProperty("temperature", JsonValue.from(clamped));
+        } else if (request.topP() != null) {
+            paramsBuilder.putAdditionalBodyProperty("top_p", JsonValue.from(request.topP()));
         }
     }
 
-    private void applyTools(MessageCreateParams.Builder b, LlmRequest req) {
-        if (req.tools() == null || req.tools().isEmpty() || req.toolChoice() == LlmToolChoice.NONE) {
+    private void applyTools(MessageCreateParams.Builder paramsBuilder, LlmRequest request) {
+        if (request.tools() == null || request.tools().isEmpty() || request.toolChoice() == LlmToolChoice.NONE) {
             return;
         }
-        List<Tool> tools = normalizer.buildTools(req.tools());
-        for (Tool tool : tools) {
-            b.addTool(tool);
+        for (Tool tool : normalizer.buildTools(request.tools())) {
+            paramsBuilder.addTool(tool);
         }
-        boolean disableParallel = Boolean.FALSE.equals(req.parallelToolCalls());
-        if (req.toolChoice() == LlmToolChoice.REQUIRED) {
+        boolean disableParallel = Boolean.FALSE.equals(request.parallelToolCalls());
+        if (request.toolChoice() == LlmToolChoice.REQUIRED) {
             ToolChoiceAny.Builder anyBuilder = ToolChoiceAny.builder();
             if (disableParallel) {
                 anyBuilder.disableParallelToolUse(true);
             }
-            b.toolChoice(anyBuilder.build());
-        } else if (req.toolChoice() == LlmToolChoice.AUTO || disableParallel) {
+            paramsBuilder.toolChoice(anyBuilder.build());
+        } else if (request.toolChoice() == LlmToolChoice.AUTO || disableParallel) {
             ToolChoiceAuto.Builder autoBuilder = ToolChoiceAuto.builder();
             if (disableParallel) {
                 autoBuilder.disableParallelToolUse(true);
             }
-            b.toolChoice(autoBuilder.build());
+            paramsBuilder.toolChoice(autoBuilder.build());
         }
     }
 
     private static String extractMessageText(Message message) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder buffer = new StringBuilder();
         for (ContentBlock block : message.content()) {
             if (block.isText()) {
-                sb.append(block.asText().text());
+                buffer.append(block.asText().text());
             }
         }
-        return sb.toString();
+        return buffer.toString();
     }
 
     static LlmUsage parseUsage(Usage usage) {
@@ -383,16 +425,16 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                 (int) cacheRead);
     }
 
-    static String normalizeBaseUrl(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "https://api.anthropic.com";
+    static String normalizeBaseUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return DEFAULT_BASE_URL;
         }
-        String trimmed = raw.strip();
+        String trimmed = rawUrl.strip();
         while (trimmed.endsWith("/")) {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
-        if (trimmed.endsWith("/v1")) {
-            trimmed = trimmed.substring(0, trimmed.length() - "/v1".length());
+        if (trimmed.endsWith(VERSION_PATH_SUFFIX)) {
+            trimmed = trimmed.substring(0, trimmed.length() - VERSION_PATH_SUFFIX.length());
         }
         return trimmed;
     }
@@ -416,50 +458,47 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
     }
 
     private static LlmClientException findMappedCause(Throwable ex) {
-        for (Throwable cur = ex; cur != null; cur = cur.getCause()) {
-            if (cur instanceof LlmClientException lce) {
-                return lce;
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            if (current instanceof LlmClientException clientException) {
+                return clientException;
             }
-            if (cur instanceof AnthropicServiceException svc) {
-                return mapServiceStatus(svc, ex);
+            if (current instanceof AnthropicServiceException serviceException) {
+                return mapServiceStatus(serviceException, ex);
             }
-            if (HttpClientConfig.isTimeoutException(cur)) {
+            if (HttpClientConfig.isTimeoutException(current)) {
                 return new LlmClientException("llm_timeout", 0, "LLM request timed out", ex);
             }
         }
         return null;
     }
 
-    private static LlmClientException mapServiceStatus(AnthropicServiceException svc, Throwable ex) {
-        int code = svc.statusCode();
-        String requestId = extractRequestId(svc);
-        if (code == 401 || code == 403) {
-            return new LlmClientException("llm_auth_failed", code, "LLM auth failed", requestId, ex);
-        }
-        if (code == 429) {
-            return new LlmClientException(
-                    "llm_rate_limited", code, "LLM rate limited", requestId, ex);
-        }
-        return new LlmClientException(
-                "llm_provider_error", code, "LLM HTTP " + code, requestId, ex);
+    private static LlmClientException mapServiceStatus(
+            AnthropicServiceException serviceException, Throwable rootCause) {
+        int statusCode = serviceException.statusCode();
+        String requestId = extractRequestId(serviceException);
+        return switch (statusCode) {
+            case HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> new LlmClientException(
+                    "llm_auth_failed", statusCode, "LLM auth failed", requestId, rootCause);
+            case HTTP_TOO_MANY_REQUESTS -> new LlmClientException(
+                    "llm_rate_limited", statusCode, "LLM rate limited", requestId, rootCause);
+            default -> new LlmClientException(
+                    "llm_provider_error", statusCode, "LLM HTTP " + statusCode, requestId, rootCause);
+        };
     }
 
-    private static String extractRequestId(AnthropicServiceException svc) {
-        if (svc.headers() == null) {
+    private static String extractRequestId(AnthropicServiceException serviceException) {
+        if (serviceException.headers() == null) {
             return null;
         }
-        List<String> values = svc.headers().values("request-id");
-        if (values != null && !values.isEmpty()) {
-            return values.get(0);
-        }
-        return null;
+        List<String> values = serviceException.headers().values(HEADER_REQUEST_ID);
+        return values != null && !values.isEmpty() ? values.getFirst() : null;
     }
 
     static final class StreamAccumulator {
 
         private final LlmStreamListener listener;
-        private final StringBuilder contentBuf = new StringBuilder();
-        private final StringBuilder reasoningBuf = new StringBuilder();
+        private final StringBuilder contentBuffer = new StringBuilder();
+        private final StringBuilder reasoningBuffer = new StringBuilder();
         private final Map<Long, Integer> blockIndexToToolOrdinal = new HashMap<>();
         private final Map<Integer, ToolCallAccumulator> toolAccumulators = new TreeMap<>();
         private LlmFinishReason finishReason = LlmFinishReason.UNKNOWN;
@@ -494,15 +533,15 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         }
 
         private static void checkInlineErrorEvent(RawMessageStreamEvent event) {
-            if (!(event._json().orElse(null) instanceof JsonObject obj)) {
+            if (!(event._json().orElse(null) instanceof JsonObject jsonObject)) {
                 return;
             }
-            if (obj.values().containsKey("error")) {
+            if (jsonObject.values().containsKey("error")) {
                 throw new LlmClientException(
                         "llm_provider_error", "Upstream Anthropic stream error");
             }
-            if (obj.values().get("type") instanceof JsonString typeStr
-                    && "error".equals(typeStr.value())) {
+            if (jsonObject.values().get("type") instanceof JsonString typeString
+                    && "error".equals(typeString.value())) {
                 throw new LlmClientException(
                         "llm_provider_error", "Upstream Anthropic stream error");
             }
@@ -510,48 +549,48 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
 
         LlmStreamResult toResult() {
             List<LlmToolCall> mergedTools = new ArrayList<>(toolAccumulators.size());
-            for (ToolCallAccumulator acc : toolAccumulators.values()) {
-                String args = acc.arguments.toString();
-                String normalizedArgs = args.isBlank() ? "{}" : args;
-                mergedTools.add(new LlmToolCall(acc.id, acc.name, normalizedArgs));
+            for (ToolCallAccumulator accumulator : toolAccumulators.values()) {
+                String rawArgs = accumulator.arguments.toString();
+                String normalizedArgs = rawArgs.isBlank() ? "{}" : rawArgs;
+                mergedTools.add(new LlmToolCall(accumulator.id, accumulator.name, normalizedArgs));
             }
-            LlmUsage usage = buildUsage();
             LlmStreamResult result = new LlmStreamResult(
-                    contentBuf.toString(),
-                    reasoningBuf.toString(),
+                    contentBuffer.toString(),
+                    reasoningBuffer.toString(),
                     List.copyOf(mergedTools),
                     finishReason,
-                    usage);
+                    buildUsage());
             listener.onCompleted(result);
             return result;
         }
 
         private void handleMessageStart(RawMessageStartEvent startEvent) {
-            Message msg = startEvent.message();
-            if (msg != null && msg.usage() != null) {
-                Usage u = msg.usage();
-                baseInputTokens = u.inputTokens();
-                cacheCreationInputTokens = u.cacheCreationInputTokens().orElse(0L);
-                cacheReadInputTokens = u.cacheReadInputTokens().orElse(0L);
-                outputTokens = u.outputTokens();
-                hasUsage = true;
+            Message message = startEvent.message();
+            if (message == null || message.usage() == null) {
+                return;
             }
+            Usage usage = message.usage();
+            baseInputTokens = usage.inputTokens();
+            cacheCreationInputTokens = usage.cacheCreationInputTokens().orElse(0L);
+            cacheReadInputTokens = usage.cacheReadInputTokens().orElse(0L);
+            outputTokens = usage.outputTokens();
+            hasUsage = true;
         }
 
         private void handleContentBlockStart(RawContentBlockStartEvent startEvent) {
             RawContentBlockStartEvent.ContentBlock block = startEvent.contentBlock();
-            if (block != null && block.isToolUse()) {
-                if (nextToolOrdinal >= MAX_TOOL_CALLS) {
-                    throw new LlmClientException(
-                            "llm_protocol_error", "Tool call count exceeds limit");
-                }
-                ToolUseBlock toolUse = block.asToolUse();
-                int ordinal = nextToolOrdinal++;
-                blockIndexToToolOrdinal.put(startEvent.index(), ordinal);
-                ToolCallAccumulator acc = new ToolCallAccumulator(toolUse.id(), toolUse.name());
-                toolAccumulators.put(ordinal, acc);
-                listener.onToolCallDelta(ordinal, toolUse.id(), toolUse.name(), "");
+            if (block == null || !block.isToolUse()) {
+                return;
             }
+            if (nextToolOrdinal >= MAX_TOOL_CALLS) {
+                throw new LlmClientException(
+                        "llm_protocol_error", "Tool call count exceeds limit");
+            }
+            ToolUseBlock toolUse = block.asToolUse();
+            int ordinal = nextToolOrdinal++;
+            blockIndexToToolOrdinal.put(startEvent.index(), ordinal);
+            toolAccumulators.put(ordinal, new ToolCallAccumulator(toolUse.id(), toolUse.name()));
+            listener.onToolCallDelta(ordinal, toolUse.id(), toolUse.name(), "");
         }
 
         private void handleContentBlockDelta(RawContentBlockDeltaEvent deltaEvent) {
@@ -560,33 +599,46 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                 return;
             }
             if (delta.isText()) {
-                String text = delta.asText().text();
-                if (text != null && !text.isEmpty()) {
-                    appendBounded(contentBuf, text);
-                    listener.onContentDelta(text);
-                }
+                appendTextDelta(delta.asText().text());
             } else if (delta.isThinking()) {
-                String thinking = delta.asThinking().thinking();
-                if (thinking != null && !thinking.isEmpty()) {
-                    appendBounded(reasoningBuf, thinking);
-                    listener.onReasoningDelta(thinking);
-                }
+                appendThinkingDelta(delta.asThinking().thinking());
             } else if (delta.isInputJson()) {
-                String partial = delta.asInputJson().partialJson();
-                Integer ordinal = blockIndexToToolOrdinal.get(deltaEvent.index());
-                if (ordinal != null && partial != null && !partial.isEmpty()) {
-                    ToolCallAccumulator acc = toolAccumulators.get(ordinal);
-                    if (acc != null) {
-                        acc.argBytes += partial.getBytes(StandardCharsets.UTF_8).length;
-                        if (acc.argBytes > MAX_TOOL_ARGUMENT_BYTES) {
-                            throw new LlmClientException(
-                                    "llm_protocol_error", "Tool call arguments exceed byte limit");
-                        }
-                        acc.arguments.append(partial);
-                        listener.onToolCallDelta(ordinal, "", "", partial);
-                    }
-                }
+                appendToolInputJsonDelta(deltaEvent.index(), delta.asInputJson().partialJson());
             }
+        }
+
+        private void appendTextDelta(String text) {
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            appendBounded(contentBuffer, text);
+            listener.onContentDelta(text);
+        }
+
+        private void appendThinkingDelta(String thinking) {
+            if (thinking == null || thinking.isEmpty()) {
+                return;
+            }
+            appendBounded(reasoningBuffer, thinking);
+            listener.onReasoningDelta(thinking);
+        }
+
+        private void appendToolInputJsonDelta(long blockIndex, String partialJson) {
+            Integer ordinal = blockIndexToToolOrdinal.get(blockIndex);
+            if (ordinal == null || partialJson == null || partialJson.isEmpty()) {
+                return;
+            }
+            ToolCallAccumulator accumulator = toolAccumulators.get(ordinal);
+            if (accumulator == null) {
+                return;
+            }
+            accumulator.argBytes += partialJson.getBytes(StandardCharsets.UTF_8).length;
+            if (accumulator.argBytes > MAX_TOOL_ARGUMENT_BYTES) {
+                throw new LlmClientException(
+                        "llm_protocol_error", "Tool call arguments exceed byte limit");
+            }
+            accumulator.arguments.append(partialJson);
+            listener.onToolCallDelta(ordinal, "", "", partialJson);
         }
 
         private void handleMessageDelta(RawMessageDeltaEvent deltaEvent) {
@@ -594,14 +646,15 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                 finishReason = LlmFinishReason.fromAnthropic(
                         deltaEvent.delta().stopReason().get().asString());
             }
-            MessageDeltaUsage u = deltaEvent.usage();
-            if (u != null) {
-                u.inputTokens().ifPresent(v -> baseInputTokens = v);
-                u.cacheCreationInputTokens().ifPresent(v -> cacheCreationInputTokens = v);
-                u.cacheReadInputTokens().ifPresent(v -> cacheReadInputTokens = v);
-                outputTokens = u.outputTokens();
-                hasUsage = true;
+            MessageDeltaUsage usage = deltaEvent.usage();
+            if (usage == null) {
+                return;
             }
+            usage.inputTokens().ifPresent(value -> baseInputTokens = value);
+            usage.cacheCreationInputTokens().ifPresent(value -> cacheCreationInputTokens = value);
+            usage.cacheReadInputTokens().ifPresent(value -> cacheReadInputTokens = value);
+            outputTokens = usage.outputTokens();
+            hasUsage = true;
         }
 
         private LlmUsage buildUsage() {
@@ -616,12 +669,12 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
                     (int) cacheReadInputTokens);
         }
 
-        private static void appendBounded(StringBuilder sb, String delta) {
-            if (sb.length() + delta.length() > MAX_ACCUMULATED_TEXT_CHARS) {
+        private static void appendBounded(StringBuilder buffer, String delta) {
+            if (buffer.length() + delta.length() > MAX_ACCUMULATED_TEXT_CHARS) {
                 throw new LlmClientException(
                         "llm_protocol_error", "Accumulated text exceeds limit");
             }
-            sb.append(delta);
+            buffer.append(delta);
         }
     }
 
@@ -648,11 +701,11 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         @Override
         public HttpResponse execute(HttpRequest request, RequestOptions requestOptions) {
             try {
-                Request okReq = toOkHttpRequest(request);
-                Response okRes = okHttpClient.newCall(okReq).execute();
-                return toSdkResponse(okRes);
-            } catch (IOException e) {
-                throw new AnthropicIoException("Anthropic HTTP request failed", e);
+                Request okHttpRequest = toOkHttpRequest(request);
+                Response okHttpResponse = okHttpClient.newCall(okHttpRequest).execute();
+                return toSdkResponse(okHttpResponse);
+            } catch (IOException ex) {
+                throw new AnthropicIoException("Anthropic HTTP request failed", ex);
             }
         }
 
@@ -668,51 +721,52 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         }
 
         private static Request toOkHttpRequest(HttpRequest request) throws IOException {
-            Request.Builder rb = new Request.Builder().url(request.url());
+            Request.Builder requestBuilder = new Request.Builder().url(request.url());
             Headers headers = request.headers();
             if (headers != null) {
                 for (String name : headers.names()) {
                     for (String value : headers.values(name)) {
-                        rb.addHeader(name, value);
+                        requestBuilder.addHeader(name, value);
                     }
                 }
             }
             String method = request.method().name();
             RequestBody body = toOkHttpBody(request.body().orElse(null), method);
-            rb.method(method, body);
-            return rb.build();
+            requestBuilder.method(method, body);
+            return requestBuilder.build();
         }
 
         private static RequestBody toOkHttpBody(HttpRequestBody sdkBody, String method)
                 throws IOException {
             if (sdkBody == null) {
-                if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
-                    return RequestBody.create(new byte[0], null);
-                }
-                return null;
+                return METHODS_REQUIRING_BODY.contains(method)
+                        ? RequestBody.create(new byte[0], null)
+                        : null;
             }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            sdkBody.writeTo(baos);
-            String ct = sdkBody.contentType();
-            MediaType mediaType = ct != null && !ct.isBlank() ? MediaType.parse(ct) : null;
-            return RequestBody.create(baos.toByteArray(), mediaType);
+            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
+            sdkBody.writeTo(outputStream);
+            String contentType = sdkBody.contentType();
+            MediaType mediaType = contentType != null && !contentType.isBlank()
+                    ? MediaType.parse(contentType)
+                    : null;
+            return RequestBody.create(outputStream.toByteArray(), mediaType);
         }
 
-        private static HttpResponse toSdkResponse(Response okRes) {
-            Headers.Builder hb = Headers.builder();
-            for (String name : okRes.headers().names()) {
-                hb.put(name, okRes.headers().values(name));
+        private static HttpResponse toSdkResponse(Response okHttpResponse) {
+            Headers.Builder headersBuilder = Headers.builder();
+            for (String name : okHttpResponse.headers().names()) {
+                headersBuilder.put(name, okHttpResponse.headers().values(name));
             }
-            Headers sdkHeaders = hb.build();
-            int code = okRes.code();
-            ResponseBody resBody = okRes.body();
-            InputStream stream = resBody != null
-                    ? resBody.byteStream()
+            Headers sdkHeaders = headersBuilder.build();
+            int statusCode = okHttpResponse.code();
+            ResponseBody responseBody = okHttpResponse.body();
+            InputStream stream = responseBody != null
+                    ? responseBody.byteStream()
                     : new ByteArrayInputStream(new byte[0]);
             return new HttpResponse() {
                 @Override
                 public int statusCode() {
-                    return code;
+                    return statusCode;
                 }
 
                 @Override
@@ -727,7 +781,7 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
 
                 @Override
                 public void close() {
-                    okRes.close();
+                    okHttpResponse.close();
                 }
             };
         }

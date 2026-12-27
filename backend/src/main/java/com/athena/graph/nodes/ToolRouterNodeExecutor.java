@@ -25,7 +25,8 @@ public final class ToolRouterNodeExecutor {
         String targetNode = cfg.get("target_node") instanceof String s && !s.isBlank()
                 ? s.trim()
                 : "tool_exec";
-        return (state, ctx) -> routeTools(inputChannel, targetNode, state, ctx.effectivePolicy().maxFanOut());
+        return (state, ctx) -> routeTools(
+                inputChannel, targetNode, state, ctx.effectivePolicy().budget().maxFanOut());
     }
 
     private static NodeOutcome routeTools(

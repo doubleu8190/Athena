@@ -15,6 +15,7 @@ import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
@@ -57,9 +58,9 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                                     "",
                                     null,
                                     null,
-                                    CapabilityPolicy.builder()
-                                            .allowedTools(Set.of("echo"))
-                                            .build(),
+                                    CapabilityPolicy.defaults()
+                                            .withToolPolicy(ToolPolicy.unrestricted()
+                                                    .withAllowedTools(Set.of("echo"))),
                                     16,
                                     (msgs, nctx) -> {
                                         if (llmCalls.incrementAndGet() == 1) {
@@ -81,6 +82,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                                             Map.of("msg", "hi"), Set.of(), false, false,
                                             null, null, nctx.effectivePolicy(), nctx, seq),
                                     ToolInterceptorChain.standard(
+                                            null,
                                             null,
                                             null,
                                             null,

@@ -63,15 +63,15 @@ public record ToolRunView(
             return capabilityPolicy;
         }
         if (!isSubagentRun()) {
-            return CapabilityPolicy.mainAgentDefault();
+            return AthenaToolPolicies.mainAgentDefault();
         }
         if (effectiveDepth() < SubagentModels.MAX_SUBAGENT_DEPTH) {
-            return CapabilityPolicy.subagentRestricted(
+            return AthenaToolPolicies.subagentRestricted(
                     allowedToolIds,
                     BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
                     Set.of());
         }
-        return CapabilityPolicy.subagentRestricted(
+        return AthenaToolPolicies.subagentRestricted(
                 allowedToolIds,
                 BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
                 SubagentModels.FORBIDDEN_TOOL_IDS);

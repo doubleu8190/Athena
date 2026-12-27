@@ -19,8 +19,13 @@ import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.enums.ThreadBranchStatus;
 import com.athena.graph.checkpoint.enums.ToolEffectStatus;
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.DataBoundary;
+import com.athena.common.policy.ExecutionBudget;
+import com.athena.common.policy.ModelPolicy;
+import com.athena.common.policy.ToolPolicy;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptType;
@@ -231,22 +236,18 @@ class P0AlignmentPgIntegrationTest {
         assertNotEquals(idA, idB);
 
         CapabilityPolicy policy = new CapabilityPolicy(
-                24,
-                8,
-                100000,
-                java.time.Duration.ofSeconds(30),
-                Set.of("*"),
-                Set.of("*"),
-                Set.of(),
-                true,
-                Set.of("*"),
-                null,
-                List.of(new ApprovalOverrideRule(
-                        "transfer",
-                        Map.of("tier", "executive"),
+                new ExecutionBudget(24, 8, 100000, java.time.Duration.ofSeconds(30)),
+                new ToolPolicy(
+                        Set.of("*"),
+                        Set.of(),
                         true,
-                        Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN")))),
-                CapabilityPolicy.DataBoundary.unrestricted());
+                        List.of(new ApprovalOverrideRule(
+                                "transfer",
+                                Map.of("tier", "executive"),
+                                true,
+                                Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN"))))),
+                new ModelPolicy(Set.of("*"), null),
+                DataBoundary.unrestricted());
 
         NodeContext resumedCtx = new NodeContext(
                 "thr_a",
@@ -262,7 +263,8 @@ class P0AlignmentPgIntegrationTest {
                 true, false, Map.of(), Map.of("tier", "executive"), Map.of("tier", "normal"), Map.of(),
                 Set.of(), true, true, "u_app1", Instant.now(), policy, resumedCtx, 0, CircuitBreakerState.empty());
 
-        PostEditRevalidationInterceptor interceptor = new PostEditRevalidationInterceptor(null, null, (a, i) -> true);
+        PostEditRevalidationInterceptor interceptor = new PostEditRevalidationInterceptor(
+                null, null, (a, i) -> true, null);
         ToolInvocationResult result = interceptor.intercept(
                 inv, next -> ToolInvocationResult.ok("transferred", Map.of()));
         assertTrue(result.success());
@@ -405,22 +407,18 @@ class P0AlignmentPgIntegrationTest {
     @Test
     void escalationTicketMatchesAcrossIdentityBindingAndSecondEditWithoutLoop() {
         CapabilityPolicy policy = new CapabilityPolicy(
-                24,
-                8,
-                100000,
-                java.time.Duration.ofSeconds(30),
-                Set.of("*"),
-                Set.of("*"),
-                Set.of(),
-                true,
-                Set.of("*"),
-                null,
-                List.of(new ApprovalOverrideRule(
-                        "transfer",
-                        Map.of("tier", "executive"),
+                new ExecutionBudget(24, 8, 100000, java.time.Duration.ofSeconds(30)),
+                new ToolPolicy(
+                        Set.of("*"),
+                        Set.of(),
                         true,
-                        Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN")))),
-                CapabilityPolicy.DataBoundary.unrestricted());
+                        List.of(new ApprovalOverrideRule(
+                                "transfer",
+                                Map.of("tier", "executive"),
+                                true,
+                                Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN"))))),
+                new ModelPolicy(Set.of("*"), null),
+                DataBoundary.unrestricted());
 
         NodeContext baseCtx = new NodeContext("thr_esc", "run_esc", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         String primaryId = ApprovalRoutingInterceptor.interruptIdFor(baseCtx, 0, "transfer");
@@ -450,7 +448,8 @@ class P0AlignmentPgIntegrationTest {
                     bound.put("tenant_id", "locked_tenant_1");
                     return BoundArguments.ok(bound, Set.of("tenant_id"));
                 },
-                (a, i) -> true);
+                (a, i) -> true,
+                null);
 
         ToolInvocation afterPrimary = ToolResumeSupport.resolve(
                 withContext(baseInv, afterPrimaryEditCtx), afterPrimaryEditCtx, 0, "transfer", "tc_esc")
@@ -501,7 +500,7 @@ class P0AlignmentPgIntegrationTest {
     void resourceAccessPortBlocksNestedResourceIdsAndFailsClosedWithoutMappers() {
         ToolRunView runView = new ToolRunView(
                 "u_owner", "sess_owned", 0, Set.of(), Set.of(), List.of(), null, null,
-                CapabilityPolicy.mainAgentDefault());
+                AthenaToolPolicies.mainAgentDefault());
         AthenaResourceAccessPort port = new AthenaResourceAccessPort(
                 null, runView, ToolOptions.DEFAULT, null, null, null);
         NodeContext ctx = new NodeContext("thr_owned", "run_sec", "", "ck_1", "task_1", 0, Map.of(), () -> false);
@@ -575,6 +574,6 @@ class P0AlignmentPgIntegrationTest {
                 "search_kb", "search_kb", "tc_1", "builtin", 0, null, Set.of(), "read",
                 false, false, Map.of(), args, args, Map.of(),
                 Set.of(), false, false, null, null,
-                CapabilityPolicy.mainAgentDefault(), ctx, 0, CircuitBreakerState.empty());
+                AthenaToolPolicies.mainAgentDefault(), ctx, 0, CircuitBreakerState.empty());
     }
 }

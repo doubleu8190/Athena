@@ -2,6 +2,8 @@ package com.athena.run.graph;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.DataBoundary;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
 import com.athena.config.properties.RunWorkerProperties;
@@ -39,6 +41,7 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.sandbox.SandboxExecutionClient;
+import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.service.SystemPromptService;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
@@ -157,7 +160,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         String effectiveSystemPrompt = resolveOverrideSystemPrompt(run, promptCtx.systemPrompt());
         StoreAccessContext accessContext = buildStoreAccessContext(run.getOwnerId());
         CapabilityPolicy userRbacPolicy = buildUserRbacPolicy(run.getOwnerId(), accessContext);
-        CapabilityPolicy mainPolicy = userRbacPolicy.intersect(CapabilityPolicy.mainAgentDefault());
+        CapabilityPolicy mainPolicy = userRbacPolicy.intersect(AthenaToolPolicies.mainAgentDefault());
         ToolRunView mainRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), mainPolicy);
         ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
         List<LlmToolDefinition> mainTools = toolBridge.listToolsForRun(mainRunView, toolOptions);
@@ -233,7 +236,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
             if (snapshot == null || !snapshot.isActive()) {
                 return StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
             }
-            if (snapshot.role() == com.athena.security.enums.UserRole.SUPER_ADMIN) {
+            if (snapshot.role() == UserRole.SUPER_ADMIN) {
                 return StoreAccessContext.superAdmin(ownerId, "default");
             }
             java.util.Set<String> depts = new java.util.LinkedHashSet<>();
@@ -258,9 +261,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 "org/default/users/" + ownerId,
                 "org/default/projects",
                 "org/default/knowledge");
-        return CapabilityPolicy.builder()
-                .dataBoundary(new CapabilityPolicy.DataBoundary(null, allowedPrefixes))
-                .build();
+        return CapabilityPolicy.defaults()
+                .withDataBoundary(new DataBoundary(null, allowedPrefixes));
     }
 
     private boolean isConversationCodeGraph(String graphVersionId) {

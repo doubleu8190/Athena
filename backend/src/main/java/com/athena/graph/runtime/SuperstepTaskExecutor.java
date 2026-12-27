@@ -427,11 +427,11 @@ final class SuperstepTaskExecutor {
         CapabilityPolicy basePolicy = inheritedPolicy == null
                 ? graph.defaultPolicy()
                 : inheritedPolicy.intersect(graph.defaultPolicy());
-        Duration minTimeout = basePolicy.nodeTimeout();
+        Duration minTimeout = basePolicy.budget().nodeTimeout();
         for (ScheduledTask task : pendingTasks) {
             NodeDefinition nodeDefinition = graph.nodes().get(task.nodeId());
             if (nodeDefinition != null) {
-                Duration candidateTimeout = basePolicy.intersect(nodeDefinition.policy()).nodeTimeout();
+                Duration candidateTimeout = basePolicy.intersect(nodeDefinition.policy()).budget().nodeTimeout();
                 if (candidateTimeout.compareTo(minTimeout) < 0) {
                     minTimeout = candidateTimeout;
                 }

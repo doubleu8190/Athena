@@ -10,8 +10,10 @@ import com.athena.graph.GraphPostgresTestSupport;
 import com.athena.graph.GraphPostgresTestSupport.GraphTestContext.ThreadSeed;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.ExecutionBudget;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.GraphExecutionException;
@@ -48,14 +50,14 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                 "graph_mw_policy",
                 ctx -> {
                     ctx.seedUser("u1");
-                    CapabilityPolicy strictGraphPolicy = CapabilityPolicy.builder()
-                            .maxFanOut(2)
-                            .nodeTimeout(Duration.ofSeconds(30))
-                            .build();
-                    CapabilityPolicy looseNodePolicy = CapabilityPolicy.builder()
-                            .maxFanOut(10)
-                            .nodeTimeout(Duration.ofSeconds(120))
-                            .build();
+                    CapabilityPolicy strictGraphPolicy = CapabilityPolicy.defaults()
+                            .withBudget(ExecutionBudget.defaults()
+                                    .withMaxFanOut(2)
+                                    .withNodeTimeout(Duration.ofSeconds(30)));
+                    CapabilityPolicy looseNodePolicy = CapabilityPolicy.defaults()
+                            .withBudget(ExecutionBudget.defaults()
+                                    .withMaxFanOut(10)
+                                    .withNodeTimeout(Duration.ofSeconds(120)));
                     CompiledGraph graph = new StateGraphBuilder()
                             .channel(LastValueChannel.of("v", String.class, ""))
                             .defaultPolicy(strictGraphPolicy)
@@ -158,21 +160,24 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                                     : null,
                             new CircuitBreakerInterceptor(2, 3),
                             new ArtifactOffloadInterceptor(ctx.artifactStore(), 128),
+                            null,
                             inv -> {
                                 execCalls.incrementAndGet();
                                 assertEquals("emp_real_001", inv.arguments().get("operator_id"));
                                 return ToolInvocationResult.ok("RESULT_".repeat(50), Map.of("status", "ok"));
                             });
 
-                    CapabilityPolicy approvalPolicy = CapabilityPolicy.builder()
-                            .allowedTools(Set.of("mcp:srv_pay:*"))
-                            .approvalOverrides(List.of(
-                                    new ApprovalOverrideRule(
-                                            "mcp:srv_pay:transfer",
-                                            Map.of(),
-                                            true,
-                                            Map.of("mode", "ROLE_GROUP", "role_ids", List.of("finance")))))
-                            .build();
+                    CapabilityPolicy approvalPolicy = CapabilityPolicy.defaults()
+                            .withToolPolicy(new ToolPolicy(
+                                    Set.of("mcp:srv_pay:*"),
+                                    Set.of(),
+                                    true,
+                                    List.of(
+                                            new ApprovalOverrideRule(
+                                                    "mcp:srv_pay:transfer",
+                                                    Map.of(),
+                                                    true,
+                                                    Map.of("mode", "ROLE_GROUP", "role_ids", List.of("finance"))))));
 
                     Map<String, Object> schema = Map.of(
                             "type", "object",

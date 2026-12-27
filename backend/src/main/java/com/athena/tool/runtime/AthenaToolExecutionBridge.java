@@ -37,13 +37,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
         CapabilityPolicy policy = run.effectiveCapabilityPolicy();
         return descriptors.stream()
-                .filter(descriptor -> policy.allowsTool(descriptor.toAccessQuery()))
+                .filter(descriptor -> policy.toolPolicy().allowsTool(descriptor.toAccessQuery()))
                 .toList();
     }
 
     @Override
-    public Optional<ToolDescriptor> findDescriptor(
-            ToolRunView run, String toolName, ToolOptions options) {
+    public Optional<ToolDescriptor> findDescriptor(ToolRunView run, String toolName, ToolOptions options) {
         if (run == null || toolName == null || toolName.isBlank()) {
             return Optional.empty();
         }
@@ -164,7 +163,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return null;
         }
         ToolDescriptor desc = matched.get();
-        if (currentRun.effectiveCapabilityPolicy().allowsTool(desc.toAccessQuery())) {
+        if (currentRun.effectiveCapabilityPolicy().toolPolicy().allowsTool(desc.toAccessQuery())) {
             return null;
         }
         String errorCode = isSubagentRun

@@ -12,7 +12,12 @@ import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.checkpoint.model.NextFrontier;
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.DataBoundary;
+import com.athena.common.policy.ExecutionBudget;
+import com.athena.common.policy.ModelPolicy;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.interrupt.ApprovalModels.ApprovalDecisionRequest;
@@ -133,25 +138,22 @@ class ApprovalEditSecurityIntegrationTest {
                                 "operator_id", "u_emp",
                                 "tier", inv.arguments().getOrDefault("tier", "normal")),
                         Set.of("operator_id")),
-                (actorId, inv) -> !"u_revoked".equals(actorId));
+                (actorId, inv) -> !"u_revoked".equals(actorId),
+                null);
 
         CapabilityPolicy policy = new CapabilityPolicy(
-                24,
-                8,
-                100000,
-                java.time.Duration.ofSeconds(30),
-                Set.of("*"),
-                Set.of("*"),
-                Set.of(),
-                true,
-                Set.of("*"),
-                null,
-                List.of(new CapabilityPolicy.ApprovalOverrideRule(
-                        "adjust_bonus",
-                        Map.of("tier", "executive"),
+                new ExecutionBudget(24, 8, 100000, java.time.Duration.ofSeconds(30)),
+                new ToolPolicy(
+                        Set.of("*"),
+                        Set.of(),
                         true,
-                        Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN")))),
-                CapabilityPolicy.DataBoundary.unrestricted());
+                        List.of(new ApprovalOverrideRule(
+                                "adjust_bonus",
+                                Map.of("tier", "executive"),
+                                true,
+                                Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN"))))),
+                new ModelPolicy(Set.of("*"), null),
+                DataBoundary.unrestricted());
 
         NodeContext empCtx = new NodeContext(
                 "thr_1", "run_1", "", "ckpt_1", "task_1", 1,

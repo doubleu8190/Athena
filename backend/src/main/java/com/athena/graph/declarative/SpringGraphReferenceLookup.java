@@ -3,7 +3,8 @@ package com.athena.graph.declarative;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.graph.checkpoint.entity.GraphVersionEntity;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
-import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.ToolPatternMatcher;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
@@ -24,7 +25,7 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
     private static final Set<String> BUILTIN_REGISTERED_TOOLS;
 
     static {
-        Set<String> tools = new LinkedHashSet<>(CapabilityPolicy.MAIN_AGENT_BASE_TOOLS);
+        Set<String> tools = new LinkedHashSet<>(AthenaToolPolicies.MAIN_AGENT_BASE_TOOLS);
         tools.add("builtin_knowledge_search");
         tools.add("knowledge_search");
         tools.add("builtin_sandbox_execute");
@@ -85,7 +86,7 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
             return true;
         }
         for (String builtin : BUILTIN_REGISTERED_TOOLS) {
-            if (CapabilityPolicy.patternMatchesText(pattern, builtin)) {
+            if (ToolPatternMatcher.patternMatchesText(pattern, builtin)) {
                 return true;
             }
         }
@@ -119,28 +120,28 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
     }
 
     private boolean matchesMcpTool(String pattern, McpToolEntity tool) {
-        if (tool.getId() != null && CapabilityPolicy.patternMatchesText(pattern, tool.getId())) {
+        if (tool.getId() != null && ToolPatternMatcher.patternMatchesText(pattern, tool.getId())) {
             return true;
         }
         if (tool.getFunctionName() != null
-                && CapabilityPolicy.patternMatchesText(pattern, tool.getFunctionName())) {
+                && ToolPatternMatcher.patternMatchesText(pattern, tool.getFunctionName())) {
             return true;
         }
         if (tool.getRemoteName() != null
-                && CapabilityPolicy.patternMatchesText(pattern, tool.getRemoteName())) {
+                && ToolPatternMatcher.patternMatchesText(pattern, tool.getRemoteName())) {
             return true;
         }
         if (tool.getServerId() != null) {
-            if (CapabilityPolicy.patternMatchesText(pattern, "mcp:" + tool.getServerId() + ":*")) {
+            if (ToolPatternMatcher.patternMatchesText(pattern, "mcp:" + tool.getServerId() + ":*")) {
                 return true;
             }
             if (tool.getFunctionName() != null
-                    && CapabilityPolicy.patternMatchesText(
+                    && ToolPatternMatcher.patternMatchesText(
                             pattern, "mcp:" + tool.getServerId() + ":" + tool.getFunctionName())) {
                 return true;
             }
             if (tool.getRemoteName() != null
-                    && CapabilityPolicy.patternMatchesText(
+                    && ToolPatternMatcher.patternMatchesText(
                             pattern, "mcp:" + tool.getServerId() + ":" + tool.getRemoteName())) {
                 return true;
             }

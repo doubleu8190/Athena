@@ -29,8 +29,9 @@ import com.athena.graph.context.WorkingContextView;
 import com.athena.graph.context.WorkingContextViewV1ToV2Upcaster;
 import com.athena.graph.context.WorkingStateLedger;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
-import com.athena.common.policy.CapabilityPolicy.ToolAccessQuery;
+import com.athena.common.policy.ApprovalOverrideRule;
+import com.athena.common.policy.ToolAccessQuery;
+import com.athena.graph.declarative.CelApprovalConditionEvaluator;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.DefaultNodeStateView;
 import com.athena.graph.core.EphemeralChannel;
@@ -368,9 +369,10 @@ class StageCDAlignmentPgIntegrationTest {
                 "mcp_pay", "create_payment", "srv1", Set.of(), false, false, "write_irreversible");
         ToolAccessQuery readQuery = new ToolAccessQuery(
                 "mcp_get", "get_payment", "srv1", Set.of(), false, false, "read_only");
-        assertTrue(rule.matches(writeQuery, Map.of("amount", 5000)));
-        assertFalse(rule.matches(writeQuery, Map.of("amount", 500)));
-        assertFalse(rule.matches(readQuery, Map.of("amount", 5000)));
+        CelApprovalConditionEvaluator evaluator = new CelApprovalConditionEvaluator();
+        assertTrue(rule.matches(writeQuery, Map.of("amount", 5000), evaluator));
+        assertFalse(rule.matches(writeQuery, Map.of("amount", 500), evaluator));
+        assertFalse(rule.matches(readQuery, Map.of("amount", 5000), evaluator));
 
         GraphRegistry registry = new GraphRegistry();
         BuiltInCodeGraphBootstrap bootstrap = new BuiltInCodeGraphBootstrap(null, null, registry);

@@ -1,7 +1,8 @@
 package com.athena.graph.middleware.tool;
 
 import com.athena.common.Hashes;
-import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.ApprovalConditionEvaluator;
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
@@ -22,14 +23,17 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
     private final SchemaValidationPort schemaValidator;
     private final IdentityBindingPort identityBindingPort;
     private final ResourceAccessPort resourceAccessPort;
+    private final ApprovalConditionEvaluator conditionEvaluator;
 
     public PostEditRevalidationInterceptor(
             SchemaValidationPort schemaValidator,
             IdentityBindingPort identityBindingPort,
-            ResourceAccessPort resourceAccessPort) {
+            ResourceAccessPort resourceAccessPort,
+            ApprovalConditionEvaluator conditionEvaluator) {
         this.schemaValidator = schemaValidator;
         this.identityBindingPort = identityBindingPort;
         this.resourceAccessPort = resourceAccessPort;
+        this.conditionEvaluator = conditionEvaluator;
     }
 
     @Override
@@ -100,13 +104,13 @@ public final class PostEditRevalidationInterceptor implements ToolInterceptor {
         return invocation.nodeContext().storeAccessContext().actorId();
     }
 
-    private static Optional<ApprovalOverrideRule> findEscalatedRule(ToolInvocation effective) {
+    private Optional<ApprovalOverrideRule> findEscalatedRule(ToolInvocation effective) {
         Optional<ApprovalOverrideRule> originalRule =
-                effective.effectivePolicy().matchApprovalOverride(
-                        effective.toAccessQuery(), effective.proposedArguments());
+                effective.effectivePolicy().toolPolicy().matchApprovalOverride(
+                        effective.toAccessQuery(), effective.proposedArguments(), conditionEvaluator);
         Optional<ApprovalOverrideRule> currentRule =
-                effective.effectivePolicy().matchApprovalOverride(
-                        effective.toAccessQuery(), effective.arguments());
+                effective.effectivePolicy().toolPolicy().matchApprovalOverride(
+                        effective.toAccessQuery(), effective.arguments(), conditionEvaluator);
         if (currentRule.isEmpty() || !currentRule.get().requireApproval()) {
             return Optional.empty();
         }

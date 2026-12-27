@@ -11,6 +11,8 @@ import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.ToolPolicy;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.ResolvedSubgraph;
@@ -44,7 +46,8 @@ class DynamicSubgraphPgIntegrationTest {
                                     "",
                                     null,
                                     null,
-                                    CapabilityPolicy.builder().allowedTools(Set.of()).build(),
+                                    CapabilityPolicy.defaults()
+                                            .withToolPolicy(ToolPolicy.unrestricted().withAllowedTools(Set.of())),
                                     10,
                                     (msgs, nctx) -> {
                                         childACalls.incrementAndGet();
@@ -52,7 +55,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 "A_DONE", List.of(), new LlmUsage(5, 3, 8, 0), 5L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, inv -> null),
+                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
                                     Map.of()));
 
                     CompiledGraph childB = ConversationGraphFactory.build(
@@ -62,7 +65,9 @@ class DynamicSubgraphPgIntegrationTest {
                                     "",
                                     null,
                                     null,
-                                    CapabilityPolicy.builder().allowedTools(Set.of("request_user_input")).build(),
+                                    CapabilityPolicy.defaults()
+                                            .withToolPolicy(ToolPolicy.unrestricted()
+                                                    .withAllowedTools(Set.of("request_user_input"))),
                                     12,
                                     (msgs, nctx) -> {
                                         int c = childBCalls.incrementAndGet();
@@ -80,7 +85,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 "B_DONE", List.of(), new LlmUsage(6, 4, 10, 0), 5L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, inv -> null),
+                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
                                     Map.of()));
 
                     CompiledGraph parent = ConversationGraphFactory.build(
@@ -90,7 +95,7 @@ class DynamicSubgraphPgIntegrationTest {
                                     "",
                                     null,
                                     null,
-                                    CapabilityPolicy.mainAgentDefault(),
+                                    AthenaToolPolicies.mainAgentDefault(),
                                     20,
                                     (msgs, nctx) -> {
                                         if (parentCalls.incrementAndGet() == 1) {
@@ -115,7 +120,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 8L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, inv -> null),
+                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
                                     Map.of(),
                                     (parentState, nctx) -> {
                                         String args = String.valueOf(parentState.inputPayload().get("arguments_json"));

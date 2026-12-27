@@ -1,6 +1,6 @@
 package com.athena.tool.runtime;
 
-import com.athena.common.policy.CapabilityPolicy.ToolAccessQuery;
+import com.athena.common.policy.ToolAccessQuery;
 import com.athena.llm.client.LlmToolDefinition;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;

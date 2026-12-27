@@ -61,14 +61,14 @@ public class LlmTurnPortFactory {
 
     private static void validatePolicy(
             NodeContext ctx, RuntimeModelProfile profile, RunExecutionOptions options) {
-        if (!ctx.effectivePolicy().allowsModel(profile.id())
-                && !ctx.effectivePolicy().allowsModel(profile.model())) {
+        if (!ctx.effectivePolicy().modelPolicy().allowsModel(profile.id())
+                && !ctx.effectivePolicy().modelPolicy().allowsModel(profile.model())) {
             throw new GraphExecutionException(
                     "model_not_allowed",
                     "CapabilityPolicy forbids model profile: " + profile.id());
         }
         var effort = options.model().reasoningEffort();
-        if (effort != null && !ctx.effectivePolicy().allowsReasoningEffort(effort.name())) {
+        if (effort != null && !ctx.effectivePolicy().modelPolicy().allowsReasoningEffort(effort.name())) {
             throw new GraphExecutionException(
                     "reasoning_effort_not_allowed",
                     "CapabilityPolicy forbids reasoning effort: " + effort.name());

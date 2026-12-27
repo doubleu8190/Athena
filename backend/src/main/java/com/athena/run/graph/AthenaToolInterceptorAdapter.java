@@ -3,7 +3,9 @@ package com.athena.run.graph;
 import com.athena.common.Hashes;
 import com.athena.config.JacksonConfig;
 import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.common.policy.ApprovalConditionEvaluator;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.graph.declarative.CelApprovalConditionEvaluator;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.middleware.tool.ArtifactOffloadInterceptor;
 import com.athena.graph.middleware.tool.CircuitBreakerInterceptor;
@@ -41,6 +43,7 @@ public final class AthenaToolInterceptorAdapter {
     private final McpIdentityArgumentBinder identityBinder;
     private final ToolArgumentsValidator argumentsValidator;
     private final GraphArtifactStore artifactStore;
+    private final ApprovalConditionEvaluator conditionEvaluator = new CelApprovalConditionEvaluator();
 
     public AthenaToolInterceptorAdapter(
             ToolExecutionBridge toolBridge,
@@ -72,6 +75,7 @@ public final class AthenaToolInterceptorAdapter {
                 schemaPort,
                 new CircuitBreakerInterceptor(),
                 new ArtifactOffloadInterceptor(artifactStore, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES),
+                conditionEvaluator,
                 guardedTerminal);
     }
 
@@ -173,11 +177,11 @@ public final class AthenaToolInterceptorAdapter {
         String idempotencyKey = invocation.nodeContext() != null
                 ? ToolEffectLedgerSupport.idempotencyKey(invocation.nodeContext(), invocation.toolCallSeq())
                 : callId;
-        com.athena.common.execution.ExecutionControl executionControl =
-                com.athena.graph.runtime.ExecutionRuntimeScope.currentOptional()
-                        .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken)
-                        .<com.athena.common.execution.ExecutionControl>map(token -> token)
-                        .orElse(com.athena.common.execution.ExecutionControl.NONE);
+        com.athena.common.execution.ExecutionControl executionControl = com.athena.graph.runtime.ExecutionRuntimeScope
+                .currentOptional()
+                .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken).<com.athena.common.execution.ExecutionControl>map(
+                        token -> token)
+                .orElse(com.athena.common.execution.ExecutionControl.NONE);
         ToolExecutionContext context = new ToolExecutionContext(
                 invocation.nodeContext() != null ? invocation.nodeContext().runId() : "",
                 runView != null ? runView.sessionId() : "",

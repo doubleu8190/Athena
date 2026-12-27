@@ -2,7 +2,8 @@ package com.athena.graph.middleware.tool;
 
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
-import com.athena.common.policy.CapabilityPolicy.ApprovalOverrideRule;
+import com.athena.common.policy.ApprovalConditionEvaluator;
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
@@ -16,11 +17,17 @@ import java.util.Set;
 
 public final class ApprovalRoutingInterceptor implements ToolInterceptor {
 
+    private final ApprovalConditionEvaluator conditionEvaluator;
+
+    public ApprovalRoutingInterceptor(ApprovalConditionEvaluator conditionEvaluator) {
+        this.conditionEvaluator = conditionEvaluator;
+    }
+
     @Override
     public ToolInvocationResult intercept(ToolInvocation invocation, ToolInvocationChain next) {
         Optional<ApprovalOverrideRule> override =
-                invocation.effectivePolicy().matchApprovalOverride(
-                        invocation.toAccessQuery(), invocation.arguments());
+                invocation.effectivePolicy().toolPolicy().matchApprovalOverride(
+                        invocation.toAccessQuery(), invocation.arguments(), conditionEvaluator);
         boolean requireApproval = override.map(ApprovalOverrideRule::requireApproval)
                 .orElse(invocation.requiresApproval());
 

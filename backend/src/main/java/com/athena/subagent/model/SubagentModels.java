@@ -46,11 +46,11 @@ public final class SubagentModels {
                 if (policy == null) {
                         return MAX_SUBAGENT_DEPTH;
                 }
-                if (policy.deniedTools().contains(DISPATCH_SUBAGENTS_TOOL_ID)
-                                || policy.deniedTools().contains(DISPATCH_SUBAGENTS_FUNCTION_NAME)) {
+                if (policy.toolPolicy().deniedTools().contains(DISPATCH_SUBAGENTS_TOOL_ID)
+                                || policy.toolPolicy().deniedTools().contains(DISPATCH_SUBAGENTS_FUNCTION_NAME)) {
                         return 0;
                 }
-                int budgetDriven = Math.max(1, policy.maxSupersteps() / 8);
+                int budgetDriven = Math.max(1, policy.budget().maxSupersteps() / 8);
                 return Math.min(MAX_SUBAGENT_DEPTH, budgetDriven);
         }
         public static final String ERROR_SUBAGENT_ROUND_LIMIT_EXCEEDED = "subagent_round_dispatch_limit_exceeded";

@@ -2,6 +2,10 @@ package com.athena.graph.declarative;
 
 import com.athena.common.Hashes;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.DataBoundary;
+import com.athena.common.policy.ExecutionBudget;
+import com.athena.common.policy.ModelPolicy;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.config.JacksonConfig;
 import com.athena.graph.core.ActionNodeDefinition;
 import com.athena.graph.core.Channel;
@@ -264,33 +268,30 @@ public class DeclarativeGraphCompiler {
         if (spec == null) {
             return CapabilityPolicy.defaults();
         }
-        CapabilityPolicy defaults = CapabilityPolicy.defaults();
+        ExecutionBudget defaultBudget = ExecutionBudget.defaults();
         BudgetsSpec b = spec.budgets();
-        int maxSupersteps = b == null || b.maxSupersteps() == null ? defaults.maxSupersteps() : b.maxSupersteps();
-        int maxFanOut = b == null || b.maxFanOut() == null ? defaults.maxFanOut() : b.maxFanOut();
-        int maxTokens = b == null || b.maxTokens() == null ? defaults.maxTokens() : b.maxTokens().intValue();
+        int maxSupersteps = b == null || b.maxSupersteps() == null
+                ? defaultBudget.maxSupersteps()
+                : b.maxSupersteps();
+        int maxFanOut = b == null || b.maxFanOut() == null
+                ? defaultBudget.maxFanOut()
+                : b.maxFanOut();
+        int maxTokens = b == null || b.maxTokens() == null
+                ? defaultBudget.maxTokens()
+                : b.maxTokens().intValue();
         java.time.Duration nodeTimeout = b == null || b.nodeTimeoutMs() == null
-                ? defaults.nodeTimeout()
+                ? defaultBudget.nodeTimeout()
                 : java.time.Duration.ofMillis(Math.max(100L, b.nodeTimeoutMs()));
+        ExecutionBudget budget = new ExecutionBudget(maxSupersteps, maxFanOut, maxTokens, nodeTimeout);
         Set<String> allowedTools = spec.allowedTools() == null ? null : Set.copyOf(spec.allowedTools());
         Set<String> deniedTools = spec.deniedTools() == null ? Set.of() : Set.copyOf(spec.deniedTools());
+        ToolPolicy toolPolicy = new ToolPolicy(allowedTools, deniedTools, true, List.of());
         Set<String> allowedModels = spec.allowedModels() == null ? null : Set.copyOf(spec.allowedModels());
-        CapabilityPolicy.DataBoundary dataBoundary = spec.dataBoundaryPrefixes() == null
-                ? CapabilityPolicy.DataBoundary.unrestricted()
-                : new CapabilityPolicy.DataBoundary(null, Set.copyOf(spec.dataBoundaryPrefixes()));
-        return new CapabilityPolicy(
-                maxSupersteps,
-                maxFanOut,
-                maxTokens,
-                nodeTimeout,
-                null,
-                allowedTools,
-                deniedTools,
-                true,
-                allowedModels,
-                spec.maxReasoningEffort(),
-                List.of(),
-                dataBoundary);
+        ModelPolicy modelPolicy = new ModelPolicy(allowedModels, spec.maxReasoningEffort());
+        DataBoundary dataBoundary = spec.dataBoundaryPrefixes() == null
+                ? DataBoundary.unrestricted()
+                : new DataBoundary(null, Set.copyOf(spec.dataBoundaryPrefixes()));
+        return new CapabilityPolicy(budget, toolPolicy, modelPolicy, dataBoundary);
     }
 
     private Map<String, NodeSpec> indexNodes(List<NodeSpec> nodes) {

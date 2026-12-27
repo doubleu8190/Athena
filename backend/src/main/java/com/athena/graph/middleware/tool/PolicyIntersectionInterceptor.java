@@ -19,7 +19,7 @@ public final class PolicyIntersectionInterceptor implements ToolInterceptor {
 
     @Override
     public ToolInvocationResult intercept(ToolInvocation invocation, ToolInvocationChain next) {
-        if (!invocation.effectivePolicy().allowsTool(invocation.toAccessQuery())) {
+        if (!invocation.effectivePolicy().toolPolicy().allowsTool(invocation.toAccessQuery())) {
             return ToolInvocationResult.error(
                     "tool_policy_denied",
                     "工具未被当前节点能力策略允许: " + invocation.functionName());

@@ -2,6 +2,7 @@ package com.athena.run.graph;
 
 import com.athena.common.BuiltinToolIds;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
@@ -96,7 +97,7 @@ public class SubagentGraphResolverFactory {
             int maxDepth = SubagentModels.resolveMaxSubagentDepth(ctx.effectivePolicy());
             Set<String> forbidden = nextDepth >= maxDepth ? SubagentModels.FORBIDDEN_TOOL_IDS : Set.of();
             CapabilityPolicy subPolicy = ctx.effectivePolicy().intersect(
-                    CapabilityPolicy.subagentRestricted(
+                    AthenaToolPolicies.subagentRestricted(
                             allowedIds,
                             BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
                             forbidden));

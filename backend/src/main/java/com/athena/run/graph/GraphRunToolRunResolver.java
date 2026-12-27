@@ -5,6 +5,7 @@ import com.athena.common.PromptBoundarySanitizer;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolRunResolver;
 import com.athena.tool.runtime.ToolRunView;
@@ -52,15 +53,14 @@ public class GraphRunToolRunResolver implements ToolRunResolver {
                 ? (metadata.get("knowledge_base_ids") == null ? null
                         : readStringList(metadata.get("knowledge_base_ids")))
                 : null;
-        String evalTrialId = run.getEvalTrialId();
         CapabilityPolicy policy = explicitPolicy != null
                 ? explicitPolicy
                 : (depth > 0
-                        ? CapabilityPolicy.subagentRestricted(
+                        ? AthenaToolPolicies.subagentRestricted(
                                 allowedToolIds,
                                 BuiltinToolIds.SUBAGENT_DEFAULT_TOOL_IDS,
                                 SubagentModels.FORBIDDEN_TOOL_IDS)
-                        : CapabilityPolicy.mainAgentDefault());
+                        : AthenaToolPolicies.mainAgentDefault());
         return new ToolRunView(
                 run.getOwnerId(),
                 run.getSessionId(),
@@ -69,7 +69,7 @@ public class GraphRunToolRunResolver implements ToolRunResolver {
                 selectedSkillIds,
                 inputFileIds,
                 knowledgeBaseIds,
-                evalTrialId,
+                run.getEvalTrialId(),
                 policy);
     }
 

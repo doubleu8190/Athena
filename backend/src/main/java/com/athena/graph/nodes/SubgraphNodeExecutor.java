@@ -107,7 +107,7 @@ public final class SubgraphNodeExecutor {
         if (items.isEmpty()) {
             return new StateUpdate(Map.of());
         }
-        int maxFanOut = Math.max(1, ctx.effectivePolicy().maxFanOut());
+        int maxFanOut = Math.max(1, ctx.effectivePolicy().budget().maxFanOut());
         if (items.size() > maxFanOut) {
             throw new GraphExecutionException(
                     "FAN_OUT_LIMIT_EXCEEDED",

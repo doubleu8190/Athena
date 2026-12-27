@@ -109,13 +109,13 @@ public final class LlmNodeExecutor {
 
     private static void validateLlmPolicy(
             NodeContext ctx, String profileId, String reasoningEffort) {
-        if (!ctx.effectivePolicy().allowsModel(profileId)) {
+        if (!ctx.effectivePolicy().modelPolicy().allowsModel(profileId)) {
             throw new GraphExecutionException(
                     "model_not_allowed",
                     "CapabilityPolicy forbids model profile: " + profileId);
         }
         if (!reasoningEffort.isEmpty()
-                && !ctx.effectivePolicy().allowsReasoningEffort(reasoningEffort)) {
+                && !ctx.effectivePolicy().modelPolicy().allowsReasoningEffort(reasoningEffort)) {
             throw new GraphExecutionException(
                     "reasoning_effort_not_allowed",
                     "CapabilityPolicy forbids reasoning effort: " + reasoningEffort);
@@ -192,7 +192,8 @@ public final class LlmNodeExecutor {
         if (services.toolBridge() == null || services.toolRunView() == null || services.toolOptions() == null) {
             return List.of();
         }
-        if (ctx.effectivePolicy().allowedTools() != null && ctx.effectivePolicy().allowedTools().isEmpty()) {
+        if (ctx.effectivePolicy().toolPolicy().allowedTools() != null
+                && ctx.effectivePolicy().toolPolicy().allowedTools().isEmpty()) {
             return List.of();
         }
         ToolRunView base = services.toolRunView();

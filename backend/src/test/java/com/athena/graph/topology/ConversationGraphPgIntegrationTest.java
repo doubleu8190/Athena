@@ -11,6 +11,7 @@ import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.middleware.tool.ToolInterceptorChain;
@@ -50,10 +51,12 @@ class ConversationGraphPgIntegrationTest {
                                     "FROZEN_REF",
                                     null,
                                     null,
-                                    CapabilityPolicy.builder()
-                                            .allowedTools(Set.of("read_info", "write_action"))
-                                            .allowApprovalTools(true)
-                                            .build(),
+                                    CapabilityPolicy.defaults()
+                                            .withToolPolicy(new ToolPolicy(
+                                                    Set.of("read_info", "write_action"),
+                                                    Set.of(),
+                                                    true,
+                                                    List.of())),
                                     24,
                                     (msgs, nctx) -> {
                                         recordedPrompts.add(msgs);
@@ -111,6 +114,7 @@ class ConversationGraphPgIntegrationTest {
                                                 null);
                                     },
                                     ToolInterceptorChain.standard(
+                                            null,
                                             null,
                                             null,
                                             null,

@@ -191,7 +191,7 @@ public final class ConversationGraphFactory {
             Objects.requireNonNull(llmPort, "llmPort");
             compactionPolicy = compactionPolicy == null ? CompactionPolicy.defaults() : compactionPolicy;
             summarizer = summarizer == null ? EpisodeSummarizer.DETERMINISTIC : summarizer;
-            policy = policy == null ? CapabilityPolicy.mainAgentDefault() : policy;
+            policy = policy == null ? CapabilityPolicy.defaults() : policy;
             recursionLimit = Math.max(MIN_RECURSION_LIMIT, recursionLimit);
             subgraphs = subgraphs == null ? Map.of() : Map.copyOf(subgraphs);
             maxEmptyRetries = Math.max(0, maxEmptyRetries);

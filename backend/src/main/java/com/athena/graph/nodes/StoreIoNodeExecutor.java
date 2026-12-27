@@ -43,7 +43,7 @@ public final class StoreIoNodeExecutor {
         Map<String, Object> snap = state.snapshot();
         Map<String, Object> input = state.inputPayload();
         List<String> namespace = resolveNamespace(config.namespaceTemplate(), ctx, access, snap, input);
-        if (!ctx.effectivePolicy().allowsStoreNamespace(namespace)) {
+        if (!ctx.effectivePolicy().dataBoundary().allowsStoreNamespace(namespace)) {
             throw new GraphExecutionException(
                     "store_namespace_denied",
                     "CapabilityPolicy forbids store namespace: " + String.join("/", namespace));

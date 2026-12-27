@@ -1,5 +1,6 @@
 package com.athena.graph.middleware.tool;
 
+import com.athena.common.policy.ApprovalConditionEvaluator;
 import java.util.List;
 import java.util.Objects;
 
@@ -20,13 +21,15 @@ public final class ToolInterceptorChain {
             PostEditRevalidationInterceptor.SchemaValidationPort schemaValidator,
             CircuitBreakerInterceptor circuitBreaker,
             ArtifactOffloadInterceptor artifactOffload,
+            ApprovalConditionEvaluator conditionEvaluator,
             ToolExecutionPort terminalExecutor) {
         return new ToolInterceptorChain(
                 List.of(
                         new PolicyIntersectionInterceptor(accessPort),
                         new IdentityParamBindingInterceptor(identityPort),
-                        new ApprovalRoutingInterceptor(),
-                        new PostEditRevalidationInterceptor(schemaValidator, identityPort, accessPort),
+                        new ApprovalRoutingInterceptor(conditionEvaluator),
+                        new PostEditRevalidationInterceptor(
+                                schemaValidator, identityPort, accessPort, conditionEvaluator),
                         circuitBreaker == null ? new CircuitBreakerInterceptor() : circuitBreaker,
                         artifactOffload == null ? new ArtifactOffloadInterceptor() : artifactOffload),
                 terminalExecutor);

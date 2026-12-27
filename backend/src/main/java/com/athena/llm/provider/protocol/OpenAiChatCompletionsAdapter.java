@@ -1,7 +1,7 @@
 package com.athena.llm.provider.protocol;
 
-import com.athena.config.HttpClientConfig;
 import com.athena.common.execution.ExecutionControl;
+import com.athena.config.HttpClientConfig;
 import com.athena.llm.client.LlmClientException;
 import com.athena.llm.client.LlmCompleteResult;
 import com.athena.llm.client.LlmContentPart;
@@ -45,8 +45,10 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -56,9 +58,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import org.springframework.stereotype.Component;
 
-/**
- * OpenAI Chat Completions 协议适配器（基于官方 com.openai:openai-java SDK）。
- */
 @Component
 public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
 
@@ -66,6 +65,78 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
     public static final int MAX_TOOL_CALLS = 8;
     public static final int MAX_TOOL_ARGUMENT_BYTES = 64 * 1024;
     public static final int MAX_ACCUMULATED_TEXT_CHARS = 2 * 1024 * 1024;
+
+    private static final int MAX_CONNECT_TIMEOUT_SECONDS = 15;
+    private static final int HTTP_UNAUTHORIZED = 401;
+    private static final int HTTP_FORBIDDEN = 403;
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+
+    private static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
+    private static final String HEADER_AUTHORIZATION = "Authorization";
+    private static final String HEADER_API_KEY = "x-api-key";
+    private static final String HEADER_REQUEST_ID = "x-request-id";
+    private static final Set<String> RESERVED_HEADERS = Set.of("authorization", "x-api-key", "content-type");
+    private static final List<String> REASONING_DELTA_KEYS = List.of("reasoning_content", "reasoning");
+
+    private record TimeoutConfig(int readSeconds, int totalSeconds) {
+        Duration connectTimeout() {
+            return Duration.ofSeconds(Math.min(MAX_CONNECT_TIMEOUT_SECONDS, Math.max(1, readSeconds)));
+        }
+
+        Duration readTimeout() {
+            return Duration.ofSeconds(Math.max(1, readSeconds));
+        }
+
+        Duration callTimeout() {
+            return Duration.ofSeconds(Math.max(1, totalSeconds));
+        }
+    }
+
+    // 集中管理流式取消与超时状态，避免在 buildSdkClient / consumeStream 间传递多个原子引用
+    private static final class StreamAbortState {
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicBoolean totalTimedOut = new AtomicBoolean(false);
+        private final AtomicReference<Call> activeCallRef = new AtomicReference<>();
+        private final AtomicReference<AutoCloseable> activeStreamRef = new AtomicReference<>();
+
+        void trackCall(Call call) {
+            activeCallRef.set(call);
+            if (cancelled.get() || totalTimedOut.get()) {
+                call.cancel();
+            }
+        }
+
+        void trackStream(AutoCloseable stream) {
+            activeStreamRef.set(stream);
+        }
+
+        void markCancelled(LlmStreamWatchdog watchdog) {
+            cancelled.set(true);
+            watchdog.abortActiveStream(activeCallRef, activeStreamRef);
+        }
+
+        ScheduledFuture<?> scheduleTotalTimeout(LlmStreamWatchdog watchdog, int totalTimeoutSeconds) {
+            return watchdog.scheduleTotalTimeout(
+                    totalTimeoutSeconds, totalTimedOut, activeCallRef, activeStreamRef);
+        }
+
+        void checkNotAborted() {
+            if (cancelled.get()) {
+                throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
+            }
+            if (totalTimedOut.get()) {
+                throw new LlmClientException("llm_timeout", "LLM stream total timeout");
+            }
+        }
+
+        boolean isCancelled() {
+            return cancelled.get();
+        }
+
+        boolean isTotalTimedOut() {
+            return totalTimedOut.get();
+        }
+    }
 
     private final OkHttpClient baseHttpClient;
     private final SafePublicDns safePublicDns;
@@ -100,25 +171,22 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
                     runtime,
                     authScheme,
                     extraHeaders,
-                    timeoutSeconds,
-                    timeoutSeconds,
-                    null,
-                    null,
+                    new TimeoutConfig(timeoutSeconds, timeoutSeconds),
                     null);
             ChatCompletionCreateParams params = buildParams(runtime, request, false);
             ChatCompletion completion = sdkClient.chat().completions().create(params);
             if (completion.choices().isEmpty()) {
                 throw new LlmClientException("llm_protocol_error", "Missing choices in response");
             }
-            ChatCompletion.Choice first = completion.choices().get(0);
-            LlmFinishReason finishReason = LlmFinishReason.fromOpenAi(first.finishReason().asString());
-            String content = first.message().content().orElse("");
+            ChatCompletion.Choice firstChoice = completion.choices().getFirst();
+            LlmFinishReason finishReason = LlmFinishReason.fromOpenAi(firstChoice.finishReason().asString());
+            String content = firstChoice.message().content().orElse("");
             LlmUsage usage = parseUsage(completion.usage().orElse(null));
             return new LlmCompleteResult(content, finishReason, usage);
-        } catch (LlmClientException e) {
-            throw e;
-        } catch (Exception e) {
-            throw mapSdkException(e, false, false);
+        } catch (LlmClientException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw mapSdkException(ex, false, false);
         }
     }
 
@@ -136,34 +204,22 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
         if (effectiveControl.isCancelled()) {
             throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
         }
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        AtomicBoolean totalTimedOut = new AtomicBoolean(false);
-        AtomicReference<Call> activeCallRef = new AtomicReference<>();
-        AtomicReference<AutoCloseable> activeStreamRef = new AtomicReference<>();
-
+        StreamAbortState abortState = new StreamAbortState();
         OpenAIClient sdkClient = buildSdkClient(
                 runtime,
                 authScheme,
                 extraHeaders,
-                readTimeoutSeconds,
-                totalTimeoutSeconds,
-                activeCallRef,
-                cancelled,
-                totalTimedOut);
+                new TimeoutConfig(readTimeoutSeconds, totalTimeoutSeconds),
+                abortState);
         ChatCompletionCreateParams params = buildParams(runtime, request, true);
 
-        ScheduledFuture<?> totalTimeoutFuture = watchdog.scheduleTotalTimeout(
-                totalTimeoutSeconds, totalTimedOut, activeCallRef, activeStreamRef);
-        try (AutoCloseable cancelGuard = effectiveControl.bind(() -> {
-            cancelled.set(true);
-            watchdog.abortActiveStream(activeCallRef, activeStreamRef);
-        })) {
-            return consumeStream(
-                    sdkClient, params, listener, cancelled, totalTimedOut, activeStreamRef);
-        } catch (LlmClientException e) {
-            throw e;
-        } catch (Exception e) {
-            throw mapSdkException(e, cancelled.get(), totalTimedOut.get());
+        ScheduledFuture<?> totalTimeoutFuture = abortState.scheduleTotalTimeout(watchdog, totalTimeoutSeconds);
+        try (AutoCloseable cancelGuard = effectiveControl.bind(() -> abortState.markCancelled(watchdog))) {
+            return consumeStream(sdkClient, params, listener, abortState);
+        } catch (LlmClientException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw mapSdkException(ex, abortState.isCancelled(), abortState.isTotalTimedOut());
         } finally {
             watchdog.cancelFutureSafely(totalTimeoutFuture);
         }
@@ -173,30 +229,19 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             OpenAIClient sdkClient,
             ChatCompletionCreateParams params,
             LlmStreamListener listener,
-            AtomicBoolean cancelled,
-            AtomicBoolean totalTimedOut,
-            AtomicReference<AutoCloseable> activeStreamRef) {
+            StreamAbortState abortState) {
         StreamAccumulator accumulator = new StreamAccumulator(listener);
         try (StreamResponse<ChatCompletionChunk> streamResponse = sdkClient.chat().completions()
                 .createStreaming(params)) {
-            activeStreamRef.set(streamResponse);
-            checkAbortState(cancelled, totalTimedOut);
-            Iterator<ChatCompletionChunk> it = streamResponse.stream().iterator();
-            while (it.hasNext()) {
-                checkAbortState(cancelled, totalTimedOut);
-                accumulator.acceptChunk(it.next());
+            abortState.trackStream(streamResponse);
+            abortState.checkNotAborted();
+            Iterator<ChatCompletionChunk> iterator = streamResponse.stream().iterator();
+            while (iterator.hasNext()) {
+                abortState.checkNotAborted();
+                accumulator.acceptChunk(iterator.next());
             }
-            checkAbortState(cancelled, totalTimedOut);
+            abortState.checkNotAborted();
             return accumulator.toResult();
-        }
-    }
-
-    private static void checkAbortState(AtomicBoolean cancelled, AtomicBoolean totalTimedOut) {
-        if (cancelled.get()) {
-            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
-        }
-        if (totalTimedOut.get()) {
-            throw new LlmClientException("llm_timeout", "LLM stream total timeout");
         }
     }
 
@@ -204,29 +249,21 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             RuntimeModelProfile runtime,
             ProviderAuthScheme authScheme,
             Map<String, String> extraHeaders,
-            int readTimeoutSec,
-            int totalTimeoutSec,
-            AtomicReference<Call> activeCallRef,
-            AtomicBoolean cancelled,
-            AtomicBoolean totalTimedOut) {
+            TimeoutConfig timeouts,
+            StreamAbortState abortState) {
         String baseUrl = normalizeBaseUrl(runtime.baseUrl());
         String apiKey = runtime.apiKey() != null ? runtime.apiKey() : "";
         OkHttpClient.Builder clientBuilder = baseHttpClient
                 .newBuilder()
-                .connectTimeout(Duration.ofSeconds(Math.min(15, Math.max(1, readTimeoutSec))))
-                .readTimeout(Duration.ofSeconds(Math.max(1, readTimeoutSec)))
-                .callTimeout(Duration.ofSeconds(Math.max(1, totalTimeoutSec)))
+                .connectTimeout(timeouts.connectTimeout())
+                .readTimeout(timeouts.readTimeout())
+                .callTimeout(timeouts.callTimeout())
                 .dns(safePublicDns)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .addInterceptor(chain -> {
-                    if (activeCallRef != null) {
-                        Call call = chain.call();
-                        activeCallRef.set(call);
-                        if ((cancelled != null && cancelled.get())
-                                || (totalTimedOut != null && totalTimedOut.get())) {
-                            call.cancel();
-                        }
+                    if (abortState != null) {
+                        abortState.trackCall(chain.call());
                     }
                     Request rewritten = rewriteAuthAndHeaders(
                             chain.request(), authScheme, apiKey, extraHeaders);
@@ -245,107 +282,109 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             ProviderAuthScheme authScheme,
             String apiKey,
             Map<String, String> extraHeaders) {
-        Request.Builder rb = original.newBuilder()
-                .removeHeader("Authorization")
-                .removeHeader("x-api-key");
+        Request.Builder requestBuilder = original.newBuilder()
+                .removeHeader(HEADER_AUTHORIZATION)
+                .removeHeader(HEADER_API_KEY);
         if (authScheme == ProviderAuthScheme.X_API_KEY) {
-            rb.header("x-api-key", apiKey);
+            requestBuilder.header(HEADER_API_KEY, apiKey);
         } else {
-            rb.header("Authorization", "Bearer " + apiKey);
+            requestBuilder.header(HEADER_AUTHORIZATION, "Bearer " + apiKey);
         }
-        if (extraHeaders != null) {
-            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                String k = entry.getKey();
-                String v = entry.getValue();
-                if (k == null || k.isBlank() || v == null || v.isBlank()) {
-                    continue;
-                }
-                if ("authorization".equalsIgnoreCase(k)
-                        || "x-api-key".equalsIgnoreCase(k)
-                        || "content-type".equalsIgnoreCase(k)) {
-                    continue;
-                }
-                rb.header(k.strip(), v.strip());
+        applyExtraHeaders(requestBuilder, extraHeaders);
+        return requestBuilder.build();
+    }
+
+    private static void applyExtraHeaders(
+            Request.Builder requestBuilder, Map<String, String> extraHeaders) {
+        if (extraHeaders == null) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+            String headerName = entry.getKey();
+            String headerValue = entry.getValue();
+            if (headerName == null || headerName.isBlank() || headerValue == null || headerValue.isBlank()) {
+                continue;
             }
+            if (RESERVED_HEADERS.contains(headerName.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            requestBuilder.header(headerName.strip(), headerValue.strip());
         }
-        return rb.build();
     }
 
     public static ChatCompletionCreateParams buildParams(
-            RuntimeModelProfile runtime, LlmRequest req, boolean stream) {
-        ChatCompletionCreateParams.Builder b = ChatCompletionCreateParams.builder().model(runtime.model());
-        applySamplingOptions(b, runtime, req);
-        applyStreamAndToolOptions(b, req, stream);
-        for (LlmMessage msg : req.messages()) {
-            b.addMessage(toSdkMessage(msg));
+            RuntimeModelProfile runtime, LlmRequest request, boolean stream) {
+        ChatCompletionCreateParams.Builder paramsBuilder = ChatCompletionCreateParams.builder()
+                .model(runtime.model());
+        applySamplingOptions(paramsBuilder, runtime, request);
+        applyStreamAndToolOptions(paramsBuilder, request, stream);
+        for (LlmMessage message : request.messages()) {
+            paramsBuilder.addMessage(toSdkMessage(message));
         }
-        return b.build();
+        return paramsBuilder.build();
     }
 
     private static void applySamplingOptions(
-            ChatCompletionCreateParams.Builder b, RuntimeModelProfile runtime, LlmRequest req) {
-        if (req.maxTokens() != null && req.maxTokens() > 0) {
-            b.maxCompletionTokens(req.maxTokens().longValue());
+            ChatCompletionCreateParams.Builder paramsBuilder, RuntimeModelProfile runtime, LlmRequest request) {
+        if (request.maxTokens() != null && request.maxTokens() > 0) {
+            paramsBuilder.maxCompletionTokens(request.maxTokens().longValue());
         } else if (runtime.maxOutputTokens() > 0) {
-            b.maxCompletionTokens((long) runtime.maxOutputTokens());
+            paramsBuilder.maxCompletionTokens((long) runtime.maxOutputTokens());
         }
-        if (req.temperature() != null) {
-            b.temperature(req.temperature());
+        if (request.temperature() != null) {
+            paramsBuilder.temperature(request.temperature());
         } else if (runtime.temperature() != null) {
-            b.temperature(runtime.temperature());
+            paramsBuilder.temperature(runtime.temperature());
         }
-        if (req.topP() != null) {
-            b.topP(req.topP());
+        if (request.topP() != null) {
+            paramsBuilder.topP(request.topP());
         }
-        if (req.reasoningEffort() != null) {
-            b.putAdditionalBodyProperty(
-                    "reasoning_effort", JsonValue.from(req.reasoningEffort().value()));
+        if (request.reasoningEffort() != null) {
+            paramsBuilder.putAdditionalBodyProperty(
+                    "reasoning_effort", JsonValue.from(request.reasoningEffort().value()));
         }
     }
 
     private static void applyStreamAndToolOptions(
-            ChatCompletionCreateParams.Builder b, LlmRequest req, boolean stream) {
+            ChatCompletionCreateParams.Builder paramsBuilder, LlmRequest request, boolean stream) {
         if (stream) {
-            b.streamOptions(ChatCompletionStreamOptions.builder().includeUsage(true).build());
+            paramsBuilder.streamOptions(ChatCompletionStreamOptions.builder().includeUsage(true).build());
         }
-        if (req.tools() != null && !req.tools().isEmpty()) {
-            b.putAdditionalBodyProperty("tools", JsonValue.from(toOpenAiTools(req.tools())));
-            if (Boolean.TRUE.equals(req.parallelToolCalls())) {
-                b.putAdditionalBodyProperty("parallel_tool_calls", JsonValue.from(true));
+        if (request.tools() != null && !request.tools().isEmpty()) {
+            paramsBuilder.putAdditionalBodyProperty("tools", JsonValue.from(toOpenAiTools(request.tools())));
+            if (Boolean.TRUE.equals(request.parallelToolCalls())) {
+                paramsBuilder.putAdditionalBodyProperty("parallel_tool_calls", JsonValue.from(true));
             }
         }
-        if (req.toolChoice() != null) {
-            b.putAdditionalBodyProperty(
-                    "tool_choice", JsonValue.from(toOpenAiToolChoice(req.toolChoice())));
+        if (request.toolChoice() != null) {
+            paramsBuilder.putAdditionalBodyProperty(
+                    "tool_choice", JsonValue.from(toOpenAiToolChoice(request.toolChoice())));
         }
-        if (req.promptCacheKey() != null && !req.promptCacheKey().isBlank()) {
-            b.putAdditionalBodyProperty(
-                    "prompt_cache_key", JsonValue.from(req.promptCacheKey().strip()));
+        if (request.promptCacheKey() != null && !request.promptCacheKey().isBlank()) {
+            paramsBuilder.putAdditionalBodyProperty(
+                    "prompt_cache_key", JsonValue.from(request.promptCacheKey().strip()));
         }
-        LlmJsonSchemaFormat rf = req.responseFormat();
-        if (rf != null) {
-            b.putAdditionalBodyProperty(
+        LlmJsonSchemaFormat responseFormat = request.responseFormat();
+        if (responseFormat != null) {
+            paramsBuilder.putAdditionalBodyProperty(
                     "response_format",
-                    JsonValue.from(
-                            Map.of(
-                                    "type",
-                                    "json_schema",
-                                    "json_schema",
-                                    Map.of(
-                                            "name", rf.name(),
-                                            "strict", rf.strict(),
-                                            "schema", rf.schema()))));
+                    JsonValue.from(Map.of(
+                            "type", "json_schema",
+                            "json_schema", Map.of(
+                                    "name", responseFormat.name(),
+                                    "strict", responseFormat.strict(),
+                                    "schema", responseFormat.schema()))));
         }
     }
 
     private static List<Map<String, Object>> toOpenAiTools(List<LlmToolDefinition> tools) {
         List<Map<String, Object>> result = new ArrayList<>(tools.size());
-        for (LlmToolDefinition def : tools) {
-            Map<String, Object> fn = new LinkedHashMap<>();
-            fn.put("name", def.name());
-            fn.put("description", def.description());
-            fn.put("parameters", def.inputSchema());
-            result.add(Map.of("type", "function", "function", fn));
+        for (LlmToolDefinition definition : tools) {
+            Map<String, Object> function = new LinkedHashMap<>();
+            function.put("name", definition.name());
+            function.put("description", definition.description());
+            function.put("parameters", definition.inputSchema());
+            result.add(Map.of("type", "function", "function", function));
         }
         return result;
     }
@@ -358,75 +397,80 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
         };
     }
 
-    static ChatCompletionMessageParam toSdkMessage(LlmMessage msg) {
-        LlmRole role = msg.role() != null ? msg.role() : LlmRole.USER;
+    static ChatCompletionMessageParam toSdkMessage(LlmMessage message) {
+        LlmRole role = message.role() != null ? message.role() : LlmRole.USER;
         return switch (role) {
             case SYSTEM ->
                 ChatCompletionMessageParam.ofSystem(
                         ChatCompletionSystemMessageParam.builder()
-                                .content(msg.plainText())
+                                .content(message.plainText())
                                 .build());
-            case ASSISTANT -> buildAssistantMessage(msg);
+            case ASSISTANT -> buildAssistantMessage(message);
             case TOOL ->
                 ChatCompletionMessageParam.ofTool(
                         ChatCompletionToolMessageParam.builder()
-                                .toolCallId(msg.toolCallId() != null ? msg.toolCallId() : "")
-                                .content(msg.plainText())
+                                .toolCallId(message.toolCallId() != null ? message.toolCallId() : "")
+                                .content(message.plainText())
                                 .build());
-            case USER -> buildUserMessage(msg);
+            case USER -> buildUserMessage(message);
         };
     }
 
-    private static ChatCompletionMessageParam buildAssistantMessage(LlmMessage msg) {
-        ChatCompletionAssistantMessageParam.Builder ab = ChatCompletionAssistantMessageParam.builder();
-        String text = msg.plainText();
-        if (!text.isEmpty() || msg.toolCalls().isEmpty()) {
-            ab.content(text);
+    private static ChatCompletionMessageParam buildAssistantMessage(LlmMessage message) {
+        ChatCompletionAssistantMessageParam.Builder assistantBuilder =
+                ChatCompletionAssistantMessageParam.builder();
+        String text = message.plainText();
+        if (!text.isEmpty() || message.toolCalls().isEmpty()) {
+            assistantBuilder.content(text);
         }
-        if (!msg.toolCalls().isEmpty()) {
-            List<Map<String, Object>> calls = new ArrayList<>(msg.toolCalls().size());
-            for (LlmToolCall tc : msg.toolCalls()) {
-                Map<String, Object> fn = new LinkedHashMap<>();
-                fn.put("name", tc.name());
-                fn.put("arguments", tc.argumentsJson());
+        if (!message.toolCalls().isEmpty()) {
+            List<Map<String, Object>> calls = new ArrayList<>(message.toolCalls().size());
+            for (LlmToolCall toolCall : message.toolCalls()) {
+                Map<String, Object> function = new LinkedHashMap<>();
+                function.put("name", toolCall.name());
+                function.put("arguments", toolCall.argumentsJson());
                 Map<String, Object> callMap = new LinkedHashMap<>();
-                callMap.put("id", tc.id());
+                callMap.put("id", toolCall.id());
                 callMap.put("type", "function");
-                callMap.put("function", fn);
+                callMap.put("function", function);
                 calls.add(callMap);
             }
-            ab.putAdditionalProperty("tool_calls", JsonValue.from(calls));
+            assistantBuilder.putAdditionalProperty("tool_calls", JsonValue.from(calls));
         }
-        return ChatCompletionMessageParam.ofAssistant(ab.build());
+        return ChatCompletionMessageParam.ofAssistant(assistantBuilder.build());
     }
 
-    private static ChatCompletionMessageParam buildUserMessage(LlmMessage msg) {
-        boolean hasImage = false;
-        for (LlmContentPart part : msg.parts()) {
-            if (part instanceof LlmContentPart.ImageDataPart) {
-                hasImage = true;
-                break;
-            }
-        }
+    private static ChatCompletionMessageParam buildUserMessage(LlmMessage message) {
+        boolean hasImage = message.parts().stream()
+                .anyMatch(LlmContentPart.ImageDataPart.class::isInstance);
         if (!hasImage) {
             return ChatCompletionMessageParam.ofUser(
                     ChatCompletionUserMessageParam.builder()
-                            .content(msg.plainText())
+                            .content(message.plainText())
                             .build());
         }
-        List<Map<String, Object>> openAiParts = new ArrayList<>(msg.parts().size());
-        for (LlmContentPart part : msg.parts()) {
-            if (part instanceof LlmContentPart.TextPart textPart) {
-                openAiParts.add(Map.of("type", "text", "text", textPart.text()));
-            } else if (part instanceof LlmContentPart.ImageDataPart img) {
-                String dataUrl = "data:" + img.mediaType() + ";base64," + img.base64Data();
-                openAiParts.add(Map.of("type", "image_url", "image_url", Map.of("url", dataUrl)));
+        List<Map<String, Object>> openAiParts = new ArrayList<>(message.parts().size());
+        for (LlmContentPart part : message.parts()) {
+            Map<String, Object> mapped = toOpenAiContentPart(part);
+            if (mapped != null) {
+                openAiParts.add(mapped);
             }
         }
         return ChatCompletionMessageParam.ofUser(
                 ChatCompletionUserMessageParam.builder()
                         .content(JsonValue.from(openAiParts))
                         .build());
+    }
+
+    private static Map<String, Object> toOpenAiContentPart(LlmContentPart part) {
+        return switch (part) {
+            case LlmContentPart.TextPart textPart -> Map.of("type", "text", "text", textPart.text());
+            case LlmContentPart.ImageDataPart imagePart -> Map.of(
+                    "type", "image_url",
+                    "image_url", Map.of(
+                            "url", "data:" + imagePart.mediaType() + ";base64," + imagePart.base64Data()));
+            case null, default -> null;
+        };
     }
 
     public static LlmUsage parseUsage(CompletionUsage usage) {
@@ -443,29 +487,27 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
     private static Integer extractCachedInputTokens(CompletionUsage usage) {
         Integer typed = usage.promptTokensDetails()
                 .flatMap(CompletionUsage.PromptTokensDetails::cachedTokens)
-                .filter(n -> n >= 0L)
+                .filter(count -> count >= 0L)
                 .map(Long::intValue)
                 .orElse(null);
         if (typed != null) {
             return typed;
         }
         JsonValue details = usage._allProperties().get("prompt_tokens_details");
-        if (details instanceof JsonObject obj) {
-            JsonValue cached = obj.values().get("cached_tokens");
-            if (cached instanceof JsonNumber num
-                    && num.value() != null
-                    && num.value().intValue() >= 0) {
-                return num.value().intValue();
-            }
+        if (details instanceof JsonObject detailsObject
+                && detailsObject.values().get("cached_tokens") instanceof JsonNumber cachedNumber
+                && cachedNumber.value() != null
+                && cachedNumber.value().intValue() >= 0) {
+            return cachedNumber.value().intValue();
         }
         return null;
     }
 
-    static String normalizeBaseUrl(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "https://api.openai.com/v1";
+    static String normalizeBaseUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return DEFAULT_BASE_URL;
         }
-        String trimmed = raw.strip();
+        String trimmed = rawUrl.strip();
         while (trimmed.endsWith("/")) {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
@@ -491,50 +533,47 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
     }
 
     private static LlmClientException findMappedCause(Throwable ex) {
-        for (Throwable cur = ex; cur != null; cur = cur.getCause()) {
-            if (cur instanceof LlmClientException lce) {
-                return lce;
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            if (current instanceof LlmClientException clientException) {
+                return clientException;
             }
-            if (cur instanceof OpenAIServiceException svc) {
-                return mapServiceStatus(svc, ex);
+            if (current instanceof OpenAIServiceException serviceException) {
+                return mapServiceStatus(serviceException, ex);
             }
-            if (HttpClientConfig.isTimeoutException(cur)) {
+            if (HttpClientConfig.isTimeoutException(current)) {
                 return new LlmClientException("llm_timeout", 0, "LLM request timed out", ex);
             }
         }
         return null;
     }
 
-    private static LlmClientException mapServiceStatus(OpenAIServiceException svc, Throwable ex) {
-        int code = svc.statusCode();
-        String requestId = extractRequestId(svc);
-        if (code == 401 || code == 403) {
-            return new LlmClientException("llm_auth_failed", code, "LLM auth failed", requestId, ex);
-        }
-        if (code == 429) {
-            return new LlmClientException(
-                    "llm_rate_limited", code, "LLM rate limited", requestId, ex);
-        }
-        return new LlmClientException(
-                "llm_provider_error", code, "LLM HTTP " + code, requestId, ex);
+    private static LlmClientException mapServiceStatus(
+            OpenAIServiceException serviceException, Throwable rootCause) {
+        int statusCode = serviceException.statusCode();
+        String requestId = extractRequestId(serviceException);
+        return switch (statusCode) {
+            case HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> new LlmClientException(
+                    "llm_auth_failed", statusCode, "LLM auth failed", requestId, rootCause);
+            case HTTP_TOO_MANY_REQUESTS -> new LlmClientException(
+                    "llm_rate_limited", statusCode, "LLM rate limited", requestId, rootCause);
+            default -> new LlmClientException(
+                    "llm_provider_error", statusCode, "LLM HTTP " + statusCode, requestId, rootCause);
+        };
     }
 
-    private static String extractRequestId(OpenAIServiceException svc) {
-        if (svc.headers() == null) {
+    private static String extractRequestId(OpenAIServiceException serviceException) {
+        if (serviceException.headers() == null) {
             return null;
         }
-        List<String> values = svc.headers().values("x-request-id");
-        if (values != null && !values.isEmpty()) {
-            return values.get(0);
-        }
-        return null;
+        List<String> values = serviceException.headers().values(HEADER_REQUEST_ID);
+        return values != null && !values.isEmpty() ? values.getFirst() : null;
     }
 
     static final class StreamAccumulator {
 
         private final LlmStreamListener listener;
-        private final StringBuilder contentBuf = new StringBuilder();
-        private final StringBuilder reasoningBuf = new StringBuilder();
+        private final StringBuilder contentBuffer = new StringBuilder();
+        private final StringBuilder reasoningBuffer = new StringBuilder();
         private final Map<Integer, ToolCallAccumulator> toolAccumulators = new TreeMap<>();
         private LlmFinishReason finishReason = LlmFinishReason.UNKNOWN;
         private LlmUsage usage;
@@ -562,16 +601,15 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
 
         LlmStreamResult toResult() {
             List<LlmToolCall> mergedTools = new ArrayList<>(toolAccumulators.size());
-            for (ToolCallAccumulator acc : toolAccumulators.values()) {
-                mergedTools.add(
-                        new LlmToolCall(
-                                acc.id.toString(),
-                                acc.name.toString(),
-                                acc.arguments.toString()));
+            for (ToolCallAccumulator accumulator : toolAccumulators.values()) {
+                mergedTools.add(new LlmToolCall(
+                        accumulator.id.toString(),
+                        accumulator.name.toString(),
+                        accumulator.arguments.toString()));
             }
             LlmStreamResult result = new LlmStreamResult(
-                    contentBuf.toString(),
-                    reasoningBuf.toString(),
+                    contentBuffer.toString(),
+                    reasoningBuffer.toString(),
                     List.copyOf(mergedTools),
                     finishReason,
                     usage);
@@ -593,10 +631,10 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
         }
 
         private void acceptReasoningDelta(ChatCompletionChunk.Choice.Delta delta) {
-            String rDelta = extractReasoningDelta(delta);
-            if (rDelta != null && !rDelta.isEmpty()) {
-                appendBounded(reasoningBuf, rDelta);
-                listener.onReasoningDelta(rDelta);
+            String reasoningDelta = extractReasoningDelta(delta);
+            if (reasoningDelta != null && !reasoningDelta.isEmpty()) {
+                appendBounded(reasoningBuffer, reasoningDelta);
+                listener.onReasoningDelta(reasoningDelta);
             }
         }
 
@@ -604,10 +642,10 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             if (delta.content().isEmpty()) {
                 return;
             }
-            String cDelta = delta.content().get();
-            if (!cDelta.isEmpty()) {
-                appendBounded(contentBuf, cDelta);
-                listener.onContentDelta(cDelta);
+            String contentDelta = delta.content().get();
+            if (!contentDelta.isEmpty()) {
+                appendBounded(contentBuffer, contentDelta);
+                listener.onContentDelta(contentDelta);
             }
         }
 
@@ -615,67 +653,68 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             if (delta.toolCalls().isEmpty()) {
                 return;
             }
-            for (ChatCompletionChunk.Choice.Delta.ToolCall tc : delta.toolCalls().get()) {
-                accumulateToolCall(tc);
+            for (ChatCompletionChunk.Choice.Delta.ToolCall toolCall : delta.toolCalls().get()) {
+                accumulateToolCall(toolCall);
             }
         }
 
-        private void accumulateToolCall(ChatCompletionChunk.Choice.Delta.ToolCall tc) {
-            int idx = (int) tc.index();
-            if (idx < 0 || idx >= MAX_TOOL_CALLS) {
+        private void accumulateToolCall(ChatCompletionChunk.Choice.Delta.ToolCall toolCall) {
+            int index = (int) toolCall.index();
+            if (index < 0 || index >= MAX_TOOL_CALLS) {
                 throw new LlmClientException("llm_protocol_error", "Tool call index out of bounds");
             }
-            ToolCallAccumulator acc = toolAccumulators.computeIfAbsent(idx, k -> new ToolCallAccumulator());
-            String idDelta = tc.id().orElse("");
+            ToolCallAccumulator accumulator = toolAccumulators.computeIfAbsent(
+                    index, ignored -> new ToolCallAccumulator());
+            String idDelta = toolCall.id().orElse("");
             if (!idDelta.isEmpty()) {
-                acc.id.append(idDelta);
+                accumulator.id.append(idDelta);
             }
             String nameDelta = "";
             String argsDelta = "";
-            if (tc.function().isPresent()) {
-                var fn = tc.function().get();
-                nameDelta = fn.name().orElse("");
-                argsDelta = fn.arguments().orElse("");
-                appendToolFunctionDelta(acc, nameDelta, argsDelta);
+            if (toolCall.function().isPresent()) {
+                var function = toolCall.function().get();
+                nameDelta = function.name().orElse("");
+                argsDelta = function.arguments().orElse("");
+                appendToolFunctionDelta(accumulator, nameDelta, argsDelta);
             }
-            listener.onToolCallDelta(idx, idDelta, nameDelta, argsDelta);
+            listener.onToolCallDelta(index, idDelta, nameDelta, argsDelta);
         }
 
         private static void appendToolFunctionDelta(
-                ToolCallAccumulator acc, String nameDelta, String argsDelta) {
+                ToolCallAccumulator accumulator, String nameDelta, String argsDelta) {
             if (!nameDelta.isEmpty()) {
-                acc.name.append(nameDelta);
+                accumulator.name.append(nameDelta);
             }
             if (!argsDelta.isEmpty()) {
-                acc.argBytes += argsDelta.getBytes(StandardCharsets.UTF_8).length;
-                if (acc.argBytes > MAX_TOOL_ARGUMENT_BYTES) {
+                accumulator.argBytes += argsDelta.getBytes(StandardCharsets.UTF_8).length;
+                if (accumulator.argBytes > MAX_TOOL_ARGUMENT_BYTES) {
                     throw new LlmClientException(
                             "llm_protocol_error", "Tool call arguments exceed byte limit");
                 }
-                acc.arguments.append(argsDelta);
+                accumulator.arguments.append(argsDelta);
             }
         }
 
         private static String extractReasoningDelta(ChatCompletionChunk.Choice.Delta delta) {
-            Map<String, JsonValue> props = delta._allProperties();
-            for (String key : List.of("reasoning_content", "reasoning")) {
-                JsonValue val = props.get(key);
-                if (val instanceof JsonString js) {
-                    String text = js.value();
-                    if (text != null && !text.isEmpty()) {
-                        return text;
-                    }
+            Map<String, JsonValue> properties = delta._allProperties();
+            for (String key : REASONING_DELTA_KEYS) {
+                if (!(properties.get(key) instanceof JsonString jsonString)) {
+                    continue;
+                }
+                String text = jsonString.value();
+                if (text != null && !text.isEmpty()) {
+                    return text;
                 }
             }
             return null;
         }
 
-        private static void appendBounded(StringBuilder sb, String delta) {
-            if (sb.length() + delta.length() > MAX_ACCUMULATED_TEXT_CHARS) {
+        private static void appendBounded(StringBuilder buffer, String delta) {
+            if (buffer.length() + delta.length() > MAX_ACCUMULATED_TEXT_CHARS) {
                 throw new LlmClientException(
                         "llm_protocol_error", "Accumulated text exceeds limit");
             }
-            sb.append(delta);
+            buffer.append(delta);
         }
     }
 

@@ -178,8 +178,9 @@ public class GraphRunScheduler {
 
         GraphStreamSink streamSink = GraphStreamSink.NOOP;
         try {
-            ResolvedExecution resolved = runtimeFactory.resolve(
-                    run, runtimeOptions == null ? Map.of() : runtimeOptions);
+            ResolvedExecution resolved = runtimeFactory != null
+                    ? runtimeFactory.resolve(run, runtimeOptions == null ? Map.of() : runtimeOptions)
+                    : null;
             CompiledGraph graph = resolved != null
                     ? resolved.graph()
                     : graphRegistry.require(run.getGraphVersionId());

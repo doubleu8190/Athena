@@ -27,9 +27,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.Writer;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -47,28 +44,43 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
-/**
- * 会话文件上传、列表、元数据、安全预览、流式下载与文本分片读取服务。
- */
 @Service
 public class SessionFileService {
+
+    private static final Logger log = LoggerFactory.getLogger(SessionFileService.class);
 
     public static final long MAX_SESSION_FILE_BYTES = 50L * 1024 * 1024;
     public static final int MAX_SESSION_FILES = 100;
     public static final int MAX_TEXT_READ_LIMIT = 64 * 1024;
 
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_FILENAME_LENGTH = 255;
+    private static final int MAGIC_HEADER_BYTES = 16;
+
+    private static final String FILE_ID_PREFIX = "file";
+    private static final String UPLOAD_OBJECT_PREFIX = "session-files/";
+    private static final String ARTIFACT_OBJECT_PREFIX = "session-artifacts/";
+    private static final String UPLOAD_TEMP_PREFIX = "athena-upload-";
+    private static final String UPLOAD_TEMP_SUFFIX = ".tmp";
+
+    private static final String MIME_TEXT_PLAIN = "text/plain";
+    private static final String MIME_OCTET_STREAM = "application/octet-stream";
+    private static final String MIME_ZIP = "application/zip";
+    private static final String MIME_TSV = "text/tab-separated-values";
+
     private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[\\x21-\\x7e]{1,128}$");
-    private static final Set<String> GENERIC_MIMES = Set.of("", "application/octet-stream", "binary/octet-stream");
+    private static final Set<String> GENERIC_MIMES = Set.of("", MIME_OCTET_STREAM, "binary/octet-stream");
     private static final Set<String> SAFE_INLINE_PREVIEW_MIMES = Set.of("image/png", "image/jpeg", "image/webp");
-    private static final Set<String> EXTRACTABLE_EXTENSIONS = Set.of(".pdf", ".docx", ".xlsx", ".pptx");
-    private static final Set<String> SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS = Set.of(".yaml", ".yml", ".py", ".sh",
-            ".bash", ".js", ".mjs", ".cjs", ".sql", ".xml");
+    private static final Set<String> SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS = Set.of(
+            ".yaml", ".yml", ".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".sql", ".xml");
 
     private static final byte[] PDF_MAGIC = { '%', 'P', 'D', 'F', '-' };
     private static final byte[] PNG_MAGIC = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
@@ -79,18 +91,25 @@ public class SessionFileService {
     private record TypeSpec(String canonicalMime, Set<String> acceptedMimes) {
     }
 
-    private record DecodedUtf8Prefix(String content, int byteLength) {
+    // 收敛文件核心属性，避免在 upload/artifact 存储与实体构造间传递 6~9 个同类型位置参数
+    private record FileDescriptor(
+            String sessionId,
+            String ownerId,
+            String filename,
+            String mimeType,
+            long sizeBytes,
+            String sha256) {
     }
 
     private static final Map<String, TypeSpec> TEXT_TYPES = Map.of(
-            ".txt", new TypeSpec("text/plain", Set.of("text/plain")),
-            ".csv", new TypeSpec("text/csv", Set.of("text/csv", "text/plain", "application/csv")),
+            ".txt", new TypeSpec(MIME_TEXT_PLAIN, Set.of(MIME_TEXT_PLAIN)),
+            ".csv", new TypeSpec("text/csv", Set.of("text/csv", MIME_TEXT_PLAIN, "application/csv")),
             ".json",
             new TypeSpec(
                     "application/json",
-                    Set.of("application/json", "text/json", "text/plain")),
-            ".md", new TypeSpec("text/markdown", Set.of("text/markdown", "text/plain")),
-            ".log", new TypeSpec("text/plain", Set.of("text/plain")));
+                    Set.of("application/json", "text/json", MIME_TEXT_PLAIN)),
+            ".md", new TypeSpec("text/markdown", Set.of("text/markdown", MIME_TEXT_PLAIN)),
+            ".log", new TypeSpec(MIME_TEXT_PLAIN, Set.of(MIME_TEXT_PLAIN)));
 
     private static final Map<String, TypeSpec> BINARY_TYPES = Map.of(
             ".xlsx",
@@ -98,19 +117,19 @@ public class SessionFileService {
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     Set.of(
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "application/zip")),
+                            MIME_ZIP)),
             ".docx",
             new TypeSpec(
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     Set.of(
                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            "application/zip")),
+                            MIME_ZIP)),
             ".pptx",
             new TypeSpec(
                     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                     Set.of(
                             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                            "application/zip")),
+                            MIME_ZIP)),
             ".pdf", new TypeSpec("application/pdf", Set.of("application/pdf")),
             ".png", new TypeSpec("image/png", Set.of("image/png")),
             ".jpg", new TypeSpec("image/jpeg", Set.of("image/jpeg", "image/jpg")),
@@ -142,9 +161,6 @@ public class SessionFileService {
         this.clock = clock;
     }
 
-    /**
-     * 幂等上传会话文件：先校验安全文件名、大小、MIME 与内容签名，再写私有存储并在配额锁内落库。
-     */
     public SessionFileResponse upload(
             String sessionId,
             String ownerId,
@@ -159,42 +175,31 @@ public class SessionFileService {
 
         Path tempFile = null;
         try {
-            tempFile = Files.createTempFile("athena-upload-", ".tmp");
+            tempFile = Files.createTempFile(UPLOAD_TEMP_PREFIX, UPLOAD_TEMP_SUFFIX);
             long actualSize = copyMultipartToTemp(multipartFile, tempFile);
             String mimeType = validateFileType(
                     tempFile, safeFilename, multipartFile.getContentType());
             String sha256 = sha256File(tempFile);
-            String fingerprint = uploadFingerprint(
+            FileDescriptor descriptor = new FileDescriptor(
                     sessionId, ownerId, safeFilename, mimeType, actualSize, sha256);
+            String fingerprint = uploadFingerprint(descriptor);
 
             requireVisibleSession(sessionId, ownerId);
-            SessionFileResponse replay = findExistingUploadOrThrow(sessionId, ownerId, validKey, sha256, safeFilename);
+            SessionFileResponse replay = findExistingUploadOrThrow(descriptor, validKey);
             if (replay != null) {
                 return replay;
             }
 
-            return storeAndPublishUpload(
-                    tempFile,
-                    sessionId,
-                    ownerId,
-                    safeFilename,
-                    mimeType,
-                    actualSize,
-                    sha256,
-                    validKey,
-                    fingerprint);
-        } catch (DomainException e) {
-            throw e;
-        } catch (IOException e) {
+            return storeAndPublishUpload(tempFile, descriptor, validKey, fingerprint);
+        } catch (DomainException ex) {
+            throw ex;
+        } catch (IOException ex) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_upload_invalid");
         } finally {
             deleteTempQuietly(tempFile);
         }
     }
 
-    /**
-     * 幂等保存工具/沙盒执行产出的会话文件（source='artifact'），按 (source_call_id, output_index) 去重。
-     */
     public SessionFileResponse saveArtifact(
             String sessionId,
             String ownerId,
@@ -214,19 +219,13 @@ public class SessionFileService {
 
         String mimeType = validateArtifactMimeType(safeFilename, content);
         String sha256 = Hashes.sha256Hex(content);
-        String fileId = Ids.newId("file");
-        String objectKey = "session-artifacts/" + sha256.substring(0, 2) + "/" + fileId;
+        FileDescriptor descriptor = new FileDescriptor(
+                sessionId, ownerId, safeFilename, mimeType, content.length, sha256);
+        String fileId = Ids.newId(FILE_ID_PREFIX);
+        String objectKey = buildObjectKey(ARTIFACT_OBJECT_PREFIX, sha256, fileId);
         objectStorageService.putBytes(objectKey, content, mimeType);
-        SessionFileEntity candidate = buildBaseEntity(
-                fileId,
-                sessionId,
-                ownerId,
-                SessionFileSource.ARTIFACT,
-                safeFilename,
-                mimeType,
-                content.length,
-                sha256,
-                objectKey);
+
+        SessionFileEntity candidate = buildBaseEntity(fileId, SessionFileSource.ARTIFACT, descriptor, objectKey);
         candidate.setSourceToolCallId(sourceCallId);
         candidate.setOutputIndex(outputIndex);
         return publishWithOrphanCleanup(
@@ -242,12 +241,9 @@ public class SessionFileService {
                 "publish_artifact_returned_null");
     }
 
-    /**
-     * 游标分页读取当前可见会话内的文件列表。
-     */
     public SessionFileListResponse list(
             String sessionId, String ownerId, String afterFileId, int limit) {
-        if (limit < 1 || limit > 100) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "session_file_page_invalid");
         }
         requireVisibleSession(sessionId, ownerId);
@@ -271,26 +267,17 @@ public class SessionFileService {
         return new SessionFileListResponse(items, nextAfterFileId);
     }
 
-    /**
-     * 读取已授权文件元数据。
-     */
     public SessionFileResponse get(String sessionId, String ownerId, String fileId) {
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
         return SessionFileResponse.fromEntity(entity);
     }
 
-    /**
-     * 实时鉴权后打开下载流（先打开对象存储流，失败立即返回 503）。
-     */
     public DownloadedFileStream openDownload(String sessionId, String ownerId, String fileId) {
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
         InputStream stream = objectStorageService.getStream(entity.getObjectKey());
         return new DownloadedFileStream(SessionFileResponse.fromEntity(entity), stream);
     }
 
-    /**
-     * 实时鉴权后打开安全位图内联预览流；非 PNG/JPEG/WEBP 返回 415。
-     */
     public DownloadedFileStream openPreview(String sessionId, String ownerId, String fileId) {
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
         if (!isSafeInlinePreviewMime(entity.getMimeType())) {
@@ -301,9 +288,6 @@ public class SessionFileService {
         return new DownloadedFileStream(SessionFileResponse.fromEntity(entity), stream);
     }
 
-    /**
-     * 按严格 UTF-8 字符边界分段读取纯文本原件或已提取的文档文本缓存。
-     */
     public SessionFileContentResponse readText(
             String sessionId, String ownerId, String fileId, long offset, int limitBytes) {
         if (offset < 0 || limitBytes < 1 || limitBytes > MAX_TEXT_READ_LIMIT) {
@@ -316,37 +300,24 @@ public class SessionFileService {
 
     private SessionFileResponse storeAndPublishUpload(
             Path tempFile,
-            String sessionId,
-            String ownerId,
-            String safeFilename,
-            String mimeType,
-            long actualSize,
-            String sha256,
+            FileDescriptor descriptor,
             String validKey,
             String fingerprint)
             throws IOException {
-        String fileId = Ids.newId("file");
-        String objectKey = "session-files/" + sha256.substring(0, 2) + "/" + fileId;
+        String fileId = Ids.newId(FILE_ID_PREFIX);
+        String objectKey = buildObjectKey(UPLOAD_OBJECT_PREFIX, descriptor.sha256(), fileId);
         try (InputStream stream = Files.newInputStream(tempFile)) {
-            objectStorageService.putStream(objectKey, stream, actualSize, mimeType);
+            objectStorageService.putStream(objectKey, stream, descriptor.sizeBytes(), descriptor.mimeType());
         }
-        SessionFileEntity candidate = buildBaseEntity(
-                fileId,
-                sessionId,
-                ownerId,
-                SessionFileSource.UPLOAD,
-                safeFilename,
-                mimeType,
-                actualSize,
-                sha256,
-                objectKey);
+        SessionFileEntity candidate = buildBaseEntity(fileId, SessionFileSource.UPLOAD, descriptor, objectKey);
         candidate.setIdempotencyKey(validKey);
         candidate.setRequestFingerprint(fingerprint);
         return publishWithOrphanCleanup(
                 fileId,
                 objectKey,
-                () -> publishInTx(sessionId, ownerId, () -> {
-                    SessionFileEntity existing = sessionFileMapper.findUploadRequest(sessionId, ownerId, validKey);
+                () -> publishInTx(descriptor.sessionId(), descriptor.ownerId(), () -> {
+                    SessionFileEntity existing = sessionFileMapper.findUploadRequest(
+                            descriptor.sessionId(), descriptor.ownerId(), validKey);
                     if (existing != null && !fingerprint.equals(existing.getRequestFingerprint())) {
                         throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
                     }
@@ -391,18 +362,14 @@ public class SessionFileService {
         return candidate;
     }
 
-    private SessionFileResponse findExistingUploadOrThrow(
-            String sessionId,
-            String ownerId,
-            String validKey,
-            String sha256,
-            String safeFilename) {
-        SessionFileEntity existing = sessionFileMapper.findUploadRequest(sessionId, ownerId, validKey);
+    private SessionFileResponse findExistingUploadOrThrow(FileDescriptor descriptor, String validKey) {
+        SessionFileEntity existing = sessionFileMapper.findUploadRequest(
+                descriptor.sessionId(), descriptor.ownerId(), validKey);
         if (existing == null) {
             return null;
         }
-        if (!sha256.equals(existing.getContentSha256())
-                || !safeFilename.equals(existing.getFilename())) {
+        if (!descriptor.sha256().equals(existing.getContentSha256())
+                || !descriptor.filename().equals(existing.getFilename())) {
             throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
         return SessionFileResponse.fromEntity(existing);
@@ -410,32 +377,26 @@ public class SessionFileService {
 
     private SessionFileEntity buildBaseEntity(
             String fileId,
-            String sessionId,
-            String ownerId,
             SessionFileSource source,
-            String filename,
-            String mimeType,
-            long sizeBytes,
-            String sha256,
+            FileDescriptor descriptor,
             String objectKey) {
         SessionFileEntity entity = new SessionFileEntity();
         entity.setId(fileId);
-        entity.setSessionId(sessionId);
-        entity.setOwnerId(ownerId);
+        entity.setSessionId(descriptor.sessionId());
+        entity.setOwnerId(descriptor.ownerId());
         entity.setSource(source);
-        entity.setFilename(filename);
-        entity.setMimeType(mimeType);
-        entity.setSizeBytes(sizeBytes);
-        entity.setContentSha256(sha256);
+        entity.setFilename(descriptor.filename());
+        entity.setMimeType(descriptor.mimeType());
+        entity.setSizeBytes(descriptor.sizeBytes());
+        entity.setContentSha256(descriptor.sha256());
         entity.setObjectKey(objectKey);
         entity.setExtractionStatus(FileExtractionStatus.NONE);
         entity.setCreatedAt(clock.instant());
         return entity;
     }
 
-    @SuppressWarnings("null")
     private void requireVisibleSession(String sessionId, String ownerId) {
-        SessionEntity visible = sessionAccessService.requireVisibleSession(sessionId, ownerId);
+        sessionAccessService.requireVisibleSession(sessionId, ownerId);
     }
 
     private void lockSessionForWrite(String sessionId, String ownerId) {
@@ -452,7 +413,6 @@ public class SessionFileService {
         }
     }
 
-    @SuppressWarnings("null")
     private SessionFileEntity loadCursorEntity(
             String sessionId, String ownerId, String afterFileId) {
         SessionFileEntity cursor = sessionFileMapper.selectOne(
@@ -478,8 +438,13 @@ public class SessionFileService {
     private void safeDeleteOrphan(String objectKey) {
         try {
             objectStorageService.delete(objectKey);
-        } catch (Exception ignored) {
+        } catch (RuntimeException ex) {
+            log.warn("清理孤儿对象失败: objectKey={}", objectKey, ex);
         }
+    }
+
+    private static String buildObjectKey(String prefix, String sha256, String fileId) {
+        return prefix + sha256.substring(0, 2) + "/" + fileId;
     }
 
     private static void validateDeclaredFileSize(long size) {
@@ -506,18 +471,21 @@ public class SessionFileService {
             String sourceCallId,
             int outputIndex,
             byte[] content) {
-        if (sessionId == null
-                || sessionId.isBlank()
-                || ownerId == null
-                || ownerId.isBlank()
-                || sourceCallId == null
-                || sourceCallId.isBlank()
-                || outputIndex < 0) {
+        if (hasInvalidArtifactMetadata(sessionId, ownerId, sourceCallId, outputIndex)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_artifact_invalid");
         }
         if (content == null || content.length > MAX_SESSION_FILE_BYTES) {
             throw new DomainException(HttpStatus.PAYLOAD_TOO_LARGE, "document_file_too_large");
         }
+    }
+
+    private static boolean hasInvalidArtifactMetadata(
+            String sessionId, String ownerId, String sourceCallId, int outputIndex) {
+        return isBlank(sessionId) || isBlank(ownerId) || isBlank(sourceCallId) || outputIndex < 0;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private static void verifyArtifactOriginOwner(
@@ -532,14 +500,6 @@ public class SessionFileService {
         return mimeType != null && SAFE_INLINE_PREVIEW_MIMES.contains(mimeType);
     }
 
-    private static boolean isTextExtension(String ext) {
-        return TEXT_TYPES.containsKey(ext);
-    }
-
-    private static boolean isExtractableExtension(String ext) {
-        return EXTRACTABLE_EXTENSIONS.contains(ext);
-    }
-
     private static String sanitizeFilename(String rawFilename) {
         if (rawFilename == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_name_invalid");
@@ -547,14 +507,18 @@ public class SessionFileService {
         String normalized = Normalizer.normalize(rawFilename.replace('\\', '/'), Normalizer.Form.NFC);
         int lastSlash = normalized.lastIndexOf('/');
         String base = (lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized).trim();
-        if (base.isEmpty()
-                || ".".equals(base)
-                || "..".equals(base)
-                || base.length() > 255
-                || CommonUtils.containsControlChar(base)) {
+        if (isInvalidBaseFilename(base)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_name_invalid");
         }
         return base;
+    }
+
+    private static boolean isInvalidBaseFilename(String base) {
+        return base.isEmpty()
+                || ".".equals(base)
+                || "..".equals(base)
+                || base.length() > MAX_FILENAME_LENGTH
+                || CommonUtils.containsControlChar(base);
     }
 
     private static String validateIdempotencyKey(String key) {
@@ -585,11 +549,13 @@ public class SessionFileService {
 
         String officeMarker = officeMarkerForExtension(ext);
         if (officeMarker != null) {
-            validateOfficeZip(Files.newInputStream(path), officeMarker);
+            try (InputStream in = Files.newInputStream(path)) {
+                validateOfficeZip(in, officeMarker);
+            }
             return binarySpec.canonicalMime();
         }
 
-        byte[] header = new byte[16];
+        byte[] header = new byte[MAGIC_HEADER_BYTES];
         int read;
         try (InputStream in = Files.newInputStream(path)) {
             read = in.read(header);
@@ -623,15 +589,13 @@ public class SessionFileService {
         }
     }
 
-    private static String uploadFingerprint(
-            String sessionId,
-            String ownerId,
-            String filename,
-            String mimeType,
-            long sizeBytes,
-            String sha256) {
-        String payload = sessionId + "\n" + ownerId + "\n" + filename + "\n" + mimeType + "\n"
-                + sizeBytes + "\n" + sha256;
+    private static String uploadFingerprint(FileDescriptor descriptor) {
+        String payload = descriptor.sessionId()
+                + "\n" + descriptor.ownerId()
+                + "\n" + descriptor.filename()
+                + "\n" + descriptor.mimeType()
+                + "\n" + descriptor.sizeBytes()
+                + "\n" + descriptor.sha256();
         return Hashes.sha256Hex(payload);
     }
 
@@ -646,7 +610,7 @@ public class SessionFileService {
             validateOfficeZip(new ByteArrayInputStream(content), officeMarker);
             return;
         }
-        if (!matchesMagicBytes(ext, content, Math.min(content.length, 16))) {
+        if (!matchesMagicBytes(ext, content, Math.min(content.length, MAGIC_HEADER_BYTES))) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
         }
     }
@@ -657,30 +621,29 @@ public class SessionFileService {
         }
         try {
             Files.deleteIfExists(tempFile);
-        } catch (IOException ignored) {
+        } catch (IOException ex) {
+            log.warn("清理上传临时文件失败: path={}", tempFile, ex);
         }
     }
 
     private static String deriveSafeFallbackArtifactMime(String ext, byte[] content) {
         if (".zip".equals(ext)) {
-            return "application/zip";
+            return MIME_ZIP;
         }
         if (".tsv".equals(ext)) {
-            return isValidUtf8(content)
-                    ? "text/tab-separated-values"
-                    : "application/octet-stream";
+            return isValidUtf8(content) ? MIME_TSV : MIME_OCTET_STREAM;
         }
         if (SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS.contains(ext)) {
-            return isValidUtf8(content) ? "text/plain" : "application/octet-stream";
+            return isValidUtf8(content) ? MIME_TEXT_PLAIN : MIME_OCTET_STREAM;
         }
-        return "application/octet-stream";
+        return MIME_OCTET_STREAM;
     }
 
     private static boolean isValidUtf8(byte[] bytes) {
         try (InputStream in = new ByteArrayInputStream(bytes)) {
             validateUtf8Stream(in);
             return true;
-        } catch (IOException e) {
+        } catch (IOException ex) {
             return false;
         }
     }
@@ -692,7 +655,7 @@ public class SessionFileService {
             } else {
                 validateUtf8Stream(in);
             }
-        } catch (Exception e) {
+        } catch (IOException ex) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
         }
     }
@@ -766,27 +729,21 @@ public class SessionFileService {
     }
 
     private static void validateOfficeZip(InputStream rawStream, String requiredMarker) {
-        try (ZipInputStream zis = new ZipInputStream(rawStream)) {
-            boolean found = false;
+        boolean found = false;
+        try (ZipInputStream zipStream = new ZipInputStream(rawStream)) {
             ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
+            while ((entry = zipStream.getNextEntry()) != null) {
                 String normalized = ArchivePaths.validateMemberPath(entry.getName(), entry.isDirectory());
                 if (requiredMarker.equals(normalized)) {
                     found = true;
                 }
             }
-            if (!found) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-            }
-        } catch (Exception e) {
+        } catch (IOException | DomainException | IllegalArgumentException ex) {
+            // ArchivePaths.validateMemberPath 会抛出 skill_zip_path_invalid，此处按会话文件契约统一映射为内容不匹配
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
         }
-    }
-
-    private static String decodeStrictUtf8(byte[] bytes, int length)
-            throws CharacterCodingException {
-        CharBuffer cb = strictUtf8Decoder().decode(ByteBuffer.wrap(bytes, 0, length));
-        return cb.toString();
+        if (!found) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
     }
 }

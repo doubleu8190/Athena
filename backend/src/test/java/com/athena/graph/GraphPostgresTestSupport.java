@@ -35,6 +35,7 @@ import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.interrupt.InterruptRoutingResolver;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.PostgresCqrsProjector;
 import com.athena.graph.projection.RunStepMetricMapper;
@@ -291,7 +292,10 @@ public final class GraphPostgresTestSupport {
             PostgresGraphStore graphStore = new PostgresGraphStore(graphStoreItemMapper, null);
             PostgresCqrsProjector cqrsProjector =
                     new PostgresCqrsProjector(
-                            conversationMessageViewMapper, toolCallAuditMapper, runStepMetricMapper, null);
+                            conversationMessageViewMapper,
+                            toolCallAuditMapper,
+                            runStepMetricMapper,
+                            threadBranchMapper);
 
             LeasedCheckpointStore checkpointer =
                     new LeasedCheckpointStore(
@@ -305,7 +309,7 @@ public final class GraphPostgresTestSupport {
                             codecRegistry,
                             cqrsProjector,
                             threadMapper,
-                            null);
+                            new InterruptRoutingResolver(null, null, null));
             DefaultPregelRunner runner = new DefaultPregelRunner(workerProps);
             GraphRegistry registry = new GraphRegistry();
             GraphExecutionControlRegistry controlRegistry = new GraphExecutionControlRegistry();

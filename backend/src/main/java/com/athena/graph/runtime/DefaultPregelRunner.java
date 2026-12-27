@@ -213,9 +213,8 @@ public class DefaultPregelRunner implements PregelRunner {
             Checkpointer checkpointer,
             ExecutionRuntimeContext ctx) {
         // 中断快照冻结进入本超步前的状态与原始任务列表，同时应用中断任务显式提交的 partialWrites。
-        ChannelReducerEngine.PartialWriteReduction partial =
-                ChannelReducerEngine.reduceInterruptPartialWrites(
-                        graph, preStepValues, preStepVersions, outputs);
+        ChannelReducerEngine.PartialWriteReduction partial = ChannelReducerEngine.reduceInterruptPartialWrites(
+                graph, preStepValues, preStepVersions, outputs);
         List<Send> suspendedSends = plannedTasks.stream()
                 .map(task -> new Send(task.nodeId(), task.inputPayload()))
                 .toList();

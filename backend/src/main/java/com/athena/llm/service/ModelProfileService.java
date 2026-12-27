@@ -49,11 +49,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * 模型配置版本、默认指针、压缩策略与运行时供应商凭据装配服务。
- */
 @Service
 public class ModelProfileService {
+
+    private static final String PROFILE_ID_PREFIX = "llmprof";
+    private static final String COMPRESSION_POLICY_ID_PREFIX = "cmpol";
+    private static final int MAX_PROFILE_ID_LENGTH = 64;
+    private static final int INITIAL_VERSION = 1;
 
     private final LlmModelProfileVersionMapper profileMapper;
     private final LlmProviderMapper providerMapper;
@@ -118,16 +120,11 @@ public class ModelProfileService {
         return llmProperties;
     }
 
-    /**
-     * 管理员：列出未软删除模型配置（支持按供应商与启用状态筛选）与当前默认模型标识。
-     */
-    @SuppressWarnings("null")
     public ModelProfileListResponse listWithDefault(
             AuthContext actor, String providerId, Boolean enabled) {
         requireSuperAdmin(actor);
-        LambdaQueryWrapper<LlmModelProfileVersionEntity> query =
-                new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
-                        .isNull(LlmModelProfileVersionEntity::getDeletedAt);
+        LambdaQueryWrapper<LlmModelProfileVersionEntity> query = new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
+                .isNull(LlmModelProfileVersionEntity::getDeletedAt);
         if (providerId != null && !providerId.isBlank()) {
             query.eq(LlmModelProfileVersionEntity::getProviderId, providerId.strip());
         }
@@ -141,37 +138,30 @@ public class ModelProfileService {
         Map<String, LlmProviderEntity> providersById = loadProvidersMap(rows);
         String defaultId = defaultMapper.selectActiveDefaultProfileId();
         List<ModelProfileResponse> items = rows.stream()
-                .map(r -> ModelProfileResponse.fromEntity(r, providersById.get(r.getProviderId())))
+                .map(profile -> ModelProfileResponse.fromEntity(profile, providersById.get(profile.getProviderId())))
                 .toList();
         return new ModelProfileListResponse(items, defaultId);
     }
 
-    /**
-     * 普通用户：返回模型与所属供应商均未删除且已启用的用户可见目录（严格脱敏）。
-     */
     public UserModelCatalogResponse listUserCatalog() {
         List<LlmModelProfileVersionEntity> rows = profileMapper.selectVisibleUserCatalogModels();
         String rawDefaultId = defaultMapper.selectActiveDefaultProfileId();
         String visibleDefaultId = rawDefaultId != null
-                && rows.stream().anyMatch(r -> rawDefaultId.equals(r.getId()))
-                ? rawDefaultId
-                : null;
+                && rows.stream().anyMatch(profile -> rawDefaultId.equals(profile.getId()))
+                        ? rawDefaultId
+                        : null;
         List<UserModelCatalogItemResponse> items = rows.stream()
-                .map(
-                        r -> new UserModelCatalogItemResponse(
-                                r.getId(),
-                                r.getName(),
-                                r.getScenarioLabel(),
-                                r.getScenarioDescription(),
-                                r.getId().equals(visibleDefaultId),
-                                Boolean.TRUE.equals(r.getSupportsVision())))
+                .map(profile -> new UserModelCatalogItemResponse(
+                        profile.getId(),
+                        profile.getName(),
+                        profile.getScenarioLabel(),
+                        profile.getScenarioDescription(),
+                        profile.getId().equals(visibleDefaultId),
+                        Boolean.TRUE.equals(profile.getSupportsVision())))
                 .toList();
         return new UserModelCatalogResponse(items, visibleDefaultId);
     }
 
-    /**
-     * 管理员：手工创建归属于指定供应商的模型配置（端点按驱动自动推导，不含单模型凭据）。
-     */
     @Transactional(rollbackFor = Exception.class)
     public ModelProfileResponse create(AuthContext actor, ModelProfileCreateRequest rawRequest) {
         requireSuperAdmin(actor);
@@ -185,14 +175,13 @@ public class ModelProfileService {
         LlmProviderDriver driver = driverRegistry.requireByKey(provider.getDriverKey());
         LlmProtocol protocol = resolveCreateProtocol(rawRequest.protocol(), driver);
 
-        ModelProfileCreateRequest req = rawRequest.withDefaults();
-        ValidatedProfileFields validated =
-                LlmModels.validateProfileFields(req.toFieldValues(protocol), false);
+        ModelProfileCreateRequest request = rawRequest.withDefaults();
+        ValidatedProfileFields validated = LlmModels.validateProfileFields(request.toFieldValues(protocol), false);
         String derivedBaseUrl = driver.resolveBaseUrl(provider, validated.protocol());
 
         Instant now = clock.instant();
         LlmModelProfileVersionEntity row = new LlmModelProfileVersionEntity();
-        row.setId(Ids.newId("llmprof"));
+        row.setId(Ids.newId(PROFILE_ID_PREFIX));
         row.setProviderId(provider.getId());
         row.setBaseUrl(derivedBaseUrl);
         applyValidatedFields(row, validated);
@@ -201,17 +190,14 @@ public class ModelProfileService {
         row.setSyncStatus(LlmSyncStatus.ACTIVE);
         row.setLastSyncedAt(null);
         row.setDeletedAt(null);
-        row.setVersion(1);
+        row.setVersion(INITIAL_VERSION);
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
 
-        insertProfileOrThrowConflict(row);
+        runProfileMutation(() -> profileMapper.insert(row));
         return ModelProfileResponse.fromEntity(row, provider);
     }
 
-    /**
-     * 管理员：启用或停用指定模型配置（受默认模型与压缩策略强引用保护）。
-     */
     @Transactional(rollbackFor = Exception.class)
     public ModelProfileResponse setEnabled(AuthContext actor, String profileId, Boolean enabled) {
         requireSuperAdmin(actor);
@@ -224,19 +210,16 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
         if (!enabled) {
-            guardActiveReferences(profileId, true, true, false);
+            guardActiveReferences(profileId, ReferenceGuard.forDisable());
         }
         row.setEnabled(enabled);
-        row.setVersion((row.getVersion() != null ? row.getVersion() : 1) + 1);
+        row.setVersion(currentVersion(row) + 1);
         row.setUpdatedAt(clock.instant());
         profileMapper.updateById(row);
         LlmProviderEntity provider = providerMapper.selectById(row.getProviderId());
         return ModelProfileResponse.fromEntity(row, provider);
     }
 
-    /**
-     * 管理员：局部 PATCH 更新模型配置（禁止修改 provider_id 与 base_url；协议变更自动重推导端点）。
-     */
     @Transactional(rollbackFor = Exception.class)
     public ModelProfileResponse update(
             AuthContext actor, String profileId, ModelProfileUpdatePatch patch) {
@@ -249,8 +232,8 @@ public class ModelProfileService {
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "model_profile_not_found");
         }
-        int currentVersion = row.getVersion() != null ? row.getVersion() : 1;
-        if (patch.expectedVersion() != null && currentVersion != patch.expectedVersion()) {
+        int version = currentVersion(row);
+        if (patch.expectedVersion() != null && version != patch.expectedVersion()) {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_version_conflict");
         }
         LlmProviderEntity provider = providerMapper.selectActiveById(row.getProviderId());
@@ -260,23 +243,16 @@ public class ModelProfileService {
         LlmProviderDriver driver = driverRegistry.requireByKey(provider.getDriverKey());
 
         ValidatedProfileFields merged = mergeAndValidatePatch(row, patch, driver);
-        guardActiveReferences(
-                profileId,
-                !merged.enabled() || !merged.supportsStream() || !merged.supportsTools(),
-                !merged.enabled(),
-                false);
+        guardActiveReferences(profileId, ReferenceGuard.forPatch(merged));
 
         applyValidatedFields(row, merged);
         row.setBaseUrl(driver.resolveBaseUrl(provider, merged.protocol()));
-        row.setVersion(currentVersion + 1);
+        row.setVersion(version + 1);
         row.setUpdatedAt(clock.instant());
-        updateProfileOrThrowConflict(row);
+        runProfileMutation(() -> profileMapper.updateById(row));
         return ModelProfileResponse.fromEntity(row, provider);
     }
 
-    /**
-     * 管理员：软删除未被引用的模型配置（保留历史 Run 外键完好）。
-     */
     @Transactional(rollbackFor = Exception.class)
     public void delete(AuthContext actor, String profileId) {
         requireSuperAdmin(actor);
@@ -285,28 +261,23 @@ public class ModelProfileService {
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "model_profile_not_found");
         }
-        guardActiveReferences(profileId, true, true, true);
+        guardActiveReferences(profileId, ReferenceGuard.forDelete());
 
+        // 采用软删除以保留历史 Run 的外键完整性。
         Instant now = clock.instant();
         row.setDeletedAt(now);
         row.setEnabled(false);
         row.setUpdatedAt(now);
-        row.setVersion((row.getVersion() != null ? row.getVersion() : 1) + 1);
+        row.setVersion(currentVersion(row) + 1);
         profileMapper.updateById(row);
     }
 
-    /**
-     * 管理员：将默认模型切换为指定已启用、支持流式和工具调用且所属供应商已启用的模型版本。
-     */
     @Transactional(rollbackFor = Exception.class)
     public ModelProfileResponse setDefault(AuthContext actor, String profileId) {
         requireSuperAdmin(actor);
         validateProfileId(profileId);
         LlmModelProfileVersionEntity row = profileMapper.selectActiveByIdForUpdate(profileId);
-        if (row == null
-                || !Boolean.TRUE.equals(row.getEnabled())
-                || !Boolean.TRUE.equals(row.getSupportsStream())
-                || !Boolean.TRUE.equals(row.getSupportsTools())) {
+        if (!isProfileActive(row) || !supportsStreamAndTools(row)) {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
         LlmProviderEntity provider = requireEnabledProvider(row.getProviderId());
@@ -342,11 +313,11 @@ public class ModelProfileService {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_compression_policy_invalid");
         }
-        CompressionPolicyRequest req = rawRequest.withDefaults(llmProperties);
-        LlmModels.validateCompressionPolicy(req);
+        CompressionPolicyRequest request = rawRequest.withDefaults(llmProperties);
+        LlmModels.validateCompressionPolicy(request);
 
-        LlmModelProfileVersionEntity profile =
-                profileMapper.selectEnabledByIdForShare(req.compressionModelProfileId());
+        LlmModelProfileVersionEntity profile = profileMapper
+                .selectEnabledByIdForShare(request.compressionModelProfileId());
         if (profile == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
@@ -356,15 +327,15 @@ public class ModelProfileService {
         }
 
         LlmCompressionPolicyVersionEntity version = new LlmCompressionPolicyVersionEntity();
-        version.setId(Ids.newId("cmpol"));
+        version.setId(Ids.newId(COMPRESSION_POLICY_ID_PREFIX));
         version.setCompressionModelProfileId(profile.getId());
-        version.setTriggerTokens(req.triggerTokens());
-        version.setTriggerRatio(req.triggerRatio());
-        version.setTargetRatio(req.targetRatio());
-        version.setRecentRatio(req.recentRatio());
-        version.setRecentTokenCap(req.recentTokenCap());
-        version.setSummaryRatio(req.summaryRatio());
-        version.setSummaryTokenCap(req.summaryTokenCap());
+        version.setTriggerTokens(request.triggerTokens());
+        version.setTriggerRatio(request.triggerRatio());
+        version.setTargetRatio(request.targetRatio());
+        version.setRecentRatio(request.recentRatio());
+        version.setRecentTokenCap(request.recentTokenCap());
+        version.setSummaryRatio(request.summaryRatio());
+        version.setSummaryTokenCap(request.summaryTokenCap());
         version.setCreatedAt(clock.instant());
         policyVersionMapper.insert(version);
 
@@ -372,21 +343,14 @@ public class ModelProfileService {
         return CompressionPolicyResponse.fromEntity(version, llmProperties);
     }
 
-    /**
-     * 为 Run 创建构建脱敏模型快照（校验模型与所属供应商均处于启用状态；绝不含 api_key）。
-     */
     public ModelSnapshot buildModelSnapshot(String profileId) {
         ActiveProfileWithProvider resolved = resolveActiveProfileWithProvider(profileId, true);
         return ModelSnapshot.fromEntity(resolved.profile(), resolved.provider());
     }
 
-    /**
-     * 运行期解封所属供应商的明文 API Key 并装配完整运行时配置。
-     */
     public RuntimeModelProfile resolveRuntimeCredentials(String profileId) {
         ActiveProfileWithProvider resolved = resolveActiveProfileWithProvider(profileId, false);
-        RuntimeModelProfile runtime =
-                unwrapRuntime(secretCipher, resolved.profile(), resolved.provider());
+        RuntimeModelProfile runtime = unwrapRuntime(secretCipher, resolved.profile(), resolved.provider());
         if (runtime == null) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
@@ -404,12 +368,10 @@ public class ModelProfileService {
             }
         }
         LlmModelProfileVersionEntity row = profileMapper.selectById(targetId);
-        if (row == null || row.getDeletedAt() != null || !Boolean.TRUE.equals(row.getEnabled())) {
+        if (!isProfileActive(row)) {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
-        if (requireStreamAndTools
-                && (!Boolean.TRUE.equals(row.getSupportsStream())
-                        || !Boolean.TRUE.equals(row.getSupportsTools()))) {
+        if (requireStreamAndTools && !supportsStreamAndTools(row)) {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
         LlmProviderEntity provider = requireEnabledProvider(row.getProviderId());
@@ -418,7 +380,7 @@ public class ModelProfileService {
 
     private LlmProviderEntity requireEnabledProvider(String providerId) {
         LlmProviderEntity provider = providerMapper.selectActiveById(providerId);
-        if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) {
+        if (!isProviderActive(provider)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_provider_disabled");
         }
         return provider;
@@ -442,18 +404,17 @@ public class ModelProfileService {
         return map;
     }
 
-    private void guardActiveReferences(
-            String profileId, boolean checkDefault, boolean checkCompression, boolean checkSubagents) {
-        if (checkDefault) {
+    private void guardActiveReferences(String profileId, ReferenceGuard guard) {
+        if (guard.checkDefault()) {
             LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
             if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
                 throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
             }
         }
-        if (checkCompression) {
+        if (guard.checkCompression()) {
             guardCompressionPolicyReference(profileId);
         }
-        if (checkSubagents && profileMapper.countActiveSubagentsByModelProfileId(profileId) > 0) {
+        if (guard.checkSubagents() && profileMapper.countActiveSubagentsByModelProfileId(profileId) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_by_subagent");
         }
     }
@@ -463,26 +424,18 @@ public class ModelProfileService {
         if (currentPolicy == null) {
             return;
         }
-        LlmCompressionPolicyVersionEntity pv =
-                policyVersionMapper.selectById(currentPolicy.getPolicyVersionId());
-        if (pv != null && profileId.equals(pv.getCompressionModelProfileId())) {
+        LlmCompressionPolicyVersionEntity policyVersion = policyVersionMapper
+                .selectById(currentPolicy.getPolicyVersionId());
+        if (policyVersion != null && profileId.equals(policyVersion.getCompressionModelProfileId())) {
             throw new DomainException(
                     HttpStatus.CONFLICT, "model_profile_in_use_by_compression_policy");
         }
     }
 
-    private void insertProfileOrThrowConflict(LlmModelProfileVersionEntity row) {
+    private static void runProfileMutation(Runnable mutation) {
         try {
-            profileMapper.insert(row);
-        } catch (DataIntegrityViolationException ex) {
-            throw new DomainException(HttpStatus.CONFLICT, "model_profile_model_conflict");
-        }
-    }
-
-    private void updateProfileOrThrowConflict(LlmModelProfileVersionEntity row) {
-        try {
-            profileMapper.updateById(row);
-        } catch (DataIntegrityViolationException ex) {
+            mutation.run();
+        } catch (DataIntegrityViolationException exception) {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_model_conflict");
         }
     }
@@ -502,9 +455,30 @@ public class ModelProfileService {
     }
 
     private static void validateProfileId(String profileId) {
-        if (profileId == null || profileId.isBlank() || profileId.length() > 64) {
+        if (profileId == null || profileId.isBlank() || profileId.length() > MAX_PROFILE_ID_LENGTH) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
         }
+    }
+
+    private static int currentVersion(LlmModelProfileVersionEntity profile) {
+        return profile.getVersion() != null ? profile.getVersion() : INITIAL_VERSION;
+    }
+
+    private static boolean isProfileActive(LlmModelProfileVersionEntity profile) {
+        return profile != null
+                && profile.getDeletedAt() == null
+                && Boolean.TRUE.equals(profile.getEnabled());
+    }
+
+    private static boolean supportsStreamAndTools(LlmModelProfileVersionEntity profile) {
+        return Boolean.TRUE.equals(profile.getSupportsStream())
+                && Boolean.TRUE.equals(profile.getSupportsTools());
+    }
+
+    private static boolean isProviderActive(LlmProviderEntity provider) {
+        return provider != null
+                && provider.getDeletedAt() == null
+                && Boolean.TRUE.equals(provider.getEnabled());
     }
 
     static ValidatedProfileFields mergeAndValidatePatch(
@@ -591,13 +565,7 @@ public class ModelProfileService {
             SecretCipher secretCipher,
             LlmModelProfileVersionEntity row,
             LlmProviderEntity provider) {
-        if (row == null
-                || row.getDeletedAt() != null
-                || !Boolean.TRUE.equals(row.getEnabled())
-                || provider == null
-                || provider.getDeletedAt() != null
-                || !Boolean.TRUE.equals(provider.getEnabled())
-                || secretCipher == null) {
+        if (!isProfileActive(row) || !isProviderActive(provider) || secretCipher == null) {
             return null;
         }
         String apiKey = LlmProviderService.openProviderApiKey(secretCipher, provider);
@@ -625,11 +593,30 @@ public class ModelProfileService {
                 row.getMaxRpm(),
                 row.getTemperature(),
                 Boolean.TRUE.equals(row.getSupportsVision()),
-                row.getVersion() != null ? row.getVersion() : 1);
+                currentVersion(row));
     }
 
     private static <T> T pick(boolean hasValue, T patchValue, T existingValue) {
         return hasValue ? patchValue : existingValue;
+    }
+
+    private record ReferenceGuard(
+            boolean checkDefault, boolean checkCompression, boolean checkSubagents) {
+
+        static ReferenceGuard forDisable() {
+            return new ReferenceGuard(true, true, false);
+        }
+
+        static ReferenceGuard forDelete() {
+            return new ReferenceGuard(true, true, true);
+        }
+
+        static ReferenceGuard forPatch(ValidatedProfileFields merged) {
+            boolean breaksDefault = !merged.enabled()
+                    || !merged.supportsStream()
+                    || !merged.supportsTools();
+            return new ReferenceGuard(breaksDefault, !merged.enabled(), false);
+        }
     }
 
     private record ActiveProfileWithProvider(

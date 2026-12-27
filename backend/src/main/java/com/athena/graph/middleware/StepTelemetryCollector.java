@@ -83,8 +83,7 @@ public final class StepTelemetryCollector {
         }
     }
 
-    public void recordLlmUsage(
-            String taskKey, Long ttftMs, int inputTokens, int cachedInputTokens, int outputTokens) {
+    public void recordLlmUsage(String taskKey, Long ttftMs, int inputTokens, int cachedInputTokens, int outputTokens) {
         int safeIn = Math.max(0, inputTokens);
         int safeCached = Math.max(0, cachedInputTokens);
         int safeOut = Math.max(0, outputTokens);

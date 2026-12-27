@@ -33,6 +33,7 @@ import com.athena.graph.checkpoint.typehandler.ChannelVersionsTypeHandler;
 import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.interrupt.InterruptRoutingResolver;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.PostgresCqrsProjector;
@@ -261,7 +262,8 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         GraphArtifactStore artifactStore = new GraphArtifactStore(artifactMapper, null);
         PostgresGraphStore graphStore = new PostgresGraphStore(storeMapper, null);
         PostgresCqrsProjector projector =
-                new PostgresCqrsProjector(messageViewMapper, auditMapper, stepMetricMapper, null);
+                new PostgresCqrsProjector(
+                        messageViewMapper, auditMapper, stepMetricMapper, threadBranchMapper);
         LeasedCheckpointStore checkpointer = new LeasedCheckpointStore(
                 graphRunMapper,
                 threadBranchMapper,
@@ -271,7 +273,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 ticketMapper,
                 tx,
                 new StateCodecRegistry(),
-                projector, null, null);
+                projector,
+                threadMapper,
+                new InterruptRoutingResolver(null, null, null));
 
         ModelProfileService stubProfileService = new StubModelProfileService();
         AtomicInteger llmStep = new AtomicInteger(0);

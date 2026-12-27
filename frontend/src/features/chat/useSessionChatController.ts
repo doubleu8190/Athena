@@ -1398,8 +1398,8 @@ export function useSessionChatController({
   const transientUnfinished =
     Boolean(transientText) && (status === "failed" || status === "cancelled");
   const currentRunModelLabel =
-    run?.model_snapshot.scenario_label?.trim() ||
-    run?.model_snapshot.name.trim() ||
+    run?.model_snapshot?.scenario_label?.trim() ||
+    run?.model_snapshot?.name?.trim() ||
     null;
 
   return {

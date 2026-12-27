@@ -131,14 +131,32 @@ export async function submitRunInteractions(
   runId: string,
   body: ApiSchemas["RunInteractionsSubmitRequest"],
 ): Promise<Run> {
+  const run = await getRun(sessionId, runId);
+  const pending = run.pending_interactions ?? [];
   for (const item of body.approvals ?? []) {
-    await submitApprovalDecision(item.call_id, {
+    const match = pending.find(
+      (entry) =>
+        entry.approval_payload?.call_id === item.call_id ||
+        entry.protocol_tool_call_id === item.call_id,
+    );
+    const payload = match?.approval_payload as
+      | { ticket_id?: string }
+      | null
+      | undefined;
+    const ticketId = payload?.ticket_id ?? match?.id ?? item.call_id;
+    await submitApprovalDecision(ticketId, {
       action: item.decision === "approve" ? "APPROVE" : "REJECT",
       request_id: `${body.request_id}:${item.call_id}`,
     });
   }
   for (const item of body.inputs ?? []) {
-    await submitApprovalDecision(item.input_request_id, {
+    const match = pending.find(
+      (entry) =>
+        entry.input_payload?.input_request_id === item.input_request_id ||
+        entry.id === item.input_request_id,
+    );
+    const ticketId = match?.id ?? item.input_request_id;
+    await submitApprovalDecision(ticketId, {
       action: "APPROVE",
       answer: item.text,
       request_id: `${body.request_id}:${item.input_request_id}`,

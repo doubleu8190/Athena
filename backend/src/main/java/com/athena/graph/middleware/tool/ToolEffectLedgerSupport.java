@@ -26,9 +26,8 @@ public final class ToolEffectLedgerSupport {
     private final ToolEffectLedgerMapper mapper;
     private final GraphArtifactStore artifactStore;
 
-    public ToolEffectLedgerSupport(
-            ToolEffectLedgerMapper mapper, GraphArtifactStore artifactStore) {
-        this.mapper = Objects.requireNonNull(mapper, "mapper");
+    public ToolEffectLedgerSupport(ToolEffectLedgerMapper mapper, GraphArtifactStore artifactStore) {
+        this.mapper = mapper;
         this.artifactStore = artifactStore;
     }
 
@@ -210,7 +209,7 @@ public final class ToolEffectLedgerSupport {
 
     private static String extractDecision(Object resumeRaw) {
         if (resumeRaw instanceof Map<?, ?> map) {
-            for (String nestedKey : new String[] {"edited_arguments", "edited_payload"}) {
+            for (String nestedKey : new String[] { "edited_arguments", "edited_payload" }) {
                 if (map.get(nestedKey) instanceof Map<?, ?> nested) {
                     String nestedDecision = firstNonBlankLower(nested, "action", "decision");
                     if (nestedDecision != null) {
@@ -240,16 +239,16 @@ public final class ToolEffectLedgerSupport {
 
     private static String extractConfirmedText(Object resumeRaw) {
         if (resumeRaw instanceof Map<?, ?> map) {
-            for (String nestedKey : new String[] {"edited_arguments", "edited_payload"}) {
+            for (String nestedKey : new String[] { "edited_arguments", "edited_payload" }) {
                 if (map.get(nestedKey) instanceof Map<?, ?> nested) {
-                    for (String field : new String[] {"result_text", "output", "comment"}) {
+                    for (String field : new String[] { "result_text", "output", "comment" }) {
                         if (nested.get(field) instanceof String s && !s.isBlank()) {
                             return s;
                         }
                     }
                 }
             }
-            for (String field : new String[] {"result_text", "output", "comment"}) {
+            for (String field : new String[] { "result_text", "output", "comment" }) {
                 if (map.get(field) instanceof String s && !s.isBlank()) {
                     return s;
                 }

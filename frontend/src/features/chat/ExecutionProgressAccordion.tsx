@@ -308,7 +308,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
       (run.pending_subagent_inputs?.length ?? 0) > 0
     ) {
       const firstApproval =
-        run.pending_approvals[0] ?? run.pending_subagent_approvals?.[0];
+        run.pending_approvals?.[0] ?? run.pending_subagent_approvals?.[0];
       const hasInputs =
         Boolean(run.pending_input) ||
         (run.pending_interactions?.some((item) => item.type === "user_input") ??

@@ -30,6 +30,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Component
 public class DefaultPregelRunner implements PregelRunner {
@@ -95,8 +97,13 @@ public class DefaultPregelRunner implements PregelRunner {
             GraphStore store,
             CapabilityPolicy inheritedPolicy) {
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.requireCurrent();
-        CapabilityPolicy effectiveInherited = inheritedPolicy != null ? inheritedPolicy : ctx.rootPolicy();
-        GraphStore effectiveStore = store != null ? store : ctx.graphStore();
+        SuperstepContext stepCtx = new SuperstepContext(
+                graph,
+                checkpointNs,
+                checkpointer,
+                ctx,
+                store != null ? store : ctx.graphStore(),
+                inheritedPolicy != null ? inheritedPolicy : ctx.rootPolicy());
         LoadedCheckpoint parent = resolveBaseCheckpoint(graph, checkpointNs, trigger, checkpointer);
         Map<String, Object> initialInput = resolveInitialInput(trigger, parent);
 
@@ -125,8 +132,8 @@ public class DefaultPregelRunner implements PregelRunner {
                         graph.graphVersionId(), graph.recursionLimit());
             }
 
-            String targetCheckpointId = DeterministicIds.checkpointId(ctx.runId(), checkpointNs, headCheckpointId,
-                    superstep);
+            String targetCheckpointId = DeterministicIds.checkpointId(
+                    ctx.runId(), checkpointNs, headCheckpointId, superstep);
             emitSuperstepStartedTrace(ctx, checkpointNs, superstep, tasks);
 
             List<TaskExecutionOutput> outputs = taskExecutor.executeBatch(
@@ -140,45 +147,29 @@ public class DefaultPregelRunner implements PregelRunner {
                     currentVersions,
                     trigger,
                     checkpointer,
-                    effectiveStore,
-                    effectiveInherited);
+                    stepCtx.store(),
+                    stepCtx.inheritedPolicy());
             interruptedCheckpointId = null;
 
             ChannelReducerEngine.ReductionResult reduction = ChannelReducerEngine.reduce(
                     graph, currentValues, currentVersions, currentSeen, outputs);
-            List<CanonicalHistoryEntry> newProjected = extractNewProjectedMessages(currentValues,
-                    reduction.channelValues());
-
-            if (!reduction.interrupts().isEmpty()) {
-                return commitInterruptAndReturn(
-                        graph,
-                        checkpointNs,
-                        targetCheckpointId,
-                        headCheckpointId,
-                        superstep,
-                        executedSteps,
-                        tasks,
-                        outputs,
-                        currentValues,
-                        currentVersions,
-                        currentSeen,
-                        parent,
-                        reduction,
-                        checkpointer,
-                        ctx);
-            }
-
-            commitStepAndNotify(
-                    graph,
-                    checkpointNs,
+            List<CanonicalHistoryEntry> newProjected = extractNewProjectedMessages(
+                    currentValues, reduction.channelValues());
+            StepSnapshot snapshot = new StepSnapshot(
                     targetCheckpointId,
                     headCheckpointId,
                     superstep,
-                    tasks.size(),
-                    reduction,
-                    newProjected,
-                    checkpointer,
-                    ctx);
+                    executedSteps,
+                    currentValues,
+                    currentVersions,
+                    currentSeen,
+                    parent);
+
+            if (!reduction.interrupts().isEmpty()) {
+                return commitInterruptAndReturn(stepCtx, snapshot, tasks, outputs, reduction);
+            }
+
+            commitStepAndNotify(stepCtx, snapshot, tasks.size(), reduction, newProjected);
 
             headCheckpointId = targetCheckpointId;
             currentValues = reduction.channelValues();
@@ -197,30 +188,22 @@ public class DefaultPregelRunner implements PregelRunner {
     }
 
     private RunExecutionResult commitInterruptAndReturn(
-            CompiledGraph graph,
-            String checkpointNs,
-            String targetCheckpointId,
-            String parentCheckpointId,
-            int superstep,
-            int executedSteps,
+            SuperstepContext stepCtx,
+            StepSnapshot snapshot,
             List<ScheduledTask> plannedTasks,
             List<TaskExecutionOutput> outputs,
-            Map<String, Object> preStepValues,
-            Map<String, Long> preStepVersions,
-            Map<String, Map<String, Long>> preStepSeen,
-            LoadedCheckpoint preStepParent,
-            ChannelReducerEngine.ReductionResult reduction,
-            Checkpointer checkpointer,
-            ExecutionRuntimeContext ctx) {
+            ChannelReducerEngine.ReductionResult reduction) {
+        CompiledGraph graph = stepCtx.graph();
+        ExecutionRuntimeContext ctx = stepCtx.runtime();
         // 中断快照冻结进入本超步前的状态与原始任务列表，同时应用中断任务显式提交的 partialWrites。
         ChannelReducerEngine.PartialWriteReduction partial = ChannelReducerEngine.reduceInterruptPartialWrites(
-                graph, preStepValues, preStepVersions, outputs);
+                graph, snapshot.values(), snapshot.versions(), outputs);
         List<Send> suspendedSends = plannedTasks.stream()
                 .map(task -> new Send(task.nodeId(), task.inputPayload()))
                 .toList();
         Map<String, Object> currentEphemeral = new LinkedHashMap<>();
-        if (preStepParent != null && preStepParent.nextFrontier() != null) {
-            currentEphemeral.putAll(preStepParent.nextFrontier().ephemeralValues());
+        if (snapshot.parent() != null && snapshot.parent().nextFrontier() != null) {
+            currentEphemeral.putAll(snapshot.parent().nextFrontier().ephemeralValues());
         }
         currentEphemeral.putAll(partial.ephemeralValues());
         NextFrontier suspendedFrontier = new NextFrontier(suspendedSends, List.of(), currentEphemeral, Map.of());
@@ -235,20 +218,20 @@ public class DefaultPregelRunner implements PregelRunner {
             metadata.put("subgraph_version_id", graph.graphVersionId());
         }
 
-        checkpointer.commitInterrupt(
+        stepCtx.checkpointer().commitInterrupt(
                 graph,
                 new InterruptCommitRequest(
                         ctx.threadId(),
                         ctx.branchId(),
-                        checkpointNs,
-                        targetCheckpointId,
-                        parentCheckpointId,
+                        stepCtx.checkpointNs(),
+                        snapshot.targetCheckpointId(),
+                        snapshot.parentCheckpointId(),
                         persistedGraphVersionId,
-                        superstep,
+                        snapshot.superstep(),
                         partial.channelValues(),
                         partial.changedChannels(),
                         partial.channelVersions(),
-                        preStepSeen,
+                        snapshot.versionsSeen(),
                         suspendedFrontier,
                         metadata,
                         reduction.interrupts(),
@@ -260,44 +243,41 @@ public class DefaultPregelRunner implements PregelRunner {
                 ctx,
                 StreamMode.UPDATES,
                 "interrupt_raised",
-                checkpointNs,
-                superstep,
+                stepCtx.checkpointNs(),
+                snapshot.superstep(),
                 null,
                 Map.of(
-                        "checkpoint_id", targetCheckpointId,
+                        "checkpoint_id", snapshot.targetCheckpointId(),
                         "interrupt_count", reduction.interrupts().size()));
         emitAfterCommit(
                 ctx,
                 StreamMode.TRACE,
                 "interrupt_raised",
-                checkpointNs,
-                superstep,
+                stepCtx.checkpointNs(),
+                snapshot.superstep(),
                 null,
                 Map.of(
-                        "checkpoint_id", targetCheckpointId,
+                        "checkpoint_id", snapshot.targetCheckpointId(),
                         "interrupt_count", reduction.interrupts().size(),
                         "interrupt_types", reduction.interrupts().stream()
                                 .map(i -> i.spec().type().name())
                                 .toList()));
         return RunExecutionResult.interrupted(
-                targetCheckpointId,
-                executedSteps + 1,
+                snapshot.targetCheckpointId(),
+                snapshot.executedSteps() + 1,
                 partial.channelValues(),
                 reduction.interrupts(),
                 usage);
     }
 
     private void commitStepAndNotify(
-            CompiledGraph graph,
-            String checkpointNs,
-            String targetCheckpointId,
-            String parentCheckpointId,
-            int superstep,
+            SuperstepContext stepCtx,
+            StepSnapshot snapshot,
             int taskCount,
             ChannelReducerEngine.ReductionResult reduction,
-            List<CanonicalHistoryEntry> newProjected,
-            Checkpointer checkpointer,
-            ExecutionRuntimeContext ctx) {
+            List<CanonicalHistoryEntry> newProjected) {
+        CompiledGraph graph = stepCtx.graph();
+        ExecutionRuntimeContext ctx = stepCtx.runtime();
         StepTelemetryCollector collector = ctx.telemetryCollector();
         List<NodeStepMetricRecord> metrics = collector == null ? List.of() : collector.drainStepMetrics();
         List<ToolAuditRecord> audits = collector == null ? List.of() : collector.drainToolAudits();
@@ -307,16 +287,16 @@ public class DefaultPregelRunner implements PregelRunner {
         if (!persistedGraphVersionId.equals(graph.graphVersionId())) {
             metadata.put("subgraph_version_id", graph.graphVersionId());
         }
-        checkpointer.commitSuperstep(
+        stepCtx.checkpointer().commitSuperstep(
                 graph,
                 new SuperstepCommitRequest(
                         ctx.threadId(),
                         ctx.branchId(),
-                        checkpointNs,
-                        targetCheckpointId,
-                        parentCheckpointId,
+                        stepCtx.checkpointNs(),
+                        snapshot.targetCheckpointId(),
+                        snapshot.parentCheckpointId(),
                         persistedGraphVersionId,
-                        superstep,
+                        snapshot.superstep(),
                         reduction.channelValues(),
                         reduction.changedChannels(),
                         reduction.channelVersions(),
@@ -330,20 +310,21 @@ public class DefaultPregelRunner implements PregelRunner {
                 ctx,
                 StreamMode.UPDATES,
                 "superstep_completed",
-                checkpointNs,
-                superstep,
+                stepCtx.checkpointNs(),
+                snapshot.superstep(),
                 null,
-                Map.of("checkpoint_id", targetCheckpointId, "tasks", taskCount));
+                Map.of("checkpoint_id", snapshot.targetCheckpointId(), "tasks", taskCount));
         emitAfterCommit(
                 ctx,
                 StreamMode.TRACE,
                 "checkpoint_saved",
-                checkpointNs,
-                superstep,
+                stepCtx.checkpointNs(),
+                snapshot.superstep(),
                 null,
                 Map.of(
-                        "checkpoint_id", targetCheckpointId,
-                        "parent_checkpoint_id", parentCheckpointId == null ? "" : parentCheckpointId,
+                        "checkpoint_id", snapshot.targetCheckpointId(),
+                        "parent_checkpoint_id",
+                        snapshot.parentCheckpointId() == null ? "" : snapshot.parentCheckpointId(),
                         "changed_channels", List.copyOf(reduction.changedChannels()),
                         "channel_versions", reduction.channelVersions()));
     }
@@ -408,9 +389,9 @@ public class DefaultPregelRunner implements PregelRunner {
             int superstep,
             String nodeId,
             Map<String, Object> payload) {
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
                             ctx.streamSink().emit(mode, event, checkpointNs, superstep, nodeId, payload);
@@ -497,14 +478,11 @@ public class DefaultPregelRunner implements PregelRunner {
 
     private LoadedCheckpoint resolveBaseCheckpoint(
             CompiledGraph graph, String checkpointNs, RunTrigger trigger, Checkpointer checkpointer) {
-        if (trigger.baseCheckpointId() != null && !trigger.baseCheckpointId().isBlank()) {
-            Optional<LoadedCheckpoint> loaded = checkpointer.loadCheckpoint(
-                    graph, trigger.threadId(), checkpointNs, trigger.baseCheckpointId());
-            if (loaded.isPresent()) {
-                return loaded.get();
-            }
-        }
-        return checkpointer.loadLatestCheckpoint(graph, trigger.threadId(), checkpointNs).orElse(null);
+        Optional<LoadedCheckpoint> base = trigger.baseCheckpointId() != null && !trigger.baseCheckpointId().isBlank()
+                ? checkpointer.loadCheckpoint(graph, trigger.threadId(), checkpointNs, trigger.baseCheckpointId())
+                : Optional.empty();
+        return base.orElseGet(
+                () -> checkpointer.loadLatestCheckpoint(graph, trigger.threadId(), checkpointNs).orElse(null));
     }
 
     private Map<String, Object> resolveInitialInput(RunTrigger trigger, LoadedCheckpoint parent) {
@@ -552,4 +530,22 @@ public class DefaultPregelRunner implements PregelRunner {
                 ? Map.of()
                 : ctx.telemetryCollector().totalUsageSummary();
     }
+
+    private record SuperstepContext(
+            CompiledGraph graph,
+            String checkpointNs,
+            Checkpointer checkpointer,
+            ExecutionRuntimeContext runtime,
+            GraphStore store,
+            CapabilityPolicy inheritedPolicy) {}
+
+    private record StepSnapshot(
+            String targetCheckpointId,
+            String parentCheckpointId,
+            int superstep,
+            int executedSteps,
+            Map<String, Object> values,
+            Map<String, Long> versions,
+            Map<String, Map<String, Long>> versionsSeen,
+            LoadedCheckpoint parent) {}
 }

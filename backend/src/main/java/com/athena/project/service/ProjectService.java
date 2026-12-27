@@ -140,18 +140,18 @@ public class ProjectService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_update_invalid");
         }
         String owner = requireOwnerId(ownerId);
-        boolean updateName = request.name() != null;
-        boolean updateDescription = request.description() != null;
-        boolean updateInstructions = request.instructions() != null;
-        boolean updateDefaultSkills = request.defaultSkillIds() != null;
+        boolean updateName = request.name().isSpecified();
+        boolean updateDescription = request.description().isSpecified();
+        boolean updateInstructions = request.instructions().isSpecified();
+        boolean updateDefaultSkills = request.defaultSkillIds().isSpecified();
 
-        String normalizedName = updateName ? normalizeName(request.name().orElse(null)) : null;
+        String normalizedName = updateName ? normalizeName(request.name().orNull()) : null;
         String normalizedDescription =
-                updateDescription ? normalizeDescription(request.description().orElse(null)) : null;
+                updateDescription ? normalizeDescription(request.description().orNull()) : null;
         String normalizedInstructions =
-                updateInstructions ? normalizeInstructions(request.instructions().orElse(null)) : null;
+                updateInstructions ? normalizeInstructions(request.instructions().orNull()) : null;
         List<String> normalizedSkills =
-                updateDefaultSkills ? normalizeDefaultSkillIds(request.defaultSkillIds().orElse(null)) : null;
+                updateDefaultSkills ? normalizeDefaultSkillIds(request.defaultSkillIds().orNull()) : null;
 
         ProjectEntity existing = projectMapper.selectByIdAndOwnerForUpdate(projectId, owner);
         if (existing == null || existing.getDeletedAt() != null) {
@@ -299,12 +299,13 @@ public class ProjectService {
     public String getProjectInstructionsFromStore(String ownerId, String projectId) {
         if (ownerId != null && projectId != null) {
             StoreAccessContext access = StoreAccessContext.user(ownerId, "default", Set.of(), Set.of());
-            var item = graphStore.get(projectInstructionsNamespace(projectId), "default", access);
-            if (item.isPresent()) {
-                Object val = item.get().value().get("instructions");
-                if (val instanceof String s) {
-                    return s;
-                }
+            String cached = graphStore.get(projectInstructionsNamespace(projectId), "default", access)
+                    .map(entry -> entry.value().get("instructions"))
+                    .filter(String.class::isInstance)
+                    .map(String.class::cast)
+                    .orElse(null);
+            if (cached != null) {
+                return cached;
             }
         }
         ProjectEntity entity = projectMapper.selectById(projectId);

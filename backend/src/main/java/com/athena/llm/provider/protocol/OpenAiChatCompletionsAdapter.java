@@ -591,9 +591,7 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
             if (chunk._allProperties().containsKey("error")) {
                 throw new LlmClientException("llm_provider_error", "Upstream stream error");
             }
-            if (chunk.usage().isPresent()) {
-                usage = parseUsage(chunk.usage().get());
-            }
+            chunk.usage().ifPresent(u -> usage = parseUsage(u));
             for (ChatCompletionChunk.Choice choice : chunk.choices()) {
                 acceptChoice(choice);
             }
@@ -618,9 +616,8 @@ public class OpenAiChatCompletionsAdapter implements LlmProtocolAdapter {
         }
 
         private void acceptChoice(ChatCompletionChunk.Choice choice) {
-            if (choice.finishReason().isPresent()) {
-                finishReason = LlmFinishReason.fromOpenAi(choice.finishReason().get().asString());
-            }
+            choice.finishReason()
+                    .ifPresent(reason -> finishReason = LlmFinishReason.fromOpenAi(reason.asString()));
             ChatCompletionChunk.Choice.Delta delta = choice.delta();
             if (delta == null) {
                 return;

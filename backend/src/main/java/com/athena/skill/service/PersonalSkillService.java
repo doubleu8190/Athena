@@ -118,8 +118,12 @@ public class PersonalSkillService {
         skillMapper.insert(skill);
 
         SkillVersionEntity version = skillService.insertMarkdownVersion(
-                versionId, skillId, 1, "v1", draft, manifest, guideSha256, userId,
-                SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint, null, now);
+                new SkillService.VersionIdentity(versionId, skillId, 1, "v1"),
+                draft,
+                manifest,
+                guideSha256,
+                new SkillService.IdempotencyAudit(
+                        userId, SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint, null, now));
 
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
@@ -165,8 +169,12 @@ public class PersonalSkillService {
         SkillManifest manifest = markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
 
         skillService.insertMarkdownVersion(
-                versionId, skillId, nextOrdinal, "v" + nextOrdinal, draft, manifest, guideSha256,
-                userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint, skillId, now);
+                new SkillService.VersionIdentity(versionId, skillId, nextOrdinal, "v" + nextOrdinal),
+                draft,
+                manifest,
+                guideSha256,
+                new SkillService.IdempotencyAudit(
+                        userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint, skillId, now));
 
         skill.setCurrentVersionId(versionId);
         skill.setVersion(skill.getVersion() + 1);

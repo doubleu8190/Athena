@@ -19,10 +19,13 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 
 final class McpSessionPool {
 
+    private static final Logger log = LoggerFactory.getLogger(McpSessionPool.class);
     private static final Duration POOL_REQUEST_TIMEOUT = Duration.ofHours(24);
     private static final Duration HEALTH_CHECK_TIMEOUT = Duration.ofSeconds(2);
 
@@ -66,8 +69,8 @@ final class McpSessionPool {
                     () -> {
                         try {
                             evictExpiredSessions();
-                        } catch (Exception ignored) {
-                            // 后台驱逐异常不影响定时任务继续运行
+                        } catch (Exception ex) {
+                            log.debug("MCP session pool background eviction failed", ex);
                         }
                     },
                     evictionIntervalSeconds,
@@ -109,32 +112,19 @@ final class McpSessionPool {
         Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         long deadlineNanos = System.nanoTime() + timeout.toNanos();
         SessionKey key = new SessionKey(serverId, connector.configFingerprint(config, safeSecrets));
-        PooledAttempt<T> first = attemptPooledCall(
-                key,
-                config,
-                safeSecrets,
-                deadlineNanos,
-                discovery,
-                allowOperationRetry,
-                operation);
+        CallOptions callOptions = new CallOptions(discovery, allowOperationRetry);
+        PooledAttempt<T> first = attemptPooledCall(key, config, safeSecrets, deadlineNanos, callOptions, operation);
         if (first.failure() == null) {
             return first.result();
         }
         if (!first.retryable() || closed) {
-            throw McpTransportExceptionMapper.mapAttemptFailure(first.failure(), discovery);
+            throw McpTransportExceptionMapper.mapAttemptFailure(first.failure(), callOptions.discovery());
         }
-        PooledAttempt<T> second = attemptPooledCall(
-                key,
-                config,
-                safeSecrets,
-                deadlineNanos,
-                discovery,
-                allowOperationRetry,
-                operation);
+        PooledAttempt<T> second = attemptPooledCall(key, config, safeSecrets, deadlineNanos, callOptions, operation);
         if (second.failure() == null) {
             return second.result();
         }
-        throw McpTransportExceptionMapper.mapAttemptFailure(second.failure(), discovery);
+        throw McpTransportExceptionMapper.mapAttemptFailure(second.failure(), callOptions.discovery());
     }
 
     private <T> T withEphemeralClient(
@@ -165,8 +155,7 @@ final class McpSessionPool {
             McpServerConfig config,
             Map<String, String> safeSecrets,
             long deadlineNanos,
-            boolean discovery,
-            boolean allowOperationRetry,
+            CallOptions callOptions,
             ClientOperation<T> operation) {
         AcquiredSession acquired = null;
         SessionHandle handle = null;
@@ -174,9 +163,9 @@ final class McpSessionPool {
         try {
             acquired = acquireSession(key, ticker.getAsLong());
             handle = acquired.handle();
-            initializeSession(handle, config, safeSecrets, deadlineNanos, discovery);
+            initializeSession(handle, config, safeSecrets, deadlineNanos, callOptions.discovery());
             initialized = true;
-            healthCheck(acquired, deadlineNanos, discovery);
+            healthCheck(acquired, deadlineNanos, callOptions.discovery());
             T result = operation.execute(handle.adapter(), deadlineNanos);
             return new PooledAttempt<>(result, null, false);
         } catch (Error error) {
@@ -189,7 +178,7 @@ final class McpSessionPool {
                             initialized,
                             raw,
                             deadlineNanos,
-                            allowOperationRetry);
+                            callOptions);
             return new PooledAttempt<>(null, raw, retryable);
         } finally {
             if (acquired != null) {
@@ -205,7 +194,7 @@ final class McpSessionPool {
             boolean initialized,
             Throwable raw,
             long deadlineNanos,
-            boolean allowOperationRetry) {
+            CallOptions callOptions) {
         boolean withinBudget = System.nanoTime() < deadlineNanos;
         if (!initialized) {
             invalidateSession(key, handle);
@@ -221,7 +210,7 @@ final class McpSessionPool {
         }
         if (McpTransportExceptionMapper.isSessionInvalidFailure(raw)) {
             invalidateSession(key, handle);
-            return allowOperationRetry && withinBudget;
+            return callOptions.allowOperationRetry() && withinBudget;
         }
         if (McpTransportExceptionMapper.shouldInvalidateAfterOperation(raw)) {
             invalidateSession(key, handle);
@@ -349,40 +338,37 @@ final class McpSessionPool {
         try {
             sessions.compute(
                     key,
-                    (ignored, existing) -> {
-                        if (closed) {
-                            throw new DomainException(
-                                    HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
-                        }
-                        if (existing != null) {
-                            McpSessionHandle.Acquired<McpClientAdapter> raw = existing.tryAcquire(
-                                    nowNanos,
-                                    idleTimeoutNanos,
-                                    ttlNanos,
-                                    healthCheckIntervalNanos);
-                            AcquiredSession reused = raw != null
-                                    ? new AcquiredSession(
-                                            (SessionHandle) raw.handle(),
-                                            raw.healthCheckLeader(),
-                                            raw.healthCheckFuture())
-                                    : null;
-                            if (reused != null) {
-                                acquiredRef.set(reused);
-                                return existing;
-                            }
-                            if (existing.retire()) {
-                                toClose.add(existing);
-                            }
-                        }
-                        SessionHandle created = new SessionHandle(nowNanos);
-                        acquiredRef.set(new AcquiredSession(created, false, null));
-                        return created;
-                    });
+                    (ignored, existing) -> reuseOrCreateSession(existing, nowNanos, toClose, acquiredRef));
         } finally {
             closeHandles(toClose);
         }
         enforceMaxSessions(key);
         return acquiredRef.get();
+    }
+
+    private SessionHandle reuseOrCreateSession(
+            SessionHandle existing,
+            long nowNanos,
+            List<SessionHandle> toClose,
+            AtomicReference<AcquiredSession> acquiredRef) {
+        if (closed) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "mcp_client_closed");
+        }
+        if (existing != null) {
+            McpSessionHandle.Acquired<McpClientAdapter> raw = existing.tryAcquire(
+                    nowNanos, idleTimeoutNanos, ttlNanos, healthCheckIntervalNanos);
+            if (raw != null) {
+                acquiredRef.set(new AcquiredSession(
+                        (SessionHandle) raw.handle(), raw.healthCheckLeader(), raw.healthCheckFuture()));
+                return existing;
+            }
+            if (existing.retire()) {
+                toClose.add(existing);
+            }
+        }
+        SessionHandle created = new SessionHandle(nowNanos);
+        acquiredRef.set(new AcquiredSession(created, false, null));
+        return created;
     }
 
     void evictServerSessions(String serverId) {
@@ -524,6 +510,9 @@ final class McpSessionPool {
         SessionUnhealthyException(Throwable cause) {
             super("MCP session health check failed", cause);
         }
+    }
+
+    private record CallOptions(boolean discovery, boolean allowOperationRetry) {
     }
 
     private record PooledAttempt<T>(T result, Throwable failure, boolean retryable) {

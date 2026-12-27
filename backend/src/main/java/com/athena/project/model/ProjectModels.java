@@ -1,5 +1,6 @@
 package com.athena.project.model;
 
+import com.athena.common.PatchField;
 import com.athena.project.entity.ProjectEntity;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.JsonParser;
@@ -15,7 +16,6 @@ import java.time.Instant;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * 项目管理 HTTP DTO 模型。
@@ -32,20 +32,27 @@ public final class ProjectModels {
             List<String> defaultSkillIds) {}
 
     /**
-     * 局部更新项目请求：使用 Optional 表达三态语义（未传为 null，显式 null 为 Optional.empty()，非空值为 Optional.of(v)）。
+     * 局部更新项目请求：使用 PatchField 显式表达三态语义（Absent 未传 / Cleared 显式清空 / Present 赋值）。
      */
     @JsonDeserialize(using = ProjectUpdateRequestDeserializer.class)
     public record ProjectUpdateRequest(
-            Optional<String> name,
-            Optional<String> description,
-            Optional<String> instructions,
-            Optional<List<String>> defaultSkillIds) {
+            PatchField<String> name,
+            PatchField<String> description,
+            PatchField<String> instructions,
+            PatchField<List<String>> defaultSkillIds) {
+
+        public ProjectUpdateRequest {
+            name = PatchField.normalize(name);
+            description = PatchField.normalize(description);
+            instructions = PatchField.normalize(instructions);
+            defaultSkillIds = PatchField.normalize(defaultSkillIds);
+        }
 
         public boolean hasAnyField() {
-            return name != null
-                    || description != null
-                    || instructions != null
-                    || defaultSkillIds != null;
+            return name.isSpecified()
+                    || description.isSpecified()
+                    || instructions.isSpecified()
+                    || defaultSkillIds.isSpecified();
         }
     }
 
@@ -65,10 +72,10 @@ public final class ProjectModels {
             if (root == null || !root.isObject()) {
                 return (ProjectUpdateRequest) ctxt.handleUnexpectedToken(ProjectUpdateRequest.class, p);
             }
-            Optional<String> name = null;
-            Optional<String> description = null;
-            Optional<String> instructions = null;
-            Optional<List<String>> defaultSkillIds = null;
+            PatchField<String> name = PatchField.absent();
+            PatchField<String> description = PatchField.absent();
+            PatchField<String> instructions = PatchField.absent();
+            PatchField<List<String>> defaultSkillIds = PatchField.absent();
             JavaType stringListType =
                     ctxt.getTypeFactory().constructCollectionType(List.class, String.class);
             Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
@@ -77,13 +84,13 @@ public final class ProjectModels {
                 String key = entry.getKey();
                 JsonNode val = entry.getValue();
                 switch (key) {
-                    case "name" -> name = readOptionalString(val, ctxt);
-                    case "description" -> description = readOptionalString(val, ctxt);
-                    case "instructions" -> instructions = readOptionalString(val, ctxt);
+                    case "name" -> name = readPatchString(val, ctxt);
+                    case "description" -> description = readPatchString(val, ctxt);
+                    case "instructions" -> instructions = readPatchString(val, ctxt);
                     case "default_skill_ids" -> defaultSkillIds =
                             val == null || val.isNull()
-                                    ? Optional.empty()
-                                    : Optional.of(ctxt.readTreeAsValue(val, stringListType));
+                                    ? PatchField.cleared()
+                                    : PatchField.of(ctxt.readTreeAsValue(val, stringListType));
                     default -> throw UnrecognizedPropertyException.from(
                             p, ProjectUpdateRequest.class, key, KNOWN_FIELDS);
                 }
@@ -91,12 +98,12 @@ public final class ProjectModels {
             return new ProjectUpdateRequest(name, description, instructions, defaultSkillIds);
         }
 
-        private static Optional<String> readOptionalString(
+        private static PatchField<String> readPatchString(
                 JsonNode node, DeserializationContext ctxt) throws IOException {
             if (node == null || node.isNull()) {
-                return Optional.empty();
+                return PatchField.cleared();
             }
-            return Optional.of(ctxt.readTreeAsValue(node, String.class));
+            return PatchField.of(ctxt.readTreeAsValue(node, String.class));
         }
     }
 

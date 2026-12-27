@@ -358,8 +358,8 @@ public class ModelProfileService {
         return runtime;
     }
 
-    private ActiveProfileWithProvider resolveActiveProfileWithProvider(
-            String profileId, boolean requireStreamAndTools) {
+    private ActiveProfileWithProvider resolveActiveProfileWithProvider(String profileId,
+            boolean requireStreamAndTools) {
         String targetId = profileId;
         if (targetId == null || targetId.isBlank()) {
             targetId = defaultMapper.selectActiveDefaultProfileId();
@@ -380,7 +380,7 @@ public class ModelProfileService {
 
     private LlmProviderEntity requireEnabledProvider(String providerId) {
         LlmProviderEntity provider = providerMapper.selectActiveById(providerId);
-        if (!isProviderActive(provider)) {
+        if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_provider_disabled");
         }
         return provider;
@@ -475,12 +475,6 @@ public class ModelProfileService {
                 && Boolean.TRUE.equals(profile.getSupportsTools());
     }
 
-    private static boolean isProviderActive(LlmProviderEntity provider) {
-        return provider != null
-                && provider.getDeletedAt() == null
-                && Boolean.TRUE.equals(provider.getEnabled());
-    }
-
     static ValidatedProfileFields mergeAndValidatePatch(
             LlmModelProfileVersionEntity row,
             ModelProfileUpdatePatch patch,
@@ -561,11 +555,11 @@ public class ModelProfileService {
         row.setSupportsVision(fields.supportsVision());
     }
 
-    static RuntimeModelProfile unwrapRuntime(
+    private static RuntimeModelProfile unwrapRuntime(
             SecretCipher secretCipher,
             LlmModelProfileVersionEntity row,
             LlmProviderEntity provider) {
-        if (!isProfileActive(row) || !isProviderActive(provider) || secretCipher == null) {
+        if (secretCipher == null) {
             return null;
         }
         String apiKey = LlmProviderService.openProviderApiKey(secretCipher, provider);

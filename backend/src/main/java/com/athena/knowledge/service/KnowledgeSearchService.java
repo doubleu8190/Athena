@@ -3,6 +3,7 @@ package com.athena.knowledge.service;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
@@ -52,6 +53,8 @@ public class KnowledgeSearchService {
     public static final int MAX_SEARCH_BASES = 20;
     public static final int CHANNEL_CANDIDATE_LIMIT = 40;
     public static final int MAX_VERSION_SCOPE_FILTER = 2000;
+    private static final int MAX_QUERY_LENGTH = 4000;
+    private static final int MAX_SEARCH_LIMIT = 20;
 
     private static final Comparator<SearchHit> RANK_ORDER = Comparator.comparingDouble(SearchHit::rank).reversed()
             .thenComparing(SearchHit::documentId)
@@ -215,7 +218,7 @@ public class KnowledgeSearchService {
             return null;
         }
         CapabilityPolicy policy = ExecutionRuntimeScope.currentOptional()
-                .map(com.athena.graph.runtime.ExecutionRuntimeContext::rootPolicy)
+                .map(ExecutionRuntimeContext::rootPolicy)
                 .orElse(null);
         if (policy == null || policy.dataBoundary() == null) {
             return baseIds;
@@ -228,9 +231,9 @@ public class KnowledgeSearchService {
     private String validateSearchParams(List<String> baseIds, String query, int limit, int contextBudget) {
         String normalizedQuery = query != null ? query.trim() : "";
         if (normalizedQuery.isEmpty()
-                || normalizedQuery.length() > 4000
+                || normalizedQuery.length() > MAX_QUERY_LENGTH
                 || limit < 1
-                || limit > 20
+                || limit > MAX_SEARCH_LIMIT
                 || contextBudget < KnowledgeWorkerProperties.MIN_CONTEXT_BUDGET
                 || contextBudget > KnowledgeWorkerProperties.MAX_CONTEXT_BUDGET) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "search_request_invalid");
@@ -279,16 +282,24 @@ public class KnowledgeSearchService {
                 return null;
             }
             float[] vector = vectors.get(0);
-            for (float value : vector) {
-                if (!Float.isFinite(value)) {
-                    throw new IllegalArgumentException();
-                }
+            if (!isAllFinite(vector)) {
+                degraded.add("semantic_unavailable");
+                return null;
             }
             return vector;
         } catch (Exception e) {
             degraded.add("semantic_unavailable");
             return null;
         }
+    }
+
+    private static boolean isAllFinite(float[] vector) {
+        for (float value : vector) {
+            if (!Float.isFinite(value)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @SuppressWarnings("null")

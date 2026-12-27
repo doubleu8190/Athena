@@ -267,13 +267,15 @@ public class McpToolProvider implements ToolProvider {
                 ? invocation.executionContext().idempotencyKey()
                 : null;
 
-        return retryExecutor.execute(
+        ToolRetryExecutor.RetryOptions retryOptions = new ToolRetryExecutor.RetryOptions(
                 invocation.allowRetry(),
                 true,
                 ERROR_MCP_TRANSIENT_FAILED,
                 DEFAULT_CALL_FAILED_MESSAGE,
                 ERROR_MCP_CALL_FAILED,
-                DEFAULT_CALL_FAILED_MESSAGE,
+                DEFAULT_CALL_FAILED_MESSAGE);
+        return retryExecutor.execute(
+                retryOptions,
                 control,
                 remainingTimeout -> {
                     Duration callTimeout = resolveCallTimeout(

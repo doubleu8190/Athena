@@ -15,6 +15,7 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
+import com.athena.graph.projection.MessagePart;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
@@ -227,7 +228,7 @@ public class GraphTrialEvidenceCollector {
                 ConversationMessageViewEntity msg = messages.get(i);
                 if (msg != null && "assistant".equalsIgnoreCase(msg.getRole()) && msg.getParts() != null) {
                     StringBuilder sb = new StringBuilder();
-                    for (com.athena.graph.projection.MessagePart part : msg.getParts()) {
+                    for (MessagePart part : msg.getParts()) {
                         if (part != null && "text".equals(part.getType()) && part.getText() != null) {
                             sb.append(part.getText());
                         }

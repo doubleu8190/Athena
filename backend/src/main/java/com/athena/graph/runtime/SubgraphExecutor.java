@@ -14,6 +14,7 @@ import com.athena.graph.core.SubgraphNodeDefinition;
 import com.athena.common.store.GraphStore;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 final class SubgraphExecutor {
 
@@ -39,17 +40,9 @@ final class SubgraphExecutor {
                 .intersect(node.policy());
 
         return runChildGraph(
-                runner,
-                node.compiledSubgraph(),
-                node.outputMapper(),
-                task,
-                childNs,
-                mappedInput,
-                parentState,
-                parentTrigger,
-                checkpointer,
-                store,
-                childPolicy);
+                new RuntimeDeps(runner, checkpointer, store),
+                new ParentContext(task, parentState, parentTrigger),
+                new ChildTarget(node.compiledSubgraph(), childNs, mappedInput, childPolicy, node.outputMapper()));
     }
 
     static TaskExecutionOutput executeDynamic(
@@ -120,17 +113,9 @@ final class SubgraphExecutor {
                         "child_graph_version_id", resolved.graph().graphVersionId(),
                         "status", "RUNNING"));
         TaskExecutionOutput output = runChildGraph(
-                runner,
-                resolved.graph(),
-                node.outputMapper(),
-                task,
-                childNs,
-                resolved.input(),
-                parentState,
-                parentTrigger,
-                checkpointer,
-                store,
-                childPolicy);
+                new RuntimeDeps(runner, checkpointer, store),
+                new ParentContext(task, parentState, parentTrigger),
+                new ChildTarget(resolved.graph(), childNs, resolved.input(), childPolicy, node.outputMapper()));
         long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
         ctx.streamSink().emit(
                 StreamMode.TRACE,
@@ -147,32 +132,22 @@ final class SubgraphExecutor {
     }
 
     private static TaskExecutionOutput runChildGraph(
-            PregelRunner runner,
-            CompiledGraph childGraph,
-            java.util.function.BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper,
-            ScheduledTask task,
-            String childNs,
-            Map<String, Object> mappedInput,
-            NodeStateView parentState,
-            RunTrigger parentTrigger,
-            Checkpointer checkpointer,
-            GraphStore store,
-            CapabilityPolicy childPolicy) {
-        RunTrigger childTrigger = buildChildTrigger(childNs, parentTrigger, mappedInput);
+            RuntimeDeps runtime, ParentContext parent, ChildTarget target) {
+        RunTrigger childTrigger = buildChildTrigger(target.namespace(), parent.trigger(), target.input());
         RunExecutionResult childResult =
-                runner.executeInNamespace(
-                        childGraph,
-                        childNs,
+                runtime.runner().executeInNamespace(
+                        target.graph(),
+                        target.namespace(),
                         childTrigger,
-                        checkpointer,
-                        store,
-                        childPolicy);
+                        runtime.checkpointer(),
+                        runtime.store(),
+                        target.policy());
 
         if (childResult.parentCommand() != null) {
             Command parentCmd = childResult.parentCommand();
             if (parentCmd.scope() == GraphScope.PARENT) {
                 return new TaskExecutionOutput(
-                        task,
+                        parent.task(),
                         true,
                         parentCmd.update(),
                         List.of(),
@@ -186,13 +161,13 @@ final class SubgraphExecutor {
         if (!childResult.interrupts().isEmpty()) {
             List<BubbledInterrupt> bubbled = childResult.interrupts();
             return new TaskExecutionOutput(
-                    task, false, Map.of(), List.of(), List.of(), bubbled, null, false);
+                    parent.task(), false, Map.of(), List.of(), List.of(), bubbled, null, false);
         }
 
         Map<String, Object> mappedOutput =
-                outputMapper.apply(parentState, childResult.finalState());
+                target.outputMapper().apply(parent.state(), childResult.finalState());
         return new TaskExecutionOutput(
-                task,
+                parent.task(),
                 true,
                 mappedOutput == null ? Map.of() : mappedOutput,
                 List.of(),
@@ -201,6 +176,17 @@ final class SubgraphExecutor {
                 null,
                 false);
     }
+
+    private record RuntimeDeps(PregelRunner runner, Checkpointer checkpointer, GraphStore store) {}
+
+    private record ParentContext(ScheduledTask task, NodeStateView state, RunTrigger trigger) {}
+
+    private record ChildTarget(
+            CompiledGraph graph,
+            String namespace,
+            Map<String, Object> input,
+            CapabilityPolicy policy,
+            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper) {}
 
     private static RunTrigger buildChildTrigger(
             String childNs, RunTrigger parentTrigger, Map<String, Object> mappedInput) {

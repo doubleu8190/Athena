@@ -133,10 +133,10 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         GraphStreamSink streamSink = new RedisGraphStreamSink(
                 run.getId(), run.getBranchId(), epoch, redisTemplate, suppressRealtime);
 
-        Optional<ResolvedExecution> declarative = resolveDeclarativeExecution(
+        Optional<ResolvedExecution> graphVersionExecution = resolveGraphVersionExecution(
                 run, execOptions, streamSink, suppressRealtime);
-        if (declarative.isPresent()) {
-            return declarative.get();
+        if (graphVersionExecution.isPresent()) {
+            return graphVersionExecution.get();
         }
 
         RuntimeModelProfile modelProfile = modelProfileService.resolveRuntimeCredentials(run.getModelProfileId());
@@ -247,7 +247,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 .build();
     }
 
-    private Optional<ResolvedExecution> resolveDeclarativeExecution(
+    private Optional<ResolvedExecution> resolveGraphVersionExecution(
             GraphRunEntity run,
             RunExecutionOptions execOptions,
             GraphStreamSink streamSink,
@@ -255,11 +255,11 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         if (run.getGraphVersionId() == null || CONVERSATION_GRAPH_VERSION_ID.equals(run.getGraphVersionId())) {
             return Optional.empty();
         }
-        Optional<CompiledGraph> declarative = graphVersionResolver.resolve(run.getGraphVersionId());
-        if (declarative.isEmpty()) {
+        Optional<CompiledGraph> compiledGraph = graphVersionResolver.resolve(run.getGraphVersionId());
+        if (compiledGraph.isEmpty()) {
             return Optional.empty();
         }
-        CompiledGraph target = declarative.get();
+        CompiledGraph target = compiledGraph.get();
         StoreAccessContext access = buildStoreAccessContext(run.getOwnerId());
         CapabilityPolicy effectiveRootPolicy = buildUserRbacPolicy(run.getOwnerId(), access)
                 .intersect(target.defaultPolicy());

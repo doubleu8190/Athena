@@ -320,7 +320,7 @@ final class DeclarativeGraphValidator {
                 Optional<SubgraphRefInfo> next = !childVer.isEmpty()
                         ? lookup.findSubgraphByVersionId(childVer)
                         : lookup.findLatestPublishedSubgraphBySlug(childSlug);
-                if (next.isPresent() && detectSubgraphCycle(next.get().spec(), lookup, visiting)) {
+                if (next.map(ref -> detectSubgraphCycle(ref.spec(), lookup, visiting)).orElse(false)) {
                     return true;
                 }
             }

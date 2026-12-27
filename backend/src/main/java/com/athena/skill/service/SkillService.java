@@ -237,19 +237,11 @@ public class SkillService {
         skillMapper.insert(skill);
 
         SkillVersionEntity version = insertMarkdownVersion(
-                versionId,
-                skillId,
-                INITIAL_ORDINAL,
-                INITIAL_VERSION_LABEL,
+                new VersionIdentity(versionId, skillId, INITIAL_ORDINAL, INITIAL_VERSION_LABEL),
                 draft,
                 payload.manifest(),
                 payload.guideSha256(),
-                userId,
-                SkillRequestOperation.IMPORT,
-                normalizedKey,
-                fingerprint,
-                null,
-                now);
+                new IdempotencyAudit(userId, SkillRequestOperation.IMPORT, normalizedKey, fingerprint, null, now));
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
         ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVisibility);
@@ -311,19 +303,12 @@ public class SkillService {
         Instant now = Instant.now();
 
         insertMarkdownVersion(
-                versionId,
-                skillId,
-                nextOrdinal,
-                versionLabel,
+                new VersionIdentity(versionId, skillId, nextOrdinal, versionLabel),
                 draft,
                 payload.manifest(),
                 payload.guideSha256(),
-                userId,
-                SkillRequestOperation.ADD_VERSION,
-                normalizedKey,
-                fingerprint,
-                skillId,
-                now);
+                new IdempotencyAudit(
+                        userId, SkillRequestOperation.ADD_VERSION, normalizedKey, fingerprint, skillId, now));
         if (activate) {
             skill.setCurrentVersionId(versionId);
         }
@@ -548,49 +533,50 @@ public class SkillService {
     }
 
     SkillVersionEntity insertMarkdownVersion(
-            String versionId, String skillId, int ordinal, String label,
-            SkillDraft draft, SkillManifest manifest, String sha256,
-            String createdBy, SkillRequestOperation requestOperation,
-            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+            VersionIdentity identity,
+            SkillDraft draft,
+            SkillManifest manifest,
+            String sha256,
+            IdempotencyAudit audit) {
         return insertVersion(new VersionInsertSpec(
-                versionId,
-                skillId,
-                ordinal,
-                label,
+                identity.versionId(),
+                identity.skillId(),
+                identity.ordinal(),
+                identity.label(),
                 draft.guide(),
                 manifest,
                 null,
                 sha256,
                 List.of(),
-                createdBy,
-                requestOperation,
-                idempotencyKey,
-                fingerprint,
-                targetSkillId,
-                now));
+                audit.createdBy(),
+                audit.requestOperation(),
+                audit.idempotencyKey(),
+                audit.fingerprint(),
+                audit.targetSkillId(),
+                audit.now()));
     }
 
     SkillVersionEntity insertPackageVersion(
-            String versionId, String skillId, int ordinal, String label,
-            ValidatedSkillPackage skillPackage, String objectKey,
-            String createdBy, SkillRequestOperation requestOperation,
-            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+            VersionIdentity identity,
+            ValidatedSkillPackage skillPackage,
+            String objectKey,
+            IdempotencyAudit audit) {
         return insertVersion(new VersionInsertSpec(
-                versionId,
-                skillId,
-                ordinal,
-                label,
+                identity.versionId(),
+                identity.skillId(),
+                identity.ordinal(),
+                identity.label(),
                 skillPackage.guide(),
                 skillPackage.manifest(),
                 objectKey,
                 skillPackage.packageSha256(),
                 skillPackage.dependencies(),
-                createdBy,
-                requestOperation,
-                idempotencyKey,
-                fingerprint,
-                targetSkillId,
-                now));
+                audit.createdBy(),
+                audit.requestOperation(),
+                audit.idempotencyKey(),
+                audit.fingerprint(),
+                audit.targetSkillId(),
+                audit.now()));
     }
 
     private SkillVersionEntity insertVersion(VersionInsertSpec spec) {
@@ -733,6 +719,16 @@ public class SkillService {
             return total == 0L || offset >= total;
         }
     }
+
+    record VersionIdentity(String versionId, String skillId, int ordinal, String label) {}
+
+    record IdempotencyAudit(
+            String createdBy,
+            SkillRequestOperation requestOperation,
+            String idempotencyKey,
+            String fingerprint,
+            String targetSkillId,
+            Instant now) {}
 
     private record MarkdownPayload(String guideSha256, SkillManifest manifest) {}
 

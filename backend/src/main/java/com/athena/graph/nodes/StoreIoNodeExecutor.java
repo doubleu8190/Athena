@@ -24,54 +24,14 @@ public final class StoreIoNodeExecutor {
     private StoreIoNodeExecutor() {
     }
 
-    @SuppressWarnings("unchecked")
     public static NodeAction create(NodeSpec spec, CelExpressionEngine celEngine) {
-        Map<String, Object> cfg = spec.config() == null ? Map.of() : spec.config();
-        String op = str(cfg.get("operation")).toLowerCase();
-        String namespaceRaw = str(cfg.get("namespace_template"));
-        String keyExpr = str(cfg.get("key_expr"));
-        String queryExpr = str(cfg.get("query_expr"));
-        String valueExpr = str(cfg.get("value_expr"));
-        String outputChannel = str(cfg.get("output_channel"));
-        Map<String, Object> metadataCfg = cfg.get("metadata") instanceof Map<?, ?> m
-                ? new LinkedHashMap<>((Map<String, Object>) m)
-                : Map.of();
-        Map<String, Object> aclCfg = cfg.get("acl") instanceof Map<?, ?> m
-                ? new LinkedHashMap<>((Map<String, Object>) m)
-                : Map.of();
-        String metadataExpr = str(cfg.get("metadata_expr"));
-        String aclExpr = str(cfg.get("acl_expr"));
-        int topK = cfg.get("top_k") instanceof Number n ? Math.max(1, n.intValue()) : 5;
-        return (state, ctx) -> execute(
-                op,
-                namespaceRaw,
-                keyExpr,
-                queryExpr,
-                valueExpr,
-                metadataCfg,
-                aclCfg,
-                metadataExpr,
-                aclExpr,
-                outputChannel,
-                topK,
-                state,
-                ctx,
-                celEngine);
+        StoreIoConfig config = StoreIoConfig.from(spec.config());
+        return (state, ctx) -> execute(config, state, ctx, celEngine);
     }
 
     @SuppressWarnings("unchecked")
     private static NodeOutcome execute(
-            String op,
-            String namespaceRaw,
-            String keyExpr,
-            String queryExpr,
-            String valueExpr,
-            Map<String, Object> metadataCfg,
-            Map<String, Object> aclCfg,
-            String metadataExpr,
-            String aclExpr,
-            String outputChannel,
-            int topK,
+            StoreIoConfig config,
             NodeStateView state,
             NodeContext ctx,
             CelExpressionEngine celEngine) {
@@ -82,34 +42,77 @@ public final class StoreIoNodeExecutor {
         StoreAccessContext access = ctx.storeAccessContext();
         Map<String, Object> snap = state.snapshot();
         Map<String, Object> input = state.inputPayload();
-        List<String> namespace = resolveNamespace(namespaceRaw, ctx, access, snap, input);
+        List<String> namespace = resolveNamespace(config.namespaceTemplate(), ctx, access, snap, input);
         if (!ctx.effectivePolicy().allowsStoreNamespace(namespace)) {
             throw new GraphExecutionException(
                     "store_namespace_denied",
                     "CapabilityPolicy forbids store namespace: " + String.join("/", namespace));
         }
 
-        Object result = switch (op) {
-            case "get" -> store.get(namespace, evalStr(celEngine, keyExpr, snap, input), access).orElse(null);
+        Object result = switch (config.operation()) {
+            case "get" -> store.get(namespace, evalStr(celEngine, config.keyExpr(), snap, input), access).orElse(null);
             case "delete" -> {
-                store.delete(namespace, evalStr(celEngine, keyExpr, snap, input), access);
+                store.delete(namespace, evalStr(celEngine, config.keyExpr(), snap, input), access);
                 yield Map.of("deleted", true);
             }
             case "put" -> {
-                Object val = celEngine.evalAny(valueExpr, snap, input, Map.of());
-                Map<String, Object> mapVal = val instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of("value", val);
-                Map<String, Object> metadata = resolveMapParam(celEngine, metadataCfg, metadataExpr, snap, input);
-                Map<String, Object> acl = resolveMapParam(celEngine, aclCfg, aclExpr, snap, input);
-                store.put(namespace, evalStr(celEngine, keyExpr, snap, input), mapVal, metadata, acl, access);
+                Object val = celEngine.evalAny(config.valueExpr(), snap, input, Map.of());
+                Map<String, Object> mapVal = val instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : Map.of("value", val);
+                Map<String, Object> metadata = resolveMapParam(
+                        celEngine, config.metadataCfg(), config.metadataExpr(), snap, input);
+                Map<String, Object> acl = resolveMapParam(
+                        celEngine, config.aclCfg(), config.aclExpr(), snap, input);
+                store.put(namespace, evalStr(celEngine, config.keyExpr(), snap, input), mapVal, metadata, acl, access);
                 yield mapVal;
             }
-            case "search" -> store.search(namespace, evalStr(celEngine, queryExpr, snap, input), Map.of(), topK, access);
+            case "search" -> store.search(
+                    namespace, evalStr(celEngine, config.queryExpr(), snap, input), Map.of(), config.topK(), access);
             default -> Map.of();
         };
-        if (outputChannel.isEmpty() || result == null) {
+        if (config.outputChannel().isEmpty() || result == null) {
             return new StateUpdate(Map.of());
         }
-        return new StateUpdate(Map.of(outputChannel, result));
+        return new StateUpdate(Map.of(config.outputChannel(), result));
+    }
+
+    private record StoreIoConfig(
+            String operation,
+            String namespaceTemplate,
+            String keyExpr,
+            String queryExpr,
+            String valueExpr,
+            Map<String, Object> metadataCfg,
+            Map<String, Object> aclCfg,
+            String metadataExpr,
+            String aclExpr,
+            String outputChannel,
+            int topK) {
+
+        @SuppressWarnings("unchecked")
+        static StoreIoConfig from(Map<String, Object> rawConfig) {
+            Map<String, Object> cfg = rawConfig == null ? Map.of() : rawConfig;
+            Map<String, Object> metadataCfg = cfg.get("metadata") instanceof Map<?, ?> m
+                    ? new LinkedHashMap<>((Map<String, Object>) m)
+                    : Map.of();
+            Map<String, Object> aclCfg = cfg.get("acl") instanceof Map<?, ?> m
+                    ? new LinkedHashMap<>((Map<String, Object>) m)
+                    : Map.of();
+            int topK = cfg.get("top_k") instanceof Number n ? Math.max(1, n.intValue()) : 5;
+            return new StoreIoConfig(
+                    str(cfg.get("operation")).toLowerCase(),
+                    str(cfg.get("namespace_template")),
+                    str(cfg.get("key_expr")),
+                    str(cfg.get("query_expr")),
+                    str(cfg.get("value_expr")),
+                    metadataCfg,
+                    aclCfg,
+                    str(cfg.get("metadata_expr")),
+                    str(cfg.get("acl_expr")),
+                    str(cfg.get("output_channel")),
+                    topK);
+        }
     }
 
     private static List<String> resolveNamespace(

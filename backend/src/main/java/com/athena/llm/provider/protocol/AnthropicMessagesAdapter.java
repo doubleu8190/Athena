@@ -642,9 +642,9 @@ public class AnthropicMessagesAdapter implements LlmProtocolAdapter {
         }
 
         private void handleMessageDelta(RawMessageDeltaEvent deltaEvent) {
-            if (deltaEvent.delta() != null && deltaEvent.delta().stopReason().isPresent()) {
-                finishReason = LlmFinishReason.fromAnthropic(
-                        deltaEvent.delta().stopReason().get().asString());
+            if (deltaEvent.delta() != null) {
+                deltaEvent.delta().stopReason()
+                        .ifPresent(reason -> finishReason = LlmFinishReason.fromAnthropic(reason.asString()));
             }
             MessageDeltaUsage usage = deltaEvent.usage();
             if (usage == null) {

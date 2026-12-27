@@ -392,13 +392,15 @@ public class BuiltinCoreToolProvider implements ToolProvider {
         run != null ? run.knowledgeBaseIds() : null,
         run != null ? run.evalTrialId() : null,
         execCtx.options().retrieval());
-    return retryExecutor.execute(
+    ToolRetryExecutor.RetryOptions retryOptions = new ToolRetryExecutor.RetryOptions(
         allowRetry,
         false,
         "tool_transient_error",
         "只读检索工具临时不可用，请稍后重试。",
         "tool_execution_failed",
-        "内置工具执行失败。",
+        "内置工具执行失败。");
+    return retryExecutor.execute(
+        retryOptions,
         timeout -> builtinToolExecutor.execute(name, builtinCtx, args));
   }
 

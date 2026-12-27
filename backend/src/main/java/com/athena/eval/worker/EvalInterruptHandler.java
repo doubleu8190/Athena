@@ -10,6 +10,7 @@ import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.core.InterruptType;
+import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
 import com.athena.run.model.RunModels.UserInputAnswerItem;
@@ -89,7 +90,7 @@ class EvalInterruptHandler {
             return true;
         }
         String fnName = payload.get("function_name") instanceof String s ? s : "";
-        ApprovalDecision decision = approvalDecision(safePolicy, fnName);
+        EvaluatedRuleDecision decision = approvalDecision(safePolicy, fnName);
         if (decision.action() != EvalApprovalAction.APPROVE
                 && decision.action() != EvalApprovalAction.REJECT) {
             stagedDecisions.add(InterruptDecision.approvalFailed(runId, protoId));
@@ -101,22 +102,22 @@ class EvalInterruptHandler {
                         : null;
         approvalItems.add(new ToolApprovalDecisionItem(
                 protoId,
-                com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
+                ApprovalDecision.fromValue(decision.action().value()),
                 sha));
         stagedDecisions.add(InterruptDecision.toolApproval(
                 runId, protoId, decision.action().value(), decision.comment()));
         return true;
     }
 
-    private static ApprovalDecision approvalDecision(ApprovalPolicy policy, String name) {
+    private static EvaluatedRuleDecision approvalDecision(ApprovalPolicy policy, String name) {
         for (ApprovalRule rule : policy.rules()) {
             if (Objects.equals(name, rule.toolName())) {
-                return new ApprovalDecision(rule.action(), rule.comment());
+                return new EvaluatedRuleDecision(rule.action(), rule.comment());
             }
         }
-        return new ApprovalDecision(policy.effectiveDefaultAction(), "");
+        return new EvaluatedRuleDecision(policy.effectiveDefaultAction(), "");
     }
 
-    private record ApprovalDecision(EvalApprovalAction action, String comment) {
+    private record EvaluatedRuleDecision(EvalApprovalAction action, String comment) {
     }
 }

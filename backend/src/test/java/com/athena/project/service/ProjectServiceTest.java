@@ -3,13 +3,13 @@ package com.athena.project.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.athena.common.PatchField;
 import com.athena.project.ProjectPostgresTestSupport;
 import com.athena.project.model.ProjectModels.ProjectCreateRequest;
 import com.athena.project.model.ProjectModels.ProjectResponse;
 import com.athena.project.model.ProjectModels.ProjectUpdateRequest;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ProjectServiceTest {
@@ -35,10 +35,10 @@ class ProjectServiceTest {
 
                     ProjectUpdateRequest req =
                             new ProjectUpdateRequest(
-                                    null,
-                                    null,
-                                    Optional.of("  纯自然语言薪酬审查指令  "),
-                                    Optional.of(List.of("skill_pkg", "skill_pkg", "skill_extra")));
+                                    PatchField.absent(),
+                                    PatchField.absent(),
+                                    PatchField.of("  纯自然语言薪酬审查指令  "),
+                                    PatchField.of(List.of("skill_pkg", "skill_pkg", "skill_extra")));
 
                     ProjectResponse resp =
                             ctx.projectService().update("usr_1", created.id(), req);
@@ -74,10 +74,10 @@ class ProjectServiceTest {
 
                     ProjectUpdateRequest req =
                             new ProjectUpdateRequest(
-                                    null,
-                                    Optional.empty(),
-                                    Optional.of("更新后的自然语言指令"),
-                                    null);
+                                    PatchField.absent(),
+                                    PatchField.cleared(),
+                                    PatchField.of("更新后的自然语言指令"),
+                                    PatchField.absent());
 
                     ProjectResponse resp =
                             ctx.projectService().update("usr_1", created.id(), req);

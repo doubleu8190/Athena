@@ -44,6 +44,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
@@ -132,18 +134,7 @@ public class LeasedCheckpointStore implements Checkpointer {
                                     request.channelVersions());
 
                     insertCheckpointRow(
-                            request.threadId(),
-                            request.checkpointNs(),
-                            request.checkpointId(),
-                            request.parentCheckpointId(),
-                            request.graphVersionId(),
-                            ctx.runId(),
-                            request.superstep(),
-                            CheckpointStatus.COMMITTED,
-                            effectiveVersions,
-                            request.versionsSeen(),
-                            request.nextFrontier(),
-                            request.metadata());
+                            CheckpointRowSpec.forSuperstep(request, ctx.runId(), effectiveVersions));
                     projectionHook.projectSuperstep(ctx, request);
 
                     if (GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
@@ -174,18 +165,7 @@ public class LeasedCheckpointStore implements Checkpointer {
                                     request.channelVersions());
 
                     insertCheckpointRow(
-                            request.threadId(),
-                            request.checkpointNs(),
-                            request.checkpointId(),
-                            request.parentCheckpointId(),
-                            request.graphVersionId(),
-                            ctx.runId(),
-                            request.superstep(),
-                            CheckpointStatus.INTERRUPTED,
-                            effectiveVersions,
-                            request.versionsSeen(),
-                            request.nextFrontier(),
-                            request.metadata());
+                            CheckpointRowSpec.forInterrupt(request, ctx.runId(), effectiveVersions));
                     projectionHook.projectInterrupt(ctx, request);
 
                     if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
@@ -292,7 +272,25 @@ public class LeasedCheckpointStore implements Checkpointer {
         return versions;
     }
 
-    private void insertCheckpointRow(
+    private void insertCheckpointRow(CheckpointRowSpec spec) {
+        CheckpointEntity row = new CheckpointEntity();
+        row.setThreadId(spec.threadId());
+        row.setCheckpointNs(spec.checkpointNs());
+        row.setCheckpointId(spec.checkpointId());
+        row.setParentCheckpointId(spec.parentCheckpointId());
+        row.setGraphVersionId(spec.graphVersionId());
+        row.setRunId(spec.runId());
+        row.setSuperstep(spec.superstep());
+        row.setStatus(spec.status());
+        row.setChannelVersions(spec.channelVersions());
+        row.setVersionsSeen(spec.versionsSeen() == null ? Map.of() : spec.versionsSeen());
+        row.setNextFrontier(spec.nextFrontier() == null ? NextFrontier.empty() : spec.nextFrontier());
+        row.setMetadata(spec.metadata() == null ? Map.of() : spec.metadata());
+        row.setCreatedAt(Instant.now());
+        checkpointMapper.insert(row);
+    }
+
+    private record CheckpointRowSpec(
             String threadId,
             String checkpointNs,
             String checkpointId,
@@ -305,21 +303,40 @@ public class LeasedCheckpointStore implements Checkpointer {
             Map<String, Map<String, Long>> versionsSeen,
             NextFrontier nextFrontier,
             Map<String, Object> metadata) {
-        CheckpointEntity row = new CheckpointEntity();
-        row.setThreadId(threadId);
-        row.setCheckpointNs(checkpointNs);
-        row.setCheckpointId(checkpointId);
-        row.setParentCheckpointId(parentCheckpointId);
-        row.setGraphVersionId(graphVersionId);
-        row.setRunId(runId);
-        row.setSuperstep(superstep);
-        row.setStatus(status);
-        row.setChannelVersions(channelVersions);
-        row.setVersionsSeen(versionsSeen == null ? Map.of() : versionsSeen);
-        row.setNextFrontier(nextFrontier == null ? NextFrontier.empty() : nextFrontier);
-        row.setMetadata(metadata == null ? Map.of() : metadata);
-        row.setCreatedAt(Instant.now());
-        checkpointMapper.insert(row);
+
+        static CheckpointRowSpec forSuperstep(
+                SuperstepCommitRequest request, String runId, Map<String, Long> effectiveVersions) {
+            return new CheckpointRowSpec(
+                    request.threadId(),
+                    request.checkpointNs(),
+                    request.checkpointId(),
+                    request.parentCheckpointId(),
+                    request.graphVersionId(),
+                    runId,
+                    request.superstep(),
+                    CheckpointStatus.COMMITTED,
+                    effectiveVersions,
+                    request.versionsSeen(),
+                    request.nextFrontier(),
+                    request.metadata());
+        }
+
+        static CheckpointRowSpec forInterrupt(
+                InterruptCommitRequest request, String runId, Map<String, Long> effectiveVersions) {
+            return new CheckpointRowSpec(
+                    request.threadId(),
+                    request.checkpointNs(),
+                    request.checkpointId(),
+                    request.parentCheckpointId(),
+                    request.graphVersionId(),
+                    runId,
+                    request.superstep(),
+                    CheckpointStatus.INTERRUPTED,
+                    effectiveVersions,
+                    request.versionsSeen(),
+                    request.nextFrontier(),
+                    request.metadata());
+        }
     }
 
     private void insertInterruptTicket(
@@ -371,9 +388,9 @@ public class LeasedCheckpointStore implements Checkpointer {
                     0,
                     "interrupt",
                     framePayload);
-            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                        new org.springframework.transaction.support.TransactionSynchronization() {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
                             @Override
                             public void afterCommit() {
                                 emitAction.run();

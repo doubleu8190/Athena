@@ -26,14 +26,16 @@ class ToolRetryExecutorTest {
     @Test
     void retriesTransientErrorAndSucceedsWithRetryMetadata() {
         AtomicInteger calls = new AtomicInteger(0);
+        ToolRetryExecutor.RetryOptions options = new ToolRetryExecutor.RetryOptions(
+                true,
+                false,
+                "tool_transient_error",
+                "临时不可用",
+                "tool_execution_failed",
+                "执行失败");
         ToolExecutionResult result =
                 retryExecutor.execute(
-                        true,
-                        false,
-                        "tool_transient_error",
-                        "临时不可用",
-                        "tool_execution_failed",
-                        "执行失败",
+                        options,
                         timeout -> {
                             if (calls.incrementAndGet() < 2) {
                                 throw new SocketTimeoutException("read timed out");
@@ -47,28 +49,32 @@ class ToolRetryExecutorTest {
 
     @Test
     void respectsCatchNonTransientExceptionsFlag() {
+        ToolRetryExecutor.RetryOptions rethrowOptions = new ToolRetryExecutor.RetryOptions(
+                true,
+                false,
+                "tool_transient_error",
+                "临时不可用",
+                "tool_execution_failed",
+                "执行失败");
         assertThrows(
                 IllegalStateException.class,
                 () ->
                         retryExecutor.execute(
-                                true,
-                                false,
-                                "tool_transient_error",
-                                "临时不可用",
-                                "tool_execution_failed",
-                                "执行失败",
+                                rethrowOptions,
                                 timeout -> {
                                     throw new IllegalStateException("bug");
                                 }));
 
+        ToolRetryExecutor.RetryOptions catchOptions = new ToolRetryExecutor.RetryOptions(
+                true,
+                true,
+                "mcp_tool_transient_failed",
+                "MCP 工具调用失败。",
+                "mcp_call_failed",
+                "MCP 工具调用失败。");
         ToolExecutionResult caught =
                 retryExecutor.execute(
-                        true,
-                        true,
-                        "mcp_tool_transient_failed",
-                        "MCP 工具调用失败。",
-                        "mcp_call_failed",
-                        "MCP 工具调用失败。",
+                        catchOptions,
                         timeout -> {
                             throw new IllegalStateException("mcp bug");
                         });
@@ -83,14 +89,16 @@ class ToolRetryExecutorTest {
         retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 1500L, 2000L, 1000L, 2, 3));
 
         AtomicInteger calls = new AtomicInteger(0);
+        ToolRetryExecutor.RetryOptions options = new ToolRetryExecutor.RetryOptions(
+                true,
+                false,
+                "tool_transient_error",
+                "临时不可用",
+                "tool_execution_failed",
+                "执行失败");
         ToolExecutionResult result =
                 retryExecutor.execute(
-                        true,
-                        false,
-                        "tool_transient_error",
-                        "临时不可用",
-                        "tool_execution_failed",
-                        "执行失败",
+                        options,
                         timeout -> {
                             calls.incrementAndGet();
                             return ToolExecutionResult.error("mcp_tool_timeout", "调用超时");
@@ -113,14 +121,16 @@ class ToolRetryExecutorTest {
         retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 300L, 500L, 1000L, 2, 3));
 
         AtomicInteger calls = new AtomicInteger(0);
+        ToolRetryExecutor.RetryOptions options = new ToolRetryExecutor.RetryOptions(
+                true,
+                false,
+                "tool_transient_error",
+                "临时不可用",
+                "tool_execution_failed",
+                "执行失败");
         ToolExecutionResult result =
                 retryExecutor.execute(
-                        true,
-                        false,
-                        "tool_transient_error",
-                        "临时不可用",
-                        "tool_execution_failed",
-                        "执行失败",
+                        options,
                         timeout -> {
                             calls.incrementAndGet();
                             return ToolExecutionResult.error("tool_transient_error", "首次瞬态失败");

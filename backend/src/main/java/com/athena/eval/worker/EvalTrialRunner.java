@@ -40,6 +40,7 @@ import com.athena.org.service.UserLookupService;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
+import com.athena.run.service.RunService;
 import com.athena.run.worker.RunExecutionOptions;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -76,7 +77,7 @@ public class EvalTrialRunner {
     private final Clock clock;
     private final EvalInterruptHandler interrupts;
     private final UserLookupService userLookupService;
-    private final com.athena.run.service.RunService runService;
+    private final RunService runService;
     private final EvalForkReplayExecutor forkReplayExecutor;
     private final GraphTrialEvidenceCollector evidenceCollector;
     private EvalRunExecutorPort runExecutor;
@@ -89,7 +90,7 @@ public class EvalTrialRunner {
             EvalRunService evalRunService,
             EvalGraderEngine graderEngine,
             EvalTrialFixtureManager fixtureManager,
-            com.athena.run.service.RunService runService,
+            RunService runService,
             GraphRunMapper graphRunMapper,
             GraphRunScheduler graphRunScheduler,
             ConversationMessageViewMapper messageViewMapper,

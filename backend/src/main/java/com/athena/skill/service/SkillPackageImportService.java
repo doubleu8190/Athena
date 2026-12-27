@@ -122,8 +122,12 @@ public class SkillPackageImportService {
                 uploadUsed.set(true);
                 cleanupRegistered.set(registerRollbackCleanup(objectKey));
                 return persistImportedPackage(
-                        owner, userId, normKey, pkg, resolvedVis, fingerprint, skillId, versionId,
-                        versionLabel, objectKey, now);
+                        owner,
+                        new SkillService.VersionIdentity(versionId, skillId, 1, versionLabel),
+                        new PackageUpload(versionId, objectKey, pkg),
+                        resolvedVis,
+                        new SkillService.IdempotencyAudit(
+                                userId, SkillRequestOperation.IMPORT, normKey, fingerprint, null, now));
             });
             if (!uploadUsed.get()) {
                 packageService.deletePackageQuietly(objectKey);
@@ -192,8 +196,13 @@ public class SkillPackageImportService {
                 uploadUsed.set(true);
                 cleanupRegistered.set(registerRollbackCleanup(objectKey));
                 return persistAddedPackageVersion(
-                        owner, userId, skill, versionId, objectKey, pkg, label, normKey,
-                        fingerprint, activate, now);
+                        owner,
+                        skill,
+                        new PackageUpload(versionId, objectKey, pkg),
+                        label,
+                        activate,
+                        new SkillService.IdempotencyAudit(
+                                userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skill.getId(), now));
             });
             if (!uploadUsed.get()) {
                 packageService.deletePackageQuietly(objectKey);
@@ -216,53 +225,53 @@ public class SkillPackageImportService {
 
     private SkillAdminDetailsResponse persistImportedPackage(
             SkillService owner,
-            String userId,
-            String normKey,
-            ValidatedSkillPackage pkg,
+            SkillService.VersionIdentity identity,
+            PackageUpload upload,
             ResolvedVisibilityConfig resolvedVis,
-            String fingerprint,
-            String skillId,
-            String versionId,
-            String versionLabel,
-            String objectKey,
-            Instant now) {
+            SkillService.IdempotencyAudit audit) {
         SkillEntity skill = SkillService.newAdminSkillEntity(
-                skillId, pkg.slug(), resolvedVis, false, SkillFormat.PACKAGE, false, null, userId, now);
+                identity.skillId(),
+                upload.pkg().slug(),
+                resolvedVis,
+                false,
+                SkillFormat.PACKAGE,
+                false,
+                null,
+                audit.createdBy(),
+                audit.now());
         skillMapper.insert(skill);
-        SkillVersionEntity version = owner.insertPackageVersion(
-                versionId, skillId, 1, versionLabel, pkg, objectKey, userId,
-                SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
+        SkillVersionEntity version = owner.insertPackageVersion(identity, upload.pkg(), upload.objectKey(), audit);
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
-        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
+        ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.SKILL, identity.skillId(), resolvedVis);
         return owner.buildAdminDetails(skill);
     }
 
     private SkillAdminDetailsResponse persistAddedPackageVersion(
             SkillService owner,
-            String userId,
             SkillEntity skill,
-            String versionId,
-            String objectKey,
-            ValidatedSkillPackage pkg,
+            PackageUpload upload,
             String label,
-            String normKey,
-            String fingerprint,
             boolean activate,
-            Instant now) {
+            SkillService.IdempotencyAudit audit) {
         int nextOrdinal = versionMapper.selectMaxOrdinal(skill.getId()) + 1;
         String versionLabel = markdownParser.resolveVersionLabel(label, nextOrdinal);
         owner.insertPackageVersion(
-                versionId, skill.getId(), nextOrdinal, versionLabel, pkg, objectKey, userId,
-                SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skill.getId(), now);
+                new SkillService.VersionIdentity(upload.versionId(), skill.getId(), nextOrdinal, versionLabel),
+                upload.pkg(),
+                upload.objectKey(),
+                audit);
         if (activate) {
-            skill.setCurrentVersionId(versionId);
+            skill.setCurrentVersionId(upload.versionId());
             skill.setVersion(skill.getVersion() + 1);
-            skill.setUpdatedAt(now);
+            skill.setUpdatedAt(audit.now());
             skillMapper.updateById(skill);
         }
         return owner.buildAdminDetails(skill);
     }
+
+    private record PackageUpload(String versionId, String objectKey, ValidatedSkillPackage pkg) {}
 
     private boolean registerRollbackCleanup(String objectKey) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {

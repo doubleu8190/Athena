@@ -3,6 +3,7 @@ package com.athena.project.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.common.PatchField;
 import com.athena.config.JacksonConfig;
 import com.athena.memory.client.MemoryQdrantClient.MemoryPoint;
 import com.athena.project.ProjectPostgresTestSupport;
@@ -18,7 +19,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -92,7 +92,8 @@ class ProjectServiceExtendedTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_pagination");
 
-        ProjectUpdateRequest emptyReq = new ProjectUpdateRequest(null, null, null, null);
+        ProjectUpdateRequest emptyReq = new ProjectUpdateRequest(
+                PatchField.absent(), PatchField.absent(), PatchField.absent(), PatchField.absent());
         assertThatThrownBy(() -> offlineService.update("u1", "p1", emptyReq))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("project_update_invalid");
@@ -103,20 +104,20 @@ class ProjectServiceExtendedTest {
         var mapper = JacksonConfig.sharedSnakeCaseMapper();
 
         ProjectUpdateRequest empty = mapper.readValue("{}", ProjectUpdateRequest.class);
-        assertThat(empty.name()).isNull();
-        assertThat(empty.description()).isNull();
-        assertThat(empty.instructions()).isNull();
-        assertThat(empty.defaultSkillIds()).isNull();
+        assertThat(empty.name()).isEqualTo(PatchField.absent());
+        assertThat(empty.description()).isEqualTo(PatchField.absent());
+        assertThat(empty.instructions()).isEqualTo(PatchField.absent());
+        assertThat(empty.defaultSkillIds()).isEqualTo(PatchField.absent());
         assertThat(empty.hasAnyField()).isFalse();
 
         ProjectUpdateRequest clearDesc =
                 mapper.readValue(
                         "{\"description\":null,\"default_skill_ids\":[\"sk_1\"]}",
                         ProjectUpdateRequest.class);
-        assertThat(clearDesc.name()).isNull();
-        assertThat(clearDesc.description()).isEqualTo(Optional.empty());
-        assertThat(clearDesc.instructions()).isNull();
-        assertThat(clearDesc.defaultSkillIds()).isEqualTo(Optional.of(List.of("sk_1")));
+        assertThat(clearDesc.name()).isEqualTo(PatchField.absent());
+        assertThat(clearDesc.description()).isEqualTo(PatchField.cleared());
+        assertThat(clearDesc.instructions()).isEqualTo(PatchField.absent());
+        assertThat(clearDesc.defaultSkillIds()).isEqualTo(PatchField.of(List.of("sk_1")));
         assertThat(clearDesc.hasAnyField()).isTrue();
     }
 
@@ -155,10 +156,10 @@ class ProjectServiceExtendedTest {
 
                     ProjectUpdateRequest req =
                             new ProjectUpdateRequest(
-                                    Optional.of("Beta"),
-                                    Optional.of("  "),
-                                    Optional.of("New inst"),
-                                    Optional.of(List.of("sk_9")));
+                                    PatchField.of("Beta"),
+                                    PatchField.of("  "),
+                                    PatchField.of("New inst"),
+                                    PatchField.of(List.of("sk_9")));
 
                     assertThatThrownBy(
                                     () -> ctx.projectService().update("u1", "p_missing", req))

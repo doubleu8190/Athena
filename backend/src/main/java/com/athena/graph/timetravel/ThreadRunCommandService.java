@@ -1,16 +1,23 @@
 package com.athena.graph.timetravel;
 
 import com.athena.common.Ids;
+import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
+import com.athena.graph.checkpoint.enums.CheckpointStatus;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
+import com.athena.graph.checkpoint.mapper.CheckpointMapper;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
+import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.checkpoint.model.GraphRunUsage;
-import com.athena.graph.core.BuiltInGraphIds;
+import com.athena.graph.core.GraphConstants;
+import com.athena.graph.timetravel.GraphVersionCompatibilityChecker.CompatibilityIssue;
+import com.athena.graph.timetravel.GraphVersionCompatibilityChecker.CompatibilityResult;
+import com.athena.graph.timetravel.GraphVersionCompatibilityChecker.MigrationMode;
 import com.athena.graph.timetravel.TimeTravelModels.BranchTreeResponse;
 import com.athena.web.DomainException;
 import java.time.Clock;
@@ -18,6 +25,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,15 +52,37 @@ public class ThreadRunCommandService {
             String id,
             String threadId,
             String branchId,
+            String graphVersionId,
             String status,
             String baseCheckpointId,
             Instant createdAt) {
+    }
+
+    public record UpgradeBranchGraphVersionCommand(
+            String threadId,
+            String branchId,
+            String actorId,
+            boolean isSuperAdmin,
+            String targetGraphVersionId,
+            boolean confirmGraphMigration) {
+    }
+
+    public record UpgradeBranchGraphVersionResult(
+            String threadId,
+            String branchId,
+            String previousGraphVersionId,
+            String graphVersionId,
+            List<CompatibilityIssue> warnings) {
     }
 
     private final TimeTravelService timeTravelService;
     private final ThreadMapper threadMapper;
     private final ThreadBranchMapper threadBranchMapper;
     private final GraphRunMapper graphRunMapper;
+    private final InterruptTicketMapper interruptTicketMapper;
+    private final CheckpointMapper checkpointMapper;
+    private final GraphVersionBindingResolver graphVersionBindingResolver;
+    private final GraphVersionCompatibilityChecker graphVersionCompatibilityChecker;
     private final Clock clock;
 
     public ThreadRunCommandService(
@@ -61,10 +91,37 @@ public class ThreadRunCommandService {
             ThreadBranchMapper threadBranchMapper,
             GraphRunMapper graphRunMapper,
             Clock clock) {
+        this(
+                timeTravelService,
+                threadMapper,
+                threadBranchMapper,
+                graphRunMapper,
+                null,
+                null,
+                GraphVersionBindingResolver.fallbackOnly(),
+                null,
+                clock);
+    }
+
+    @Autowired
+    public ThreadRunCommandService(
+            TimeTravelService timeTravelService,
+            ThreadMapper threadMapper,
+            ThreadBranchMapper threadBranchMapper,
+            GraphRunMapper graphRunMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            CheckpointMapper checkpointMapper,
+            GraphVersionBindingResolver graphVersionBindingResolver,
+            GraphVersionCompatibilityChecker graphVersionCompatibilityChecker,
+            Clock clock) {
         this.timeTravelService = timeTravelService;
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.graphRunMapper = graphRunMapper;
+        this.interruptTicketMapper = interruptTicketMapper;
+        this.checkpointMapper = checkpointMapper;
+        this.graphVersionBindingResolver = graphVersionBindingResolver;
+        this.graphVersionCompatibilityChecker = graphVersionCompatibilityChecker;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
@@ -86,9 +143,62 @@ public class ThreadRunCommandService {
                 run.getId(),
                 run.getThreadId(),
                 run.getBranchId(),
+                run.getGraphVersionId(),
                 run.getStatus().value(),
                 run.getBaseCheckpointId(),
                 run.getCreatedAt());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public UpgradeBranchGraphVersionResult upgradeBranchGraphVersion(UpgradeBranchGraphVersionCommand cmd) {
+        if (!hasText(cmd.targetGraphVersionId())) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "target_graph_version_id_required");
+        }
+        String targetVersionId = cmd.targetGraphVersionId().trim();
+        ThreadEntity thread = requireVisibleThread(cmd.threadId(), cmd.actorId(), cmd.isSuperAdmin());
+        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThreadForUpdate(cmd.branchId(), thread.getId());
+        if (branch == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "branch_not_found");
+        }
+        if (graphRunMapper.countActiveByBranchId(branch.getId()) > 0) {
+            throw new DomainException(HttpStatus.CONFLICT, "branch_has_active_run");
+        }
+        if (interruptTicketMapper != null && interruptTicketMapper.countPendingByBranchId(branch.getId()) > 0) {
+            throw new DomainException(HttpStatus.CONFLICT, "branch_has_pending_interrupt");
+        }
+        CheckpointEntity headCheckpoint = null;
+        if (checkpointMapper != null && hasText(branch.getHeadCheckpointId())) {
+            headCheckpoint = checkpointMapper.selectByKey(
+                    thread.getId(), GraphConstants.ROOT_NAMESPACE, branch.getHeadCheckpointId());
+            if (headCheckpoint != null && headCheckpoint.getStatus() == CheckpointStatus.INTERRUPTED) {
+                throw new DomainException(HttpStatus.CONFLICT, "branch_has_pending_interrupt");
+            }
+        }
+        String previousVersionId = graphVersionBindingResolver.resolveForNewRun(thread, branch);
+        List<CompatibilityIssue> warnings = List.of();
+        if (graphVersionCompatibilityChecker != null) {
+            CompatibilityResult compat = graphVersionCompatibilityChecker.check(
+                    headCheckpoint,
+                    previousVersionId,
+                    targetVersionId,
+                    MigrationMode.MESSAGE_BOUNDARY,
+                    null);
+            warnings = compat.issues();
+            if (compat.requiresConfirmation() && !cmd.confirmGraphMigration()) {
+                throw new DomainException(
+                        HttpStatus.CONFLICT,
+                        "graph_version_migration_confirmation_required",
+                        "issues",
+                        warnings.stream().map(CompatibilityIssue::detail).toList().toString());
+            }
+        }
+        threadBranchMapper.updateGraphVersion(thread.getId(), branch.getId(), targetVersionId);
+        return new UpgradeBranchGraphVersionResult(
+                thread.getId(),
+                branch.getId(),
+                previousVersionId,
+                targetVersionId,
+                warnings);
     }
 
     private ThreadEntity requireVisibleThread(String threadId, String actorId, boolean isSuperAdmin) {
@@ -106,7 +216,7 @@ public class ThreadRunCommandService {
         if (!hasText(branchId)) {
             throw new DomainException(HttpStatus.CONFLICT, "thread_has_no_active_branch");
         }
-        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(branchId, thread.getId());
+        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThreadForUpdate(branchId, thread.getId());
         if (branch == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "branch_not_found");
         }
@@ -129,9 +239,7 @@ public class ThreadRunCommandService {
         run.setId(Ids.newId("run"));
         run.setThreadId(thread.getId());
         run.setBranchId(branch.getId());
-        run.setGraphVersionId(thread.getDefaultGraphVersionId() != null
-                ? thread.getDefaultGraphVersionId()
-                : BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID);
+        run.setGraphVersionId(graphVersionBindingResolver.resolveForNewRun(thread, branch));
         run.setSessionId(thread.getSessionId());
         run.setOwnerId(thread.getOwnerId());
         run.setOrigin("user");

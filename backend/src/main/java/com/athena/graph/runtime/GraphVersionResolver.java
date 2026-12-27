@@ -47,6 +47,14 @@ public class GraphVersionResolver {
     }
 
     public Optional<CompiledGraph> resolve(String graphVersionOrSlug) {
+        return resolveInternal(graphVersionOrSlug, true);
+    }
+
+    public Optional<CompiledGraph> resolveByVersionId(String graphVersionId) {
+        return resolveInternal(graphVersionId, false);
+    }
+
+    private Optional<CompiledGraph> resolveInternal(String graphVersionOrSlug, boolean allowSlugFallback) {
         if (graphVersionOrSlug == null || graphVersionOrSlug.isBlank()) {
             return Optional.empty();
         }
@@ -60,7 +68,7 @@ public class GraphVersionResolver {
             return Optional.of(cached);
         }
         GraphVersionEntity entity = graphVersionMapper.selectById(key);
-        if (entity == null) {
+        if (entity == null && allowSlugFallback) {
             entity = graphVersionMapper.selectLatestPublishedBySlug(key);
         }
         if (entity == null || entity.getSpec() == null) {

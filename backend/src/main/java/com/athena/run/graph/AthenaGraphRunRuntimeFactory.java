@@ -7,13 +7,19 @@ import com.athena.common.store.StoreAccessContext;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.graph.checkpoint.entity.GraphDefinitionEntity;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
+import com.athena.graph.checkpoint.entity.GraphVersionEntity;
+import com.athena.graph.checkpoint.enums.GraphKind;
+import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
+import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
 import com.athena.graph.checkpoint.mapper.ToolEffectLedgerMapper;
 import com.athena.graph.context.CompactionPolicy;
 import com.athena.graph.context.EpisodeSummarizer;
 import com.athena.graph.context.LlmEpisodeSummarizer;
 import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.CompiledGraph;
+import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.graph.middleware.tool.ToolEffectLedgerSupport;
 import com.athena.graph.middleware.tool.ToolInterceptorChain;
@@ -21,6 +27,7 @@ import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.GraphVersionResolver;
 import com.athena.graph.scheduler.GraphRunRuntimeFactory;
+import com.athena.graph.studio.BuiltInCodeGraphBootstrap;
 import com.athena.graph.topology.ConversationGraphFactory;
 import com.athena.graph.topology.ConversationGraphFactory.LlmTurnPort;
 import com.athena.graph.topology.ConversationGraphFactory.ToolCallResolver;
@@ -75,6 +82,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
     private final SessionFileMapper sessionFileMapper;
     private final LlmTurnPortFactory llmTurnPortFactory;
     private final SubagentGraphResolverFactory subagentResolverFactory;
+    private final GraphVersionMapper graphVersionMapper;
+    private final GraphDefinitionMapper graphDefinitionMapper;
 
     @Autowired
     public AthenaGraphRunRuntimeFactory(
@@ -97,7 +106,9 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
             KnowledgeBaseMapper knowledgeBaseMapper,
             SessionFileMapper sessionFileMapper,
             LlmTurnPortFactory llmTurnPortFactory,
-            SubagentGraphResolverFactory subagentResolverFactory) {
+            SubagentGraphResolverFactory subagentResolverFactory,
+            GraphVersionMapper graphVersionMapper,
+            GraphDefinitionMapper graphDefinitionMapper) {
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
         this.toolBridge = toolBridge;
@@ -118,6 +129,8 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         this.sessionFileMapper = sessionFileMapper;
         this.llmTurnPortFactory = llmTurnPortFactory;
         this.subagentResolverFactory = subagentResolverFactory;
+        this.graphVersionMapper = graphVersionMapper;
+        this.graphDefinitionMapper = graphDefinitionMapper;
     }
 
     @Override
@@ -168,10 +181,13 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         SubgraphResolver subagentResolver = subagentResolverFactory.build(
                 run, modelProfile, toolOptions, execOptions, adapter, effectLedger, this::createResourceAccessPort, 1);
 
+        String effectiveVersionId = run.getGraphVersionId() != null && !run.getGraphVersionId().isBlank()
+                ? run.getGraphVersionId()
+                : CONVERSATION_GRAPH_VERSION_ID;
         int maxRounds = Math.max(4, workerProperties.subagentDefaultMaxLlmRequests() * 3 + 6);
         CompiledGraph graph = ConversationGraphFactory.build(
                 new ConversationGraphFactory.Config(
-                        CONVERSATION_GRAPH_VERSION_ID,
+                        effectiveVersionId,
                         effectiveSystemPrompt,
                         promptCtx.frozenReference(),
                         execOptions != null && execOptions.compactionPolicy() != null
@@ -247,17 +263,34 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 .build();
     }
 
+    private boolean isConversationCodeGraph(String graphVersionId) {
+        if (graphVersionId == null || graphVersionId.isBlank()
+                || CONVERSATION_GRAPH_VERSION_ID.equals(graphVersionId)) {
+            return true;
+        }
+        GraphVersionEntity version = graphVersionMapper.selectById(graphVersionId);
+        if (version == null || version.getGraphId() == null) {
+            return false;
+        }
+        GraphDefinitionEntity def = graphDefinitionMapper.selectById(version.getGraphId());
+        return def != null
+                && def.getKind() == GraphKind.CODE
+                && BuiltInCodeGraphBootstrap.CONVERSATION_GRAPH_SLUG.equals(def.getSlug());
+    }
+
     private Optional<ResolvedExecution> resolveGraphVersionExecution(
             GraphRunEntity run,
             RunExecutionOptions execOptions,
             GraphStreamSink streamSink,
             boolean suppressRealtime) {
-        if (run.getGraphVersionId() == null || CONVERSATION_GRAPH_VERSION_ID.equals(run.getGraphVersionId())) {
+        if (isConversationCodeGraph(run.getGraphVersionId())) {
             return Optional.empty();
         }
-        Optional<CompiledGraph> compiledGraph = graphVersionResolver.resolve(run.getGraphVersionId());
+        Optional<CompiledGraph> compiledGraph = graphVersionResolver.resolveByVersionId(run.getGraphVersionId());
         if (compiledGraph.isEmpty()) {
-            return Optional.empty();
+            throw new GraphExecutionException(
+                    "graph_version_not_found",
+                    "未找到或无法编译图版本: " + run.getGraphVersionId());
         }
         CompiledGraph target = compiledGraph.get();
         StoreAccessContext access = buildStoreAccessContext(run.getOwnerId());

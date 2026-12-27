@@ -20,6 +20,7 @@ public class ThreadBranchEntity {
     private String createdFromBranchId;
     private Long forkAfterSequence;
     private String forkReason;
+    private String graphVersionId;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> metadata;
     private ThreadBranchStatus status;
@@ -88,6 +89,14 @@ public class ThreadBranchEntity {
 
     public void setForkReason(String forkReason) {
         this.forkReason = forkReason;
+    }
+
+    public String getGraphVersionId() {
+        return graphVersionId;
+    }
+
+    public void setGraphVersionId(String graphVersionId) {
+        this.graphVersionId = graphVersionId;
     }
 
     public Map<String, Object> getMetadata() {

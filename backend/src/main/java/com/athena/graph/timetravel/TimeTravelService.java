@@ -57,6 +57,30 @@ public class TimeTravelService {
     private final ConversationMessageViewMapper messageViewMapper;
     private final Clock clock;
     private final com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper;
+    private final GraphVersionBindingResolver graphVersionBindingResolver;
+    private final GraphVersionCompatibilityChecker graphVersionCompatibilityChecker;
+
+    public TimeTravelService(
+            ThreadMapper threadMapper,
+            ThreadBranchMapper threadBranchMapper,
+            CheckpointMapper checkpointMapper,
+            CheckpointBlobMapper checkpointBlobMapper,
+            GraphRunMapper graphRunMapper,
+            ConversationMessageViewMapper messageViewMapper,
+            com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper,
+            Clock clock) {
+        this(
+                threadMapper,
+                threadBranchMapper,
+                checkpointMapper,
+                checkpointBlobMapper,
+                graphRunMapper,
+                messageViewMapper,
+                graphVersionMapper,
+                GraphVersionBindingResolver.fallbackOnly(),
+                new GraphVersionCompatibilityChecker(graphVersionMapper, null, null),
+                clock);
+    }
 
     @Autowired
     public TimeTravelService(
@@ -67,6 +91,8 @@ public class TimeTravelService {
             GraphRunMapper graphRunMapper,
             ConversationMessageViewMapper messageViewMapper,
             com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper,
+            GraphVersionBindingResolver graphVersionBindingResolver,
+            GraphVersionCompatibilityChecker graphVersionCompatibilityChecker,
             Clock clock) {
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
@@ -75,6 +101,8 @@ public class TimeTravelService {
         this.graphRunMapper = graphRunMapper;
         this.messageViewMapper = messageViewMapper;
         this.graphVersionMapper = graphVersionMapper;
+        this.graphVersionBindingResolver = graphVersionBindingResolver;
+        this.graphVersionCompatibilityChecker = graphVersionCompatibilityChecker;
         this.clock = clock;
     }
 
@@ -99,10 +127,19 @@ public class TimeTravelService {
         ForkReason forkReason = req.forkReason() == null ? ForkReason.USER_RETRY : req.forkReason();
         Instant now = clock.instant();
 
-        ThreadBranchEntity newBranch = insertForkBranch(
-                thread.getId(), sourceBranch.getId(), baseCheckpointId, forkAfterSeq, forkReason, req, now);
-        String effectiveGraphVersionId = resolveEffectiveGraphVersionId(thread, targetCheckpoint, req.overrideGraphVersionId());
+        String effectiveGraphVersionId = graphVersionBindingResolver.resolveForFork(
+                thread, sourceBranch, targetCheckpoint, req.overrideGraphVersionId());
         validateCrossGraphMigrationIfNeeded(targetCheckpoint, effectiveGraphVersionId, req);
+
+        ThreadBranchEntity newBranch = insertForkBranch(
+                thread.getId(),
+                sourceBranch.getId(),
+                baseCheckpointId,
+                forkAfterSeq,
+                forkReason,
+                effectiveGraphVersionId,
+                req,
+                now);
 
         String headCheckpointId = baseCheckpointId;
         GraphRunEntity queuedRun = null;
@@ -203,6 +240,7 @@ public class TimeTravelService {
             String baseCheckpointId,
             long forkAfterSeq,
             ForkReason forkReason,
+            String graphVersionId,
             ForkRequest req,
             Instant now) {
         ThreadBranchEntity newBranch = new ThreadBranchEntity();
@@ -216,6 +254,7 @@ public class TimeTravelService {
         newBranch.setCreatedFromBranchId(sourceBranchId);
         newBranch.setForkAfterSequence(forkAfterSeq);
         newBranch.setForkReason(forkReason.value());
+        newBranch.setGraphVersionId(graphVersionId);
         newBranch.setMetadata(req.metadata() == null ? Map.of() : new LinkedHashMap<>(req.metadata()));
         newBranch.setStatus(forkReason == ForkReason.EVAL_REPLAY
                 ? ThreadBranchStatus.EVAL
@@ -241,28 +280,34 @@ public class TimeTravelService {
         boolean confirmed = req.confirmGraphMigration()
                 || req.forkReason() == ForkReason.EVAL_REPLAY
                 || (req.metadata() != null && Boolean.TRUE.equals(req.metadata().get("confirm_graph_migration")));
-        if (!confirmed) {
-            throw new DomainException(
-                    HttpStatus.CONFLICT, "graph_version_migration_confirmation_required");
-        }
         var targetVer = graphVersionMapper.selectById(effectiveGraphVersionId);
         if (targetVer == null) {
+            if (!confirmed) {
+                throw new DomainException(
+                        HttpStatus.CONFLICT, "graph_version_migration_confirmation_required");
+            }
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "override_graph_version_not_found");
         }
-    }
-
-    private static String resolveEffectiveGraphVersionId(
-            ThreadEntity thread, CheckpointEntity target, String overrideGraphVersionId) {
-        if (overrideGraphVersionId != null && !overrideGraphVersionId.isBlank()) {
-            return overrideGraphVersionId.trim();
+        if (!confirmed) {
+            if (targetVer.getStatus() == com.athena.graph.checkpoint.enums.GraphVersionStatus.PUBLISHED) {
+                GraphVersionCompatibilityChecker.CompatibilityResult compat = graphVersionCompatibilityChecker.check(
+                        targetCheckpoint,
+                        sourceVersionId,
+                        effectiveGraphVersionId,
+                        GraphVersionCompatibilityChecker.MigrationMode.MID_GRAPH_RESUME,
+                        null);
+                if (compat.requiresConfirmation()) {
+                    throw new DomainException(
+                            HttpStatus.CONFLICT,
+                            "graph_version_migration_confirmation_required",
+                            "issues",
+                            compat.issues().stream().map(GraphVersionCompatibilityChecker.CompatibilityIssue::detail).toList().toString());
+                }
+            }
+            throw new DomainException(
+                    HttpStatus.CONFLICT, "graph_version_migration_confirmation_required");
         }
-        if (target != null && target.getGraphVersionId() != null) {
-            return target.getGraphVersionId();
-        }
-        return thread.getDefaultGraphVersionId() != null && !thread.getDefaultGraphVersionId().isBlank()
-                ? thread.getDefaultGraphVersionId()
-                : "gv_athena_conversation_v1";
     }
 
     private GraphRunEntity insertForkRun(
@@ -344,8 +389,9 @@ public class TimeTravelService {
         ThreadEntity thread = requireVisibleThread(threadId, actorId, isSuperAdmin);
         List<ThreadBranchEntity> rows = threadBranchMapper.listByThreadId(thread.getId());
         String activeId = thread.getActiveBranchId();
+        String defaultVersionId = thread.getDefaultGraphVersionId();
         List<BranchSummary> summaries = rows.stream()
-                .map(row -> BranchSummary.fromEntity(row, activeId))
+                .map(row -> BranchSummary.fromEntity(row, activeId, defaultVersionId))
                 .toList();
         return new BranchTreeResponse(thread.getId(), activeId, summaries);
     }

@@ -348,7 +348,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 null,
                 null,
                 llmTurnPortFactory,
-                subagentResolverFactory);
+                subagentResolverFactory,
+                sqlSession.getMapper(com.athena.graph.checkpoint.mapper.GraphVersionMapper.class),
+                sqlSession.getMapper(com.athena.graph.checkpoint.mapper.GraphDefinitionMapper.class));
         GraphRunScheduler scheduler = new GraphRunScheduler(
                 graphRunMapper,
                 checkpointer,

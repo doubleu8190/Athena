@@ -389,6 +389,7 @@ public class StudioGraphService {
         branch.setId(Ids.newId("br"));
         branch.setThreadId(thread.getId());
         branch.setName("studio-test");
+        branch.setGraphVersionId(effectiveVersionId);
         branch.setStatus(ThreadBranchStatus.ACTIVE);
         branch.setCreatedAt(now);
         branch.setUpdatedAt(now);

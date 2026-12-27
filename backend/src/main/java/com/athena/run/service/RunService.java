@@ -18,6 +18,7 @@ import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.timetravel.ForkReason;
+import com.athena.graph.timetravel.GraphVersionBindingResolver;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
 import com.athena.graph.timetravel.TimeTravelService;
@@ -27,7 +28,6 @@ import com.athena.run.entity.RunRequestEntity;
 import com.athena.run.entity.RunRequestResult;
 import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.enums.RunRequestOperation;
-import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunEventListResponse;
@@ -130,7 +130,39 @@ public class RunService {
     private final StringRedisTemplate redisTemplate;
     private final TimeTravelService timeTravelService;
     private final RunQueryService runQueryService;
+    private final GraphVersionBindingResolver graphVersionBindingResolver;
     private final Clock clock;
+
+    public RunService(
+            SessionAccessService sessionAccessService,
+            ThreadMapper threadMapper,
+            ThreadBranchMapper threadBranchMapper,
+            GraphRunMapper graphRunMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            RunRequestMapper runRequestMapper,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            AutoTitleService autoTitleService,
+            @Nullable StringRedisTemplate redisTemplate,
+            TimeTravelService timeTravelService,
+            RunQueryService runQueryService,
+            Clock clock) {
+        this(
+                sessionAccessService,
+                threadMapper,
+                threadBranchMapper,
+                graphRunMapper,
+                interruptTicketMapper,
+                runRequestMapper,
+                systemPromptSettingMapper,
+                modelProfileService,
+                autoTitleService,
+                redisTemplate,
+                timeTravelService,
+                runQueryService,
+                GraphVersionBindingResolver.fallbackOnly(),
+                clock);
+    }
 
     @Autowired
     public RunService(
@@ -146,6 +178,7 @@ public class RunService {
             @Nullable StringRedisTemplate redisTemplate,
             TimeTravelService timeTravelService,
             RunQueryService runQueryService,
+            GraphVersionBindingResolver graphVersionBindingResolver,
             Clock clock) {
         this.sessionAccessService = sessionAccessService;
         this.threadMapper = threadMapper;
@@ -159,6 +192,7 @@ public class RunService {
         this.redisTemplate = redisTemplate;
         this.timeTravelService = timeTravelService;
         this.runQueryService = runQueryService;
+        this.graphVersionBindingResolver = graphVersionBindingResolver;
         this.clock = clock;
     }
 
@@ -502,7 +536,7 @@ public class RunService {
         run.setId(Ids.newId(RUN_ID_PREFIX));
         run.setThreadId(thread.getId());
         run.setBranchId(branch.getId());
-        run.setGraphVersionId(AthenaGraphRunRuntimeFactory.CONVERSATION_GRAPH_VERSION_ID);
+        run.setGraphVersionId(graphVersionBindingResolver.resolveForNewRun(thread, branch));
         run.setSessionId(sessionId);
         run.setOwnerId(ownerId);
         run.setOrigin(origin == SessionOrigin.EVAL ? ORIGIN_EVAL : ORIGIN_USER);
@@ -596,7 +630,7 @@ public class RunService {
         thread.setId(Ids.newId(THREAD_ID_PREFIX));
         thread.setSessionId(sessionId);
         thread.setOwnerId(ownerId);
-        thread.setDefaultGraphVersionId(AthenaGraphRunRuntimeFactory.CONVERSATION_GRAPH_VERSION_ID);
+        thread.setDefaultGraphVersionId(graphVersionBindingResolver.resolveDefaultConversationVersionId());
         thread.setCreatedAt(now);
         thread.setUpdatedAt(now);
         threadMapper.insert(thread);
@@ -605,7 +639,7 @@ public class RunService {
 
     private ThreadBranchEntity getOrCreateMainBranch(ThreadEntity thread, Instant now) {
         if (thread.getActiveBranchId() != null) {
-            ThreadBranchEntity active = threadBranchMapper.selectById(thread.getActiveBranchId());
+            ThreadBranchEntity active = threadBranchMapper.selectByIdForUpdate(thread.getActiveBranchId());
             if (active != null) {
                 return active;
             }
@@ -614,6 +648,7 @@ public class RunService {
         branch.setId(Ids.newId(BRANCH_ID_PREFIX));
         branch.setThreadId(thread.getId());
         branch.setName(DEFAULT_BRANCH_NAME);
+        branch.setGraphVersionId(thread.getDefaultGraphVersionId());
         branch.setStatus(ThreadBranchStatus.ACTIVE);
         branch.setCreatedAt(now);
         branch.setUpdatedAt(now);

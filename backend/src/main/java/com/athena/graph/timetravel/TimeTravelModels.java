@@ -129,12 +129,21 @@ public final class TimeTravelModels {
             @JsonProperty("created_from_branch_id") String createdFromBranchId,
             @JsonProperty("fork_after_sequence") Long forkAfterSequence,
             @JsonProperty("fork_reason") String forkReason,
+            @JsonProperty("graph_version_id") String graphVersionId,
             @JsonProperty("status") String status,
             @JsonProperty("is_active") boolean isActive,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_at") Instant updatedAt) {
 
         public static BranchSummary fromEntity(ThreadBranchEntity entity, String activeBranchId) {
+            return fromEntity(entity, activeBranchId, null);
+        }
+
+        public static BranchSummary fromEntity(
+                ThreadBranchEntity entity, String activeBranchId, String fallbackGraphVersionId) {
+            String effectiveGraphVersionId = entity.getGraphVersionId() != null && !entity.getGraphVersionId().isBlank()
+                    ? entity.getGraphVersionId()
+                    : fallbackGraphVersionId;
             return new BranchSummary(
                     entity.getId(),
                     entity.getThreadId(),
@@ -144,6 +153,7 @@ public final class TimeTravelModels {
                     entity.getCreatedFromBranchId(),
                     entity.getForkAfterSequence(),
                     entity.getForkReason() == null ? ForkReason.ROOT.value() : entity.getForkReason(),
+                    effectiveGraphVersionId,
                     entity.getStatus() == null ? "ACTIVE" : entity.getStatus().value(),
                     entity.getId().equals(activeBranchId),
                     entity.getCreatedAt(),

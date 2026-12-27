@@ -25,6 +25,23 @@ public interface ThreadBranchMapper extends BaseMapper<ThreadBranchEntity> {
                         @Param("branchId") String branchId,
                         @Param("threadId") String threadId);
 
+        @Select("SELECT * FROM thread_branches WHERE id = #{branchId} AND thread_id = #{threadId} FOR UPDATE")
+        @ResultMap("mybatis-plus_ThreadBranchEntity")
+        ThreadBranchEntity selectByIdAndThreadForUpdate(
+                        @Param("branchId") String branchId,
+                        @Param("threadId") String threadId);
+
+        @Select("SELECT * FROM thread_branches WHERE id = #{branchId} FOR UPDATE")
+        @ResultMap("mybatis-plus_ThreadBranchEntity")
+        ThreadBranchEntity selectByIdForUpdate(@Param("branchId") String branchId);
+
+        @Update("UPDATE thread_branches SET graph_version_id = #{graphVersionId}, updated_at = clock_timestamp() "
+                        + "WHERE id = #{branchId} AND thread_id = #{threadId}")
+        int updateGraphVersion(
+                        @Param("threadId") String threadId,
+                        @Param("branchId") String branchId,
+                        @Param("graphVersionId") String graphVersionId);
+
         @Select("SELECT * FROM thread_branches WHERE thread_id = #{threadId} ORDER BY created_at ASC, id ASC")
         @ResultMap("mybatis-plus_ThreadBranchEntity")
         List<ThreadBranchEntity> listByThreadId(@Param("threadId") String threadId);

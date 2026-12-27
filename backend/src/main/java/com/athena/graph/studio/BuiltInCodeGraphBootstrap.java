@@ -30,8 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class BuiltInCodeGraphBootstrap {
 
     private static final Logger log = LoggerFactory.getLogger(BuiltInCodeGraphBootstrap.class);
+    public static final String CONVERSATION_GRAPH_SLUG = "athena_conversation";
     private static final String CONVERSATION_GRAPH_ID = "grd_athena_conversation";
-    private static final String CONVERSATION_GRAPH_SLUG = "athena_conversation";
+    private static final int MAX_VERSION_ID_LENGTH = 64;
+    private static final int FINGERPRINT_PREFIX_LENGTH = 12;
 
     private final GraphDefinitionMapper graphDefinitionMapper;
     private final GraphVersionMapper graphVersionMapper;
@@ -110,29 +112,32 @@ public class BuiltInCodeGraphBootstrap {
         if (compiled == null) {
             return;
         }
-        upsertCodeGraphSnapshot(
+        String registered = upsertCodeGraphSnapshot(
                 graphId, slug, name, description, versionId, toSnapshotSpec(slug, name, compiled));
+        if (registered != null && !versionId.equals(registered)) {
+            graphRegistry.register(new CompiledGraph(
+                    registered,
+                    compiled.entryNode(),
+                    compiled.nodes(),
+                    compiled.channels(),
+                    compiled.edges(),
+                    compiled.defaultPolicy(),
+                    compiled.recursionLimit(),
+                    compiled.irSha256(),
+                    compiled.nodeDescriptors(),
+                    compiled.edgeDescriptors()));
+        }
     }
 
-    private void upsertCodeGraphSnapshot(
+    private String upsertCodeGraphSnapshot(
             String graphId,
             String slug,
             String name,
             String description,
-            String versionId,
+            String baseVersionId,
             Map<String, Object> snapshotSpec) {
-        String sha256 = computeSpecSha256(versionId, snapshotSpec);
+        String sha256 = computeSpecSha256(slug, snapshotSpec);
         Instant now = Instant.now();
-        GraphVersionEntity existingVersion = graphVersionMapper.selectById(versionId);
-        if (existingVersion != null) {
-            if (!sha256.equals(existingVersion.getIrSha256())) {
-                existingVersion.setSpec(com.athena.config.JacksonConfig.sharedJsonMapper().convertValue(snapshotSpec, GraphSpec.class));
-                existingVersion.setIrSha256(sha256);
-                existingVersion.setUpdatedAt(now);
-                graphVersionMapper.updateById(existingVersion);
-            }
-            return;
-        }
         GraphDefinitionEntity def = graphDefinitionMapper.selectBySlug(slug);
         if (def == null) {
             def = new GraphDefinitionEntity();
@@ -146,32 +151,79 @@ public class BuiltInCodeGraphBootstrap {
             def.setUpdatedAt(now);
             graphDefinitionMapper.insert(def);
         }
-        GraphVersionEntity version = new GraphVersionEntity();
-        version.setId(versionId);
-        version.setGraphId(def.getId());
-        version.setVersionNo(Math.max(1, graphVersionMapper.selectMaxVersionNo(def.getId()) + 1));
-        version.setSpec(com.athena.config.JacksonConfig.sharedJsonMapper().convertValue(snapshotSpec, GraphSpec.class));
-        version.setIrSha256(sha256);
-        version.setStatus(GraphVersionStatus.PUBLISHED);
-        version.setChangeSummary("Built-in code graph snapshot");
-        version.setUiLayout(Map.of());
-        version.setDiagnostics(List.of());
-        version.setPublishedAt(now);
-        version.setCreatedAt(now);
-        version.setUpdatedAt(now);
-        graphVersionMapper.insert(version);
 
-        def.setActiveVersionId(version.getId());
-        def.setUpdatedAt(now);
-        graphDefinitionMapper.updateById(def);
+        GraphVersionEntity activeVersion = def.getActiveVersionId() != null && !def.getActiveVersionId().isBlank()
+                ? graphVersionMapper.selectById(def.getActiveVersionId())
+                : graphVersionMapper.selectById(baseVersionId);
+        if (activeVersion != null && sha256.equals(activeVersion.getIrSha256())) {
+            return activeVersion.getId();
+        }
+
+        String targetVersionId;
+        if (activeVersion == null && graphVersionMapper.selectById(baseVersionId) == null) {
+            targetVersionId = baseVersionId;
+        } else {
+            targetVersionId = buildFingerprintedVersionId(baseVersionId, sha256);
+        }
+
+        GraphVersionEntity existingTarget = graphVersionMapper.selectById(targetVersionId);
+        if (existingTarget == null) {
+            GraphVersionEntity version = new GraphVersionEntity();
+            version.setId(targetVersionId);
+            version.setGraphId(def.getId());
+            version.setVersionNo(Math.max(1, graphVersionMapper.selectMaxVersionNo(def.getId()) + 1));
+            version.setSpec(JacksonConfig.sharedJsonMapper().convertValue(snapshotSpec, GraphSpec.class));
+            version.setIrSha256(sha256);
+            version.setStatus(GraphVersionStatus.PUBLISHED);
+            version.setChangeSummary("Built-in code graph snapshot");
+            version.setUiLayout(Map.of());
+            version.setDiagnostics(List.of());
+            version.setPublishedAt(now);
+            version.setCreatedAt(now);
+            version.setUpdatedAt(now);
+            graphVersionMapper.insert(version);
+        }
+
+        if (!targetVersionId.equals(def.getActiveVersionId())) {
+            def.setActiveVersionId(targetVersionId);
+            def.setUpdatedAt(now);
+            graphDefinitionMapper.updateById(def);
+        }
+        return targetVersionId;
     }
 
-    private String computeSpecSha256(String versionId, Map<String, Object> spec) {
+    static String buildFingerprintedVersionId(String baseVersionId, String sha256) {
+        String suffix = "_" + sha256.substring(0, Math.min(FINGERPRINT_PREFIX_LENGTH, sha256.length()));
+        int maxBaseLen = MAX_VERSION_ID_LENGTH - suffix.length();
+        String prefix = baseVersionId.length() > maxBaseLen ? baseVersionId.substring(0, maxBaseLen) : baseVersionId;
+        return prefix + suffix;
+    }
+
+    private String computeSpecSha256(String slug, Map<String, Object> spec) {
         try {
-            return Hashes.sha256Hex(versionId + ":" + JacksonConfig.sharedJsonMapper().writeValueAsString(spec));
+            Object canonical = canonicalizeForHash(spec);
+            return Hashes.sha256Hex(slug + ":" + JacksonConfig.sharedJsonMapper().writeValueAsString(canonical));
         } catch (Exception e) {
-            return Hashes.sha256Hex(versionId);
+            return Hashes.sha256Hex(slug);
         }
+    }
+
+    private static Object canonicalizeForHash(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            java.util.TreeMap<String, Object> sorted = new java.util.TreeMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                sorted.put(String.valueOf(entry.getKey()), canonicalizeForHash(entry.getValue()));
+            }
+            return sorted;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> items = new ArrayList<>(list.size());
+            for (Object item : list) {
+                items.add(canonicalizeForHash(item));
+            }
+            return items;
+        }
+        return value;
     }
 
     private Map<String, Object> toSnapshotSpec(String slug, String name, CompiledGraph compiled) {

@@ -16,6 +16,9 @@ public interface ThreadMapper extends BaseMapper<ThreadEntity> {
     @Select("SELECT * FROM threads WHERE session_id = #{sessionId} FOR UPDATE")
     ThreadEntity selectBySessionIdForUpdate(@Param("sessionId") String sessionId);
 
+    @Select("SELECT * FROM threads WHERE id = #{threadId} FOR UPDATE")
+    ThreadEntity selectByIdForUpdate(@Param("threadId") String threadId);
+
     @Update("UPDATE threads SET active_branch_id = #{branchId}, updated_at = clock_timestamp() "
             + "WHERE id = #{threadId}")
     int updateActiveBranch(@Param("threadId") String threadId, @Param("branchId") String branchId);

@@ -38,6 +38,11 @@ public interface InterruptTicketMapper extends BaseMapper<InterruptTicketEntity>
         @ResultMap("mybatis-plus_InterruptTicketEntity")
         List<InterruptTicketEntity> selectPendingByThreadId(@Param("threadId") String threadId);
 
+        @Select("SELECT COUNT(*) FROM interrupt_tickets it "
+                        + "JOIN graph_runs gr ON gr.id = it.run_id "
+                        + "WHERE gr.branch_id = #{branchId} AND it.status = 'PENDING'")
+        int countPendingByBranchId(@Param("branchId") String branchId);
+
         @Select("SELECT * FROM interrupt_tickets WHERE id = #{ticketId} FOR UPDATE")
         @ResultMap("mybatis-plus_InterruptTicketEntity")
         InterruptTicketEntity selectByIdForUpdate(@Param("ticketId") String ticketId);

@@ -4,6 +4,8 @@ import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.ThreadRunCommandService;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreateThreadRunCommand;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreatedThreadRun;
+import com.athena.graph.timetravel.ThreadRunCommandService.UpgradeBranchGraphVersionCommand;
+import com.athena.graph.timetravel.ThreadRunCommandService.UpgradeBranchGraphVersionResult;
 import com.athena.graph.timetravel.TimeTravelModels.ActivateBranchResponse;
 import com.athena.graph.timetravel.TimeTravelModels.BranchMessagesResponse;
 import com.athena.graph.timetravel.TimeTravelModels.BranchTreeResponse;
@@ -74,9 +76,23 @@ public class ThreadBranchController {
             @JsonProperty("id") String id,
             @JsonProperty("thread_id") String threadId,
             @JsonProperty("branch_id") String branchId,
+            @JsonProperty("graph_version_id") String graphVersionId,
             @JsonProperty("status") String status,
             @JsonProperty("base_checkpoint_id") String baseCheckpointId,
             @JsonProperty("created_at") Instant createdAt) {
+    }
+
+    public record UpgradeBranchGraphVersionHttpRequest(
+            @JsonProperty("target_graph_version_id") String targetGraphVersionId,
+            @JsonProperty("confirm_graph_migration") Boolean confirmGraphMigration) {
+    }
+
+    public record UpgradeBranchGraphVersionHttpResponse(
+            @JsonProperty("thread_id") String threadId,
+            @JsonProperty("branch_id") String branchId,
+            @JsonProperty("previous_graph_version_id") String previousGraphVersionId,
+            @JsonProperty("graph_version_id") String graphVersionId,
+            @JsonProperty("warnings") java.util.List<Map<String, String>> warnings) {
     }
 
     @GetMapping("/by-session/{session_id}/branches")
@@ -178,8 +194,38 @@ public class ThreadBranchController {
                         created.id(),
                         created.threadId(),
                         created.branchId(),
+                        created.graphVersionId(),
                         created.status(),
                         created.baseCheckpointId(),
                         created.createdAt()));
+    }
+
+    @PostMapping("/{thread_id}/branches/{branch_id}/graph-version")
+    public UpgradeBranchGraphVersionHttpResponse upgradeBranchGraphVersion(
+            HttpServletRequest request,
+            @PathVariable("thread_id") String threadId,
+            @PathVariable("branch_id") String branchId,
+            @RequestBody UpgradeBranchGraphVersionHttpRequest body) {
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
+        boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
+        UpgradeBranchGraphVersionResult result = threadRunCommandService.upgradeBranchGraphVersion(
+                new UpgradeBranchGraphVersionCommand(
+                        threadId,
+                        branchId,
+                        ctx.user().id(),
+                        isSuperAdmin,
+                        body == null ? null : body.targetGraphVersionId(),
+                        body != null && Boolean.TRUE.equals(body.confirmGraphMigration())));
+        return new UpgradeBranchGraphVersionHttpResponse(
+                result.threadId(),
+                result.branchId(),
+                result.previousGraphVersionId(),
+                result.graphVersionId(),
+                result.warnings().stream()
+                        .map(w -> Map.of(
+                                "code", w.code(),
+                                "severity", w.severity(),
+                                "detail", w.detail()))
+                        .toList());
     }
 }

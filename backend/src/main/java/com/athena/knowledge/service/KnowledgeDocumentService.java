@@ -40,675 +40,673 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/**
- * 知识库文档导入、版本替换、重试、列表查询与原件下载服务。
- */
 @Service
 public class KnowledgeDocumentService {
 
-        public static final int MAX_OWNER_DOCUMENTS = 1000;
-        public static final long MAX_OWNER_STORAGE_BYTES = 1024L * 1024L * 1024L;
+    public static final int MAX_OWNER_DOCUMENTS = 1000;
+    public static final long MAX_OWNER_STORAGE_BYTES = 1024L * 1024L * 1024L;
 
-        private static final Logger log = LoggerFactory.getLogger(KnowledgeDocumentService.class);
-        private static final ObjectMapper CANONICAL_MAPPER = JacksonConfig.sharedJsonMapper();
+    private static final int MAX_TITLE_LENGTH = 255;
+    private static final int MAX_FILENAME_LENGTH = 255;
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
-        private final KnowledgeService knowledgeService;
-        private final KnowledgeSourceMapper sourceMapper;
-        private final KnowledgeDocumentMapper documentMapper;
-        private final KnowledgeDocumentVersionMapper versionMapper;
-        private final KnowledgeRequestMapper requestMapper;
-        private final ObjectStorageService objectStorageService;
-        private final DocumentParserService documentParserService;
-        private final RemoteEmbeddingClient embeddingClient;
-        private final KnowledgeDocumentQueryService queryService;
-        private final TransactionTemplate transactionTemplate;
-        private final Clock clock;
+    private static final String DOCUMENT_ID_PREFIX = "kdoc";
+    private static final String VERSION_ID_PREFIX = "kver";
+    private static final String SOURCE_ID_PREFIX = "ksrc";
+    private static final String STORAGE_KEY_PREFIX = "knowledge/";
+    private static final String STATUS_URL_PREFIX = "/api/v1/knowledge-bases/";
+    private static final String CLEANUP_TARGET_PREFIX = "doc:";
 
-        @Autowired
-        public KnowledgeDocumentService(
-                        KnowledgeService knowledgeService,
-                        KnowledgeSourceMapper sourceMapper,
-                        KnowledgeDocumentMapper documentMapper,
-                        KnowledgeDocumentVersionMapper versionMapper,
-                        KnowledgeJobMapper jobMapper,
-                        KnowledgeRequestMapper requestMapper,
-                        ObjectStorageService objectStorageService,
-                        DocumentParserService documentParserService,
-                        RemoteEmbeddingClient embeddingClient,
-                        KnowledgeDocumentQueryService queryService,
-                        TransactionTemplate transactionTemplate,
-                        Clock clock) {
-                this.knowledgeService = knowledgeService;
-                this.sourceMapper = sourceMapper;
-                this.documentMapper = documentMapper;
-                this.versionMapper = versionMapper;
-                this.requestMapper = requestMapper;
-                this.objectStorageService = objectStorageService;
-                this.documentParserService = documentParserService;
-                this.embeddingClient = embeddingClient;
-                this.queryService = queryService;
-                this.transactionTemplate = transactionTemplate;
-                this.clock = clock;
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeDocumentService.class);
+    private static final ObjectMapper CANONICAL_MAPPER = JacksonConfig.sharedJsonMapper();
+
+    private record ImportCommand(
+            String ownerId,
+            String baseId,
+            String documentId,
+            String title,
+            String text,
+            String filename,
+            byte[] content,
+            String requestKey) {
+
+        boolean isReplace() {
+            return documentId != null;
         }
 
-        /**
-         * 幂等创建文本文档并入队后台向量化任务。
-         */
-        public KnowledgeImportResponse createTextDocument(
-                        String ownerId, String baseId, String title, String text, String requestKey) {
-                return importDocument(ownerId, baseId, null, title, text, null, null, requestKey);
+        boolean isFile() {
+            return filename != null || content != null;
         }
 
-        /**
-         * 幂等上传文件创建文档：校验与幂等预检在事务外执行，MinIO 上传完成后仅将落库逻辑放入数据库事务。
-         */
-        public KnowledgeImportResponse createFileDocument(
-                        String ownerId, String baseId, String title, String filename, byte[] content, String requestKey) {
-                return importDocument(ownerId, baseId, null, title, null, filename, content, requestKey);
+        int contentLength() {
+            return isFile() && content != null ? content.length : 0;
+        }
+    }
+
+    private record ImportPayload(
+            String normalizedTitle,
+            String normalizedText,
+            String safeFilename,
+            String mediaType,
+            String idempotencyKey,
+            String digest,
+            KnowledgeRequestOperation operation,
+            String requestHash) {
+    }
+
+    private record UploadedSource(
+            String sourceId,
+            String storageKey,
+            String safeFilename,
+            String mediaType,
+            int sizeBytes,
+            String sha256,
+            Instant createdAt) {
+    }
+
+    // 跟踪事务外已上传对象是否被事务消费或注册了回滚清理回调，避免遗留孤儿对象
+    private static final class UploadTracker {
+        private final UploadedSource uploadedSource;
+        private final AtomicBoolean used = new AtomicBoolean(false);
+        private final AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
+
+        UploadTracker(UploadedSource uploadedSource) {
+            this.uploadedSource = uploadedSource;
         }
 
-        /**
-         * 幂等替换文本文档新版本（pending_version_id 存在时返回 409 document_update_in_progress）。
-         */
-        public KnowledgeImportResponse replaceTextDocument(
-                        String ownerId, String baseId, String documentId, String text, String requestKey) {
-                return importDocument(ownerId, baseId, documentId, null, text, null, null, requestKey);
+        UploadedSource source() {
+            return uploadedSource;
         }
 
-        /**
-         * 幂等上传文件替换文档新版本。
-         */
-        public KnowledgeImportResponse replaceFileDocument(
-                        String ownerId, String baseId, String documentId, String filename, byte[] content, String requestKey) {
-                return importDocument(ownerId, baseId, documentId, null, null, filename, content, requestKey);
+        String sourceId() {
+            return uploadedSource != null ? uploadedSource.sourceId() : null;
         }
 
-        private KnowledgeImportResponse importDocument(
-                        String ownerId,
-                        String baseId,
-                        String documentId,
-                        String title,
-                        String text,
-                        String filename,
-                        byte[] content,
-                        String requestKey) {
-                boolean isReplace = documentId != null;
-                boolean isFile = filename != null || content != null;
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                knowledgeService.requireManageableBase(owner, baseId);
-                ImportPayload payload = prepareImportPayload(
-                                baseId, documentId, title, text, filename, content, requestKey, isReplace, isFile);
-                // 先检查幂等重放、替换目标与配额，避免写入孤儿对象到 MinIO
-                KnowledgeImportResponse replay = checkIdempotentReplay(
-                                owner, baseId, payload.op(), payload.key(), payload.requestHash());
+        void markUsedAndCleanupRegistered(boolean registered) {
+            used.set(true);
+            cleanupRegistered.set(registered);
+        }
+
+        boolean needsPostCommitCleanup() {
+            return uploadedSource != null && !used.get();
+        }
+
+        boolean needsFailureCleanup() {
+            return uploadedSource != null && !cleanupRegistered.get();
+        }
+    }
+
+    private record VersionWriteSpec(
+            String ownerId,
+            String baseId,
+            String documentId,
+            String versionId,
+            String sourceId,
+            ImportPayload payload,
+            Instant createdAt) {
+    }
+
+    public record DownloadedSource(String filename, String mediaType, byte[] content) {
+    }
+
+    private final KnowledgeService knowledgeService;
+    private final KnowledgeSourceMapper sourceMapper;
+    private final KnowledgeDocumentMapper documentMapper;
+    private final KnowledgeDocumentVersionMapper versionMapper;
+    private final KnowledgeRequestMapper requestMapper;
+    private final ObjectStorageService objectStorageService;
+    private final DocumentParserService documentParserService;
+    private final RemoteEmbeddingClient embeddingClient;
+    private final KnowledgeDocumentQueryService queryService;
+    private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
+
+    @Autowired
+    public KnowledgeDocumentService(
+            KnowledgeService knowledgeService,
+            KnowledgeSourceMapper sourceMapper,
+            KnowledgeDocumentMapper documentMapper,
+            KnowledgeDocumentVersionMapper versionMapper,
+            KnowledgeJobMapper jobMapper,
+            KnowledgeRequestMapper requestMapper,
+            ObjectStorageService objectStorageService,
+            DocumentParserService documentParserService,
+            RemoteEmbeddingClient embeddingClient,
+            KnowledgeDocumentQueryService queryService,
+            TransactionTemplate transactionTemplate,
+            Clock clock) {
+        this.knowledgeService = knowledgeService;
+        this.sourceMapper = sourceMapper;
+        this.documentMapper = documentMapper;
+        this.versionMapper = versionMapper;
+        this.requestMapper = requestMapper;
+        this.objectStorageService = objectStorageService;
+        this.documentParserService = documentParserService;
+        this.embeddingClient = embeddingClient;
+        this.queryService = queryService;
+        this.transactionTemplate = transactionTemplate;
+        this.clock = clock;
+    }
+
+    public KnowledgeImportResponse createTextDocument(
+            String ownerId, String baseId, String title, String text, String requestKey) {
+        return importDocument(new ImportCommand(
+                ownerId, baseId, null, title, text, null, null, requestKey));
+    }
+
+    public KnowledgeImportResponse createFileDocument(
+            String ownerId, String baseId, String title, String filename, byte[] content, String requestKey) {
+        return importDocument(new ImportCommand(
+                ownerId, baseId, null, title, null, filename, content, requestKey));
+    }
+
+    public KnowledgeImportResponse replaceTextDocument(
+            String ownerId, String baseId, String documentId, String text, String requestKey) {
+        return importDocument(new ImportCommand(
+                ownerId, baseId, documentId, null, text, null, null, requestKey));
+    }
+
+    public KnowledgeImportResponse replaceFileDocument(
+            String ownerId, String baseId, String documentId, String filename, byte[] content, String requestKey) {
+        return importDocument(new ImportCommand(
+                ownerId, baseId, documentId, null, null, filename, content, requestKey));
+    }
+
+    private KnowledgeImportResponse importDocument(ImportCommand command) {
+        String owner = KnowledgeService.requireText(command.ownerId(), "owner_id_required");
+        knowledgeService.requireManageableBase(owner, command.baseId());
+        ImportPayload payload = prepareImportPayload(command);
+
+        // 先检查幂等重放、替换目标与配额，避免写入孤儿对象到 MinIO
+        KnowledgeImportResponse replay = checkIdempotentReplay(owner, command.baseId(), payload);
+        if (replay != null) {
+            return replay;
+        }
+        if (command.isReplace()) {
+            validateReplaceableDocument(documentMapper.selectById(command.documentId()), command.baseId());
+        }
+        if (!command.isReplace() || command.isFile()) {
+            checkOwnerQuota(owner, command.contentLength(), command.isReplace() ? 0 : 1);
+        }
+        return executeImport(owner, command, payload);
+    }
+
+    private ImportPayload prepareImportPayload(ImportCommand command) {
+        boolean isReplace = command.isReplace();
+        boolean isFile = command.isFile();
+        String normalizedTitle = isReplace
+                ? null
+                : KnowledgeService.cleanText(command.title(), MAX_TITLE_LENGTH, "document_title_invalid");
+        String normalizedText = isFile ? null : normalizeTextContent(command.text());
+        String safeFilename = isFile ? normalizeFilename(command.filename()) : null;
+        String mediaType = isFile ? validateAndResolveMediaType(safeFilename, command.content()) : null;
+        String key = validateRequestKey(command.requestKey());
+        byte[] digestBytes = isFile ? command.content() : normalizedText.getBytes(StandardCharsets.UTF_8);
+        String digest = KnowledgeService.sha256Hex(digestBytes);
+        KnowledgeRequestOperation operation = isReplace
+                ? KnowledgeRequestOperation.REPLACE
+                : KnowledgeRequestOperation.CREATE;
+        String scope = isReplace ? command.baseId() + "/" + command.documentId() : command.baseId();
+        String requestHash = canonicalRequestHash(
+                isReplace ? "replace" : "create",
+                scope,
+                normalizedTitle,
+                safeFilename,
+                mediaType,
+                isFile ? "file" : "text",
+                digest);
+        return new ImportPayload(
+                normalizedTitle, normalizedText, safeFilename, mediaType, key, digest, operation, requestHash);
+    }
+
+    private String validateAndResolveMediaType(String safeFilename, byte[] content) {
+        documentParserService.validateUpload(safeFilename, content);
+        return requireMediaType(safeFilename);
+    }
+
+    private KnowledgeImportResponse executeImport(
+            String owner, ImportCommand command, ImportPayload payload) {
+        Instant now = clock.instant();
+        UploadedSource uploaded = command.isFile()
+                ? uploadFileSource(owner, payload, command.content(), now)
+                : null;
+        UploadTracker tracker = new UploadTracker(uploaded);
+        try {
+            KnowledgeImportResponse response = transactionTemplate
+                    .execute(status -> persistImport(owner, command, payload, tracker, now));
+            if (tracker.needsPostCommitCleanup()) {
+                deleteUploadedObjectQuietly(tracker.source().storageKey());
+            }
+            return response;
+        } catch (RuntimeException | Error ex) {
+            if (tracker.needsFailureCleanup()) {
+                deleteUploadedObjectQuietly(tracker.source().storageKey());
+            }
+            if (ex instanceof DataIntegrityViolationException) {
+                KnowledgeImportResponse replay = checkIdempotentReplay(owner, command.baseId(), payload);
                 if (replay != null) {
-                        return replay;
+                    return replay;
                 }
-                if (isReplace) {
-                        validateReplaceableDocument(documentMapper.selectById(documentId), baseId);
-                }
-                if (!isReplace || isFile) {
-                        checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
-                }
-                return executeImport(owner, baseId, documentId, content, isReplace, isFile, payload);
+            }
+            throw ex;
+        }
+    }
+
+    private KnowledgeImportResponse persistImport(
+            String owner,
+            ImportCommand command,
+            ImportPayload payload,
+            UploadTracker tracker,
+            Instant now) {
+        KnowledgeImportResponse replay = checkIdempotentReplay(owner, command.baseId(), payload);
+        if (replay != null) {
+            return replay;
+        }
+        KnowledgeDocumentEntity existingDocument = null;
+        if (command.isReplace()) {
+            existingDocument = documentMapper.lockActiveById(command.documentId());
+            replay = checkIdempotentReplay(owner, command.baseId(), payload);
+            if (replay != null) {
+                return replay;
+            }
+            validateReplaceableDocument(existingDocument, command.baseId());
+        }
+        if (!command.isReplace() || command.isFile()) {
+            checkOwnerQuota(owner, command.contentLength(), command.isReplace() ? 0 : 1);
+        }
+        if (tracker.source() != null) {
+            boolean registered = registerRollbackCleanup(
+                    tracker.source().sourceId(), tracker.source().storageKey());
+            tracker.markUsedAndCleanupRegistered(registered);
+            insertSourceRow(owner, tracker.source());
+        }
+        String versionId = Ids.newId(VERSION_ID_PREFIX);
+        String documentId = command.isReplace()
+                ? existingDocument.getId()
+                : Ids.newId(DOCUMENT_ID_PREFIX);
+        VersionWriteSpec spec = new VersionWriteSpec(
+                owner, command.baseId(), documentId, versionId, tracker.sourceId(), payload, now);
+        if (command.isReplace()) {
+            appendVersionAndJob(existingDocument, spec);
+        } else {
+            insertDocumentAndVersionAndJob(spec);
+        }
+        return new KnowledgeImportResponse(
+                documentId, versionId, DocumentState.QUEUED, statusUrl(command.baseId(), documentId));
+    }
+
+    private UploadedSource uploadFileSource(
+            String owner, ImportPayload payload, byte[] content, Instant now) {
+        String sourceId = Ids.newId(SOURCE_ID_PREFIX);
+        String storageKey = buildSourceStorageKey(owner, sourceId, payload.digest());
+        objectStorageService.putBytes(storageKey, content, payload.mediaType());
+        return new UploadedSource(
+                sourceId,
+                storageKey,
+                payload.safeFilename(),
+                payload.mediaType(),
+                content.length,
+                payload.digest(),
+                now);
+    }
+
+    private static String buildSourceStorageKey(String owner, String sourceId, String sha256) {
+        String ownerScope = KnowledgeService.sha256Hex(owner.getBytes(StandardCharsets.UTF_8));
+        return STORAGE_KEY_PREFIX + ownerScope + "/" + sourceId + "/" + sha256.substring(0, 2) + "/" + sha256;
+    }
+
+    private void insertSourceRow(String owner, UploadedSource uploaded) {
+        KnowledgeSourceEntity source = new KnowledgeSourceEntity();
+        source.setId(uploaded.sourceId());
+        source.setOwnerId(owner);
+        source.setObjectKey(uploaded.storageKey());
+        source.setFilename(uploaded.safeFilename());
+        source.setMimeType(uploaded.mediaType());
+        source.setSizeBytes(uploaded.sizeBytes());
+        source.setContentSha256(uploaded.sha256());
+        source.setCreatedAt(uploaded.createdAt());
+        sourceMapper.insert(source);
+    }
+
+    public KnowledgeDocumentListResponse listDocuments(
+            String ownerId, String baseId, int page, int pageSize) {
+        return queryService.listDocuments(ownerId, baseId, page, pageSize);
+    }
+
+    public KnowledgeDocumentResponse getDocument(
+            String ownerId, String baseId, String documentId) {
+        return queryService.getDocument(ownerId, baseId, documentId);
+    }
+
+    public List<KnowledgeVersionResponse> listVersions(
+            String ownerId, String baseId, String documentId) {
+        return queryService.listVersions(ownerId, baseId, documentId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeVersionResponse retryVersion(
+            String ownerId, String baseId, String documentId, String versionId) {
+        String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
+        KnowledgeDocumentEntity document = lockManagedDocument(owner, baseId, documentId);
+        if (document.getPendingVersionId() != null) {
+            throw new DomainException(HttpStatus.CONFLICT, "document_update_in_progress");
+        }
+        KnowledgeDocumentVersionEntity version = versionMapper.lockByIdAndDocumentId(versionId, documentId);
+        if (version == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "version_not_found");
+        }
+        String latestVersionId = versionMapper.findLatestVersionId(documentId);
+        if (version.getStatus() != DocumentState.FAILED || !versionId.equals(latestVersionId)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "version_retry_not_allowed");
         }
 
-        private ImportPayload prepareImportPayload(
-                        String baseId, String documentId, String title, String text,
-                        String filename, byte[] content, String requestKey, boolean isReplace, boolean isFile) {
-                String normalizedTitle = isReplace ? null : KnowledgeService.cleanText(title, 255, "document_title_invalid");
-                String normalizedText = isFile ? null : normalizeTextContent(text);
-                String safeFilename = isFile ? normalizeFilename(filename) : null;
-                String mediaType = isFile ? validateAndResolveMediaType(safeFilename, content) : null;
-                String key = validateRequestKey(requestKey);
-                byte[] digestBytes = isFile ? content : normalizedText.getBytes(StandardCharsets.UTF_8);
-                String digest = KnowledgeService.sha256Hex(digestBytes);
-                KnowledgeRequestOperation op = isReplace
-                                ? KnowledgeRequestOperation.REPLACE : KnowledgeRequestOperation.CREATE;
-                String scope = isReplace ? baseId + "/" + documentId : baseId;
-                String requestHash = canonicalRequestHash(
-                                isReplace ? "replace" : "create", scope,
-                                normalizedTitle, safeFilename, mediaType, isFile ? "file" : "text", digest);
-                return new ImportPayload(normalizedTitle, normalizedText, safeFilename, mediaType, key, digest, op, requestHash);
+        Instant now = clock.instant();
+        String profileId = embeddingClient.profileId();
+        boolean hasPersistedChunks = version.getChunkCount() != null && version.getChunkCount() > 0;
+        version.setStatus(DocumentState.QUEUED);
+        version.setErrorCode(null);
+        if (!hasPersistedChunks) {
+            version.setWarnings(List.of());
+            version.setChunkCount(0);
         }
+        version.setCompletedAt(null);
+        version.setEmbeddingProfileId(profileId);
+        versionMapper.resetForRetry(version.getId(), documentId, profileId);
 
-        private String validateAndResolveMediaType(String safeFilename, byte[] content) {
-                documentParserService.validateUpload(safeFilename, content);
-                return requireMediaType(safeFilename);
+        document.setPendingVersionId(version.getId());
+        document.setUpdatedAt(now);
+        documentMapper.updateById(document);
+
+        knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, version.getId(), now);
+        return KnowledgeVersionResponse.fromEntity(version);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeDocumentResponse renameDocument(
+            String ownerId, String baseId, String documentId, String title) {
+        String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
+        String normalized = KnowledgeService.cleanText(title, MAX_TITLE_LENGTH, "document_title_invalid");
+        KnowledgeDocumentEntity document = lockManagedDocument(owner, baseId, documentId);
+        Instant now = clock.instant();
+        document.setTitle(normalized);
+        document.setUpdatedAt(now);
+        documentMapper.updateById(document);
+        if (document.getActiveVersionId() != null) {
+            knowledgeService.enqueueIndexJob(
+                    owner, KnowledgeJobKind.REINDEX, document.getActiveVersionId(), now);
         }
+        Map<String, KnowledgeDocumentVersionEntity> latest = queryService.loadLatestVersions(List.of(document));
+        return KnowledgeDocumentResponse.fromEntity(document, latest.get(document.getId()));
+    }
 
-        private KnowledgeImportResponse executeImport(
-                        String owner, String baseId, String documentId, byte[] content,
-                        boolean isReplace, boolean isFile, ImportPayload p) {
-                Instant now = clock.instant();
-                UploadedSource uploaded = isFile ? uploadFileSource(owner, p, content, now) : null;
-                AtomicBoolean uploadUsed = new AtomicBoolean(false);
-                AtomicBoolean cleanupRegistered = new AtomicBoolean(false);
-                try {
-                        KnowledgeImportResponse response = executeWithTransaction(status ->
-                                persistImport(
-                                        owner, baseId, documentId, content, isReplace, isFile, p,
-                                        uploaded, now, uploadUsed, cleanupRegistered));
-                        if (uploaded != null && !uploadUsed.get()) {
-                                deleteUploadedObjectQuietly(uploaded.storageKey());
-                        }
-                        return response;
-                } catch (RuntimeException | Error ex) {
-                        if (uploaded != null && !cleanupRegistered.get()) {
-                                deleteUploadedObjectQuietly(uploaded.storageKey());
-                        }
-                        if (ex instanceof DataIntegrityViolationException) {
-                                KnowledgeImportResponse replay = checkIdempotentReplay(
-                                                owner, baseId, p.op(), p.key(), p.requestHash());
-                                if (replay != null) {
-                                        return replay;
-                                }
-                        }
-                        throw ex;
-                }
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteDocument(String ownerId, String baseId, String documentId) {
+        String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
+        KnowledgeDocumentEntity document = lockManagedDocument(owner, baseId, documentId);
+        Instant now = clock.instant();
+        document.setDeletedAt(now);
+        document.setUpdatedAt(now);
+        documentMapper.updateById(document);
+        knowledgeService.enqueueCleanupJob(owner, CLEANUP_TARGET_PREFIX + documentId, now);
+    }
+
+    private KnowledgeDocumentEntity lockManagedDocument(String owner, String baseId, String documentId) {
+        knowledgeService.requireManageableBase(owner, baseId);
+        KnowledgeDocumentEntity document = documentMapper.lockActiveById(documentId);
+        if (document == null || !baseId.equals(document.getKnowledgeBaseId())) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
         }
+        return document;
+    }
 
-        private KnowledgeImportResponse persistImport(
-                        String owner,
-                        String baseId,
-                        String documentId,
-                        byte[] content,
-                        boolean isReplace,
-                        boolean isFile,
-                        ImportPayload p,
-                        UploadedSource uploaded,
-                        Instant now,
-                        AtomicBoolean uploadUsed,
-                        AtomicBoolean cleanupRegistered) {
-                KnowledgeImportResponse replay = checkIdempotentReplay(
-                                owner, baseId, p.op(), p.key(), p.requestHash());
-                if (replay != null) {
-                        return replay;
-                }
-                KnowledgeDocumentEntity existingDoc = null;
-                if (isReplace) {
-                        existingDoc = documentMapper.lockActiveById(documentId);
-                        replay = checkIdempotentReplay(
-                                        owner, baseId, p.op(), p.key(), p.requestHash());
-                        if (replay != null) {
-                                return replay;
-                        }
-                        validateReplaceableDocument(existingDoc, baseId);
-                }
-                if (!isReplace || isFile) {
-                        checkOwnerQuota(owner, isFile ? content.length : 0, isReplace ? 0 : 1);
-                }
-                if (uploaded != null) {
-                        uploadUsed.set(true);
-                        cleanupRegistered.set(registerRollbackCleanup(
-                                        uploaded.sourceId(), uploaded.storageKey()));
-                        insertSourceRow(owner, uploaded);
-                }
-                String sourceId = uploaded != null ? uploaded.sourceId() : null;
-                String verId = Ids.newId("kver");
-                String docId = isReplace ? existingDoc.getId() : Ids.newId("kdoc");
-                if (isReplace) {
-                        appendVersionAndJob(
-                                        owner, existingDoc, verId, sourceId, p.normalizedText(),
-                                        p.digest(), p.op(), p.key(), p.requestHash(), now);
-                } else {
-                        insertDocumentAndVersionAndJob(
-                                        owner, baseId, docId, verId, p.normalizedTitle(), sourceId,
-                                        p.normalizedText(), p.digest(), p.op(), p.key(),
-                                        p.requestHash(), now);
-                }
-                return new KnowledgeImportResponse(
-                                docId, verId, DocumentState.QUEUED, statusUrl(baseId, docId));
+    public DownloadedSource downloadSource(
+            String ownerId, String baseId, String documentId, String versionId) {
+        return queryService.downloadSource(ownerId, baseId, documentId, versionId);
+    }
+
+    private String requireMediaType(String safeFilename) {
+        String mediaType = documentParserService.resolveMediaType(safeFilename);
+        if (mediaType == null) {
+            throw new DomainException(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
         }
+        return mediaType;
+    }
 
-        private <T> T executeWithTransaction(TransactionCallback<T> action) {
-                return transactionTemplate.execute(action);
+    private KnowledgeImportResponse checkIdempotentReplay(
+            String owner, String baseId, ImportPayload payload) {
+        KnowledgeRequestEntity existing = requestMapper.findByKey(
+                owner, payload.operation(), payload.idempotencyKey());
+        if (existing == null) {
+            return null;
         }
-
-        private UploadedSource uploadFileSource(
-                        String owner, ImportPayload p, byte[] content, Instant now) {
-                String sourceId = Ids.newId("ksrc");
-                String storageKey = buildSourceStorageKey(owner, sourceId, p.digest());
-                objectStorageService.putBytes(storageKey, content, p.mediaType());
-                return new UploadedSource(
-                                sourceId,
-                                storageKey,
-                                p.safeFilename(),
-                                p.mediaType(),
-                                content.length,
-                                p.digest(),
-                                now);
+        if (!payload.requestHash().equals(existing.getRequestFingerprint())) {
+            throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
+        return new KnowledgeImportResponse(
+                existing.getDocumentId(),
+                existing.getVersionId(),
+                DocumentState.QUEUED,
+                statusUrl(baseId, existing.getDocumentId()));
+    }
 
-        private static String buildSourceStorageKey(String owner, String sourceId, String sha256) {
-                String ownerScope = KnowledgeService.sha256Hex(owner.getBytes(StandardCharsets.UTF_8));
-                return "knowledge/" + ownerScope + "/" + sourceId + "/" + sha256.substring(0, 2) + "/" + sha256;
+    private void checkOwnerQuota(String ownerId, long additionalBytes, int additionalDocs) {
+        long activeDocs = documentMapper.countActiveByOwnerId(ownerId);
+        if (activeDocs + additionalDocs > MAX_OWNER_DOCUMENTS) {
+            throw new DomainException(
+                    HttpStatus.TOO_MANY_REQUESTS, "knowledge_document_quota_exceeded");
         }
-
-        private void insertSourceRow(String owner, UploadedSource uploaded) {
-                KnowledgeSourceEntity src = new KnowledgeSourceEntity();
-                src.setId(uploaded.sourceId());
-                src.setOwnerId(owner);
-                src.setObjectKey(uploaded.storageKey());
-                src.setFilename(uploaded.safeFilename());
-                src.setMimeType(uploaded.mediaType());
-                src.setSizeBytes(uploaded.sizeBytes());
-                src.setContentSha256(uploaded.sha256());
-                src.setCreatedAt(uploaded.createdAt());
-                sourceMapper.insert(src);
+        long usedBytes = sourceMapper.sumBytesByOwnerId(ownerId);
+        if (usedBytes + additionalBytes > MAX_OWNER_STORAGE_BYTES) {
+            throw new DomainException(
+                    HttpStatus.TOO_MANY_REQUESTS, "knowledge_storage_quota_exceeded");
         }
+    }
 
-        private record UploadedSource(
-                        String sourceId,
-                        String storageKey,
-                        String safeFilename,
-                        String mediaType,
-                        int sizeBytes,
-                        String sha256,
-                        Instant createdAt) {
+    String storeFileSource(
+            String owner,
+            String safeFilename,
+            String mediaType,
+            byte[] content,
+            String sha256,
+            Instant now) {
+        String sourceId = Ids.newId(SOURCE_ID_PREFIX);
+        String storageKey = buildSourceStorageKey(owner, sourceId, sha256);
+        objectStorageService.putBytes(storageKey, content, mediaType);
+        UploadedSource uploaded = new UploadedSource(
+                sourceId, storageKey, safeFilename, mediaType, content.length, sha256, now);
+        boolean cleanupRegistered = registerRollbackCleanup(sourceId, storageKey);
+        try {
+            insertSourceRow(owner, uploaded);
+        } catch (RuntimeException | Error ex) {
+            if (!cleanupRegistered) {
+                deleteUploadedObjectQuietly(storageKey);
+            }
+            throw ex;
         }
+        return sourceId;
+    }
 
-        private record ImportPayload(
-                        String normalizedTitle,
-                        String normalizedText,
-                        String safeFilename,
-                        String mediaType,
-                        String key,
-                        String digest,
-                        KnowledgeRequestOperation op,
-                        String requestHash) {
+    private boolean registerRollbackCleanup(String sourceId, String storageKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return false;
         }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        cleanupUploadedObjectAfterCompletion(status, sourceId, storageKey);
+                    }
+                });
+        return true;
+    }
 
-        public KnowledgeDocumentListResponse listDocuments(
-                        String ownerId, String baseId, int page, int pageSize) {
-                return queryService.listDocuments(ownerId, baseId, page, pageSize);
+    void cleanupUploadedObjectAfterCompletion(int status, String sourceId, String storageKey) {
+        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+            deleteUploadedObjectQuietly(storageKey);
+            return;
         }
-
-        public KnowledgeDocumentResponse getDocument(
-                        String ownerId, String baseId, String documentId) {
-                return queryService.getDocument(ownerId, baseId, documentId);
+        if (status == TransactionSynchronization.STATUS_UNKNOWN) {
+            log.warn(
+                    "knowledge_source_tx_status_unknown_preserved source_id={} object_key={}",
+                    sourceId,
+                    storageKey);
         }
+    }
 
-        public List<KnowledgeVersionResponse> listVersions(
-                        String ownerId, String baseId, String documentId) {
-                return queryService.listVersions(ownerId, baseId, documentId);
+    private void deleteUploadedObjectQuietly(String storageKey) {
+        try {
+            objectStorageService.delete(storageKey);
+        } catch (Exception ex) {
+            log.warn(
+                    "knowledge_source_rollback_cleanup_failed object_key={} error={}",
+                    storageKey,
+                    ex.getMessage(),
+                    ex);
         }
+    }
 
-        /**
-         * 重试最新失败版本，重新入队后台处理任务。
-         */
-        @Transactional(rollbackFor = Exception.class)
-        public KnowledgeVersionResponse retryVersion(
-                        String ownerId, String baseId, String documentId, String versionId) {
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                KnowledgeDocumentEntity doc = lockManagedDocument(owner, baseId, documentId);
-                if (doc.getPendingVersionId() != null) {
-                        throw new DomainException(HttpStatus.CONFLICT, "document_update_in_progress");
-                }
-                KnowledgeDocumentVersionEntity version = versionMapper.lockByIdAndDocumentId(versionId, documentId);
-                if (version == null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "version_not_found");
-                }
-                String latestVersionId = versionMapper.findLatestVersionId(documentId);
-                if (version.getStatus() != DocumentState.FAILED || !versionId.equals(latestVersionId)) {
-                        throw new DomainException(
-                                        HttpStatus.UNPROCESSABLE_ENTITY, "version_retry_not_allowed");
-                }
-
-                Instant now = clock.instant();
-                String profileId = embeddingClient.profileId();
-                boolean hasPersistedChunks = version.getChunkCount() != null && version.getChunkCount() > 0;
-                version.setStatus(DocumentState.QUEUED);
-                version.setErrorCode(null);
-                if (!hasPersistedChunks) {
-                        version.setWarnings(List.of());
-                        version.setChunkCount(0);
-                }
-                version.setCompletedAt(null);
-                version.setEmbeddingProfileId(profileId);
-                versionMapper.resetForRetry(version.getId(), documentId, profileId);
-
-                doc.setPendingVersionId(version.getId());
-                doc.setUpdatedAt(now);
-                documentMapper.updateById(doc);
-
-                knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, version.getId(), now);
-                return KnowledgeVersionResponse.fromEntity(version);
+    private static void validateReplaceableDocument(KnowledgeDocumentEntity document, String baseId) {
+        if (document == null
+                || !baseId.equals(document.getKnowledgeBaseId())
+                || document.getDeletedAt() != null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
         }
-
-        /**
-         * 重命名文档标题。
-         */
-        @Transactional(rollbackFor = Exception.class)
-        public KnowledgeDocumentResponse renameDocument(
-                        String ownerId, String baseId, String documentId, String title) {
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                String normalized = KnowledgeService.cleanText(title, 255, "document_title_invalid");
-                KnowledgeDocumentEntity doc = lockManagedDocument(owner, baseId, documentId);
-                doc.setTitle(normalized);
-                doc.setUpdatedAt(clock.instant());
-                documentMapper.updateById(doc);
-                if (doc.getActiveVersionId() != null) {
-                        knowledgeService.enqueueIndexJob(
-                                owner, KnowledgeJobKind.REINDEX, doc.getActiveVersionId(), clock.instant());
-                }
-                Map<String, KnowledgeDocumentVersionEntity> latest = queryService.loadLatestVersions(List.of(doc));
-                return KnowledgeDocumentResponse.fromEntity(doc, latest.get(doc.getId()));
+        if (document.getPendingVersionId() != null) {
+            throw new DomainException(HttpStatus.CONFLICT, "document_update_in_progress");
         }
+    }
 
-        /**
-         * 软删除文档并投递异步原件清理任务。
-         */
-        @Transactional(rollbackFor = Exception.class)
-        public void deleteDocument(String ownerId, String baseId, String documentId) {
-                String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-                KnowledgeDocumentEntity doc = lockManagedDocument(owner, baseId, documentId);
-                Instant now = clock.instant();
-                doc.setDeletedAt(now);
-                doc.setUpdatedAt(now);
-                documentMapper.updateById(doc);
-                knowledgeService.enqueueCleanupJob(owner, "doc:" + documentId, now);
+    private void insertDocumentAndVersionAndJob(VersionWriteSpec spec) {
+        KnowledgeDocumentEntity document = new KnowledgeDocumentEntity();
+        document.setId(spec.documentId());
+        document.setOwnerId(spec.ownerId());
+        document.setKnowledgeBaseId(spec.baseId());
+        document.setTitle(spec.payload().normalizedTitle());
+        document.setActiveVersionId(null);
+        document.setPendingVersionId(spec.versionId());
+        document.setCreatedAt(spec.createdAt());
+        document.setUpdatedAt(spec.createdAt());
+        documentMapper.insert(document);
+
+        insertVersionAndEnqueue(spec);
+    }
+
+    private void appendVersionAndJob(KnowledgeDocumentEntity document, VersionWriteSpec spec) {
+        insertVersion(spec);
+        document.setPendingVersionId(spec.versionId());
+        document.setUpdatedAt(spec.createdAt());
+        documentMapper.updateById(document);
+
+        knowledgeService.enqueueIndexJob(spec.ownerId(), KnowledgeJobKind.INGEST, spec.versionId(), spec.createdAt());
+        recordIdempotentRequest(spec);
+    }
+
+    private void insertVersionAndEnqueue(VersionWriteSpec spec) {
+        insertVersion(spec);
+        knowledgeService.enqueueIndexJob(spec.ownerId(), KnowledgeJobKind.INGEST, spec.versionId(), spec.createdAt());
+        recordIdempotentRequest(spec);
+    }
+
+    private void insertVersion(VersionWriteSpec spec) {
+        KnowledgeDocumentVersionEntity version = new KnowledgeDocumentVersionEntity();
+        version.setId(spec.versionId());
+        version.setDocumentId(spec.documentId());
+        version.setOwnerId(spec.ownerId());
+        version.setSourceId(spec.sourceId());
+        version.setSourceText(spec.payload().normalizedText());
+        version.setContentSha256(spec.payload().digest());
+        version.setEmbeddingProfileId(embeddingClient.profileId());
+        version.setStatus(DocumentState.QUEUED);
+        version.setErrorCode(null);
+        version.setWarnings(List.of());
+        version.setChunkCount(0);
+        version.setCreatedAt(spec.createdAt());
+        version.setCompletedAt(null);
+        versionMapper.insert(version);
+    }
+
+    private void recordIdempotentRequest(VersionWriteSpec spec) {
+        KnowledgeRequestEntity request = new KnowledgeRequestEntity();
+        request.setOwnerId(spec.ownerId());
+        request.setOperation(spec.payload().operation());
+        request.setIdempotencyKey(spec.payload().idempotencyKey());
+        request.setRequestFingerprint(spec.payload().requestHash());
+        request.setDocumentId(spec.documentId());
+        request.setVersionId(spec.versionId());
+        request.setCreatedAt(spec.createdAt());
+        requestMapper.insertRequest(request);
+    }
+
+    private static String statusUrl(String baseId, String documentId) {
+        return STATUS_URL_PREFIX + baseId + "/documents/" + documentId;
+    }
+
+    private static String normalizeTextContent(String text) {
+        if (text == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "document_text_invalid");
         }
-
-        private KnowledgeDocumentEntity lockManagedDocument(String owner, String baseId, String documentId) {
-                knowledgeService.requireManageableBase(owner, baseId);
-                KnowledgeDocumentEntity doc = documentMapper.lockActiveById(documentId);
-                if (doc == null || !baseId.equals(doc.getKnowledgeBaseId())) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
-                }
-                return doc;
+        String normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFC);
+        if (normalized.isEmpty() || normalized.length() > KnowledgeModels.MAX_TEXT_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "document_text_invalid");
         }
+        return normalized;
+    }
 
-        public DownloadedSource downloadSource(
-                        String ownerId, String baseId, String documentId, String versionId) {
-                return queryService.downloadSource(ownerId, baseId, documentId, versionId);
+    private static String normalizeFilename(String filename) {
+        if (filename == null || filename.isBlank()) {
+            throw new DomainException(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
         }
-
-        public record DownloadedSource(String filename, String mediaType, byte[] content) {
+        String replaced = filename.replace('\\', '/');
+        int lastSlashIndex = replaced.lastIndexOf('/');
+        String base = lastSlashIndex >= 0 ? replaced.substring(lastSlashIndex + 1) : replaced;
+        String normalized = Normalizer.normalize(base.trim(), Normalizer.Form.NFC);
+        if (normalized.isEmpty() || normalized.length() > MAX_FILENAME_LENGTH) {
+            throw new DomainException(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
         }
+        return normalized;
+    }
 
-        private String requireMediaType(String safeFilename) {
-                String mediaType = documentParserService.resolveMediaType(safeFilename);
-                if (mediaType == null) {
-                        throw new DomainException(
-                                        HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
-                }
-                return mediaType;
+    private static String validateRequestKey(String requestKey) {
+        if (requestKey == null || requestKey.trim().isEmpty()) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "idempotency_key_required");
         }
-
-        private KnowledgeImportResponse checkIdempotentReplay(
-                        String owner,
-                        String baseId,
-                        KnowledgeRequestOperation operation,
-                        String key,
-                        String requestHash) {
-                KnowledgeRequestEntity existing = requestMapper.findByKey(owner, operation, key);
-                if (existing == null) {
-                        return null;
-                }
-                if (!requestHash.equals(existing.getRequestFingerprint())) {
-                        throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
-                }
-                return new KnowledgeImportResponse(
-                                existing.getDocumentId(),
-                                existing.getVersionId(),
-                                DocumentState.QUEUED,
-                                statusUrl(baseId, existing.getDocumentId()));
+        String key = requestKey.trim();
+        if (key.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "idempotency_key_invalid");
         }
+        return key;
+    }
 
-        private void checkOwnerQuota(String ownerId, long additionalBytes, int additionalDocs) {
-                long activeDocs = documentMapper.countActiveByOwnerId(ownerId);
-                if (activeDocs + additionalDocs > MAX_OWNER_DOCUMENTS) {
-                        throw new DomainException(
-                                        HttpStatus.TOO_MANY_REQUESTS, "knowledge_document_quota_exceeded");
-                }
-                long usedBytes = sourceMapper.sumBytesByOwnerId(ownerId);
-                if (usedBytes + additionalBytes > MAX_OWNER_STORAGE_BYTES) {
-                        throw new DomainException(
-                                        HttpStatus.TOO_MANY_REQUESTS, "knowledge_storage_quota_exceeded");
-                }
+    private static String canonicalRequestHash(
+            String operation,
+            String targetId,
+            String title,
+            String filename,
+            String mediaType,
+            String sourceKind,
+            String contentHash) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("content_sha256", contentHash);
+        payload.put("filename", filename);
+        payload.put("mime_type", mediaType);
+        payload.put("operation", operation);
+        payload.put("source_kind", sourceKind);
+        payload.put("target_id", targetId);
+        payload.put("title", title);
+        try {
+            String json = CANONICAL_MAPPER.writeValueAsString(payload);
+            return KnowledgeService.sha256Hex(json.getBytes(StandardCharsets.UTF_8));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
         }
-
-        String storeFileSource(
-                        String owner,
-                        String safeFilename,
-                        String mediaType,
-                        byte[] content,
-                        String sha256,
-                        Instant now) {
-                String sourceId = Ids.newId("ksrc");
-                String storageKey = buildSourceStorageKey(owner, sourceId, sha256);
-                objectStorageService.putBytes(storageKey, content, mediaType);
-                UploadedSource uploaded = new UploadedSource(
-                                sourceId, storageKey, safeFilename, mediaType, content.length, sha256, now);
-                boolean cleanupRegistered = registerRollbackCleanup(sourceId, storageKey);
-                try {
-                        insertSourceRow(owner, uploaded);
-                } catch (RuntimeException | Error ex) {
-                        if (!cleanupRegistered) {
-                                deleteUploadedObjectQuietly(storageKey);
-                        }
-                        throw ex;
-                }
-                return sourceId;
-        }
-
-        private boolean registerRollbackCleanup(String sourceId, String storageKey) {
-                if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-                        return false;
-                }
-                TransactionSynchronizationManager.registerSynchronization(
-                                new TransactionSynchronization() {
-                                        @Override
-                                        public void afterCompletion(int status) {
-                                                cleanupUploadedObjectAfterCompletion(status, sourceId, storageKey);
-                                        }
-                                });
-                return true;
-        }
-
-        void cleanupUploadedObjectAfterCompletion(int status, String sourceId, String storageKey) {
-                if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
-                        deleteUploadedObjectQuietly(storageKey);
-                        return;
-                }
-                if (status == TransactionSynchronization.STATUS_UNKNOWN) {
-                        log.warn(
-                                        "knowledge_source_tx_status_unknown_preserved source_id={} object_key={}",
-                                        sourceId,
-                                        storageKey);
-                }
-        }
-
-        private void deleteUploadedObjectQuietly(String storageKey) {
-                try {
-                        objectStorageService.delete(storageKey);
-                } catch (Exception e) {
-                        log.warn(
-                                        "knowledge_source_rollback_cleanup_failed object_key={} error={}",
-                                        storageKey,
-                                        e.getMessage(),
-                                        e);
-                }
-        }
-
-        private KnowledgeDocumentEntity validateReplaceableDocument(
-                        KnowledgeDocumentEntity doc, String baseId) {
-                if (doc == null || !baseId.equals(doc.getKnowledgeBaseId())) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
-                }
-                if (doc.getDeletedAt() != null) {
-                        throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
-                }
-                if (doc.getPendingVersionId() != null) {
-                        throw new DomainException(HttpStatus.CONFLICT, "document_update_in_progress");
-                }
-                return doc;
-        }
-
-        private void insertDocumentAndVersionAndJob(
-                        String owner,
-                        String baseId,
-                        String docId,
-                        String verId,
-                        String title,
-                        String sourceId,
-                        String sourceText,
-                        String contentHash,
-                        KnowledgeRequestOperation operation,
-                        String requestKey,
-                        String requestHash,
-                        Instant now) {
-                KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
-                doc.setId(docId);
-                doc.setOwnerId(owner);
-                doc.setKnowledgeBaseId(baseId);
-                doc.setTitle(title);
-                doc.setActiveVersionId(null);
-                doc.setPendingVersionId(verId);
-                doc.setCreatedAt(now);
-                doc.setUpdatedAt(now);
-                documentMapper.insert(doc);
-
-                insertVersion(verId, docId, owner, sourceId, sourceText, contentHash, now);
-                knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, verId, now);
-                recordIdempotentRequest(owner, operation, requestKey, requestHash, docId, verId, now);
-        }
-
-        private void appendVersionAndJob(
-                        String owner,
-                        KnowledgeDocumentEntity doc,
-                        String verId,
-                        String sourceId,
-                        String sourceText,
-                        String contentHash,
-                        KnowledgeRequestOperation operation,
-                        String requestKey,
-                        String requestHash,
-                        Instant now) {
-                insertVersion(verId, doc.getId(), owner, sourceId, sourceText, contentHash, now);
-                doc.setPendingVersionId(verId);
-                doc.setUpdatedAt(now);
-                documentMapper.updateById(doc);
-
-                knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, verId, now);
-                recordIdempotentRequest(
-                                owner, operation, requestKey, requestHash, doc.getId(), verId, now);
-        }
-
-        private void insertVersion(
-                        String verId,
-                        String docId,
-                        String owner,
-                        String sourceId,
-                        String sourceText,
-                        String contentHash,
-                        Instant now) {
-                KnowledgeDocumentVersionEntity version = new KnowledgeDocumentVersionEntity();
-                version.setId(verId);
-                version.setDocumentId(docId);
-                version.setOwnerId(owner);
-                version.setSourceId(sourceId);
-                version.setSourceText(sourceText);
-                version.setContentSha256(contentHash);
-                version.setEmbeddingProfileId(embeddingClient.profileId());
-                version.setStatus(DocumentState.QUEUED);
-                version.setErrorCode(null);
-                version.setWarnings(List.of());
-                version.setChunkCount(0);
-                version.setCreatedAt(now);
-                version.setCompletedAt(null);
-                versionMapper.insert(version);
-        }
-
-        private void recordIdempotentRequest(
-                        String owner,
-                        KnowledgeRequestOperation operation,
-                        String requestKey,
-                        String requestHash,
-                        String docId,
-                        String verId,
-                        Instant now) {
-                KnowledgeRequestEntity req = new KnowledgeRequestEntity();
-                req.setOwnerId(owner);
-                req.setOperation(operation);
-                req.setIdempotencyKey(requestKey);
-                req.setRequestFingerprint(requestHash);
-                req.setDocumentId(docId);
-                req.setVersionId(verId);
-                req.setCreatedAt(now);
-                requestMapper.insertRequest(req);
-        }
-
-        private static String statusUrl(String baseId, String docId) {
-                return "/api/v1/knowledge-bases/" + baseId + "/documents/" + docId;
-        }
-
-        private static String normalizeTextContent(String text) {
-                if (text == null) {
-                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "document_text_invalid");
-                }
-                String normalized = Normalizer.normalize(text.trim(), Normalizer.Form.NFC);
-                if (normalized.isEmpty() || normalized.length() > KnowledgeModels.MAX_TEXT_LENGTH) {
-                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "document_text_invalid");
-                }
-                return normalized;
-        }
-
-        private static String normalizeFilename(String filename) {
-                if (filename == null || filename.isBlank()) {
-                        throw new DomainException(
-                                        HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
-                }
-                String replaced = filename.replace('\\', '/');
-                int idx = replaced.lastIndexOf('/');
-                String base = idx >= 0 ? replaced.substring(idx + 1) : replaced;
-                String normalized = Normalizer.normalize(base.trim(), Normalizer.Form.NFC);
-                if (normalized.isEmpty() || normalized.length() > 255) {
-                        throw new DomainException(
-                                        HttpStatus.UNSUPPORTED_MEDIA_TYPE, "document_type_unsupported");
-                }
-                return normalized;
-        }
-
-        private static String validateRequestKey(String requestKey) {
-                if (requestKey == null || requestKey.trim().isEmpty()) {
-                        throw new DomainException(
-                                        HttpStatus.UNPROCESSABLE_ENTITY, "idempotency_key_required");
-                }
-                String key = requestKey.trim();
-                if (key.length() > 128) {
-                        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "idempotency_key_invalid");
-                }
-                return key;
-        }
-
-        private static String canonicalRequestHash(
-                        String operation,
-                        String targetId,
-                        String title,
-                        String filename,
-                        String mediaType,
-                        String sourceKind,
-                        String contentHash) {
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("content_sha256", contentHash);
-                payload.put("filename", filename);
-                payload.put("mime_type", mediaType);
-                payload.put("operation", operation);
-                payload.put("source_kind", sourceKind);
-                payload.put("target_id", targetId);
-                payload.put("title", title);
-                try {
-                        String json = CANONICAL_MAPPER.writeValueAsString(payload);
-                        return KnowledgeService.sha256Hex(json.getBytes(StandardCharsets.UTF_8));
-                } catch (JsonProcessingException e) {
-                        throw new IllegalStateException(e);
-                }
-        }
+    }
 }

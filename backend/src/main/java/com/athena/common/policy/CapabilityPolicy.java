@@ -10,7 +10,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 
 public record CapabilityPolicy(
         int maxSupersteps,
@@ -26,8 +28,18 @@ public record CapabilityPolicy(
         List<ApprovalOverrideRule> approvalOverrides,
         DataBoundary dataBoundary) {
 
+    private static final int DEFAULT_MAX_SUPERSTEPS = 64;
+    private static final int DEFAULT_MAX_FAN_OUT = 32;
+    private static final Duration DEFAULT_NODE_TIMEOUT = Duration.ofMinutes(2);
+
+    private static final String WILDCARD = "*";
+    private static final String PREFIX_MCP = "mcp:";
+    private static final String PREFIX_TAG = "tag:";
+    private static final String PREFIX_SIDE_EFFECT = "side_effect:";
+    private static final String PREFIX_CLASS = "class:";
+
     private static final ApprovalConditionEvaluator DEFAULT_CONDITION_EVALUATOR =
-            java.util.ServiceLoader.load(ApprovalConditionEvaluator.class)
+            ServiceLoader.load(ApprovalConditionEvaluator.class)
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
                             "No ApprovalConditionEvaluator implementation registered via ServiceLoader"));
@@ -42,16 +54,10 @@ public record CapabilityPolicy(
 
         public ApprovalOverrideRule {
             Objects.requireNonNull(toolPattern, "toolPattern");
-            argConditions = argConditions == null
-                    ? Map.of()
-                    : Collections.unmodifiableMap(new LinkedHashMap<>(argConditions));
-            routingPolicy = routingPolicy == null
-                    ? Map.of()
-                    : Collections.unmodifiableMap(new LinkedHashMap<>(routingPolicy));
+            argConditions = immutableMapOrEmpty(argConditions);
+            routingPolicy = immutableMapOrEmpty(routingPolicy);
             conditionExpr = conditionExpr == null || conditionExpr.isBlank() ? null : conditionExpr.trim();
-            sideEffectLevel = sideEffectLevel == null || sideEffectLevel.isBlank()
-                    ? null
-                    : sideEffectLevel.trim().toLowerCase(Locale.ROOT);
+            sideEffectLevel = normalizeOptionalToken(sideEffectLevel);
         }
 
         public ApprovalOverrideRule(
@@ -74,23 +80,33 @@ public record CapabilityPolicy(
             if (sideEffectLevel != null && !matchesSideEffectClass(sideEffectLevel, query.sideEffectLevel())) {
                 return false;
             }
-            Map<String, Object> args = arguments == null ? Map.of() : arguments;
-            if (!argConditions.isEmpty()) {
-                for (Map.Entry<String, Object> entry : argConditions.entrySet()) {
-                    if (!Objects.equals(entry.getValue(), args.get(entry.getKey()))) {
-                        return false;
-                    }
+            Map<String, Object> effectiveArgs = arguments == null ? Map.of() : arguments;
+            if (!matchesArgConditions(effectiveArgs)) {
+                return false;
+            }
+            if (conditionExpr == null) {
+                return true;
+            }
+            return evaluator.evaluate(conditionExpr, buildEvaluationState(query, effectiveArgs), effectiveArgs);
+        }
+
+        private boolean matchesArgConditions(Map<String, Object> arguments) {
+            for (Map.Entry<String, Object> entry : argConditions.entrySet()) {
+                if (!Objects.equals(entry.getValue(), arguments.get(entry.getKey()))) {
+                    return false;
                 }
             }
-            if (conditionExpr != null) {
-                Map<String, Object> state = new LinkedHashMap<>();
-                state.put("args", args);
-                state.put("tool_id", query.toolId() == null ? "" : query.toolId());
-                state.put("function_name", query.functionName() == null ? "" : query.functionName());
-                state.put("side_effect", query.sideEffectLevel() == null ? "" : query.sideEffectLevel());
-                return evaluator.evaluate(conditionExpr, state, args);
-            }
             return true;
+        }
+
+        private static Map<String, Object> buildEvaluationState(
+                ToolAccessQuery query, Map<String, Object> arguments) {
+            Map<String, Object> state = new LinkedHashMap<>();
+            state.put("args", arguments);
+            state.put("tool_id", query.toolId() == null ? "" : query.toolId());
+            state.put("function_name", query.functionName() == null ? "" : query.functionName());
+            state.put("side_effect", query.sideEffectLevel() == null ? "" : query.sideEffectLevel());
+            return state;
         }
     }
 
@@ -120,11 +136,11 @@ public record CapabilityPolicy(
                             other.allowedStoreNamespacePrefixes));
         }
 
-        public boolean allowsKnowledgeBase(String kbId) {
+        public boolean allowsKnowledgeBase(String knowledgeBaseId) {
             if (allowedKnowledgeBaseIds == null) {
                 return true;
             }
-            return kbId != null && allowedKnowledgeBaseIds.contains(kbId);
+            return knowledgeBaseId != null && allowedKnowledgeBaseIds.contains(knowledgeBaseId);
         }
 
         public boolean allowsStoreNamespace(List<String> namespace) {
@@ -155,9 +171,7 @@ public record CapabilityPolicy(
 
         public ToolAccessQuery {
             tags = tags == null ? Set.of() : Set.copyOf(tags);
-            sideEffectLevel = sideEffectLevel == null || sideEffectLevel.isBlank()
-                    ? null
-                    : sideEffectLevel.trim().toLowerCase(Locale.ROOT);
+            sideEffectLevel = normalizeOptionalToken(sideEffectLevel);
         }
 
         public ToolAccessQuery(
@@ -216,7 +230,7 @@ public record CapabilityPolicy(
         allowedTools = copyOrNull(allowedTools);
         deniedTools = deniedTools == null ? Set.of() : Set.copyOf(deniedTools);
         allowedModels = copyOrNull(allowedModels);
-        maxReasoningEffort = normalizeEffort(maxReasoningEffort);
+        maxReasoningEffort = normalizeOptionalToken(maxReasoningEffort);
         approvalOverrides = approvalOverrides == null ? List.of() : List.copyOf(approvalOverrides);
         dataBoundary = dataBoundary == null ? DataBoundary.unrestricted() : dataBoundary;
     }
@@ -239,7 +253,8 @@ public record CapabilityPolicy(
     }
 
     public static CapabilityPolicy defaults() {
-        return new CapabilityPolicy(64, 32, Duration.ofMinutes(2), Set.of());
+        return new CapabilityPolicy(
+                DEFAULT_MAX_SUPERSTEPS, DEFAULT_MAX_FAN_OUT, DEFAULT_NODE_TIMEOUT, Set.of());
     }
 
     public static CapabilityPolicy mainAgentDefault() {
@@ -361,64 +376,81 @@ public record CapabilityPolicy(
         return Optional.ofNullable(firstMatch);
     }
 
+    // 保留 null 与空集合的语义差异：null 表示不限制，Set.of() 表示全部拒绝
     private static Set<String> copyOrNull(Set<String> source) {
         return source == null ? null : Set.copyOf(source);
     }
 
-    private static int intersectPositiveLimit(int a, int b) {
-        if (a <= 0) {
-            return Math.max(0, b);
-        }
-        if (b <= 0) {
-            return a;
-        }
-        return Math.min(a, b);
+    // 允许条件或路由策略 Map 中存在 null 值，不使用会拒绝 null 值的 Map.copyOf
+    private static Map<String, Object> immutableMapOrEmpty(Map<String, Object> source) {
+        return source == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 
-    private static Set<String> unionSets(Set<String> a, Set<String> b) {
-        Set<String> union = new LinkedHashSet<>(a);
-        union.addAll(b);
+    private static int intersectPositiveLimit(int first, int second) {
+        if (first <= 0) {
+            return Math.max(0, second);
+        }
+        if (second <= 0) {
+            return first;
+        }
+        return Math.min(first, second);
+    }
+
+    private static Set<String> unionSets(Set<String> first, Set<String> second) {
+        Set<String> union = new LinkedHashSet<>(first);
+        union.addAll(second);
         return Set.copyOf(union);
     }
 
-    private static Set<String> intersectExactSets(Set<String> a, Set<String> b) {
-        if (a == null) {
-            return b;
+    private static Set<String> intersectExactSets(Set<String> first, Set<String> second) {
+        if (first == null) {
+            return second;
         }
-        if (b == null) {
-            return a;
+        if (second == null) {
+            return first;
         }
-        Set<String> result = new LinkedHashSet<>(a);
-        result.retainAll(b);
+        Set<String> result = new LinkedHashSet<>(first);
+        result.retainAll(second);
         return Set.copyOf(result);
     }
 
-    private static Set<String> intersectAllowedTargets(Set<String> a, Set<String> b) {
-        if (a.isEmpty()) {
-            return b;
+    private static Set<String> intersectAllowedTargets(Set<String> first, Set<String> second) {
+        if (first.isEmpty()) {
+            return second;
         }
-        if (b.isEmpty()) {
-            return a;
+        if (second.isEmpty()) {
+            return first;
         }
-        Set<String> result = new LinkedHashSet<>(a);
-        result.retainAll(b);
+        Set<String> result = new LinkedHashSet<>(first);
+        result.retainAll(second);
         return Set.copyOf(result);
     }
 
-    private static Set<String> intersectToolPatterns(Set<String> a, Set<String> b) {
-        if (a == null) {
-            return b;
+    private static Set<String> intersectToolPatterns(Set<String> first, Set<String> second) {
+        return intersectByNarrowing(first, second, CapabilityPolicy::narrowPatternPair);
+    }
+
+    private static Set<String> intersectNamespacePrefixes(Set<String> first, Set<String> second) {
+        return intersectByNarrowing(first, second, CapabilityPolicy::narrowPrefixPair);
+    }
+
+    private static Set<String> intersectByNarrowing(
+            Set<String> first, Set<String> second, BinaryOperator<String> narrower) {
+        if (first == null) {
+            return second;
         }
-        if (b == null) {
-            return a;
+        if (second == null) {
+            return first;
         }
-        if (a.isEmpty() || b.isEmpty()) {
+        if (first.isEmpty() || second.isEmpty()) {
             return Set.of();
         }
         Set<String> narrowed = new LinkedHashSet<>();
-        for (String pa : a) {
-            for (String pb : b) {
-                String moreSpecific = narrowPatternPair(pa, pb);
+        for (String leftItem : first) {
+            for (String rightItem : second) {
+                String moreSpecific = narrower.apply(leftItem, rightItem);
                 if (moreSpecific != null) {
                     narrowed.add(moreSpecific);
                 }
@@ -427,40 +459,27 @@ public record CapabilityPolicy(
         return Set.copyOf(narrowed);
     }
 
-    private static String narrowPatternPair(String pa, String pb) {
-        if (pa.equals(pb)) {
-            return pa;
+    private static String narrowPatternPair(String leftPattern, String rightPattern) {
+        if (leftPattern.equals(rightPattern)) {
+            return leftPattern;
         }
-        if (patternMatchesText(pa, pb)) {
-            return pb;
+        if (patternMatchesText(leftPattern, rightPattern)) {
+            return rightPattern;
         }
-        if (patternMatchesText(pb, pa)) {
-            return pa;
+        if (patternMatchesText(rightPattern, leftPattern)) {
+            return leftPattern;
         }
         return null;
     }
 
-    private static Set<String> intersectNamespacePrefixes(Set<String> a, Set<String> b) {
-        if (a == null) {
-            return b;
+    private static String narrowPrefixPair(String leftPrefix, String rightPrefix) {
+        if (prefixMatches(leftPrefix, rightPrefix)) {
+            return rightPrefix;
         }
-        if (b == null) {
-            return a;
+        if (prefixMatches(rightPrefix, leftPrefix)) {
+            return leftPrefix;
         }
-        if (a.isEmpty() || b.isEmpty()) {
-            return Set.of();
-        }
-        Set<String> narrowed = new LinkedHashSet<>();
-        for (String pa : a) {
-            for (String pb : b) {
-                if (prefixMatches(pa, pb)) {
-                    narrowed.add(pb);
-                } else if (prefixMatches(pb, pa)) {
-                    narrowed.add(pa);
-                }
-            }
-        }
-        return Set.copyOf(narrowed);
+        return null;
     }
 
     private static boolean prefixMatches(String prefix, String candidate) {
@@ -486,23 +505,33 @@ public record CapabilityPolicy(
         List<String> candidates = new ArrayList<>();
         addIfNotBlank(candidates, query.toolId());
         addIfNotBlank(candidates, query.functionName());
-        if (query.serverId() != null && !query.serverId().isBlank()) {
-            candidates.add("mcp:" + query.serverId() + ":*");
-            if (query.functionName() != null && !query.functionName().isBlank()) {
-                candidates.add("mcp:" + query.serverId() + ":" + query.functionName());
-            }
-        }
+        appendServerCandidates(candidates, query);
         for (String tag : query.tags()) {
             if (tag != null && !tag.isBlank()) {
-                candidates.add("tag:" + tag);
+                candidates.add(PREFIX_TAG + tag);
             }
         }
-        if (query.sideEffectLevel() != null && !query.sideEffectLevel().isBlank()) {
-            String normalized = query.sideEffectLevel().toLowerCase(Locale.ROOT);
-            candidates.add("side_effect:" + normalized);
-            candidates.add("class:" + normalizeReadWriteClass(normalized));
-        }
+        appendSideEffectCandidates(candidates, query.sideEffectLevel());
         return candidates;
+    }
+
+    private static void appendServerCandidates(List<String> candidates, ToolAccessQuery query) {
+        if (query.serverId() == null || query.serverId().isBlank()) {
+            return;
+        }
+        candidates.add(PREFIX_MCP + query.serverId() + ":" + WILDCARD);
+        if (query.functionName() != null && !query.functionName().isBlank()) {
+            candidates.add(PREFIX_MCP + query.serverId() + ":" + query.functionName());
+        }
+    }
+
+    private static void appendSideEffectCandidates(List<String> candidates, String sideEffectLevel) {
+        if (sideEffectLevel == null || sideEffectLevel.isBlank()) {
+            return;
+        }
+        String normalized = sideEffectLevel.toLowerCase(Locale.ROOT);
+        candidates.add(PREFIX_SIDE_EFFECT + normalized);
+        candidates.add(PREFIX_CLASS + normalizeReadWriteClass(normalized));
     }
 
     private static void addIfNotBlank(List<String> list, String value) {
@@ -515,12 +544,14 @@ public record CapabilityPolicy(
         if (actual == null || actual.isBlank()) {
             return false;
         }
-        String req = required.trim().toLowerCase(Locale.ROOT);
-        String act = actual.trim().toLowerCase(Locale.ROOT);
-        if (req.equals(act) || patternMatchesText(req, act)) {
+        String normalizedRequired = required.trim().toLowerCase(Locale.ROOT);
+        String normalizedActual = actual.trim().toLowerCase(Locale.ROOT);
+        if (normalizedRequired.equals(normalizedActual)
+                || patternMatchesText(normalizedRequired, normalizedActual)) {
             return true;
         }
-        return normalizeReadWriteClass(req).equals(normalizeReadWriteClass(act));
+        return normalizeReadWriteClass(normalizedRequired)
+                .equals(normalizeReadWriteClass(normalizedActual));
     }
 
     private static String normalizeReadWriteClass(String level) {
@@ -537,41 +568,40 @@ public record CapabilityPolicy(
         if (pattern == null || text == null) {
             return false;
         }
-        if ("*".equals(pattern) || pattern.equals(text)) {
+        if (WILDCARD.equals(pattern) || pattern.equals(text)) {
             return true;
         }
-        if (!pattern.contains("*")) {
+        if (!pattern.contains(WILDCARD)) {
             return false;
         }
         String[] parts = pattern.split("\\*", -1);
-        int idx = 0;
-        for (int i = 0; i < parts.length; i++) {
-            String part = parts[i];
+        int searchOffset = 0;
+        if (!parts[0].isEmpty()) {
+            if (!text.startsWith(parts[0])) {
+                return false;
+            }
+            searchOffset = parts[0].length();
+        }
+        for (int index = 1; index < parts.length; index++) {
+            String part = parts[index];
             if (part.isEmpty()) {
                 continue;
             }
-            if (i == 0) {
-                if (!text.startsWith(part)) {
-                    return false;
-                }
-                idx = part.length();
-                continue;
-            }
-            int found = text.indexOf(part, idx);
-            if (found < 0) {
+            int foundIndex = text.indexOf(part, searchOffset);
+            if (foundIndex < 0) {
                 return false;
             }
-            idx = found + part.length();
+            searchOffset = foundIndex + part.length();
         }
         String tail = parts[parts.length - 1];
         return tail.isEmpty() || text.endsWith(tail);
     }
 
-    private static String normalizeEffort(String effort) {
-        if (effort == null || effort.isBlank()) {
+    private static String normalizeOptionalToken(String rawValue) {
+        if (rawValue == null || rawValue.isBlank()) {
             return null;
         }
-        return effort.trim().toLowerCase(Locale.ROOT);
+        return rawValue.trim().toLowerCase(Locale.ROOT);
     }
 
     private static int effortRank(String effort) {
@@ -586,23 +616,23 @@ public record CapabilityPolicy(
         };
     }
 
-    private static String minEffort(String a, String b) {
-        int ra = effortRank(a);
-        int rb = effortRank(b);
-        if (ra == 0) {
-            return b;
+    private static String minEffort(String first, String second) {
+        int firstRank = effortRank(first);
+        int secondRank = effortRank(second);
+        if (firstRank == 0) {
+            return second;
         }
-        if (rb == 0) {
-            return a;
+        if (secondRank == 0) {
+            return first;
         }
-        return ra <= rb ? a : b;
+        return firstRank <= secondRank ? first : second;
     }
 
     public static final class Builder {
-        private int maxSupersteps = 64;
-        private int maxFanOut = 32;
+        private int maxSupersteps = DEFAULT_MAX_SUPERSTEPS;
+        private int maxFanOut = DEFAULT_MAX_FAN_OUT;
         private int maxTokens = 0;
-        private Duration nodeTimeout = Duration.ofMinutes(2);
+        private Duration nodeTimeout = DEFAULT_NODE_TIMEOUT;
         private Set<String> allowedTargets = Set.of();
         private Set<String> allowedTools = null;
         private Set<String> deniedTools = Set.of();

@@ -13,7 +13,7 @@ import com.athena.graph.core.Send;
 import com.athena.graph.declarative.GraphSpecModels.ChannelSpec;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
-import com.athena.graph.runtime.GraphVersionResolver;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.web.DomainException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

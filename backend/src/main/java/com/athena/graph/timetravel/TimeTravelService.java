@@ -23,21 +23,16 @@ import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.JacksonJsonStateCodec;
-import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.timetravel.TimeTravelModels.ActivateBranchResponse;
 import com.athena.graph.timetravel.TimeTravelModels.BranchMessageItem;
 import com.athena.graph.timetravel.TimeTravelModels.BranchMessagesResponse;
-import com.athena.graph.timetravel.TimeTravelModels.BranchSummary;
 import com.athena.graph.timetravel.TimeTravelModels.BranchTreeResponse;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
-import com.athena.graph.timetravel.TimeTravelModels.SiblingBranchRef;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +54,7 @@ public class TimeTravelService {
     private final com.athena.graph.checkpoint.mapper.GraphVersionMapper graphVersionMapper;
     private final GraphVersionBindingResolver graphVersionBindingResolver;
     private final GraphVersionCompatibilityChecker graphVersionCompatibilityChecker;
+    private final BranchQueryHandler queryHandler;
 
     public TimeTravelService(
             ThreadMapper threadMapper,
@@ -104,6 +100,7 @@ public class TimeTravelService {
         this.graphVersionBindingResolver = graphVersionBindingResolver;
         this.graphVersionCompatibilityChecker = graphVersionCompatibilityChecker;
         this.clock = clock;
+        this.queryHandler = new BranchQueryHandler(threadBranchMapper, messageViewMapper);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -387,13 +384,7 @@ public class TimeTravelService {
 
     public BranchTreeResponse listBranches(String threadId, String actorId, boolean isSuperAdmin) {
         ThreadEntity thread = requireVisibleThread(threadId, actorId, isSuperAdmin);
-        List<ThreadBranchEntity> rows = threadBranchMapper.listByThreadId(thread.getId());
-        String activeId = thread.getActiveBranchId();
-        String defaultVersionId = thread.getDefaultGraphVersionId();
-        List<BranchSummary> summaries = rows.stream()
-                .map(row -> BranchSummary.fromEntity(row, activeId, defaultVersionId))
-                .toList();
-        return new BranchTreeResponse(thread.getId(), activeId, summaries);
+        return queryHandler.listBranches(thread);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -420,70 +411,12 @@ public class TimeTravelService {
     public BranchMessagesResponse listBranchMessages(
             String threadId, String branchId, String actorId, boolean isSuperAdmin) {
         ThreadEntity thread = requireVisibleThread(threadId, actorId, isSuperAdmin);
-        String effectiveBranchId = branchId == null || branchId.isBlank()
-                ? thread.getActiveBranchId()
-                : branchId;
-        ThreadBranchEntity branch = threadBranchMapper.selectByIdAndThread(effectiveBranchId, thread.getId());
-        if (branch == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "branch_not_found");
-        }
-        List<BranchMessageItem> messages = loadBranchMessagesWithSiblings(
-                thread.getId(), branch.getId(), thread.getActiveBranchId());
-        return new BranchMessagesResponse(
-                thread.getId(),
-                branch.getId(),
-                thread.getActiveBranchId(),
-                messages);
+        return queryHandler.listBranchMessages(thread, branchId);
     }
 
     public List<BranchMessageItem> loadBranchMessagesWithSiblings(
             String threadId, String branchId, String activeBranchId) {
-        List<ConversationMessageViewEntity> messages =
-                messageViewMapper.listAncestorChainMessages(threadId, branchId);
-        List<ThreadBranchEntity> allBranches = threadBranchMapper.listByThreadId(threadId);
-        Map<String, List<ThreadBranchEntity>> forksByBaseCkpt = new HashMap<>();
-        for (ThreadBranchEntity b : allBranches) {
-            if (b.getForkCheckpointId() != null && b.getStatus() == ThreadBranchStatus.ACTIVE) {
-                forksByBaseCkpt.computeIfAbsent(b.getForkCheckpointId(), k -> new ArrayList<>()).add(b);
-            }
-        }
-        List<BranchMessageItem> result = new ArrayList<>(messages.size());
-        for (ConversationMessageViewEntity msg : messages) {
-            List<ThreadBranchEntity> forks = forksByBaseCkpt.getOrDefault(msg.getCheckpointId(), List.of());
-            List<SiblingBranchRef> siblings = List.of();
-            if (!forks.isEmpty()) {
-                siblings = new ArrayList<>(forks.size() + 1);
-                String originBranchId = msg.getBranchId();
-                boolean originIncluded = false;
-                for (ThreadBranchEntity f : forks) {
-                    if (f.getId().equals(originBranchId)) {
-                        originIncluded = true;
-                    }
-                    siblings.add(new SiblingBranchRef(
-                            f.getId(),
-                            f.getName(),
-                            f.getForkReason() == null ? ForkReason.ROOT.value() : f.getForkReason(),
-                            f.getId().equals(activeBranchId),
-                            f.getHeadCheckpointId()));
-                }
-                if (!originIncluded) {
-                    ThreadBranchEntity origin = allBranches.stream()
-                            .filter(b -> b.getId().equals(originBranchId))
-                            .findFirst()
-                            .orElse(null);
-                    if (origin != null) {
-                        siblings.add(0, new SiblingBranchRef(
-                                origin.getId(),
-                                origin.getName(),
-                                origin.getForkReason() == null ? ForkReason.ROOT.value() : origin.getForkReason(),
-                                origin.getId().equals(activeBranchId),
-                                origin.getHeadCheckpointId()));
-                    }
-                }
-            }
-            result.add(BranchMessageItem.fromEntity(msg, siblings));
-        }
-        return result;
+        return queryHandler.loadBranchMessagesWithSiblings(threadId, branchId, activeBranchId);
     }
 
     private CheckpointEntity createPatchCheckpoint(

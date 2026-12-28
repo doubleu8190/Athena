@@ -316,6 +316,7 @@ throw new DomainException(HttpStatus.CONFLICT, "mcp_server_name_conflict", "name
 ### 7.1 无 Mock 集成测试边界
 
 - **`[强制门禁]` 禁用 Mock 框架与动态代理**：全仓测试代码禁止依赖 `org.mockito`、`okhttp3.mockwebserver` 与 `java.lang.reflect.Proxy`。由 `TestStrategyGuardrailTest.no_new_mock_frameworks_in_tests` 校验，当前基线 [legacy-mock-tests-baseline.txt](file:///Users/udouble/Documents/code/Athena_Java/backend/src/test/resources/architecture/legacy-mock-tests-baseline.txt) 为空。
+- **`[评审红线]` 禁止为方便测试编写或改动正式代码**：生产代码中禁止新增仅供测试使用的构造器、方法、配置开关或分支判断，禁止为测试放宽正式类与成员的访问修饰符；测试须通过正式接口、标准配置边界及既定协议桩完成验证。
 - **`[评审红线]` 内部依赖走真实实现**：PostgreSQL（隔离 Schema + Flyway 迁移）、Redis、MinIO、Qdrant 以及模块间 Service / Mapper 必须使用真实依赖执行集成测试。
 - **`[推荐实践]` 外部 HTTP 与回调替身边界**：
   - 无法在本地部署的外部第三方 HTTP API（OpenAI/Anthropic/飞书/OCR 等）允许使用本地 JDK `com.sun.net.httpserver.HttpServer` 协议桩验证请求格式、流式解析、超时与错误分支。

@@ -1,6 +1,6 @@
 package com.athena.run.worker;
 
-import com.athena.graph.context.CompactionPolicy;
+import com.athena.conversation.context.CompactionPolicy;
 import com.athena.llm.enums.ReasoningEffort;
 import com.athena.tool.runtime.ToolOptions;
 import java.util.Set;

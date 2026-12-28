@@ -11,16 +11,16 @@ import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.snapshot.EvalSnapshotMaterializer;
 import com.athena.eval.snapshot.EvalSnapshotModels.MaterializedCheckpoint;
+import com.athena.graph.api.WorkflowCommandFacade;
+import com.athena.graph.api.WorkflowQueryFacade;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
-import com.athena.graph.checkpoint.mapper.CheckpointMapper;
-import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
-import com.athena.graph.scheduler.GraphRunScheduler;
+import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
@@ -68,8 +68,8 @@ public class EvalForkReplayExecutor {
     private final EvalSnapshotMaterializer materializer;
     private final EvalGraphCompatibilityValidator compatibilityValidator;
     private final TimeTravelService timeTravelService;
-    private final GraphRunMapper graphRunMapper;
-    private final CheckpointMapper checkpointMapper;
+    private final WorkflowQueryFacade workflowQueryFacade;
+    private final WorkflowCommandFacade workflowCommandFacade;
     private final RunStepMetricMapper stepMetricMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final EvalInterruptHandler interrupts;
@@ -82,8 +82,8 @@ public class EvalForkReplayExecutor {
             EvalSnapshotMaterializer materializer,
             EvalGraphCompatibilityValidator compatibilityValidator,
             TimeTravelService timeTravelService,
-            GraphRunMapper graphRunMapper,
-            CheckpointMapper checkpointMapper,
+            WorkflowQueryFacade workflowQueryFacade,
+            WorkflowCommandFacade workflowCommandFacade,
             RunStepMetricMapper stepMetricMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             GraphRunScheduler graphRunScheduler,
@@ -93,8 +93,8 @@ public class EvalForkReplayExecutor {
         this.materializer = materializer;
         this.compatibilityValidator = compatibilityValidator;
         this.timeTravelService = timeTravelService;
-        this.graphRunMapper = graphRunMapper;
-        this.checkpointMapper = checkpointMapper;
+        this.workflowQueryFacade = workflowQueryFacade;
+        this.workflowCommandFacade = workflowCommandFacade;
         this.stepMetricMapper = stepMetricMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
         this.runExecutor = graphRunScheduler != null ? graphRunScheduler::executeClaimedRun : null;
@@ -303,14 +303,15 @@ public class EvalForkReplayExecutor {
         int maxIterations = 20;
         for (int i = 0; i < maxIterations; i++) {
             if (clock.instant().isAfter(deadline)) {
-                return graphRunMapper.selectById(runId);
+                return workflowQueryFacade.findRun(runId).orElse(null);
             }
-            GraphRunEntity claimed = graphRunMapper.claimRunById(
-                    runId, "eval-fork-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds));
+            GraphRunEntity claimed = workflowCommandFacade.claimRunById(
+                    runId, "eval-fork-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds))
+                    .orElse(null);
             if (claimed != null && runExecutor != null) {
                 runExecutor.execute(claimed, runtimeOptions);
             }
-            GraphRunEntity current = graphRunMapper.selectById(runId);
+            GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
                 return current;
             }
@@ -318,14 +319,14 @@ public class EvalForkReplayExecutor {
                 return current;
             }
         }
-        return graphRunMapper.selectById(runId);
+        return workflowQueryFacade.findRun(runId).orElse(null);
     }
 
     private String resolveLatestHeadCheckpoint(String runId, String fallback) {
         if (runId == null) {
             return fallback;
         }
-        List<CheckpointEntity> list = checkpointMapper.listByRunId(runId);
+        List<CheckpointEntity> list = workflowQueryFacade.listCheckpointsByRunId(runId);
         if (list == null || list.isEmpty()) {
             return fallback;
         }

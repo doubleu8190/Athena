@@ -10,6 +10,7 @@ import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
+import com.athena.graph.core.SubgraphLookup;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.graph.declarative.CelExpressionEngine;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
@@ -76,11 +77,10 @@ public final class SubgraphNodeExecutor {
             NodeStateView parentState,
             NodeContext ctx,
             CelExpressionEngine celEngine) {
-        NodeExecutionServices services = NodeExecutionServices.current()
+        SubgraphLookup lookup = ctx.extension(SubgraphLookup.class)
                 .orElseThrow(() -> new GraphExecutionException(
-                        "SUBGRAPH_SERVICES_UNBOUND", "NodeExecutionServices 未绑定"));
-        CompiledGraph childGraph = services.subgraphResolver()
-                .apply(targetRef)
+                        "SUBGRAPH_SERVICES_UNBOUND", "SubgraphLookup 未绑定"));
+        CompiledGraph childGraph = lookup.resolve(targetRef)
                 .orElseThrow(() -> new GraphExecutionException(
                         "SUBGRAPH_NOT_FOUND", "未找到子图版本: " + targetRef));
         Map<String, Object> childInput = new LinkedHashMap<>();

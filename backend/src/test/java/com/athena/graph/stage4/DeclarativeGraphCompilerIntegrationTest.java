@@ -16,6 +16,8 @@ import com.athena.graph.declarative.GraphSpecModels.EdgeSpec;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.graph.declarative.GraphSpecModels.PolicySpec;
+import com.athena.conversation.nodes.ContextCompactNodeHandlerProvider;
+import com.athena.conversation.nodes.LlmNodeHandlerProvider;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +29,10 @@ class DeclarativeGraphCompilerIntegrationTest {
 
     private final CelExpressionEngine celEngine = new CelExpressionEngine();
     private final DeclarativeGraphCompiler compiler =
-            new DeclarativeGraphCompiler(celEngine, new DeclarativeNodeActionRegistry());
+            new DeclarativeGraphCompiler(
+                    celEngine,
+                    new DeclarativeNodeActionRegistry(
+                            List.of(new LlmNodeHandlerProvider(), new ContextCompactNodeHandlerProvider())));
 
     @Test
     void validWorkflowCompilesWithDeterministicHash() {

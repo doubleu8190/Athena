@@ -7,10 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
-@Component
 public final class StateCodecRegistry {
 
     private final ConcurrentHashMap<String, StateCodec<?>> codecs = new ConcurrentHashMap<>();
@@ -21,7 +18,6 @@ public final class StateCodecRegistry {
         this(List.of());
     }
 
-    @Autowired(required = false)
     public StateCodecRegistry(List<StateUpcaster> initialUpcasters) {
         if (initialUpcasters != null) {
             initialUpcasters.forEach(this::registerUpcaster);

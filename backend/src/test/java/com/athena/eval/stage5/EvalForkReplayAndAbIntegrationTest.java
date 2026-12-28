@@ -24,6 +24,8 @@ import com.athena.eval.experiment.EvalExperimentModels.VariantSpec;
 import com.athena.eval.experiment.EvalExperimentService;
 import com.athena.eval.grader.EvalCelAssertionEngine;
 import com.athena.eval.grader.GraphTrialEvidenceCollector;
+import com.athena.graph.api.DefaultWorkflowCommandFacade;
+import com.athena.graph.api.DefaultWorkflowQueryFacade;
 import com.athena.eval.grader.RuleGraderEvaluator;
 import com.athena.eval.grader.TrajectoryAssertionGrader;
 import com.athena.eval.grader.TrialEvidence;
@@ -74,7 +76,7 @@ import com.athena.graph.declarative.CelExpressionEngine;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.projection.ConversationMessageViewMapper;
-import com.athena.graph.projection.PostgresCqrsProjector;
+import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.CancellationToken;
@@ -82,7 +84,7 @@ import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
-import com.athena.graph.runtime.GraphVersionResolver;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.timetravel.TimeTravelService;
@@ -156,7 +158,7 @@ class EvalForkReplayAndAbIntegrationTest {
             GraphVersionResolver resolver = new GraphVersionResolver(
                     ctx.mapper(GraphVersionMapper.class),
                     new CelExpressionEngine(),
-                    new DeclarativeNodeActionRegistry());
+                    new DeclarativeNodeActionRegistry(List.of()));
             resolver.registerCodeGraph(gV1);
             resolver.registerCodeGraph(gV2);
             resolver.registerCodeGraph(gBad);
@@ -332,8 +334,17 @@ class EvalForkReplayAndAbIntegrationTest {
                             ctx.mapper(ConversationMessageViewMapper.class),
                             ctx.mapper(GraphVersionMapper.class),
                             Clock.systemUTC()),
-                    ctx.mapper(GraphRunMapper.class),
-                    ctx.mapper(CheckpointMapper.class),
+                    new DefaultWorkflowQueryFacade(
+                            ctx.mapper(GraphRunMapper.class),
+                            ctx.mapper(CheckpointMapper.class),
+                            ctx.mapper(CheckpointBlobMapper.class),
+                            ctx.mapper(RunStepMetricMapper.class),
+                            ctx.mapper(InterruptTicketMapper.class),
+                            ctx.mapper(ConversationMessageViewMapper.class),
+                            ctx.mapper(ToolCallAuditMapper.class),
+                            null,
+                            null),
+                    new DefaultWorkflowCommandFacade(null, null, ctx.mapper(GraphRunMapper.class)),
                     ctx.mapper(RunStepMetricMapper.class),
                     ctx.mapper(ToolCallAuditMapper.class),
                     null,
@@ -373,12 +384,16 @@ class EvalForkReplayAndAbIntegrationTest {
                     });
 
             GraphTrialEvidenceCollector collector = new GraphTrialEvidenceCollector(
-                    ctx.mapper(ConversationMessageViewMapper.class),
-                    ctx.mapper(ToolCallAuditMapper.class),
-                    ctx.mapper(CheckpointMapper.class),
-                    ctx.mapper(CheckpointBlobMapper.class),
-                    ctx.mapper(RunStepMetricMapper.class),
-                    ctx.mapper(InterruptTicketMapper.class));
+                    new DefaultWorkflowQueryFacade(
+                            ctx.mapper(GraphRunMapper.class),
+                            ctx.mapper(CheckpointMapper.class),
+                            ctx.mapper(CheckpointBlobMapper.class),
+                            ctx.mapper(RunStepMetricMapper.class),
+                            ctx.mapper(InterruptTicketMapper.class),
+                            ctx.mapper(ConversationMessageViewMapper.class),
+                            ctx.mapper(ToolCallAuditMapper.class),
+                            null,
+                            null));
             RuleGraderEvaluator grader = new RuleGraderEvaluator(new TrajectoryAssertionGrader(new EvalCelAssertionEngine()));
 
             for (var variant : exp.variants()) {

@@ -27,12 +27,13 @@ import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.declarative.CelExpressionEngine;
-import com.athena.graph.declarative.SpringGraphReferenceLookup;
+import com.athena.run.graph.SpringGraphReferenceLookup;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
-import com.athena.graph.runtime.GraphVersionResolver;
-import com.athena.graph.scheduler.GraphRegistry;
+import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.runtime.GraphRegistry;
 import com.athena.graph.studio.BuiltInCodeGraphBootstrap;
 import com.athena.graph.studio.StudioGraphService;
+import com.athena.graph.studio.StudioResourceCatalogPort;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreateThreadRunCommand;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreatedThreadRun;
 import com.athena.graph.timetravel.ThreadRunCommandService.UpgradeBranchGraphVersionCommand;
@@ -56,7 +57,7 @@ class GraphVersionBindingAndUpgradeIntegrationTest {
             db.seedUser(userId);
 
             CelExpressionEngine celEngine = new CelExpressionEngine();
-            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry();
+            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry(List.of());
             SpringGraphReferenceLookup lookup = new SpringGraphReferenceLookup(
                     db.graphVersionMapper(), null, null, null, null, null);
             GraphVersionResolver resolver = new GraphVersionResolver(
@@ -183,7 +184,7 @@ class GraphVersionBindingAndUpgradeIntegrationTest {
             db.seedUser(userId);
 
             CelExpressionEngine celEngine = new CelExpressionEngine();
-            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry();
+            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry(List.of());
             SpringGraphReferenceLookup lookup = new SpringGraphReferenceLookup(
                     db.graphVersionMapper(), null, null, null, null, null);
             GraphVersionResolver resolver = new GraphVersionResolver(
@@ -421,9 +422,7 @@ class GraphVersionBindingAndUpgradeIntegrationTest {
                 nodeRegistry,
                 lookup,
                 resolver,
-                null,
-                null,
-                List.of());
+                StudioResourceCatalogPort.EMPTY);
     }
 
     private static Map<String, Object> createAndPublish(

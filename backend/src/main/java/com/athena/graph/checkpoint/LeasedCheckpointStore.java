@@ -17,8 +17,7 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
-import com.athena.graph.interrupt.InterruptRoutingResolver;
-import com.athena.graph.interrupt.ResolvedInterruptRoute;
+import com.athena.graph.checkpoint.model.ResolvedInterruptRoute;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
@@ -59,9 +58,9 @@ public class LeasedCheckpointStore implements Checkpointer {
     private final InterruptTicketMapper interruptTicketMapper;
     private final TransactionTemplate transactionTemplate;
     private final StateCodecRegistry codecRegistry;
-    private final CqrsProjectionHook projectionHook;
+    private final List<CheckpointCommitListener> commitListeners;
     private final ThreadMapper threadMapper;
-    private final InterruptRoutingResolver routingResolver;
+    private final InterruptRoutingPort routingResolver;
 
     @Autowired
     public LeasedCheckpointStore(
@@ -73,9 +72,9 @@ public class LeasedCheckpointStore implements Checkpointer {
             InterruptTicketMapper interruptTicketMapper,
             TransactionTemplate transactionTemplate,
             StateCodecRegistry codecRegistry,
-            CqrsProjectionHook projectionHook,
+            List<CheckpointCommitListener> commitListeners,
             ThreadMapper threadMapper,
-            InterruptRoutingResolver routingResolver) {
+            InterruptRoutingPort routingResolver) {
         this.graphRunMapper = graphRunMapper;
         this.threadBranchMapper = threadBranchMapper;
         this.checkpointMapper = checkpointMapper;
@@ -84,9 +83,52 @@ public class LeasedCheckpointStore implements Checkpointer {
         this.interruptTicketMapper = interruptTicketMapper;
         this.transactionTemplate = transactionTemplate;
         this.codecRegistry = codecRegistry != null ? codecRegistry : new StateCodecRegistry();
-        this.projectionHook = projectionHook != null ? projectionHook : CqrsProjectionHook.NOOP;
+        this.commitListeners = commitListeners == null ? List.of() : List.copyOf(commitListeners);
         this.threadMapper = threadMapper;
         this.routingResolver = routingResolver;
+    }
+
+    public LeasedCheckpointStore(
+            GraphRunMapper graphRunMapper,
+            ThreadBranchMapper threadBranchMapper,
+            CheckpointMapper checkpointMapper,
+            CheckpointBlobMapper checkpointBlobMapper,
+            CheckpointWriteMapper checkpointWriteMapper,
+            InterruptTicketMapper interruptTicketMapper,
+            TransactionTemplate transactionTemplate,
+            StateCodecRegistry codecRegistry,
+            CqrsProjectionHook projectionHook,
+            ThreadMapper threadMapper,
+            InterruptRoutingPort routingResolver) {
+        this(
+                graphRunMapper,
+                threadBranchMapper,
+                checkpointMapper,
+                checkpointBlobMapper,
+                checkpointWriteMapper,
+                interruptTicketMapper,
+                transactionTemplate,
+                codecRegistry,
+                toListeners(projectionHook),
+                threadMapper,
+                routingResolver);
+    }
+
+    private static List<CheckpointCommitListener> toListeners(CqrsProjectionHook hook) {
+        if (hook == null) {
+            return List.of();
+        }
+        return List.of(new CheckpointCommitListener() {
+            @Override
+            public void onSuperstepCommitted(ExecutionRuntimeContext ctx, SuperstepCommitRequest request) {
+                hook.projectSuperstep(ctx, request);
+            }
+
+            @Override
+            public void onInterruptCommitted(ExecutionRuntimeContext ctx, InterruptCommitRequest request) {
+                hook.projectInterrupt(ctx, request);
+            }
+        });
     }
 
     @Override
@@ -134,7 +176,9 @@ public class LeasedCheckpointStore implements Checkpointer {
 
                     insertCheckpointRow(
                             CheckpointRowSpec.forSuperstep(request, ctx.runId(), effectiveVersions));
-                    projectionHook.projectSuperstep(ctx, request);
+                    for (CheckpointCommitListener listener : commitListeners) {
+                        listener.onSuperstepCommitted(ctx, request);
+                    }
 
                     if (GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
                         graphRunMapper.updateHeadCheckpointFenced(
@@ -164,7 +208,9 @@ public class LeasedCheckpointStore implements Checkpointer {
 
                     insertCheckpointRow(
                             CheckpointRowSpec.forInterrupt(request, ctx.runId(), effectiveVersions));
-                    projectionHook.projectInterrupt(ctx, request);
+                    for (CheckpointCommitListener listener : commitListeners) {
+                        listener.onInterruptCommitted(ctx, request);
+                    }
 
                     if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
                         return;

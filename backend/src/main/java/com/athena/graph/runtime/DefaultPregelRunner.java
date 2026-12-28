@@ -7,9 +7,8 @@ import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.LoadedCheckpoint;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
-import com.athena.graph.context.CanonicalHistoryChannel;
-import com.athena.graph.context.CanonicalHistoryEntry;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.graph.core.AfterCommitExecutor;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
@@ -21,40 +20,41 @@ import com.athena.graph.middleware.NodeStepMetricRecord;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.middleware.ToolAuditRecord;
 import com.athena.common.store.GraphStore;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-@Component
 public class DefaultPregelRunner implements PregelRunner {
 
     private final SuperstepTaskExecutor taskExecutor;
+    private final AfterCommitExecutor afterCommitExecutor;
 
-    @Autowired
     public DefaultPregelRunner(GraphWorkerProperties properties) {
-        this(properties, NodeInterceptorChain.defaults());
+        this(properties, NodeInterceptorChain.defaults(), AfterCommitExecutor.IMMEDIATE);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties, List<NodeInterceptor> interceptors) {
-        this(properties, new NodeInterceptorChain(interceptors));
+        this(properties, new NodeInterceptorChain(interceptors), AfterCommitExecutor.IMMEDIATE);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties, NodeInterceptorChain interceptorChain) {
+        this(properties, interceptorChain, AfterCommitExecutor.IMMEDIATE);
+    }
+
+    public DefaultPregelRunner(
+            GraphWorkerProperties properties,
+            NodeInterceptorChain interceptorChain,
+            AfterCommitExecutor afterCommitExecutor) {
         long graceMillis = properties != null
                 ? properties.interruptGraceMillis()
                 : GraphWorkerProperties.defaults().interruptGraceMillis();
         this.taskExecutor = new SuperstepTaskExecutor(this, graceMillis, interceptorChain);
+        this.afterCommitExecutor = afterCommitExecutor != null
+                ? afterCommitExecutor
+                : AfterCommitExecutor.IMMEDIATE;
     }
 
     @Override
@@ -156,8 +156,6 @@ public class DefaultPregelRunner implements PregelRunner {
 
             ChannelReducerEngine.ReductionResult reduction = ChannelReducerEngine.reduce(
                     graph, currentValues, currentVersions, currentSeen, outputs);
-            List<CanonicalHistoryEntry> newProjected = extractNewProjectedMessages(
-                    currentValues, reduction.channelValues());
             StepSnapshot snapshot = new StepSnapshot(
                     targetCheckpointId,
                     superstep,
@@ -171,7 +169,7 @@ public class DefaultPregelRunner implements PregelRunner {
                 return commitInterruptAndReturn(stepCtx, snapshot, tasks, outputs, reduction);
             }
 
-            commitStepAndNotify(stepCtx, snapshot, tasks.size(), reduction, newProjected);
+            commitStepAndNotify(stepCtx, snapshot, tasks.size(), reduction);
 
             currentValues = reduction.channelValues();
             currentVersions = reduction.channelVersions();
@@ -276,8 +274,7 @@ public class DefaultPregelRunner implements PregelRunner {
             SuperstepContext stepCtx,
             StepSnapshot snapshot,
             int taskCount,
-            ChannelReducerEngine.ReductionResult reduction,
-            List<CanonicalHistoryEntry> newProjected) {
+            ChannelReducerEngine.ReductionResult reduction) {
         CompiledGraph graph = stepCtx.graph();
         ExecutionRuntimeContext ctx = stepCtx.runtime();
         StepTelemetryCollector collector = ctx.telemetryCollector();
@@ -308,7 +305,8 @@ public class DefaultPregelRunner implements PregelRunner {
                         metadata,
                         metrics,
                         audits,
-                        newProjected));
+                        List.of(),
+                        snapshot.values()));
         emitAfterCommit(
                 ctx,
                 StreamMode.UPDATES,
@@ -392,17 +390,8 @@ public class DefaultPregelRunner implements PregelRunner {
             int superstep,
             String nodeId,
             Map<String, Object> payload) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            ctx.streamSink().emit(mode, event, checkpointNs, superstep, nodeId, payload);
-                        }
-                    });
-            return;
-        }
-        ctx.streamSink().emit(mode, event, checkpointNs, superstep, nodeId, payload);
+        afterCommitExecutor.executeAfterCommit(
+                () -> ctx.streamSink().emit(mode, event, checkpointNs, superstep, nodeId, payload));
     }
 
     private List<ScheduledTask> planNextTasks(SuperstepContext stepCtx, StepPlanningInput input) {
@@ -437,35 +426,11 @@ public class DefaultPregelRunner implements PregelRunner {
         return SuperstepPlanner.planContinuation(graph, checkpointNs, currentCheckpoint, superstep);
     }
 
-    private List<CanonicalHistoryEntry> extractNewProjectedMessages(
-            Map<String, Object> before, Map<String, Object> after) {
-        Object afterRaw = after.get(CanonicalHistoryChannel.DEFAULT_NAME);
-        if (!(afterRaw instanceof List<?> afterList) || afterList.isEmpty()) {
-            return List.of();
-        }
-        Set<Long> beforeSeqs = new HashSet<>();
-        Object beforeRaw = before.get(CanonicalHistoryChannel.DEFAULT_NAME);
-        if (beforeRaw instanceof List<?> beforeList) {
-            for (Object item : beforeList) {
-                if (item instanceof CanonicalHistoryEntry entry) {
-                    beforeSeqs.add(entry.seq());
-                }
-            }
-        }
-        List<CanonicalHistoryEntry> added = new ArrayList<>();
-        for (Object item : afterList) {
-            if (item instanceof CanonicalHistoryEntry entry && !beforeSeqs.contains(entry.seq())) {
-                added.add(entry);
-            }
-        }
-        return added;
-    }
-
     private LoadedCheckpoint buildCommittedCheckpoint(
             ExecutionRuntimeContext ctx,
             String checkpointNs,
             String targetCheckpointId,
-            @Nullable LoadedCheckpoint previous,
+            LoadedCheckpoint previous,
             CompiledGraph graph,
             int superstep,
             ChannelReducerEngine.ReductionResult reduction) {
@@ -494,8 +459,7 @@ public class DefaultPregelRunner implements PregelRunner {
                 () -> checkpointer.loadLatestCheckpoint(graph, trigger.threadId(), checkpointNs).orElse(null));
     }
 
-    @Nullable
-    private static String checkpointIdOf(@Nullable LoadedCheckpoint checkpoint) {
+    private static String checkpointIdOf(LoadedCheckpoint checkpoint) {
         return checkpoint == null ? null : checkpoint.checkpointId();
     }
 
@@ -551,11 +515,11 @@ public class DefaultPregelRunner implements PregelRunner {
             Map<String, Object> values,
             Map<String, Long> versions,
             Map<String, Map<String, Long>> versionsSeen,
-            @Nullable LoadedCheckpoint currentCheckpoint) {
+            LoadedCheckpoint currentCheckpoint) {
     }
 
     private record StepPlanningInput(
-            @Nullable LoadedCheckpoint currentCheckpoint,
+            LoadedCheckpoint currentCheckpoint,
             int superstep,
             int executedSteps,
             RunTrigger trigger) {

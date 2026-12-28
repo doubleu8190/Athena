@@ -1,6 +1,5 @@
 package com.athena.graph.checkpoint.model;
 
-import com.athena.graph.context.CanonicalHistoryEntry;
 import com.athena.graph.middleware.NodeStepMetricRecord;
 import com.athena.graph.middleware.ToolAuditRecord;
 import java.util.List;
@@ -24,7 +23,7 @@ public record InterruptCommitRequest(
                 List<BubbledInterrupt> interrupts,
                 List<NodeStepMetricRecord> stepMetrics,
                 List<ToolAuditRecord> toolAudits,
-                List<CanonicalHistoryEntry> projectedMessages) {
+                List<?> projectedMessages) {
 
         public InterruptCommitRequest {
                 stepMetrics = stepMetrics == null ? List.of() : List.copyOf(stepMetrics);

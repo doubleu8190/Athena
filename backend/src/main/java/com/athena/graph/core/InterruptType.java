@@ -1,6 +1,5 @@
 package com.athena.graph.core;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
@@ -11,7 +10,6 @@ public enum InterruptType {
     HUMAN_TASK("HUMAN_TASK"),
     UNKNOWN_SIDE_EFFECT_CONFIRM("UNKNOWN_SIDE_EFFECT_CONFIRM");
 
-    @EnumValue
     private final String value;
 
     InterruptType(String value) {

@@ -1,4 +1,4 @@
-package com.athena.graph.context;
+package com.athena.conversation.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

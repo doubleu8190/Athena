@@ -12,19 +12,22 @@ import com.athena.graph.GraphPostgresTestSupport;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.declarative.CelExpressionEngine;
-import com.athena.graph.declarative.SpringGraphReferenceLookup;
+import com.athena.run.graph.SpringGraphReferenceLookup;
+import com.athena.conversation.nodes.ContextCompactNodeHandlerProvider;
+import com.athena.conversation.nodes.LlmNodeHandlerProvider;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
-import com.athena.graph.runtime.GraphVersionResolver;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.studio.StudioDebugService;
 import com.athena.graph.studio.StudioGraphService;
+import com.athena.graph.studio.StudioResourceCatalogPort;
 import com.athena.graph.timetravel.TimeTravelService;
 import com.athena.run.service.RunStreamService;
 import com.athena.web.DomainException;
@@ -58,7 +61,8 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
             db.seedUser(userId);
 
             CelExpressionEngine celEngine = new CelExpressionEngine();
-            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry();
+            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry(
+                    List.of(new LlmNodeHandlerProvider(), new ContextCompactNodeHandlerProvider()));
             SpringGraphReferenceLookup lookup = new SpringGraphReferenceLookup(
                     db.graphVersionMapper(), null, null, null, null, null);
             GraphVersionResolver graphVersionResolver = new GraphVersionResolver(
@@ -73,9 +77,7 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                     nodeRegistry,
                     lookup,
                     graphVersionResolver,
-                    null,
-                    null,
-                    List.of());
+                    StudioResourceCatalogPort.EMPTY);
             TimeTravelService timeTravelService = new TimeTravelService(
                     db.threadMapper(),
                     db.threadBranchMapper(),

@@ -1,9 +1,8 @@
 package com.athena.run.service;
 
+import com.athena.graph.api.WorkflowQueryFacade;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
-import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.projection.RunStepMetricEntity;
-import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
@@ -14,16 +13,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class RunReasoningService {
 
-    private final GraphRunMapper graphRunMapper;
-    private final RunStepMetricMapper stepMetricMapper;
+    private final WorkflowQueryFacade workflowQueryFacade;
     private final SessionAccessService sessionAccessService;
 
     public RunReasoningService(
-            GraphRunMapper graphRunMapper,
-            RunStepMetricMapper stepMetricMapper,
+            WorkflowQueryFacade workflowQueryFacade,
             SessionAccessService sessionAccessService) {
-        this.graphRunMapper = graphRunMapper;
-        this.stepMetricMapper = stepMetricMapper;
+        this.workflowQueryFacade = workflowQueryFacade;
         this.sessionAccessService = sessionAccessService;
     }
 
@@ -32,7 +28,7 @@ public class RunReasoningService {
         if (afterRound < 0 || limit < 1 || limit > 20) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_reasoning_query_invalid");
         }
-        GraphRunEntity run = graphRunMapper.selectById(runId);
+        GraphRunEntity run = workflowQueryFacade.findRun(runId).orElse(null);
         SessionEntity session = sessionAccessService.findById(sessionId);
         if (run == null
                 || !sessionId.equals(run.getSessionId())
@@ -42,7 +38,7 @@ public class RunReasoningService {
                 || !ownerId.equals(session.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        List<RunStepMetricEntity> fetched = stepMetricMapper.listReasoningRounds(runId, afterRound, limit + 1);
+        List<RunStepMetricEntity> fetched = workflowQueryFacade.listReasoningRounds(runId, afterRound, limit + 1);
         boolean hasMore = fetched.size() > limit;
         List<RunStepMetricEntity> page = hasMore ? fetched.subList(0, limit) : fetched;
         List<ReasoningRound> items = page.stream()

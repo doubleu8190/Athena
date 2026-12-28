@@ -2,7 +2,7 @@ package com.athena.eval.worker;
 
 import com.athena.eval.entity.EvalCheckpointSnapshotEntity;
 import com.athena.graph.core.CompiledGraph;
-import com.athena.graph.runtime.GraphVersionResolver;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.web.DomainException;
 import java.util.ArrayList;
 import java.util.List;

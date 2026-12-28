@@ -4,6 +4,8 @@ import dev.cel.common.CelAbstractSyntaxTree;
 import dev.cel.common.CelOptions;
 import dev.cel.common.CelValidationException;
 import dev.cel.common.ast.CelExpr;
+import dev.cel.common.types.CelKind;
+import dev.cel.common.types.CelType;
 import dev.cel.common.types.ListType;
 import dev.cel.common.types.MapType;
 import dev.cel.common.types.SimpleType;
@@ -34,7 +36,6 @@ public class CelExpressionEngine {
     public CelExpressionEngine() {
         MapType dynMap = MapType.create(SimpleType.STRING, SimpleType.DYN);
         CelOptions options = CelOptions.current()
-                .enableUnsignedLongs(false)
                 .maxParseRecursionDepth(MAX_PARSE_RECURSION_DEPTH)
                 .build();
         this.compiler = CelCompilerFactory.standardCelCompilerBuilder()
@@ -121,7 +122,7 @@ public class CelExpressionEngine {
         return MAX_RUNTIME_ITERATION_BUDGET;
     }
 
-    private CelValidationResult validateWithType(String expr, dev.cel.common.types.CelType expected, String typeName) {
+    private CelValidationResult validateWithType(String expr, CelType expected, String typeName) {
         if (expr == null || expr.isBlank()) {
             return CelValidationResult.error("表达式不能为空");
         }
@@ -142,9 +143,9 @@ public class CelExpressionEngine {
         }
     }
 
-    private boolean isCompatibleList(dev.cel.common.types.CelType expected, dev.cel.common.types.CelType actual) {
-        return expected.kind() == dev.cel.common.types.CelKind.LIST
-                && actual.kind() == dev.cel.common.types.CelKind.LIST;
+    private boolean isCompatibleList(CelType expected, CelType actual) {
+        return expected.kind() == CelKind.LIST
+                && actual.kind() == CelKind.LIST;
     }
 
     private CelRuntime.Program compileProgram(String expr) {

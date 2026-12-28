@@ -1,30 +1,20 @@
 package com.athena.eval.grader;
 
-import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
-import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
+import com.athena.graph.api.WorkflowQueryFacade;
+import com.athena.graph.api.WorkflowQueryFacade.CheckpointLocator;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
-import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
-import com.athena.graph.checkpoint.mapper.CheckpointMapper;
-import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
-import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.projection.ConversationMessageViewEntity;
-import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.MessagePart;
 import com.athena.graph.projection.RunStepMetricEntity;
-import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
-import com.athena.graph.projection.ToolCallAuditMapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,28 +25,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class GraphTrialEvidenceCollector {
 
-    private final ConversationMessageViewMapper messageViewMapper;
-    private final ToolCallAuditMapper toolCallAuditMapper;
-    private final CheckpointMapper checkpointMapper;
-    private final CheckpointBlobMapper checkpointBlobMapper;
-    private final RunStepMetricMapper stepMetricMapper;
-    private final InterruptTicketMapper interruptTicketMapper;
-    private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
+    private final WorkflowQueryFacade workflowQueryFacade;
 
     @Autowired
-    public GraphTrialEvidenceCollector(
-            ConversationMessageViewMapper messageViewMapper,
-            ToolCallAuditMapper toolCallAuditMapper,
-            CheckpointMapper checkpointMapper,
-            CheckpointBlobMapper checkpointBlobMapper,
-            RunStepMetricMapper stepMetricMapper,
-            InterruptTicketMapper interruptTicketMapper) {
-        this.messageViewMapper = messageViewMapper;
-        this.toolCallAuditMapper = toolCallAuditMapper;
-        this.checkpointMapper = checkpointMapper;
-        this.checkpointBlobMapper = checkpointBlobMapper;
-        this.stepMetricMapper = stepMetricMapper;
-        this.interruptTicketMapper = interruptTicketMapper;
+    public GraphTrialEvidenceCollector(WorkflowQueryFacade workflowQueryFacade) {
+        this.workflowQueryFacade = workflowQueryFacade;
     }
 
     public TrialEvidence collect(
@@ -67,7 +40,7 @@ public class GraphTrialEvidenceCollector {
         List<String> runIds = trial.getRunIds() == null ? List.of() : trial.getRunIds();
         List<ConversationMessageViewEntity> messages = sessionId == null
                 ? List.of()
-                : messageViewMapper.listBySessionOrdered(sessionId);
+                : workflowQueryFacade.listMessagesBySession(sessionId);
         List<ToolCallAuditEntity> toolCalls = collectToolCalls(sessionId, runIds);
         RunArtifacts artifacts = collectRunArtifacts(runIds);
         VisitedStats stats = computeVisitedStats(trial, artifacts.metrics());
@@ -126,9 +99,9 @@ public class GraphTrialEvidenceCollector {
             if (runId == null || runId.isBlank()) {
                 continue;
             }
-            checkpoints.addAll(checkpointMapper.listByRunId(runId));
-            metrics.addAll(stepMetricMapper.listByRunId(runId));
-            interrupts.addAll(interruptTicketMapper.selectByRunId(runId));
+            checkpoints.addAll(workflowQueryFacade.listCheckpointsByRunId(runId));
+            metrics.addAll(workflowQueryFacade.listStepMetricsByRunId(runId));
+            interrupts.addAll(workflowQueryFacade.listInterruptTicketsByRunId(runId));
         }
         return new RunArtifacts(checkpoints, metrics, interrupts);
     }
@@ -166,7 +139,7 @@ public class GraphTrialEvidenceCollector {
 
     private List<ToolCallAuditEntity> collectToolCalls(String sessionId, List<String> runIds) {
         if (sessionId != null) {
-            List<ToolCallAuditEntity> bySession = toolCallAuditMapper.listBySessionOrdered(sessionId);
+            List<ToolCallAuditEntity> bySession = workflowQueryFacade.listToolAuditsBySession(sessionId);
             if (bySession != null && !bySession.isEmpty()) {
                 return bySession;
             }
@@ -174,7 +147,7 @@ public class GraphTrialEvidenceCollector {
         List<ToolCallAuditEntity> byRun = new ArrayList<>();
         for (String runId : runIds) {
             if (runId != null && !runId.isBlank()) {
-                byRun.addAll(toolCallAuditMapper.listByRunId(runId));
+                byRun.addAll(workflowQueryFacade.listToolAuditsByRunId(runId));
             }
         }
         return byRun;
@@ -185,7 +158,9 @@ public class GraphTrialEvidenceCollector {
         CheckpointEntity head = null;
         String headId = trial.getHeadCheckpointId();
         if (headId != null && trial.getThreadId() != null) {
-            head = checkpointMapper.selectByKey(trial.getThreadId(), "", headId);
+            head = workflowQueryFacade
+                    .findCheckpoint(new CheckpointLocator(trial.getThreadId(), "", headId))
+                    .orElse(null);
         }
         if (head == null && !checkpoints.isEmpty()) {
             for (int i = checkpoints.size() - 1; i >= 0; i--) {
@@ -199,26 +174,11 @@ public class GraphTrialEvidenceCollector {
                 head = checkpoints.getLast();
             }
         }
-        if (head == null || head.getChannelVersions() == null || head.getChannelVersions().isEmpty()) {
+        if (head == null) {
             return Map.of();
         }
-        List<BlobKey> keys = head.getChannelVersions().entrySet().stream()
-                .map(e -> new BlobKey(e.getKey(), e.getValue()))
-                .toList();
-        List<CheckpointBlobEntity> blobs = checkpointBlobMapper.selectByKeys(
-                head.getThreadId(), head.getCheckpointNs(), keys);
-        Map<String, Object> state = new LinkedHashMap<>();
-        for (CheckpointBlobEntity blob : blobs) {
-            if (blob.getPayloadBytes() == null) {
-                continue;
-            }
-            try {
-                state.put(blob.getChannelName(), objectMapper.readValue(blob.getPayloadBytes(), Object.class));
-            } catch (IOException ignored) {
-                state.put(blob.getChannelName(), Map.of("codec", blob.getCodec()));
-            }
-        }
-        return state;
+        return workflowQueryFacade.loadCheckpointState(
+                new CheckpointLocator(head.getThreadId(), head.getCheckpointNs(), head.getCheckpointId()));
     }
 
     private static String extractLastAssistantReply(

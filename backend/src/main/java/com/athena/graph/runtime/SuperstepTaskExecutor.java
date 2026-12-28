@@ -22,13 +22,11 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.core.SubgraphNodeDefinition;
 import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.middleware.NodeInvocation;
-import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.common.store.GraphStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -40,7 +38,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import org.springframework.lang.Nullable;
 
 final class SuperstepTaskExecutor {
 
@@ -86,7 +83,6 @@ final class SuperstepTaskExecutor {
     }
 
     private record ScopeCoordination(
-            @Nullable NodeExecutionServices nodeServices,
             Map<String, TaskExecutionOutput> completedInScope,
             InterruptGraceController graceController,
             AtomicReference<Throwable> firstFailure,
@@ -223,13 +219,9 @@ final class SuperstepTaskExecutor {
         Map<String, TaskExecutionOutput> completedInScope = new ConcurrentHashMap<>();
         Duration scopeTimeout = resolveScopeTimeout(batchContext.graph(), pendingTasks, batchContext.inheritedPolicy());
         Thread ownerThread = Thread.currentThread();
-        NodeExecutionServices nodeServices = NodeExecutionServices.CURRENT.isBound()
-                ? NodeExecutionServices.CURRENT.get()
-                : null;
         InterruptGraceController graceController = new InterruptGraceController(
                 ownerThread, interruptGraceMillis, pendingTasks.size(), completedInScope);
         ScopeCoordination coordination = new ScopeCoordination(
-                nodeServices,
                 completedInScope,
                 graceController,
                 new AtomicReference<>(),
@@ -270,7 +262,7 @@ final class SuperstepTaskExecutor {
             ScopeCoordination coordination,
             ScheduledTask task) throws Exception {
         try {
-            return runWithScopedBindings(batchContext, coordination.nodeServices(), () -> {
+            return ExecutionRuntimeScope.callWith(batchContext.runtimeContext(), () -> {
                 TaskExecutionOutput output = executeSingleTask(batchContext, task);
                 coordination.completedInScope().put(task.taskId(), output);
                 if (!output.interrupts().isEmpty()) {
@@ -286,17 +278,6 @@ final class SuperstepTaskExecutor {
         } finally {
             coordination.remaining().countDown();
         }
-    }
-
-    private static TaskExecutionOutput runWithScopedBindings(
-            BatchExecutionContext batchContext,
-            @Nullable NodeExecutionServices nodeServices,
-            Callable<TaskExecutionOutput> action) throws Exception {
-        if (nodeServices != null) {
-            return ScopedValue.where(NodeExecutionServices.CURRENT, nodeServices)
-                    .call(() -> ExecutionRuntimeScope.callWith(batchContext.runtimeContext(), action));
-        }
-        return ExecutionRuntimeScope.callWith(batchContext.runtimeContext(), action);
     }
 
     private static void awaitTasksOrFailFast(
@@ -442,7 +423,8 @@ final class SuperstepTaskExecutor {
                 runtimeContext.storeAccessContext(),
                 runtimeContext.artifactStore(),
                 runtimeContext.telemetryCollector(),
-                runtimeContext.streamSink());
+                runtimeContext.streamSink(),
+                runtimeContext.nodeExtensions());
         NodeInvocation invocation = new NodeInvocation(
                 batchContext.graph(), actionNode, effectivePolicy, stateView, nodeContext);
         NodeOutcome outcome = nodeInterceptorChain.execute(invocation);

@@ -109,7 +109,7 @@ class ArchitectureGuardrailTest {
                 "com.athena.mcp.entity.McpToolEntity.inputSchema",
                 "com.athena.mcp.entity.McpToolEntity.outputSchema",
                 "com.athena.graph.checkpoint.entity.CheckpointWriteEntity.value",
-                "com.athena.graph.store.GraphStoreItemEntity.value",
+                "com.athena.memory.store.GraphStoreItemEntity.value",
                 "com.athena.graph.projection.ToolCallAuditEntity.proposedArguments",
                 "com.athena.graph.projection.ToolCallAuditEntity.approvedArguments",
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.payload",
@@ -124,7 +124,7 @@ class ArchitectureGuardrailTest {
                 "com.athena.graph.checkpoint.entity.GraphVersionEntity.uiLayout",
                 "com.athena.graph.checkpoint.entity.ThreadBranchEntity.metadata",
                 "com.athena.graph.projection.ConversationMessageViewEntity.metadata",
-                "com.athena.graph.store.GraphStoreItemEntity.metadata");
+                "com.athena.memory.store.GraphStoreItemEntity.metadata");
 
         JavaClasses classes =
                 new ClassFileImporter()
@@ -589,6 +589,178 @@ class ArchitectureGuardrailTest {
             }
             result.add(component);
         }
+    }
+
+    @Test
+    void graph_must_not_depend_on_extracted_business_domains() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.graph");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetPkg = dep.getTargetClass().getPackageName();
+                if (isPackageOrSubpackage(targetPkg, "com.athena.approval")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.conversation")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.llm")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.memory")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.run")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.sandbox")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.mcp")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.systemprompt")
+                        || isPackageOrSubpackage(targetPkg, "com.athena.tool")) {
+                    violations.add(origin.getName() + " -> " + dep.getTargetClass().getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "com.athena.graph 禁止直接依赖已迁出的业务域（approval、conversation、llm、memory、run、sandbox、mcp、systemprompt、tool）：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void graph_runtime_must_not_depend_on_conversation_context() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.graph.runtime");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetPkg = dep.getTargetClass().getPackageName();
+                if (isPackageOrSubpackage(targetPkg, "com.athena.conversation.context")) {
+                    violations.add(origin.getName() + " -> " + dep.getTargetClass().getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "com.athena.graph.runtime 禁止直接依赖 com.athena.conversation.context：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void graph_declarative_must_not_depend_on_business_packages() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.graph.declarative");
+
+        Set<String> forbidden = Set.of(
+                "com.athena.llm",
+                "com.athena.mcp",
+                "com.athena.systemprompt",
+                "com.athena.tool",
+                "com.athena.sandbox",
+                "com.athena.org",
+                "com.athena.memory",
+                "com.athena.approval",
+                "com.athena.run");
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetPkg = dep.getTargetClass().getPackageName();
+                for (String base : forbidden) {
+                    if (isPackageOrSubpackage(targetPkg, base)) {
+                        violations.add(origin.getName() + " -> " + dep.getTargetClass().getName());
+                        break;
+                    }
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "com.athena.graph.declarative 禁止直接依赖业务包：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void graph_nodes_must_not_use_scoped_value_or_thread_local() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.graph.nodes");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass clazz : classes) {
+            for (JavaField field : clazz.getFields()) {
+                String rawName = field.getRawType().getName();
+                if ("java.lang.ThreadLocal".equals(rawName)
+                        || "java.lang.ScopedValue".equals(rawName)) {
+                    violations.add(clazz.getName() + "." + field.getName() + " : " + rawName);
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "com.athena.graph.nodes 禁止声明 ThreadLocal 或 ScopedValue 字段：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void graph_core_and_runtime_must_be_framework_free() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.graph.core", "com.athena.graph.runtime");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetPkg = dep.getTargetClass().getPackageName();
+                if (isPackageOrSubpackage(targetPkg, "org.springframework")
+                        || isPackageOrSubpackage(targetPkg, "org.apache.ibatis")
+                        || isPackageOrSubpackage(targetPkg, "com.baomidou")) {
+                    violations.add(origin.getName() + " -> " + dep.getTargetClass().getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "com.athena.graph.core 与 com.athena.graph.runtime 禁止依赖 Spring/MyBatis/MyBatis-Plus：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void eval_grader_and_worker_must_not_depend_on_graph_mappers() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena.eval.grader", "com.athena.eval.worker");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String targetName = dep.getTargetClass().getName();
+                String targetPkg = dep.getTargetClass().getPackageName();
+                boolean isCheckpointMapper = isPackageOrSubpackage(targetPkg, "com.athena.graph.checkpoint.mapper");
+                boolean isEvidenceProjectionMapper =
+                        "com.athena.eval.grader.GraphTrialEvidenceCollector".equals(origin.getName())
+                                && isPackageOrSubpackage(targetPkg, "com.athena.graph.projection")
+                                && targetName.endsWith("Mapper");
+                if (isCheckpointMapper || isEvidenceProjectionMapper) {
+                    violations.add(origin.getName() + " -> " + targetName);
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "eval.grader 与 eval.worker 禁止直接依赖 graph.checkpoint.mapper（须经 Workflow Facade 访问）：\n"
+                        + String.join("\n", violations));
+    }
+
+    private static boolean isPackageOrSubpackage(String pkg, String basePkg) {
+        return basePkg.equals(pkg) || pkg.startsWith(basePkg + ".");
     }
 
     private static Set<String> loadBaseline(Path path) throws IOException {

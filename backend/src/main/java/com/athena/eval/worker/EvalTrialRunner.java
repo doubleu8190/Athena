@@ -27,14 +27,15 @@ import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalAuthHelper;
 import com.athena.eval.service.EvalRunService;
+import com.athena.graph.api.WorkflowCommandFacade;
+import com.athena.graph.api.WorkflowQueryFacade;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
-import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
-import com.athena.graph.scheduler.GraphRunScheduler;
+import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.message.model.MessageModels;
 import com.athena.org.service.UserLookupService;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
@@ -70,7 +71,8 @@ public class EvalTrialRunner {
     private final EvalRunService evalRunService;
     private final EvalGraderEngine graderEngine;
     private final EvalTrialFixtureManager fixtureManager;
-    private final GraphRunMapper graphRunMapper;
+    private final WorkflowQueryFacade workflowQueryFacade;
+    private final WorkflowCommandFacade workflowCommandFacade;
     private final ConversationMessageViewMapper messageViewMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final EvalProperties evalProperties;
@@ -91,7 +93,8 @@ public class EvalTrialRunner {
             EvalGraderEngine graderEngine,
             EvalTrialFixtureManager fixtureManager,
             RunService runService,
-            GraphRunMapper graphRunMapper,
+            WorkflowQueryFacade workflowQueryFacade,
+            WorkflowCommandFacade workflowCommandFacade,
             GraphRunScheduler graphRunScheduler,
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
@@ -108,7 +111,8 @@ public class EvalTrialRunner {
         this.graderEngine = graderEngine;
         this.fixtureManager = fixtureManager;
         this.runService = runService;
-        this.graphRunMapper = graphRunMapper;
+        this.workflowQueryFacade = workflowQueryFacade;
+        this.workflowCommandFacade = workflowCommandFacade;
         this.runExecutor = graphRunScheduler != null ? graphRunScheduler::executeClaimedRun : null;
         this.messageViewMapper = messageViewMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
@@ -164,7 +168,7 @@ public class EvalTrialRunner {
             log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
             markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs, clock.instant(), false);
         } finally {
-            graphRunMapper.terminateUnfinishedByEvalTrialId(trialId, "eval_trial_finished");
+            workflowCommandFacade.terminateUnfinishedByEvalTrialId(trialId, "eval_trial_finished");
             fixtureManager.cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
         }
@@ -426,14 +430,15 @@ public class EvalTrialRunner {
         int maxIterations = 20;
         for (int i = 0; i < maxIterations; i++) {
             if (clock.instant().isAfter(deadline)) {
-                return graphRunMapper.selectById(runId);
+                return workflowQueryFacade.findRun(runId).orElse(null);
             }
-            GraphRunEntity claimed = graphRunMapper.claimRunById(
-                    runId, "eval-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds));
+            GraphRunEntity claimed = workflowCommandFacade.claimRunById(
+                    runId, "eval-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds))
+                    .orElse(null);
             if (claimed != null && runExecutor != null) {
                 runExecutor.execute(claimed, runtimeOptions);
             }
-            GraphRunEntity current = graphRunMapper.selectById(runId);
+            GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
                 return current;
             }
@@ -442,7 +447,7 @@ public class EvalTrialRunner {
                 return current;
             }
         }
-        return graphRunMapper.selectById(runId);
+        return workflowQueryFacade.findRun(runId).orElse(null);
     }
 
     private RunExecutionOptions buildExecutionOptions(

@@ -5,10 +5,10 @@ import com.athena.eval.enums.EvalApprovalAction;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
+import com.athena.graph.api.WorkflowQueryFacade;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
-import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.core.InterruptType;
 import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
@@ -25,11 +25,11 @@ import org.springframework.stereotype.Component;
 class EvalInterruptHandler {
 
     private final RunService runs;
-    private final InterruptTicketMapper tickets;
+    private final WorkflowQueryFacade workflowQueryFacade;
 
-    EvalInterruptHandler(RunService runs, InterruptTicketMapper tickets) {
+    EvalInterruptHandler(RunService runs, WorkflowQueryFacade workflowQueryFacade) {
         this.runs = runs;
-        this.tickets = tickets;
+        this.workflowQueryFacade = workflowQueryFacade;
     }
 
     boolean resolve(
@@ -41,7 +41,7 @@ class EvalInterruptHandler {
             return false;
         }
         ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
-        List<InterruptTicketEntity> pending = tickets.selectPendingByRunId(run.getId());
+        List<InterruptTicketEntity> pending = workflowQueryFacade.listPendingInterruptTicketsByRunId(run.getId());
         if (pending.isEmpty()) {
             return false;
         }

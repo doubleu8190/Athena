@@ -1,5 +1,7 @@
 package com.athena.graph.topology;
 
+import com.athena.conversation.workflow.ConversationGraphFactory;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,15 +26,15 @@ import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
-import com.athena.graph.middleware.tool.ToolInterceptorChain;
-import com.athena.graph.middleware.tool.ToolInvocation;
-import com.athena.graph.middleware.tool.ToolInvocationResult;
+import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolInvocation;
+import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.CqrsProjectionHook;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
-import com.athena.graph.topology.ConversationGraphFactory.LlmTurnResponse;
+import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnResponse;
 import com.athena.llm.client.LlmToolCall;
 import com.athena.llm.client.LlmUsage;
 import java.time.Instant;

@@ -2,7 +2,7 @@ package com.athena.pubsub;
 
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.execution.ExecutionStopReason;
-import com.athena.graph.scheduler.GraphExecutionControlRegistry;
+import com.athena.run.scheduler.GraphExecutionControlRegistry;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.run.service.RunStreamProtocol;
 import java.nio.charset.StandardCharsets;

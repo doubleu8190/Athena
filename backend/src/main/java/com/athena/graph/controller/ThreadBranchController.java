@@ -1,7 +1,10 @@
 package com.athena.graph.controller;
 
+import com.athena.graph.api.WorkflowCommandFacade;
+import com.athena.graph.api.WorkflowCommandFacade.BranchLocator;
+import com.athena.graph.api.WorkflowCommandFacade.WorkflowActor;
+import com.athena.graph.api.WorkflowQueryFacade;
 import com.athena.graph.timetravel.ForkReason;
-import com.athena.graph.timetravel.ThreadRunCommandService;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreateThreadRunCommand;
 import com.athena.graph.timetravel.ThreadRunCommandService.CreatedThreadRun;
 import com.athena.graph.timetravel.ThreadRunCommandService.UpgradeBranchGraphVersionCommand;
@@ -11,7 +14,6 @@ import com.athena.graph.timetravel.TimeTravelModels.BranchMessagesResponse;
 import com.athena.graph.timetravel.TimeTravelModels.BranchTreeResponse;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
-import com.athena.graph.timetravel.TimeTravelService;
 import com.athena.security.enums.UserRole;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
@@ -33,14 +35,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/threads")
 public class ThreadBranchController {
 
-    private final TimeTravelService timeTravelService;
-    private final ThreadRunCommandService threadRunCommandService;
+    private final WorkflowQueryFacade queryFacade;
+    private final WorkflowCommandFacade commandFacade;
 
     public ThreadBranchController(
-            TimeTravelService timeTravelService,
-            ThreadRunCommandService threadRunCommandService) {
-        this.timeTravelService = timeTravelService;
-        this.threadRunCommandService = threadRunCommandService;
+            WorkflowQueryFacade queryFacade,
+            WorkflowCommandFacade commandFacade) {
+        this.queryFacade = queryFacade;
+        this.commandFacade = commandFacade;
     }
 
     public record ThreadForkHttpRequest(
@@ -101,8 +103,8 @@ public class ThreadBranchController {
             @PathVariable("session_id") String sessionId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        return threadRunCommandService.listBranchesBySession(
-                sessionId, ctx.user().id(), isSuperAdmin);
+        return queryFacade.listBranchesBySession(
+                sessionId, new WorkflowActor(ctx.user().id(), isSuperAdmin));
     }
 
     @GetMapping("/{thread_id}/branches")
@@ -111,7 +113,8 @@ public class ThreadBranchController {
             @PathVariable("thread_id") String threadId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        return timeTravelService.listBranches(threadId, ctx.user().id(), isSuperAdmin);
+        return queryFacade.listBranchesByThread(
+                threadId, new WorkflowActor(ctx.user().id(), isSuperAdmin));
     }
 
     @PostMapping("/{thread_id}/branches/{branch_id}/activate")
@@ -121,7 +124,9 @@ public class ThreadBranchController {
             @PathVariable("branch_id") String branchId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        return timeTravelService.activateBranch(threadId, branchId, ctx.user().id(), isSuperAdmin);
+        return commandFacade.activateBranch(
+                new BranchLocator(threadId, branchId),
+                new WorkflowActor(ctx.user().id(), isSuperAdmin));
     }
 
     @GetMapping("/{thread_id}/branches/{branch_id}/messages")
@@ -131,7 +136,9 @@ public class ThreadBranchController {
             @PathVariable("branch_id") String branchId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        return timeTravelService.listBranchMessages(threadId, branchId, ctx.user().id(), isSuperAdmin);
+        return queryFacade.listBranchMessages(
+                new BranchLocator(threadId, branchId),
+                new WorkflowActor(ctx.user().id(), isSuperAdmin));
     }
 
     @PostMapping("/{thread_id}/fork")
@@ -144,9 +151,8 @@ public class ThreadBranchController {
         ForkReason reason = ForkReason.fromValue(body.forkReason(), ForkReason.USER_RETRY);
         boolean resumeImmediately = body.resumeImmediately() == null || body.resumeImmediately();
         boolean activateBranch = body.activateBranch() == null || body.activateBranch();
-        ForkResult result = timeTravelService.forkAndResume(
-                ctx.user().id(),
-                isSuperAdmin,
+        ForkResult result = commandFacade.forkAndResume(
+                new WorkflowActor(ctx.user().id(), isSuperAdmin),
                 new ForkRequest(
                         threadId,
                         body.targetCheckpointId(),
@@ -174,7 +180,7 @@ public class ThreadBranchController {
             @RequestBody ThreadRunHttpRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        CreatedThreadRun created = threadRunCommandService.createQueuedUserRun(
+        CreatedThreadRun created = commandFacade.createQueuedUserRun(
                 new CreateThreadRunCommand(
                         threadId,
                         ctx.user().id(),
@@ -208,7 +214,7 @@ public class ThreadBranchController {
             @RequestBody UpgradeBranchGraphVersionHttpRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         boolean isSuperAdmin = ctx.user().role() == UserRole.SUPER_ADMIN;
-        UpgradeBranchGraphVersionResult result = threadRunCommandService.upgradeBranchGraphVersion(
+        UpgradeBranchGraphVersionResult result = commandFacade.upgradeBranchGraphVersion(
                 new UpgradeBranchGraphVersionCommand(
                         threadId,
                         branchId,

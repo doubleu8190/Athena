@@ -18,16 +18,16 @@ import com.athena.graph.checkpoint.model.BubbledInterrupt;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.LoadedCheckpoint;
 import com.athena.graph.checkpoint.model.NextFrontier;
-import com.athena.graph.context.CanonicalHistoryChannel;
-import com.athena.graph.context.CanonicalHistoryEntry;
-import com.athena.graph.context.CompactionPolicy;
-import com.athena.graph.context.ContextCompactionNode;
-import com.athena.graph.context.ContextEpisode;
-import com.athena.graph.context.ContextProjector;
-import com.athena.graph.context.EpisodeSummarizer;
-import com.athena.graph.context.WorkingContextView;
-import com.athena.graph.context.WorkingContextViewV1ToV2Upcaster;
-import com.athena.graph.context.WorkingStateLedger;
+import com.athena.conversation.context.CanonicalHistoryChannel;
+import com.athena.conversation.context.CanonicalHistoryEntry;
+import com.athena.conversation.context.CompactionPolicy;
+import com.athena.conversation.context.ContextCompactionNode;
+import com.athena.conversation.context.ContextEpisode;
+import com.athena.conversation.context.ContextProjector;
+import com.athena.conversation.context.EpisodeSummarizer;
+import com.athena.conversation.context.WorkingContextView;
+import com.athena.conversation.context.WorkingContextViewV1ToV2Upcaster;
+import com.athena.conversation.context.WorkingStateLedger;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.ToolAccessQuery;
@@ -57,16 +57,16 @@ import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.projection.ConversationMessageViewEntity;
-import com.athena.graph.projection.PostgresCqrsProjector;
+import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
-import com.athena.graph.scheduler.GraphRegistry;
-import com.athena.graph.store.PostgresGraphStore;
-import com.athena.graph.store.QdrantGraphStoreVectorIndex;
+import com.athena.graph.runtime.GraphRegistry;
+import com.athena.memory.store.PostgresGraphStore;
+import com.athena.memory.store.QdrantGraphStoreVectorIndex;
 import com.athena.common.store.StoreAccessContext;
 import com.athena.common.store.StoreItem;
 import com.athena.common.store.StoreSearchHit;
@@ -201,7 +201,7 @@ class StageCDAlignmentPgIntegrationTest {
                 () -> cel.evalAny("size(input.items)", Map.of(), hugeInput, Map.of()));
 
         DeclarativeGraphCompiler compiler = new DeclarativeGraphCompiler(
-                cel, new DeclarativeNodeActionRegistry());
+                cel, new DeclarativeNodeActionRegistry(List.of()));
         GraphSpec badEdgeSpec = new GraphSpec(
                 1,
                 "bad_cel_graph",

@@ -11,7 +11,7 @@ import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
 import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
-import com.athena.graph.scheduler.GraphRegistry;
+import com.athena.graph.runtime.GraphRegistry;
 import com.athena.graph.topology.BuiltInTopologies;
 import java.time.Instant;
 import java.util.ArrayList;

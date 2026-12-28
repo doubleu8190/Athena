@@ -25,14 +25,8 @@ import com.athena.graph.declarative.GraphSpecModels.GraphDiagnostic;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.nodes.StandardNodeCatalog;
-import com.athena.graph.runtime.GraphVersionResolver;
-import com.athena.llm.entity.LlmModelProfileVersionEntity;
-import com.athena.llm.mapper.LlmModelProfileVersionMapper;
-import com.athena.systemprompt.entity.SystemPromptVersionEntity;
-import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
-import com.athena.tool.runtime.ToolProvider;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -54,9 +48,7 @@ public class StudioGraphService {
     private final DeclarativeGraphCompiler compiler;
     private final GraphReferenceLookup referenceLookup;
     private final GraphVersionResolver graphVersionResolver;
-    private final LlmModelProfileVersionMapper modelProfileVersionMapper;
-    private final SystemPromptVersionMapper systemPromptVersionMapper;
-    private final List<ToolProvider> toolProviders;
+    private final StudioResourceCatalogPort resourceCatalogPort;
 
     @Autowired
     public StudioGraphService(
@@ -69,9 +61,7 @@ public class StudioGraphService {
             DeclarativeNodeActionRegistry nodeActionRegistry,
             GraphReferenceLookup referenceLookup,
             GraphVersionResolver graphVersionResolver,
-            LlmModelProfileVersionMapper modelProfileVersionMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            List<ToolProvider> toolProviders) {
+            StudioResourceCatalogPort resourceCatalogPort) {
         this.graphDefinitionMapper = graphDefinitionMapper;
         this.graphVersionMapper = graphVersionMapper;
         this.threadMapper = threadMapper;
@@ -80,9 +70,7 @@ public class StudioGraphService {
         this.compiler = new DeclarativeGraphCompiler(celEngine, nodeActionRegistry);
         this.referenceLookup = referenceLookup;
         this.graphVersionResolver = graphVersionResolver;
-        this.modelProfileVersionMapper = modelProfileVersionMapper;
-        this.systemPromptVersionMapper = systemPromptVersionMapper;
-        this.toolProviders = toolProviders;
+        this.resourceCatalogPort = resourceCatalogPort;
     }
 
     public Map<String, Object> getCatalog() {
@@ -101,51 +89,10 @@ public class StudioGraphService {
                     "active_version_id", def.getActiveVersionId()));
         }
         result.put("published_graphs", publishedGraphs);
-        result.put("model_profiles", loadModelProfileOptions());
-        result.put("prompt_versions", loadPromptVersionOptions());
-        result.put("tools", loadToolOptions());
+        result.put("model_profiles", resourceCatalogPort.listModelProfiles());
+        result.put("prompt_versions", resourceCatalogPort.listPromptVersions());
+        result.put("tools", resourceCatalogPort.listTools());
         return result;
-    }
-
-    private List<Map<String, Object>> loadModelProfileOptions() {
-        List<LlmModelProfileVersionEntity> profiles = modelProfileVersionMapper.selectList(
-                new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
-                        .isNull(LlmModelProfileVersionEntity::getDeletedAt)
-                        .eq(LlmModelProfileVersionEntity::getEnabled, true)
-                        .orderByAsc(LlmModelProfileVersionEntity::getId)
-                        .last("LIMIT 100"));
-        return profiles.stream()
-                .map(p -> Map.<String, Object>of(
-                        "id", p.getId(),
-                        "name", p.getName() == null ? p.getId() : p.getName(),
-                        "model", p.getModel() == null ? "" : p.getModel()))
-                .toList();
-    }
-
-    private List<Map<String, Object>> loadPromptVersionOptions() {
-        List<SystemPromptVersionEntity> prompts = systemPromptVersionMapper.selectList(
-                new LambdaQueryWrapper<SystemPromptVersionEntity>()
-                        .orderByDesc(SystemPromptVersionEntity::getCreatedAt)
-                        .last("LIMIT 100"));
-        return prompts.stream()
-                .map(p -> Map.<String, Object>of(
-                        "id", p.getId(),
-                        "kind", p.getKind() == null ? "" : p.getKind().name(),
-                        "created_at", p.getCreatedAt() == null ? "" : p.getCreatedAt().toString()))
-                .toList();
-    }
-
-    private List<Map<String, Object>> loadToolOptions() {
-        if (toolProviders.isEmpty()) {
-            return List.of();
-        }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (ToolProvider provider : toolProviders) {
-            out.add(Map.of(
-                    "provider", provider.getClass().getSimpleName(),
-                    "tool_kind", provider.getClass().getSimpleName()));
-        }
-        return out;
     }
 
     public Map<String, Object> listGraphs(String kind, String keyword, int limit, int offset) {

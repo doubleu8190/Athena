@@ -1,5 +1,7 @@
 package com.athena.graph.topology;
 
+import com.athena.conversation.workflow.ConversationGraphFactory;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,8 +18,8 @@ import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.ResolvedSubgraph;
-import com.athena.graph.middleware.tool.ToolInterceptorChain;
-import com.athena.graph.topology.ConversationGraphFactory.LlmTurnResponse;
+import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnResponse;
 import com.athena.llm.client.LlmToolCall;
 import com.athena.llm.client.LlmUsage;
 import java.time.Instant;

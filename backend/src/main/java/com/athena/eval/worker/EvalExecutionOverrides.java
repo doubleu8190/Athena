@@ -2,7 +2,7 @@ package com.athena.eval.worker;
 
 import com.athena.eval.model.EvalRunModels.CompactionPolicyOverride;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
-import com.athena.graph.context.CompactionPolicy;
+import com.athena.conversation.context.CompactionPolicy;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutionOptions.ModelOptions;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;

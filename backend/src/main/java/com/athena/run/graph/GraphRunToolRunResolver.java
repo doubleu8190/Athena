@@ -37,7 +37,6 @@ public class GraphRunToolRunResolver implements ToolRunResolver {
         return Optional.of(from(run, 0, Set.of(), null));
     }
 
-    @SuppressWarnings("unchecked")
     public static ToolRunView from(
             GraphRunEntity run,
             int depth,

@@ -5,6 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaField;
+import com.tngtech.archunit.core.domain.JavaFieldAccess;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
+import com.tngtech.archunit.core.domain.JavaWildcardType;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import java.io.IOException;
@@ -29,6 +36,10 @@ class ArchitectureGuardrailTest {
             Path.of("src/test/resources/architecture/legacy-cycle-edges-baseline.txt");
     private static final Path CROSS_MODULE_MAPPER_BASELINE_PATH =
             Path.of("src/test/resources/architecture/legacy-cross-module-mapper-baseline.txt");
+    private static final Path FULL_PROPERTIES_BASELINE_PATH =
+            Path.of("src/test/resources/architecture/legacy-full-properties-baseline.txt");
+    private static final Path CONTROLLER_ENTITY_BASELINE_PATH =
+            Path.of("src/test/resources/architecture/legacy-controller-entity-baseline.txt");
 
     @Test
     void no_new_top_level_package_cycles() throws IOException {
@@ -257,6 +268,227 @@ class ArchitectureGuardrailTest {
                                 + newEdges.size()
                                 + " 条），禁止绕过属主服务访问其他模块 Mapper：\n"
                                 + String.join("\n", newEdges));
+    }
+
+    @Test
+    void business_classes_must_not_inject_root_athena_properties() throws IOException {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        Set<String> actualUsers = new TreeSet<>();
+        for (JavaClass origin : classes) {
+            String pkg = origin.getPackageName();
+            if ("com.athena.config".equals(pkg)
+                    || pkg.startsWith("com.athena.config.")
+                    || "com.athena.AthenaApplication".equals(origin.getName())) {
+                continue;
+            }
+            boolean usesRootProperties = origin.getDirectDependenciesFromSelf().stream()
+                    .anyMatch(dep -> "com.athena.config.AthenaProperties"
+                            .equals(dep.getTargetClass().getName()));
+            if (usesRootProperties) {
+                actualUsers.add(origin.getName());
+            }
+        }
+
+        if (Boolean.getBoolean("architecture.updateBaseline")) {
+            Files.createDirectories(FULL_PROPERTIES_BASELINE_PATH.getParent());
+            Files.write(FULL_PROPERTIES_BASELINE_PATH, actualUsers, StandardCharsets.UTF_8);
+            return;
+        }
+
+        Set<String> baseline = loadBaseline(FULL_PROPERTIES_BASELINE_PATH);
+        Set<String> newUsers = new TreeSet<>(actualUsers);
+        newUsers.removeAll(baseline);
+
+        assertTrue(
+                newUsers.isEmpty(),
+                () ->
+                        "发现新增直接依赖根 AthenaProperties 的业务类（共 "
+                                + newUsers.size()
+                                + " 个），请改为注入最小配置切片 *Properties：\n"
+                                + String.join("\n", newUsers));
+    }
+
+    @Test
+    void no_field_injection() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            for (JavaField field : origin.getFields()) {
+                boolean hasFieldInjection = field.isAnnotatedWith(
+                                "org.springframework.beans.factory.annotation.Autowired")
+                        || field.isAnnotatedWith("jakarta.annotation.Resource")
+                        || field.isAnnotatedWith("javax.annotation.Resource");
+                if (hasFieldInjection) {
+                    violations.add(origin.getName() + "." + field.getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "禁止使用字段注入（@Autowired / @Resource），请改为构造器注入：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void controllers_must_not_depend_on_mappers() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            if (!isController(origin)) {
+                continue;
+            }
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                JavaClass target = dep.getTargetClass();
+                String targetPkg = target.getPackageName();
+                boolean isMapper = targetPkg.equals("mapper")
+                        || targetPkg.endsWith(".mapper")
+                        || targetPkg.contains(".mapper.")
+                        || target.isAnnotatedWith("org.apache.ibatis.annotations.Mapper");
+                if (isMapper) {
+                    violations.add(origin.getName() + " -> " + target.getName());
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "Controller 层禁止直接依赖 Mapper，请经由 Service 层访问数据：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void no_stdout_stderr_or_print_stack_trace() {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        List<String> violations = new ArrayList<>();
+        for (JavaClass origin : classes) {
+            String pkg = origin.getPackageName();
+            if ("com.athena.cli".equals(pkg) || pkg.startsWith("com.athena.cli.")) {
+                continue;
+            }
+            for (JavaFieldAccess access : origin.getFieldAccessesFromSelf()) {
+                String owner = access.getTargetOwner().getName();
+                String fieldName = access.getTarget().getName();
+                if ("java.lang.System".equals(owner)
+                        && ("out".equals(fieldName) || "err".equals(fieldName))) {
+                    violations.add(origin.getName() + " accesses System." + fieldName
+                            + " (line " + access.getLineNumber() + ")");
+                }
+            }
+            for (JavaMethodCall call : origin.getMethodCallsFromSelf()) {
+                if ("printStackTrace".equals(call.getTarget().getName())
+                        && call.getTargetOwner().isAssignableTo(Throwable.class)) {
+                    violations.add(origin.getName() + " calls "
+                            + call.getTargetOwner().getSimpleName() + ".printStackTrace"
+                            + " (line " + call.getLineNumber() + ")");
+                }
+            }
+        }
+
+        assertTrue(
+                violations.isEmpty(),
+                () -> "生产代码禁止使用 System.out / System.err / printStackTrace（com.athena.cli 除外），请使用 SLF4J：\n"
+                        + String.join("\n", violations));
+    }
+
+    @Test
+    void controllers_must_not_expose_table_entities() throws IOException {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        Set<String> tableEntities = new HashSet<>();
+        for (JavaClass clazz : classes) {
+            if (clazz.isAnnotatedWith("com.baomidou.mybatisplus.annotation.TableName")) {
+                tableEntities.add(clazz.getName());
+            }
+        }
+
+        Set<String> actualViolations = new TreeSet<>();
+        for (JavaClass origin : classes) {
+            if (!isController(origin)) {
+                continue;
+            }
+            for (JavaMethod method : origin.getMethods()) {
+                if (!method.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.PUBLIC)) {
+                    continue;
+                }
+                Set<String> exposed = new TreeSet<>();
+                collectTableEntityTypes(method.getReturnType(), tableEntities, exposed, new HashSet<>());
+                for (var param : method.getParameters()) {
+                    collectTableEntityTypes(param.getType(), tableEntities, exposed, new HashSet<>());
+                }
+                for (String entityName : exposed) {
+                    actualViolations.add(origin.getName() + "#" + method.getName() + " -> " + entityName);
+                }
+            }
+        }
+
+        if (Boolean.getBoolean("architecture.updateBaseline")) {
+            Files.createDirectories(CONTROLLER_ENTITY_BASELINE_PATH.getParent());
+            Files.write(CONTROLLER_ENTITY_BASELINE_PATH, actualViolations, StandardCharsets.UTF_8);
+            return;
+        }
+
+        Set<String> baseline = loadBaseline(CONTROLLER_ENTITY_BASELINE_PATH);
+        Set<String> newViolations = new TreeSet<>(actualViolations);
+        newViolations.removeAll(baseline);
+
+        assertTrue(
+                newViolations.isEmpty(),
+                () ->
+                        "发现 Controller 新增直接暴露 @TableName 实体类（共 "
+                                + newViolations.size()
+                                + " 处），请改用 DTO/VO：\n"
+                                + String.join("\n", newViolations));
+    }
+
+    private static boolean isController(JavaClass javaClass) {
+        return javaClass.isAnnotatedWith("org.springframework.web.bind.annotation.RestController")
+                || javaClass.isAnnotatedWith("org.springframework.stereotype.Controller");
+    }
+
+    private static void collectTableEntityTypes(
+            JavaType type,
+            Set<String> tableEntities,
+            Set<String> result,
+            Set<JavaType> visited) {
+        if (type == null || !visited.add(type)) {
+            return;
+        }
+        JavaClass raw = type.toErasure();
+        if (tableEntities.contains(raw.getName())) {
+            result.add(raw.getName());
+        }
+        if (type instanceof JavaParameterizedType parameterized) {
+            for (JavaType arg : parameterized.getActualTypeArguments()) {
+                collectTableEntityTypes(arg, tableEntities, result, visited);
+            }
+        } else if (type instanceof JavaWildcardType wildcard) {
+            for (JavaType bound : wildcard.getUpperBounds()) {
+                collectTableEntityTypes(bound, tableEntities, result, visited);
+            }
+            for (JavaType bound : wildcard.getLowerBounds()) {
+                collectTableEntityTypes(bound, tableEntities, result, visited);
+            }
+        }
     }
 
     private static Map<String, Set<String>> buildTopLevelPackageGraph(JavaClasses classes) {

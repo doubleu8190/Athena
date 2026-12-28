@@ -253,6 +253,8 @@ public class GraphRunScheduler {
     }
 
     private void releaseOnShutdown(String runId, String assignedWorker, long epoch) {
+        // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
+        Thread.interrupted();
         int released = graphRunMapper.releaseLeaseForRequeueFenced(runId, assignedWorker, epoch);
         log.info(
                 "graph_run_released_on_shutdown run_id={} worker_id={} epoch={} released={}",
@@ -268,6 +270,8 @@ public class GraphRunScheduler {
             long epoch,
             CancellationToken token,
             GraphStreamSink streamSink) {
+        // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
+        Thread.interrupted();
         if (token.stopReason() == ExecutionStopReason.SHUTDOWN) {
             releaseOnShutdown(runId, assignedWorker, epoch);
             return;
@@ -345,6 +349,8 @@ public class GraphRunScheduler {
             String assignedWorker,
             long epoch,
             String errorCode) {
+        // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
+        Thread.interrupted();
         graphRunMapper.markFailedFenced(runId, assignedWorker, epoch, errorCode);
         emitTerminalUpdate(streamSink, "run_failed", runId, null, errorCode);
     }

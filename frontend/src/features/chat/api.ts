@@ -14,10 +14,18 @@ export function listMessages(
   sessionId: string,
   beforeSequence?: number,
   limit = 20,
+  branchId?: string | null,
 ): Promise<ConversationMessagePage> {
-  const query: { limit: number; before_sequence?: number } = { limit };
+  const query: {
+    before_sequence?: number;
+    branch_id?: string;
+    limit: number;
+  } = { limit };
   if (beforeSequence !== undefined) {
     query.before_sequence = beforeSequence;
+  }
+  if (branchId) {
+    query.branch_id = branchId;
   }
   return apiGet("/api/v1/sessions/{session_id}/messages", {
     params: {
@@ -31,11 +39,19 @@ export function listRuns(
   sessionId: string,
   limit = 1,
   cursor?: string,
+  branchId?: string | null,
 ): Promise<RunListResponse> {
+  const query: { branch_id?: string; cursor?: string; limit: number } = {
+    cursor,
+    limit,
+  };
+  if (branchId) {
+    query.branch_id = branchId;
+  }
   return apiGet("/api/v1/sessions/{session_id}/runs", {
     params: {
       path: { session_id: sessionId },
-      query: { cursor, limit },
+      query,
     },
   });
 }
@@ -60,6 +76,8 @@ export function getRun(sessionId: string, runId: string): Promise<Run> {
 }
 
 export interface SubmitRunOptions {
+  /** 指定目标分支 ID；缺省时由服务端沿用活跃分支或创建默认分支。 */
+  branchId?: string | null;
   /**
    * 知识库检索范围三态：
    * - null：企业默认范围（企业公共库 + 本部门共享库，项目内自动合并项目库）
@@ -85,6 +103,9 @@ export function submitRun(
     skill_ids: skillIds,
     input_file_ids: inputFileIds,
   };
+  if (options?.branchId) {
+    body.branch_id = options.branchId;
+  }
   // 显式传入时才写入对应字段，精确区分 undefined（未传入）与 null / [] / string[] 三态。
   if (
     options &&

@@ -651,8 +651,9 @@ export function hasTerminalTargetMessage(
 export async function fetchTerminalMessagesFallback(
   sessionId: string,
   matcher: TerminalTargetMatcher,
+  branchId?: string | null,
 ): Promise<BoundedTerminalFallbackResult> {
-  const page = await listMessages(sessionId, undefined, 20);
+  const page = await listMessages(sessionId, undefined, 20, branchId);
   return {
     page,
     targetFound: hasTerminalTargetMessage(page.items, matcher),

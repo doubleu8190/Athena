@@ -257,6 +257,34 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("cursorId") String cursorId,
                         @Param("limitPlusOne") int limitPlusOne);
 
+        /**
+         * 按会话与分支游标分页查询 Run 的参数对象。
+         */
+        record SessionBranchRunCursorQuery(
+                        String sessionId,
+                        String ownerId,
+                        String branchId,
+                        @org.springframework.lang.Nullable Instant cursorCreatedAt,
+                        @org.springframework.lang.Nullable String cursorId,
+                        int limitPlusOne) {
+        }
+
+        @Select("<script>"
+                        + "SELECT * FROM graph_runs "
+                        + "WHERE session_id = #{query.sessionId} "
+                        + "AND owner_id = #{query.ownerId} "
+                        + "AND branch_id = #{query.branchId} "
+                        + "<if test='query.cursorCreatedAt != null and query.cursorId != null'>"
+                        + "AND (created_at &lt; #{query.cursorCreatedAt} "
+                        + "     OR (created_at = #{query.cursorCreatedAt} AND id &lt; #{query.cursorId})) "
+                        + "</if>"
+                        + "ORDER BY created_at DESC, id DESC "
+                        + "LIMIT #{query.limitPlusOne}"
+                        + "</script>")
+        @ResultMap("mybatis-plus_GraphRunEntity")
+        List<GraphRunEntity> listBySessionAndBranchCursor(
+                        @Param("query") SessionBranchRunCursorQuery query);
+
         @Select("SELECT COUNT(*) FROM graph_runs "
                         + "WHERE session_id = #{sessionId} "
                         + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")

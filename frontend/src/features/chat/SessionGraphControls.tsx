@@ -1,7 +1,27 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, GitBranch, GitBranchPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { Button, InlineAlert, toast } from "../../shared/ui";
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  InlineAlert,
+  Input,
+} from "../../shared/ui";
 import {
   getApprovalTicket,
   listApprovalInbox,
@@ -12,93 +32,253 @@ import type { ApprovalTicketDetail } from "../approvals/model";
 import { BranchSwitcher } from "./BranchSwitcher";
 import { PlanReviewCard, type PlanStepItem } from "./PlanReviewCard";
 import { chatKeys } from "./queryKeys";
-import {
-  activateThreadBranch,
-  listSessionThreadBranches,
-  type ThreadSiblingBranchRef,
+import type {
+  ThreadBranchSummary,
+  ThreadSiblingBranchRef,
 } from "./threadsApi";
 
-interface SessionBranchBarProps {
-  sessionId: string;
+const FORK_REASON_LABELS: Record<string, string> = {
+  ADMIN_DEBUG: "调试分叉",
+  EVAL_REPLAY: "评测回放",
+  MODEL_SWITCH: "模型切换",
+  ROOT: "主分支",
+  USER_EDIT: "编辑分叉",
+  USER_RETRY: "重试分叉",
+};
+
+function forkReasonLabel(reason: string | null | undefined): string {
+  if (!reason) {
+    return "分支";
+  }
+  return FORK_REASON_LABELS[reason.toUpperCase()] ?? reason;
+}
+
+export interface SessionBranchBarProps {
+  activeBranchId: string | null;
+  branches: ThreadBranchSummary[];
   disabled?: boolean;
+  onOpenCreateBranch: () => void;
+  onSelectBranch: (branchId: string) => void;
+  threadId: string | null;
 }
 
 export function SessionBranchBar({
+  activeBranchId,
+  branches,
   disabled = false,
-  sessionId,
+  onOpenCreateBranch,
+  onSelectBranch,
+  threadId,
 }: SessionBranchBarProps) {
-  const queryClient = useQueryClient();
-  const [switching, setSwitching] = useState(false);
-
-  const branchQuery = useQuery({
-    enabled: Boolean(sessionId),
-    queryFn: async () => {
-      try {
-        return await listSessionThreadBranches(sessionId);
-      } catch {
-        return { active_branch_id: null, branches: [], thread_id: "" };
-      }
-    },
-    queryKey: ["thread-branches", sessionId],
-    retry: false,
-    staleTime: 10_000,
-  });
-
-  const siblings = useMemo<ThreadSiblingBranchRef[]>(() => {
-    const branches = branchQuery.data?.branches ?? [];
-    return branches.map((b) => ({
-      branch_id: b.id,
-      branch_name: b.name,
-      fork_reason: b.fork_reason,
-      head_checkpoint_id: b.head_checkpoint_id,
-      is_active: b.is_active,
-    }));
-  }, [branchQuery.data?.branches]);
-
-  const threadId = branchQuery.data?.thread_id ?? null;
-
-  const handleSelectBranch = useCallback(
-    async (branchId: string) => {
-      if (!threadId || switching) {
-        return;
-      }
-      setSwitching(true);
-      try {
-        await activateThreadBranch(threadId, branchId);
-        await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: ["thread-branches", sessionId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: chatKeys.messages(sessionId),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: chatKeys.latestRun(sessionId),
-          }),
-        ]);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "切换分支失败");
-      } finally {
-        setSwitching(false);
-      }
-    },
-    [queryClient, sessionId, switching, threadId],
+  const siblings = useMemo<ThreadSiblingBranchRef[]>(
+    () =>
+      branches.map((branch) => ({
+        branch_id: branch.id,
+        branch_name: branch.name,
+        fork_reason: branch.fork_reason,
+        head_checkpoint_id: branch.head_checkpoint_id,
+        is_active: activeBranchId ? branch.id === activeBranchId : branch.is_active,
+      })),
+    [activeBranchId, branches],
   );
 
-  if (!threadId || siblings.length <= 1) {
+  const activeBranch = useMemo(
+    () =>
+      branches.find((branch) => branch.id === activeBranchId) ??
+      branches.find((branch) => branch.is_active) ??
+      branches[0] ??
+      null,
+    [activeBranchId, branches],
+  );
+
+  if (!threadId || branches.length === 0) {
     return null;
   }
 
+  const canForkCurrent = Boolean(activeBranch?.head_checkpoint_id);
+
   return (
-    <div className="mx-auto flex w-full max-w-[780px] items-center justify-end px-4 pt-2 sm:px-6">
-      <BranchSwitcher
-        disabled={disabled || switching}
-        onSelectBranch={(id) => {
-          void handleSelectBranch(id);
-        }}
-        siblings={siblings}
-      />
+    <div
+      aria-label="会话分支控制栏"
+      className="mx-auto flex w-full max-w-[780px] flex-wrap items-center justify-between gap-2 px-4 pt-2 sm:px-6"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label="选择会话分支"
+              className="max-w-[260px] gap-1.5"
+              data-compact-control="true"
+              disabled={disabled}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <GitBranch aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{activeBranch?.name ?? "main"}</span>
+              {branches.length > 1 ? (
+                <Badge className="ml-0.5 shrink-0" variant="neutral">
+                  {branches.length}
+                </Badge>
+              ) : null}
+              <ChevronDown
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 opacity-70"
+              />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuLabel>会话分支（{branches.length}）</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {branches.map((branch) => {
+              const isCurrent = activeBranchId
+                ? branch.id === activeBranchId
+                : branch.is_active;
+              return (
+                <DropdownMenuItem
+                  className="flex items-center justify-between gap-2"
+                  disabled={disabled}
+                  key={branch.id}
+                  onSelect={() => {
+                    onSelectBranch(branch.id);
+                  }}
+                >
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-xs font-medium text-text-primary">
+                      {branch.name}
+                    </span>
+                    <span className="text-[11px] text-text-tertiary">
+                      {forkReasonLabel(branch.fork_reason)}
+                    </span>
+                  </div>
+                  {isCurrent ? (
+                    <Check
+                      aria-label="当前分支"
+                      className="h-3.5 w-3.5 shrink-0 text-brand"
+                    />
+                  ) : null}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        {siblings.length > 1 ? (
+          <BranchSwitcher
+            disabled={disabled}
+            onSelectBranch={onSelectBranch}
+            siblings={siblings}
+          />
+        ) : null}
+      </div>
+
+      <Button
+        aria-label="新建分支"
+        data-compact-control="true"
+        disabled={disabled || !canForkCurrent}
+        onClick={onOpenCreateBranch}
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
+        <GitBranchPlus aria-hidden="true" className="h-3.5 w-3.5" />
+        <span>新建分支</span>
+      </Button>
     </div>
+  );
+}
+
+export interface CreateBranchDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (branchName: string) => Promise<boolean>;
+  submitting: boolean;
+  targetSequence: number | null;
+}
+
+export function CreateBranchDialog({
+  onConfirm,
+  onOpenChange,
+  open,
+  submitting,
+  targetSequence,
+}: CreateBranchDialogProps) {
+  const [branchName, setBranchName] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setBranchName("");
+    }
+  }, [open]);
+
+  const handleSubmit = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (submitting) {
+        return;
+      }
+      const ok = await onConfirm(branchName);
+      if (ok) {
+        onOpenChange(false);
+      }
+    },
+    [branchName, onConfirm, onOpenChange, submitting],
+  );
+
+  const descriptionText =
+    targetSequence !== null
+      ? `将保留至第 ${targetSequence} 条消息的历史记录并创建新分支。原分支内容保持不变。`
+      : "将从当前分支的最新检查点创建新分支并切换过去。原分支内容保持不变。";
+
+  return (
+    <Dialog
+      onOpenChange={(nextOpen) => {
+        if (!submitting) {
+          onOpenChange(nextOpen);
+        }
+      }}
+      open={open}
+    >
+      <DialogContent size="sm">
+        <form
+          onSubmit={(event) => {
+            void handleSubmit(event);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>创建新分支</DialogTitle>
+            <DialogDescription>{descriptionText}</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <label
+              className="mb-1.5 block text-xs font-medium text-text-secondary"
+              htmlFor="create-branch-name-input"
+            >
+              分支名称（可选）
+            </label>
+            <Input
+              autoFocus
+              disabled={submitting}
+              id="create-branch-name-input"
+              maxLength={120}
+              onChange={(event) => setBranchName(event.target.value)}
+              placeholder="留空则自动生成分支名称"
+              value={branchName}
+            />
+          </DialogBody>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button disabled={submitting} type="button" variant="outline">
+                取消
+              </Button>
+            </DialogClose>
+            <Button disabled={submitting} type="submit">
+              {submitting ? "创建中..." : "创建并切换"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

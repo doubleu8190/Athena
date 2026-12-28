@@ -14,6 +14,7 @@ import com.athena.run.enums.ToolKind;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 
 public final class RunModels {
 
@@ -32,6 +34,17 @@ public final class RunModels {
     private RunModels() {
     }
 
+    /**
+     * 按会话与可选分支分页查询 Run 列表的参数对象。
+     */
+    public record RunListQuery(
+            String sessionId,
+            String ownerId,
+            @Nullable String branchId,
+            @Nullable String cursor,
+            int limit) {
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunSubmitRequest(
             String requestId,
@@ -39,7 +52,18 @@ public final class RunModels {
             List<String> skillIds,
             List<String> inputFileIds,
             List<String> knowledgeBaseIds,
-            String modelProfileId) {
+            String modelProfileId,
+            @Nullable @Size(max = 64) String branchId) {
+
+        public RunSubmitRequest(
+                String requestId,
+                String text,
+                List<String> skillIds,
+                List<String> inputFileIds,
+                List<String> knowledgeBaseIds,
+                String modelProfileId) {
+            this(requestId, text, skillIds, inputFileIds, knowledgeBaseIds, modelProfileId, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)

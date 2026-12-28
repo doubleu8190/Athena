@@ -31,6 +31,7 @@ import { chatKeys } from "./queryKeys";
 import { newRequestId } from "../../shared/lib/requestId";
 
 interface FailedComposerCommand {
+  branchId: string | null;
   fileIds: string[];
   inputRequestId?: string;
   kind: "answer" | "submit";
@@ -71,12 +72,14 @@ export interface RunSnapshotRefValue {
 }
 
 export interface UseSessionChatCommandsOptions {
+  branchId?: string | null;
   currentRunId: string | null;
   flushReconcile: () => void;
   hasPendingInteractions: boolean;
   isActive: boolean;
   isLatestRun: boolean;
   latestRunsIsSuccess: boolean;
+  onBranchResolved?: (branchId: string) => void;
   run: Run | null;
   runSnapshotRef: RefObject<RunSnapshotRefValue>;
   sessionId: string;
@@ -94,12 +97,13 @@ export function patchCachedRunProjection(
   sessionId: string,
   runId: string,
   updater: (existing: Run) => Run,
+  branchId?: string | null,
 ): void {
   queryClient.setQueryData<Run>(chatKeys.run(sessionId, runId), (existing) =>
     existing ? updater(existing) : existing,
   );
   queryClient.setQueryData<RunListResponse>(
-    chatKeys.latestRun(sessionId),
+    chatKeys.latestRun(sessionId, branchId),
     (existing) =>
       existing
         ? {
@@ -129,6 +133,7 @@ function knowledgeScopeEqual(
 }
 
 interface ComposerFingerprintCandidate {
+  branchId: string | null;
   fileIds: string[];
   inputRequestId?: string;
   isAnswering: boolean;
@@ -146,6 +151,7 @@ function canReuseFailedComposerCommand(
     return false;
   }
   return (
+    failedCommand.branchId === candidate.branchId &&
     failedCommand.text === candidate.text &&
     failedCommand.fileIds.join("\u0000") ===
       candidate.fileIds.join("\u0000") &&
@@ -219,12 +225,14 @@ function selectNewestCachedRun(candidates: readonly Run[]): Run | null {
  * 子智能体独立批量交互提交与乐观缓存补丁、失败重试弹窗及草稿交接输入器状态。
  */
 export function useSessionChatCommands({
+  branchId = null,
   currentRunId,
   flushReconcile,
   hasPendingInteractions,
   isActive,
   isLatestRun,
   latestRunsIsSuccess,
+  onBranchResolved,
   run,
   runSnapshotRef,
   sessionId,
@@ -265,6 +273,7 @@ export function useSessionChatCommands({
     useState<FailedComposerCommand | null>(
       initialHandoff
         ? {
+            branchId: branchId ?? null,
             fileIds: initialHandoff.inputFileIds ?? [],
             kind: "submit",
             knowledgeBaseIds: initialHandoff.knowledgeBaseIds ?? null,
@@ -360,8 +369,9 @@ export function useSessionChatCommands({
         return false;
       }
 
+      const targetBranchId = nextRun.branch_id ?? branchId ?? null;
       const latestPage = queryClient.getQueryData<RunListResponse>(
-        chatKeys.latestRun(sessionId),
+        chatKeys.latestRun(sessionId, targetBranchId),
       );
       const cachedRuns = [
         latestPage?.items.find((item) => item.id === nextRun.id),
@@ -376,16 +386,16 @@ export function useSessionChatCommands({
 
       setSelectedRunId(nextRun.id);
       syncStreamStatus(nextRun.id, nextRun.status);
-      queryClient.setQueryData(chatKeys.latestRun(sessionId), {
+      queryClient.setQueryData(chatKeys.latestRun(sessionId, targetBranchId), {
         items: [nextRun],
         next_cursor: null,
       });
       queryClient.setQueryData(chatKeys.run(sessionId, nextRun.id), nextRun);
       void queryClient.invalidateQueries({
-        queryKey: chatKeys.latestRun(sessionId),
+        queryKey: chatKeys.latestRun(sessionId, targetBranchId),
       });
       void queryClient.invalidateQueries({
-        queryKey: chatKeys.messages(sessionId),
+        queryKey: chatKeys.messages(sessionId, targetBranchId),
       });
       void queryClient.invalidateQueries({
         queryKey: chatKeys.run(sessionId, nextRun.id),
@@ -396,6 +406,7 @@ export function useSessionChatCommands({
       return true;
     },
     [
+      branchId,
       flushReconcile,
       isCurrentRunCommand,
       queryClient,
@@ -436,6 +447,7 @@ export function useSessionChatCommands({
         return false;
       }
       const requestId = canReuseFailedComposerCommand(failedCommand, {
+        branchId: branchId ?? null,
         fileIds: submittedFileIds,
         isAnswering: false,
         knowledgeBaseIds: submittedKnowledgeBaseIds,
@@ -455,11 +467,21 @@ export function useSessionChatCommands({
           submittedSkillIds,
           submittedFileIds,
           {
+            branchId: branchId ?? undefined,
             knowledgeBaseIds: submittedKnowledgeBaseIds,
             modelProfileId: submittedModelProfileId,
           },
         );
+        if (!branchId && nextRun.branch_id) {
+          onBranchResolved?.(nextRun.branch_id);
+        }
         applyRunResult(nextRun, commandToken);
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.threadBranches(sessionId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.threadBranchMessagesPrefix(sessionId),
+        });
 
         if (isCurrentRunCommand(commandToken)) {
           setFailedCommand(null);
@@ -478,6 +500,7 @@ export function useSessionChatCommands({
       } catch (error) {
         if (isCurrentRunCommand(commandToken)) {
           setFailedCommand({
+            branchId: branchId ?? null,
             fileIds: submittedFileIds,
             kind: "submit",
             knowledgeBaseIds: submittedKnowledgeBaseIds,
@@ -499,6 +522,7 @@ export function useSessionChatCommands({
     [
       applyRunResult,
       beginRunCommand,
+      branchId,
       clearSessionHandoff,
       endRunCommand,
       failedCommand,
@@ -511,6 +535,8 @@ export function useSessionChatCommands({
       knowledgeBaseIds,
       latestRunsIsSuccess,
       modelProfileId,
+      onBranchResolved,
+      queryClient,
       run,
       selectedFileIds,
       selectedSkillIds,
@@ -692,6 +718,7 @@ export function useSessionChatCommands({
                   : task,
               ),
             }),
+            branchId,
           );
         }
         flushReconcile();
@@ -710,7 +737,7 @@ export function useSessionChatCommands({
         });
       }
     },
-    [currentRunId, flushReconcile, queryClient, sessionId],
+    [branchId, currentRunId, flushReconcile, queryClient, sessionId],
   );
 
   const openRetryDialog = useCallback(() => {
@@ -751,6 +778,12 @@ export function useSessionChatCommands({
       if (!applyRunResult(nextRun, commandToken)) {
         setSelectedRunId(null);
       }
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.threadBranches(sessionId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: chatKeys.threadBranchMessagesPrefix(sessionId),
+      });
     } catch (error) {
       if (isCurrentRunCommand(commandToken)) {
         setRetryError(chatErrorMessage(error));

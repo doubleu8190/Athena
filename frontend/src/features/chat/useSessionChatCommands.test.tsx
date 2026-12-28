@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -298,10 +298,11 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       defaultOptions: { queries: { retry: false } },
     });
     const requests: Array<{
-      approvals: Array<{ call_id: string; decision: string }>;
+      action: string;
       request_id: string;
     }> = [];
     let attempt = 0;
+    let currentRunStatus: Run["status"] = "waiting_for_user_action";
     const waitingRun = makeRun({
       event_sequence: 3,
       id: "run-approve",
@@ -310,22 +311,34 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-        attempt += 1;
-        requests.push(
-          JSON.parse(String(init?.body ?? "{}")) as {
-            approvals: Array<{ call_id: string; decision: string }>;
-            request_id: string;
-          },
-        );
-        if (attempt <= 2) {
-          return jsonResponse({ detail: "temporary_unavailable" }, 503);
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (
+          url.pathname === "/api/v1/sessions/session-cmd/runs/run-approve" &&
+          method === "GET"
+        ) {
+          return jsonResponse({
+            ...waitingRun,
+            event_sequence: currentRunStatus === "queued" ? 4 : 3,
+            status: currentRunStatus,
+          });
         }
-        return jsonResponse({
-          ...waitingRun,
-          event_sequence: 4,
-          status: "queued",
-        });
+        if (url.pathname.endsWith("/decision") && method === "POST") {
+          attempt += 1;
+          requests.push(
+            JSON.parse(String(init?.body ?? "{}")) as {
+              action: string;
+              request_id: string;
+            },
+          );
+          if (attempt <= 2) {
+            return jsonResponse({ detail: "temporary_unavailable" }, 503);
+          }
+          currentRunStatus = "queued";
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({ detail: "unhandled" }, 404);
       }),
     );
 
@@ -363,7 +376,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
         [],
       );
     });
-    expect(requests[2]?.approvals[0]?.decision).toBe("reject");
+    expect(requests[2]?.action).toBe("REJECT");
     expect(requests[2]?.request_id).not.toBe(requests[1]?.request_id);
     expect(result.current.mainInteractionsError).toBeNull();
     expect(options.syncStreamStatus).toHaveBeenCalledWith(
@@ -419,13 +432,69 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
 
     const gateA = deferred<Response>();
     const gateB = deferred<Response>();
-    const fetchMock = vi.fn((input: RequestInfo | URL) => {
-      const url = getRequestUrl(input);
-      if (url.includes("/runs/sub-a/")) {
-        return gateA.promise;
+    const subStatuses: Record<string, Run["status"]> = {
+      "sub-a": "waiting_for_user_action",
+      "sub-b": "waiting_for_user_action",
+    };
+    const decisionMock = vi.fn((ticketId: string) => {
+      if (ticketId === "call-a") {
+        return gateA.promise.then((res) => {
+          subStatuses["sub-a"] = "queued";
+          return res;
+        });
       }
-      return gateB.promise;
+      return gateB.promise.then((res) => {
+        subStatuses["sub-b"] = "queued";
+        return res;
+      });
     });
+    const fetchMock = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(getRequestUrl(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (
+          url.pathname === "/api/v1/sessions/session-cmd/runs/sub-a" &&
+          method === "GET"
+        ) {
+          return Promise.resolve(
+            jsonResponse(
+              makeRun({
+                id: "sub-a",
+                session_id: "session-cmd",
+                status: subStatuses["sub-a"],
+              }),
+            ),
+          );
+        }
+        if (
+          url.pathname === "/api/v1/sessions/session-cmd/runs/sub-b" &&
+          method === "GET"
+        ) {
+          return Promise.resolve(
+            jsonResponse(
+              makeRun({
+                id: "sub-b",
+                session_id: "session-cmd",
+                status: subStatuses["sub-b"],
+              }),
+            ),
+          );
+        }
+        if (
+          url.pathname === "/api/v1/approvals/call-a/decision" &&
+          method === "POST"
+        ) {
+          return decisionMock("call-a");
+        }
+        if (
+          url.pathname === "/api/v1/approvals/call-b/decision" &&
+          method === "POST"
+        ) {
+          return decisionMock("call-b");
+        }
+        return Promise.resolve(jsonResponse({ detail: "unhandled" }, 404));
+      },
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const options = createOptions({
@@ -459,20 +528,14 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
         [],
       );
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(decisionMock).toHaveBeenCalledTimes(2);
+    });
     expect(result.current.busySubagentRunIds.size).toBe(2);
 
     await act(async () => {
-      gateA.resolve(
-        jsonResponse(
-          makeRun({ id: "sub-a", session_id: "session-cmd", status: "queued" }),
-        ),
-      );
-      gateB.resolve(
-        jsonResponse(
-          makeRun({ id: "sub-b", session_id: "session-cmd", status: "queued" }),
-        ),
-      );
+      gateA.resolve(jsonResponse({ ok: true }));
+      gateB.resolve(jsonResponse({ ok: true }));
       await Promise.all([pendingA1, pendingA2, pendingB]);
     });
 
@@ -602,5 +665,56 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     });
     expect(result.current.stopping).toBe(false);
     expect(result.current.commandPending).toBe(false);
+  });
+
+  it("显式透传 branch_id，切换分支后同文案不复用旧 request_id", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        attempt += 1;
+        submittedBodies.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        if (attempt === 1) {
+          return jsonResponse({ detail: "temporary_unavailable" }, 503);
+        }
+        return jsonResponse(
+          makeRun({
+            branch_id: "br-alt",
+            id: "run-br-alt",
+            session_id: "session-cmd",
+            status: "queued",
+          }),
+        );
+      }),
+    );
+
+    const { rerender, result } = renderHook(
+      (props: UseSessionChatCommandsOptions) => useSessionChatCommands(props),
+      {
+        initialProps: createOptions({ branchId: "br-main" }),
+        wrapper: createWrapper(queryClient),
+      },
+    );
+
+    await act(async () => {
+      await result.current.handleSubmit("跨分支测试消息");
+    });
+    expect(submittedBodies[0]?.branch_id).toBe("br-main");
+
+    rerender(createOptions({ branchId: "br-alt" }));
+
+    await act(async () => {
+      await result.current.handleSubmit("跨分支测试消息");
+    });
+    expect(submittedBodies[1]?.branch_id).toBe("br-alt");
+    expect(submittedBodies[1]?.request_id).not.toBe(
+      submittedBodies[0]?.request_id,
+    );
   });
 });

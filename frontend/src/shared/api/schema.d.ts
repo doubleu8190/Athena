@@ -3632,6 +3632,8 @@ export interface components {
         RunResponse: {
             /** Assistant Message Id */
             assistant_message_id: string | null;
+            /** Branch Id */
+            branch_id?: string | null;
             /** Cancel Requested At */
             cancel_requested_at: string | null;
             /** Context Cutoff Sequence */
@@ -3683,6 +3685,8 @@ export interface components {
              * Format: date-time
              */
             queued_at: string;
+            /** Thread Id */
+            thread_id?: string | null;
             /** Replayed */
             replayed: boolean;
             /** Report Message Id */
@@ -3765,6 +3769,8 @@ export interface components {
         RunStatus: "queued" | "running" | "waiting_for_user_action" | "waiting_for_subagents" | "cancelling" | "completed" | "failed" | "cancelled";
         /** RunSubmitRequest */
         RunSubmitRequest: {
+            /** Branch Id */
+            branch_id?: string | null;
             /** Input File Ids */
             input_file_ids?: string[];
             /** Knowledge Base Ids */
@@ -4035,6 +4041,8 @@ export interface components {
          * @description 公开会话字段。
          */
         SessionResponse: {
+            /** Active Branch Id */
+            active_branch_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -4044,6 +4052,8 @@ export interface components {
             id: string;
             /** Project Id */
             project_id: string | null;
+            /** Thread Id */
+            thread_id?: string | null;
             /** Title */
             title: string | null;
             /**
@@ -8853,6 +8863,7 @@ export interface operations {
         parameters: {
             query?: {
                 before_sequence?: number | null;
+                branch_id?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -8886,6 +8897,7 @@ export interface operations {
     list_runs_api_v1_sessions__session_id__runs_get: {
         parameters: {
             query?: {
+                branch_id?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };

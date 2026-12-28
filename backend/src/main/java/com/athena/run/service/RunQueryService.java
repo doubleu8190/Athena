@@ -3,8 +3,11 @@ package com.athena.run.service;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
+import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
+import com.athena.graph.checkpoint.mapper.GraphRunMapper.SessionBranchRunCursorQuery;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
+import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
@@ -14,24 +17,28 @@ import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.DecodedCursor;
 import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunEventResponse;
+import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.run.model.RunModels.RunToolCallSummaryResponse;
 import com.athena.web.DomainException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RunQueryService {
 
     private final GraphRunMapper graphRunMapper;
+    private final ThreadMapper threadMapper;
     private final InterruptTicketMapper interruptTicketMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final RunStepMetricMapper runStepMetricMapper;
@@ -40,25 +47,46 @@ public class RunQueryService {
     @Autowired
     public RunQueryService(
             GraphRunMapper graphRunMapper,
+            ThreadMapper threadMapper,
             InterruptTicketMapper interruptTicketMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             RunStepMetricMapper runStepMetricMapper,
             GraphArtifactStore artifactStore) {
         this.graphRunMapper = graphRunMapper;
+        this.threadMapper = threadMapper;
         this.interruptTicketMapper = interruptTicketMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
         this.runStepMetricMapper = runStepMetricMapper;
         this.artifactStore = artifactStore;
     }
 
-    public RunListResponse listRuns(String sessionId, String ownerId, String cursor, int limit) {
-        DecodedCursor decoded = RunModels.decodeCursor(cursor);
-        List<GraphRunEntity> rows = graphRunMapper.listBySessionCursor(
-                sessionId,
-                ownerId,
-                decoded != null ? decoded.createdAt() : null,
-                decoded != null ? decoded.id() : null,
-                limit + 1);
+    public RunListResponse listRuns(
+            String sessionId, String ownerId, @Nullable String cursor, int limit) {
+        return listRuns(new RunListQuery(sessionId, ownerId, null, cursor, limit));
+    }
+
+    public RunListResponse listRuns(RunListQuery query) {
+        DecodedCursor decoded = RunModels.decodeCursor(query.cursor());
+        Instant cursorCreatedAt = decoded != null ? decoded.createdAt() : null;
+        String cursorId = decoded != null ? decoded.id() : null;
+        String effectiveBranchId = query.branchId() == null || query.branchId().isBlank()
+                ? null
+                : query.branchId().trim();
+        if (effectiveBranchId == null) {
+            ThreadEntity thread = threadMapper.selectBySessionId(query.sessionId());
+            effectiveBranchId = thread != null ? thread.getActiveBranchId() : null;
+        }
+        int limit = query.limit();
+        List<GraphRunEntity> rows = effectiveBranchId != null
+                ? graphRunMapper.listBySessionAndBranchCursor(new SessionBranchRunCursorQuery(
+                        query.sessionId(),
+                        query.ownerId(),
+                        effectiveBranchId,
+                        cursorCreatedAt,
+                        cursorId,
+                        limit + 1))
+                : graphRunMapper.listBySessionCursor(
+                        query.sessionId(), query.ownerId(), cursorCreatedAt, cursorId, limit + 1);
         boolean hasMore = rows.size() > limit;
         List<GraphRunEntity> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore && !page.isEmpty()

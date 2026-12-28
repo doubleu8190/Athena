@@ -1,6 +1,7 @@
 package com.athena.run.controller;
 
 import com.athena.run.model.RunModels.RunEventListResponse;
+import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
@@ -10,10 +11,13 @@ import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import java.net.URI;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,6 +37,7 @@ import com.athena.run.service.RunStreamService;
  */
 @RestController
 @RequestMapping("/api/v1/sessions/{session_id}/runs")
+@Validated
 public class RunController {
 
     private final RunService runService;
@@ -47,11 +52,20 @@ public class RunController {
         this.reasoningService = reasoningService;
     }
 
+    /**
+     * 在指定会话及目标分支上创建新的异步 Run。
+     *
+     * @param request HTTP 请求上下文（用于提取认证主体）
+     * @param sessionId 会话 ID
+     * @param body 提交请求体；{@code branchId} 缺省时沿用当前活跃分支或自动创建主分支
+     * @return 新建或幂等重放的 Run 响应（HTTP 201）
+     * @throws com.athena.web.DomainException 会话或分支不存在（404）、分支已归档/存在活跃 Run/幂等键冲突（409）或入参非法（422）
+     */
     @PostMapping("")
     public ResponseEntity<RunResponse> createRun(
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
-            @RequestBody RunSubmitRequest body) {
+            @Valid @RequestBody RunSubmitRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         RunResponse created = runService.createRun(sessionId, ctx.user().id(), ctx.sessionId(), body);
         return ResponseEntity.created(
@@ -59,14 +73,26 @@ public class RunController {
                 .body(created);
     }
 
+    /**
+     * 分页查询会话下的 Run 列表，默认按会话当前活跃分支过滤。
+     *
+     * @param request HTTP 请求上下文（用于提取认证主体）
+     * @param sessionId 会话 ID
+     * @param branchId 可选分支 ID；缺省时回退到会话对应线程的活跃分支
+     * @param cursor 可选分页游标
+     * @param limit 单页条数上限（默认 20）
+     * @return Run 列表与下一页游标
+     * @throws com.athena.web.DomainException 会话或指定分支不存在（404）、分页参数非法（422）
+     */
     @GetMapping("")
     public RunListResponse listRuns(
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
+            @RequestParam(value = "branch_id", required = false) @Size(min = 1, max = 64) String branchId,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.listRuns(sessionId, ctx.user().id(), cursor, limit);
+        return runService.listRuns(new RunListQuery(sessionId, ctx.user().id(), branchId, cursor, limit));
     }
 
     @GetMapping("/{run_id}")

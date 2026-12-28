@@ -18,7 +18,11 @@ import type {
 } from "./model";
 import { chatKeys } from "./queryKeys";
 
-export function useSessionMessages(sessionId: string, enabled = true) {
+export function useSessionMessages(
+  sessionId: string,
+  enabled = true,
+  branchId?: string | null,
+) {
   return useInfiniteQuery<
     ConversationMessagePage,
     Error,
@@ -30,16 +34,20 @@ export function useSessionMessages(sessionId: string, enabled = true) {
     getNextPageParam: (lastPage) =>
       lastPage.next_before_sequence ?? undefined,
     initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam }) => listMessages(sessionId, pageParam, 20),
-    queryKey: chatKeys.messages(sessionId),
+    queryFn: ({ pageParam }) => listMessages(sessionId, pageParam, 20, branchId),
+    queryKey: chatKeys.messages(sessionId, branchId),
   });
 }
 
-export function useLatestRun(sessionId: string, enabled = true) {
+export function useLatestRun(
+  sessionId: string,
+  enabled = true,
+  branchId?: string | null,
+) {
   return useQuery({
     enabled,
-    queryFn: () => listRuns(sessionId, 1),
-    queryKey: chatKeys.latestRun(sessionId),
+    queryFn: () => listRuns(sessionId, 1, undefined, branchId),
+    queryKey: chatKeys.latestRun(sessionId, branchId),
   });
 }
 

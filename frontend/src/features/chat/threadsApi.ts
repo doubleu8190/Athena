@@ -1,3 +1,5 @@
+import { apiJson } from "../../shared/api/client";
+
 export interface ThreadSiblingBranchRef {
   branch_id: string;
   branch_name: string;
@@ -51,7 +53,7 @@ export interface ThreadBranchMessagesResponse {
 }
 
 export interface ThreadForkRequest {
-  target_checkpoint_id: string;
+  target_checkpoint_id?: string | null;
   source_branch_id?: string;
   branch_name?: string;
   fork_reason?:
@@ -80,75 +82,56 @@ export interface ThreadForkResult {
   run_status: string | null;
 }
 
-async function readJson<T>(resp: Response): Promise<T> {
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => "");
-    throw new Error(errText || `HTTP ${resp.status}`);
-  }
-  return (await resp.json()) as T;
-}
-
-export async function listThreadBranches(
-  threadId: string,
-): Promise<ThreadBranchTreeResponse> {
-  const resp = await fetch(
-    `/api/v1/threads/${encodeURIComponent(threadId)}/branches`,
-    { credentials: "include" },
-  );
-  return readJson<ThreadBranchTreeResponse>(resp);
-}
-
-export async function listSessionThreadBranches(
-  sessionId: string,
-): Promise<ThreadBranchTreeResponse> {
-  const resp = await fetch(
-    `/api/v1/threads/by-session/${encodeURIComponent(sessionId)}/branches`,
-    { credentials: "include" },
-  );
-  return readJson<ThreadBranchTreeResponse>(resp);
-}
-
-export async function activateThreadBranch(
-  threadId: string,
-  branchId: string,
-): Promise<{
+export interface ActivateThreadBranchResponse {
   thread_id: string;
   active_branch_id: string;
   head_checkpoint_id: string | null;
   messages: ThreadBranchMessageItem[];
   active_run_id: string | null;
   active_run_status: string | null;
-}> {
-  const resp = await fetch(
-    `/api/v1/threads/${encodeURIComponent(threadId)}/branches/${encodeURIComponent(branchId)}/activate`,
-    { credentials: "include", method: "POST" },
-  );
-  return readJson(resp);
 }
 
-export async function listThreadBranchMessages(
+export function listThreadBranches(
+  threadId: string,
+): Promise<ThreadBranchTreeResponse> {
+  return apiJson<ThreadBranchTreeResponse>(
+    `/threads/${encodeURIComponent(threadId)}/branches`,
+  );
+}
+
+export function listSessionThreadBranches(
+  sessionId: string,
+): Promise<ThreadBranchTreeResponse> {
+  return apiJson<ThreadBranchTreeResponse>(
+    `/threads/by-session/${encodeURIComponent(sessionId)}/branches`,
+  );
+}
+
+export function activateThreadBranch(
+  threadId: string,
+  branchId: string,
+): Promise<ActivateThreadBranchResponse> {
+  return apiJson<ActivateThreadBranchResponse>(
+    `/threads/${encodeURIComponent(threadId)}/branches/${encodeURIComponent(branchId)}/activate`,
+    { method: "POST" },
+  );
+}
+
+export function listThreadBranchMessages(
   threadId: string,
   branchId: string,
 ): Promise<ThreadBranchMessagesResponse> {
-  const resp = await fetch(
-    `/api/v1/threads/${encodeURIComponent(threadId)}/branches/${encodeURIComponent(branchId)}/messages`,
-    { credentials: "include" },
+  return apiJson<ThreadBranchMessagesResponse>(
+    `/threads/${encodeURIComponent(threadId)}/branches/${encodeURIComponent(branchId)}/messages`,
   );
-  return readJson<ThreadBranchMessagesResponse>(resp);
 }
 
-export async function forkThread(
+export function forkThread(
   threadId: string,
   body: ThreadForkRequest,
 ): Promise<ThreadForkResult> {
-  const resp = await fetch(
-    `/api/v1/threads/${encodeURIComponent(threadId)}/fork`,
-    {
-      body: JSON.stringify(body),
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    },
+  return apiJson<ThreadForkResult>(
+    `/threads/${encodeURIComponent(threadId)}/fork`,
+    { method: "POST", body },
   );
-  return readJson<ThreadForkResult>(resp);
 }

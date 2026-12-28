@@ -63,7 +63,9 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
 import com.athena.run.mapper.RunRequestMapper;
+import com.athena.message.service.MessageService.ConversationListQuery;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
+import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
@@ -132,6 +134,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                     verifyCancelAndRetryIdempotency(env);
                     verifyStreamModeAuthorization(env);
                     verifyAskUserInterruptAndResume(env);
+                    verifyExplicitBranchIsolation(env);
                 });
     }
 
@@ -237,6 +240,120 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
         env.scheduler.executeClaimedRun(attempt2);
         assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(submitted.id()).getStatus());
+    }
+
+    private void verifyExplicitBranchIsolation(Env env) {
+        com.athena.graph.checkpoint.entity.ThreadEntity thread = env.threadMapper.selectBySessionId("s_e2e");
+        assertNotNull(thread);
+        String originalActiveBranchId = thread.getActiveBranchId();
+        assertNotNull(originalActiveBranchId);
+
+        com.athena.graph.checkpoint.entity.ThreadBranchEntity altBranch =
+                new com.athena.graph.checkpoint.entity.ThreadBranchEntity();
+        altBranch.setId("br_e2e_alt");
+        altBranch.setThreadId(thread.getId());
+        altBranch.setName("alt-branch");
+        altBranch.setGraphVersionId(thread.getDefaultGraphVersionId());
+        altBranch.setStatus(com.athena.graph.checkpoint.enums.ThreadBranchStatus.ACTIVE);
+        altBranch.setCreatedAt(java.time.Instant.now());
+        altBranch.setUpdatedAt(java.time.Instant.now());
+        env.threadBranchMapper.insert(altBranch);
+
+        env.mode = "direct";
+        env.llmStep.set(0);
+        RunResponse runOnMain = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                "auth_1",
+                new RunSubmitRequest("req_br_main", "主分支并发提交", null, null, null, "mp_stub", originalActiveBranchId));
+        assertEquals(originalActiveBranchId, runOnMain.branchId());
+
+        // 相同 request_id 更换 branch_id 触发 409 幂等冲突
+        DomainException crossBranchConflict = assertThrows(
+                DomainException.class,
+                () -> env.runService.createRun(
+                        "s_e2e",
+                        "u_e2e",
+                        "auth_1",
+                        new RunSubmitRequest("req_br_main", "主分支并发提交", null, null, null, "mp_stub", altBranch.getId())));
+        assertEquals(HttpStatus.CONFLICT, crossBranchConflict.getStatus());
+
+        // 主分支处于 QUEUED 活跃态时，向备选分支显式提交 Run 仍应成功，且不修改 threads.active_branch_id
+        RunResponse runOnAlt = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                "auth_1",
+                new RunSubmitRequest("req_br_alt", "备选分支并发提交", null, null, null, "mp_stub", altBranch.getId()));
+        assertEquals(altBranch.getId(), runOnAlt.branchId());
+        assertEquals(originalActiveBranchId, env.threadMapper.selectBySessionId("s_e2e").getActiveBranchId());
+
+        // 带首尾空白的相同 branch_id 应命中同一幂等指纹并重放原 Run
+        RunResponse trimmedReplay = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                "auth_1",
+                new RunSubmitRequest(
+                        "req_br_main", "主分支并发提交", null, null, null, "mp_stub", " " + originalActiveBranchId + " "));
+        assertEquals(runOnMain.id(), trimmedReplay.id());
+
+        // 按 branch_id 过滤 listRuns 只返回目标分支 Run；缺省 branch_id 默认回退到 active_branch_id
+        var altRuns = env.runService.listRuns(
+                new RunListQuery("s_e2e", "u_e2e", altBranch.getId(), null, 10));
+        assertEquals(1, altRuns.items().size());
+        assertEquals(runOnAlt.id(), altRuns.items().getFirst().id());
+        var defaultRuns = env.runService.listRuns(
+                new RunListQuery("s_e2e", "u_e2e", null, null, 10));
+        assertTrue(defaultRuns.items().stream().allMatch(r -> originalActiveBranchId.equals(r.branchId())));
+
+        // 执行备选分支 Run 并验证按 branch_id 查询消息隔离
+        GraphRunEntity claimedAlt = env.graphRunMapper.claimRunById(runOnAlt.id(), "w_e2e", 30, 60);
+        env.scheduler.executeClaimedRun(claimedAlt);
+        var altMessages = env.messageService.listConversation(
+                new ConversationListQuery("s_e2e", "u_e2e", altBranch.getId(), null, 20));
+        assertTrue(altMessages.items().stream().allMatch(m -> runOnAlt.id().equals(m.runId())));
+
+        // 已归档分支提交 Run 返回 409 branch_not_active
+        com.athena.graph.checkpoint.entity.ThreadBranchEntity archivedBranch =
+                new com.athena.graph.checkpoint.entity.ThreadBranchEntity();
+        archivedBranch.setId("br_e2e_archived");
+        archivedBranch.setThreadId(thread.getId());
+        archivedBranch.setName("archived-branch");
+        archivedBranch.setGraphVersionId(thread.getDefaultGraphVersionId());
+        archivedBranch.setStatus(com.athena.graph.checkpoint.enums.ThreadBranchStatus.ARCHIVED);
+        archivedBranch.setCreatedAt(java.time.Instant.now());
+        archivedBranch.setUpdatedAt(java.time.Instant.now());
+        env.threadBranchMapper.insert(archivedBranch);
+        DomainException archivedErr = assertThrows(
+                DomainException.class,
+                () -> env.runService.createRun(
+                        "s_e2e",
+                        "u_e2e",
+                        "auth_1",
+                        new RunSubmitRequest("req_br_archived", "归档分支提交", null, null, null, "mp_stub", archivedBranch.getId())));
+        assertEquals(HttpStatus.CONFLICT, archivedErr.getStatus());
+        assertEquals("branch_not_active", archivedErr.getCode());
+
+        // 非本会话的 branch_id 在创建 Run / 查询 Run / 查询消息时均返回 404 branch_not_found
+        DomainException createNotFound = assertThrows(
+                DomainException.class,
+                () -> env.runService.createRun(
+                        "s_e2e",
+                        "u_e2e",
+                        "auth_1",
+                        new RunSubmitRequest("req_br_missing", "不存在分支", null, null, null, "mp_stub", "br_foreign")));
+        assertEquals(HttpStatus.NOT_FOUND, createNotFound.getStatus());
+        DomainException listRunsNotFound = assertThrows(
+                DomainException.class,
+                () -> env.runService.listRuns(new RunListQuery("s_e2e", "u_e2e", "br_foreign", null, 10)));
+        assertEquals(HttpStatus.NOT_FOUND, listRunsNotFound.getStatus());
+        DomainException listMsgsNotFound = assertThrows(
+                DomainException.class,
+                () -> env.messageService.listConversation(
+                        new ConversationListQuery("s_e2e", "u_e2e", "br_foreign", null, 20)));
+        assertEquals(HttpStatus.NOT_FOUND, listMsgsNotFound.getStatus());
+
+        // 清理主分支遗留的排队 Run，保持后续状态干净
+        env.runService.cancelRun("s_e2e", "u_e2e", runOnMain.id());
     }
 
     private static Env buildEnv(TransactionTemplate tx, SqlSessionTemplate sqlSession) {
@@ -376,6 +493,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 null,
                 new com.athena.run.service.RunQueryService(
                         graphRunMapper,
+                        threadMapper,
                         ticketMapper,
                         auditMapper,
                         stepMetricMapper,
@@ -390,6 +508,14 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 JacksonConfig.sharedJsonMapper(),
                 RunStreamProperties.defaults());
         env.recallService = new SessionHistoryRecallService(messageViewMapper, auditMapper, artifactStore);
+        env.messageService = new com.athena.message.service.MessageService(
+                messageViewMapper,
+                threadMapper,
+                threadBranchMapper,
+                stepMetricMapper,
+                new com.athena.session.service.SessionAccessService(sessionMapper));
+        env.threadMapper = threadMapper;
+        env.threadBranchMapper = threadBranchMapper;
         env.graphRunMapper = graphRunMapper;
         env.messageViewMapper = messageViewMapper;
         env.stepMetricMapper = stepMetricMapper;
@@ -402,6 +528,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunService runService;
         RunStreamService streamService;
         SessionHistoryRecallService recallService;
+        com.athena.message.service.MessageService messageService;
+        ThreadMapper threadMapper;
+        ThreadBranchMapper threadBranchMapper;
         GraphRunMapper graphRunMapper;
         ConversationMessageViewMapper messageViewMapper;
         RunStepMetricMapper stepMetricMapper;
@@ -540,6 +669,8 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         configuration.addMapper(RunStepMetricMapper.class);
         configuration.addMapper(RunRequestMapper.class);
         configuration.addMapper(SystemPromptSettingMapper.class);
+        configuration.addMapper(com.athena.graph.checkpoint.mapper.GraphVersionMapper.class);
+        configuration.addMapper(com.athena.graph.checkpoint.mapper.GraphDefinitionMapper.class);
 
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));

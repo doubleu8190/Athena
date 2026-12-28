@@ -32,6 +32,7 @@ import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
+import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunRetryRequest;
@@ -76,6 +77,8 @@ public class RunService {
     private static final String ORIGIN_EVAL = "eval";
     private static final String APPROVAL_MODE_ALL = "ALL";
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
+    private static final String ERROR_BRANCH_NOT_FOUND = "branch_not_found";
+    private static final String ERROR_BRANCH_NOT_ACTIVE = "branch_not_active";
 
     private record IdempotencyKey(
             String ownerId,
@@ -214,12 +217,26 @@ public class RunService {
         return createRunInternal(sessionId, ownerId, req, SessionOrigin.EVAL, evalTrialId);
     }
 
-    public RunListResponse listRuns(String sessionId, String ownerId, String cursor, int limit) {
-        if (limit < 1 || limit > RunModels.MAX_LIST_LIMIT) {
+    public RunListResponse listRuns(
+            String sessionId, String ownerId, @Nullable String cursor, int limit) {
+        return listRuns(new RunListQuery(sessionId, ownerId, null, cursor, limit));
+    }
+
+    public RunListResponse listRuns(RunListQuery query) {
+        if (query.limit() < 1 || query.limit() > RunModels.MAX_LIST_LIMIT) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_limit_invalid");
         }
-        requireVisibleSession(sessionId, ownerId);
-        return runQueryService.listRuns(sessionId, ownerId, cursor, limit);
+        requireVisibleSession(query.sessionId(), query.ownerId());
+        String effectiveBranchId = normalizeOptionalId(query.branchId());
+        if (effectiveBranchId != null) {
+            ThreadEntity thread = threadMapper.selectBySessionId(query.sessionId());
+            if (thread == null
+                    || threadBranchMapper.selectByIdAndThread(effectiveBranchId, thread.getId()) == null) {
+                throw new DomainException(HttpStatus.NOT_FOUND, ERROR_BRANCH_NOT_FOUND);
+            }
+        }
+        return runQueryService.listRuns(new RunListQuery(
+                query.sessionId(), query.ownerId(), effectiveBranchId, query.cursor(), query.limit()));
     }
 
     public RunResponse getRun(String sessionId, String ownerId, String runId) {
@@ -513,8 +530,11 @@ public class RunService {
         }
 
         SessionEntity session = lockActiveSession(sessionId, ownerId);
+        String requestedBranchId = normalizeOptionalId(req.branchId());
         String fingerprint = Hashes.sha256Hex(
-                sessionId + "|" + ownerId + "|" + text + "|" + Objects.toString(req.modelProfileId(), ""));
+                sessionId + "|" + ownerId + "|" + text + "|"
+                        + Objects.toString(req.modelProfileId(), "") + "|"
+                        + Objects.toString(requestedBranchId, ""));
         IdempotencyKey idempotencyKey = new IdempotencyKey(
                 ownerId, sessionId, RunRequestOperation.SUBMIT, requestId, fingerprint);
 
@@ -524,7 +544,7 @@ public class RunService {
         }
         Instant now = clock.instant();
         ThreadEntity thread = getOrCreateThread(sessionId, ownerId, now);
-        ThreadBranchEntity branch = getOrCreateMainBranch(thread, now);
+        ThreadBranchEntity branch = resolveTargetBranch(thread, requestedBranchId, now);
         if (graphRunMapper.countActiveByBranchId(branch.getId()) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
         }
@@ -637,7 +657,19 @@ public class RunService {
         return thread;
     }
 
-    private ThreadBranchEntity getOrCreateMainBranch(ThreadEntity thread, Instant now) {
+    private ThreadBranchEntity resolveTargetBranch(
+            ThreadEntity thread, @Nullable String requestedBranchId, Instant now) {
+        if (requestedBranchId != null) {
+            ThreadBranchEntity target = threadBranchMapper.selectByIdAndThreadForUpdate(
+                    requestedBranchId, thread.getId());
+            if (target == null) {
+                throw new DomainException(HttpStatus.NOT_FOUND, ERROR_BRANCH_NOT_FOUND);
+            }
+            if (target.getStatus() == ThreadBranchStatus.ARCHIVED) {
+                throw new DomainException(HttpStatus.CONFLICT, ERROR_BRANCH_NOT_ACTIVE);
+            }
+            return target;
+        }
         if (thread.getActiveBranchId() != null) {
             ThreadBranchEntity active = threadBranchMapper.selectByIdForUpdate(thread.getActiveBranchId());
             if (active != null) {
@@ -658,6 +690,13 @@ public class RunService {
         thread.setUpdatedAt(now);
         threadMapper.updateById(thread);
         return branch;
+    }
+
+    private static @Nullable String normalizeOptionalId(@Nullable String rawId) {
+        if (rawId == null || rawId.isBlank()) {
+            return null;
+        }
+        return rawId.trim();
     }
 
     private static String requireRequestId(String rawRequestId) {

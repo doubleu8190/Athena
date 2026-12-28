@@ -33,6 +33,7 @@ import {
   type ConversationMessage,
   type RunStatus,
 } from "./model";
+import type { BranchMessageMeta } from "./useSessionBranches";
 
 const FOLLOW_LATEST_THRESHOLD_PX = 48;
 const MESSAGE_ESTIMATE_PX = 160;
@@ -148,6 +149,7 @@ export interface ChatMessageListProps {
   autoScrollRequest: ChatAutoScrollRequest | null;
   /** 置于最新一轮助手回复上方的消息内折叠进度条插槽。 */
   beforeLatestAssistantSlot?: ReactNode;
+  branchMessageMetaById?: ReadonlyMap<string, BranchMessageMeta>;
   currentReasoningDisclosure?: ReasoningDisclosure;
   suppressReasoningRunId?: string | null;
   currentRunId?: string | null;
@@ -157,15 +159,19 @@ export interface ChatMessageListProps {
   /** 置于消息流底部的业务交互卡片插槽（审批卡片、失败卡片、取消说明等）。 */
   footerSlot?: ReactNode;
   hasMore: boolean;
+  isBranchMutating?: boolean;
   isLatestRun?: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
   messages: ConversationMessage[];
+  onEditForkMessage?: (messageId: string, editedText: string) => Promise<boolean>;
   onEditResend?: (text: string) => void;
+  onForkFromMessage?: (target: { checkpointId: string; sequence: number }) => void;
   onLoadMore: () => void;
   onPreviewFile?: (target: FilePreviewTarget) => void;
   onRetry: () => void;
   onRetryRun?: () => void;
+  onSelectBranch?: (branchId: string) => void;
   sessionFilesById?: ReadonlyMap<string, SessionFile>;
   sessionId: string;
   topAlertSlot?: ReactNode;
@@ -182,6 +188,7 @@ export interface ChatMessageListProps {
 export const ChatMessageList = memo(function ChatMessageList({
   autoScrollRequest,
   beforeLatestAssistantSlot = null,
+  branchMessageMetaById,
   currentReasoningDisclosure,
   suppressReasoningRunId = null,
   currentRunId = null,
@@ -190,15 +197,19 @@ export const ChatMessageList = memo(function ChatMessageList({
   error,
   footerSlot = null,
   hasMore,
+  isBranchMutating = false,
   isLatestRun = false,
   isLoading,
   isLoadingMore,
   messages,
+  onEditForkMessage,
   onEditResend,
+  onForkFromMessage,
   onLoadMore,
   onPreviewFile,
   onRetry,
   onRetryRun,
+  onSelectBranch,
   sessionFilesById,
   sessionId,
   topAlertSlot = null,
@@ -701,6 +712,13 @@ export const ChatMessageList = memo(function ChatMessageList({
                             canRetryMessage={
                               row.message.id === retryableAssistantMessageId
                             }
+                            checkpointId={
+                              branchMessageMetaById?.get(row.message.id)?.checkpointId ?? null
+                            }
+                            hasBranchMeta={Boolean(
+                              branchMessageMetaById?.has(row.message.id),
+                            )}
+                            isBranchMutating={isBranchMutating}
                             message={row.message}
                             modelLabel={
                               row.message.role === "assistant" &&
@@ -716,12 +734,18 @@ export const ChatMessageList = memo(function ChatMessageList({
                                 : undefined
                             }
                             onCopyText={handleCopyText}
+                            onEditForkMessage={onEditForkMessage}
                             onEditResend={onEditResend}
+                            onForkFromMessage={onForkFromMessage}
                             onNodeChange={handleRowNodeChange}
                             onPreviewFile={onPreviewFile}
                             onRetryRun={onRetryRun}
+                            onSelectBranch={onSelectBranch}
                             sessionFilesById={sessionFilesById}
                             sessionId={sessionId}
+                            siblingBranches={
+                              branchMessageMetaById?.get(row.message.id)?.siblingBranches
+                            }
                             skillToolCallIds={skillToolCallIds}
                             suppressReasoning={Boolean(
                               suppressReasoningRunId &&

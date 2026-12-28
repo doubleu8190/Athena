@@ -215,6 +215,8 @@ export function upsertMessagesIntoInfiniteData(
 }
 
 export interface UseSessionChatControllerOptions {
+  branchId?: string | null;
+  onBranchResolved?: (branchId: string) => void;
   sessionId: string;
   /** 服务端会话标题：null 表示尚无标题，undefined 表示会话详情仍在加载中。 */
   sessionTitle: string | null | undefined;
@@ -227,6 +229,8 @@ export interface UseSessionChatControllerOptions {
  * 并将用户命令、幂等指纹与主/子智能体审批委托给 useSessionChatCommands。
  */
 export function useSessionChatController({
+  branchId = null,
+  onBranchResolved,
   sessionId,
   sessionTitle,
 }: UseSessionChatControllerOptions) {
@@ -238,6 +242,17 @@ export function useSessionChatController({
   const [terminalMessageRetry, setTerminalMessageRetry] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const prevBranchIdRef = useRef<string | null>(branchId);
+
+  useEffect(() => {
+    const prev = prevBranchIdRef.current;
+    prevBranchIdRef.current = branchId;
+    if (prev !== null && prev !== branchId) {
+      setSelectedRunId(null);
+      setTerminalMessageFailure(null);
+      setFocusedDockRunId(null);
+    }
+  }, [branchId]);
 
   const runSnapshotRef = useRef<RunSnapshotRefValue>({
     run: null,
@@ -278,7 +293,7 @@ export function useSessionChatController({
   const livePhaseKeyRef = useRef<string | null>(null);
   const observedActiveRunIdsRef = useRef(new Set<string>());
 
-  const messagesQuery = useSessionMessages(sessionId);
+  const messagesQuery = useSessionMessages(sessionId, true, branchId);
   const {
     data: messagesData,
     fetchNextPage: fetchNextMessagesPage,
@@ -294,7 +309,7 @@ export function useSessionChatController({
     void refetchMessages();
   }, [refetchMessages]);
 
-  const latestRuns = useLatestRun(sessionId);
+  const latestRuns = useLatestRun(sessionId, true, branchId);
   const {
     isError: latestRunsIsError,
     isSuccess: latestRunsIsSuccess,
@@ -365,11 +380,11 @@ export function useSessionChatController({
     (options?: { includeMessages?: boolean }) => {
       const includeMessages = options?.includeMessages ?? true;
       void queryClient.invalidateQueries({
-        queryKey: chatKeys.latestRun(sessionId),
+        queryKey: chatKeys.latestRun(sessionId, branchId),
       });
       if (includeMessages) {
         void queryClient.invalidateQueries({
-          queryKey: chatKeys.messages(sessionId),
+          queryKey: chatKeys.messages(sessionId, branchId),
         });
       }
       if (currentRunId) {
@@ -381,7 +396,7 @@ export function useSessionChatController({
         });
       }
     },
-    [currentRunId, queryClient, sessionId],
+    [branchId, currentRunId, queryClient, sessionId],
   );
 
   // 命令纠偏以及等待态/取消态快照需要零延迟全量刷新（含消息流与积压的子任务缓存），先清掉尚未触发的节流定时器避免重复请求。
@@ -443,7 +458,7 @@ export function useSessionChatController({
       const existingRun = selectRunProjection(
         currentRunId,
         queryClient
-          .getQueryData<RunListResponse>(chatKeys.latestRun(sessionId))
+          .getQueryData<RunListResponse>(chatKeys.latestRun(sessionId, branchId))
           ?.items.find((item) => item.id === currentRunId) ?? null,
         queryClient.getQueryData<Run>(chatKeys.run(sessionId, currentRunId)) ??
           null,
@@ -469,6 +484,7 @@ export function useSessionChatController({
               subagent_tasks: snapshot.subagent_tasks ?? EMPTY_SUBAGENT_TASKS,
             }
           : existing,
+        branchId,
       );
 
       // 等待人工处理或取消态快照随后会关闭 SSE，立即刷新完整对账并同步失效已展开子任务缓存。
@@ -515,7 +531,7 @@ export function useSessionChatController({
           );
           if (resolved) {
             queryClient.setQueryData<MessageInfiniteData>(
-              chatKeys.messages(sessionId),
+              chatKeys.messages(sessionId, branchId),
               (current) =>
                 upsertMessagesIntoInfiniteData(
                   current,
@@ -533,7 +549,7 @@ export function useSessionChatController({
             );
             if (snapshotMessages.length > 0) {
               queryClient.setQueryData<MessageInfiniteData>(
-                chatKeys.messages(sessionId),
+                chatKeys.messages(sessionId, branchId),
                 (current) =>
                   upsertMessagesIntoInfiniteData(
                     current,
@@ -565,7 +581,7 @@ export function useSessionChatController({
         return;
       }
       const cachedMessages = queryClient.getQueryData<MessageInfiniteData>(
-        chatKeys.messages(sessionId),
+        chatKeys.messages(sessionId, branchId),
       );
       // 首屏消息缓存尚未就绪时不重复失效，避免冷启动首帧并发重拉。
       if (!cachedMessages) {
@@ -594,7 +610,7 @@ export function useSessionChatController({
           requestedSnapshotMessageIdsRef.current.add(message.id);
         }
         queryClient.setQueryData<MessageInfiniteData>(
-          chatKeys.messages(sessionId),
+          chatKeys.messages(sessionId, branchId),
           (current) =>
             upsertMessagesIntoInfiniteData(
               current,
@@ -605,7 +621,7 @@ export function useSessionChatController({
       }
       if (snapshot.has_unparseable_messages) {
         void queryClient.invalidateQueries({
-          queryKey: chatKeys.messages(sessionId),
+          queryKey: chatKeys.messages(sessionId, branchId),
         });
       }
       if (
@@ -618,6 +634,7 @@ export function useSessionChatController({
       }
     },
     [
+      branchId,
       clearReconcileTimer,
       currentRunId,
       flushReconcile,
@@ -708,7 +725,7 @@ export function useSessionChatController({
         queryKey: chatKeys.run(sessionId, currentRunId),
       });
       void queryClient.invalidateQueries({
-        queryKey: chatKeys.latestRun(sessionId),
+        queryKey: chatKeys.latestRun(sessionId, branchId),
       });
       if (attempts >= MAX_TERMINAL_SUBAGENT_POLL_ATTEMPTS) {
         window.clearInterval(timer);
@@ -717,7 +734,7 @@ export function useSessionChatController({
     return () => {
       window.clearInterval(timer);
     };
-  }, [currentRunId, hasActiveSubagentTasks, queryClient, sessionId, status]);
+  }, [branchId, currentRunId, hasActiveSubagentTasks, queryClient, sessionId, status]);
   const pendingSubagentInputs = useMemo(
     () =>
       run?.pending_subagent_inputs ??
@@ -1124,7 +1141,7 @@ export function useSessionChatController({
     const cachedMessages = flattenCachedMessages(
       (messagesData as MessageInfiniteData | undefined) ??
         queryClient.getQueryData<MessageInfiniteData>(
-          chatKeys.messages(sessionId),
+          chatKeys.messages(sessionId, branchId),
         ),
     );
     const hasExactTargetId = Boolean(
@@ -1181,7 +1198,7 @@ export function useSessionChatController({
           settledTerminalRunsRef.current.add(terminalKey);
         }
         void queryClient.invalidateQueries({
-          queryKey: chatKeys.messages(sessionId),
+          queryKey: chatKeys.messages(sessionId, branchId),
           refetchType: "none",
         });
         return;
@@ -1198,14 +1215,14 @@ export function useSessionChatController({
     let active = true;
     let completed = false;
     setTerminalMessageFailure(null);
-    void fetchTerminalMessagesFallback(sessionId, matcher)
+    void fetchTerminalMessagesFallback(sessionId, matcher, branchId)
       .then((result) => {
         completed = true;
         if (!active) {
           return;
         }
         queryClient.setQueryData<MessageInfiniteData>(
-          chatKeys.messages(sessionId),
+          chatKeys.messages(sessionId, branchId),
           (current) =>
             upsertMessagesIntoInfiniteData(
               current,
@@ -1226,7 +1243,7 @@ export function useSessionChatController({
           runId: terminalRunId,
         });
         void queryClient.invalidateQueries({
-          queryKey: chatKeys.messages(sessionId),
+          queryKey: chatKeys.messages(sessionId, branchId),
           refetchType: "none",
         });
       })
@@ -1251,6 +1268,7 @@ export function useSessionChatController({
     };
   }, [
     awaitingTerminalSnapshot,
+    branchId,
     clearReconcileTimer,
     closeStreamTerminal,
     currentRunId,
@@ -1349,12 +1367,14 @@ export function useSessionChatController({
     hasMainPendingInteractions || subagentDockGroups.length > 0;
 
   const commands = useSessionChatCommands({
+    branchId,
     currentRunId,
     flushReconcile,
     hasPendingInteractions,
     isActive,
     isLatestRun,
     latestRunsIsSuccess,
+    onBranchResolved,
     run,
     runSnapshotRef,
     sessionId,
@@ -1402,6 +1422,11 @@ export function useSessionChatController({
     run?.model_snapshot?.name?.trim() ||
     null;
 
+  const selectBranchRun = useCallback((runId: string | null) => {
+    setSelectedRunId(runId);
+    setTerminalMessageFailure(null);
+  }, []);
+
   return {
     ...commands,
     currentRunId,
@@ -1428,6 +1453,7 @@ export function useSessionChatController({
     retryTerminalReconcile,
     run,
     runDetailsIsError,
+    selectBranchRun,
     setFocusedDockRunId,
     status,
     streamEvents,

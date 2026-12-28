@@ -3,6 +3,7 @@ import { RefreshCw, RotateCcw, XCircle } from "lucide-react";
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { useRunToolCalls } from "./hooks";
 import { useLiveReasoning } from "./LiveReasoningContext";
 import { messageText, type ToolApprovalDecisionItem, type UserInputAnswerItem } from "./model";
+import { chatKeys } from "./queryKeys";
 import {
   SessionComposer,
   type SessionComposerHandle,
@@ -37,11 +39,13 @@ import {
   type InteractionDockGroup,
 } from "./InteractionDockCard";
 import {
+  CreateBranchDialog,
   SessionBranchBar,
   SessionInterruptOverlayDock,
 } from "./SessionGraphControls";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
 import { SubagentDetailDrawer } from "./SubagentDetailDrawer";
+import { useSessionBranches } from "./useSessionBranches";
 import { useSessionChatController } from "./useSessionChatController";
 
 interface SessionWorkbenchProps {
@@ -169,7 +173,55 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     });
   }, [queryClient, sessionId]);
 
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(
+    () => session?.active_branch_id ?? null,
+  );
+  const prevSessionIdRef = useRef(sessionId);
+
+  useEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      setSelectedBranchId(session?.active_branch_id ?? null);
+    }
+  }, [session?.active_branch_id, sessionId]);
+
+  useEffect(() => {
+    const targetBranchId = session?.active_branch_id;
+    if (selectedBranchId !== null || !targetBranchId) {
+      return;
+    }
+    const branchMessagesKey = chatKeys.messages(sessionId, targetBranchId);
+    if (!queryClient.getQueryData(branchMessagesKey)) {
+      const legacyMessages = queryClient.getQueryData(
+        chatKeys.messages(sessionId),
+      );
+      if (legacyMessages) {
+        queryClient.setQueryData(branchMessagesKey, legacyMessages, {
+          updatedAt: 0,
+        });
+      }
+    }
+    const branchLatestRunKey = chatKeys.latestRun(sessionId, targetBranchId);
+    if (!queryClient.getQueryData(branchLatestRunKey)) {
+      const legacyLatestRun = queryClient.getQueryData(
+        chatKeys.latestRun(sessionId),
+      );
+      if (legacyLatestRun) {
+        queryClient.setQueryData(branchLatestRunKey, legacyLatestRun, {
+          updatedAt: 0,
+        });
+      }
+    }
+    setSelectedBranchId(targetBranchId);
+  }, [queryClient, selectedBranchId, session?.active_branch_id, sessionId]);
+
+  const handleBranchResolved = useCallback((branchId: string | null) => {
+    setSelectedBranchId(branchId);
+  }, []);
+
   const controller = useSessionChatController({
+    branchId: selectedBranchId,
+    onBranchResolved: handleBranchResolved,
     sessionId,
     sessionTitle: session ? session.title : undefined,
   });
@@ -213,6 +265,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     retryTerminalReconcile,
     run,
     runDetailsIsError,
+    selectBranchRun,
     selectedFileIds,
     selectedSkillIds,
     sending,
@@ -232,6 +285,59 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     transientText,
     transientUnfinished,
   } = controller;
+
+  const {
+    activeBranch,
+    activeBranchId,
+    branchMessageMetaById,
+    branches,
+    createBranch,
+    editMessageAndFork,
+    isBusy: isBranchBusy,
+    isForking: isBranchForking,
+    switchBranch,
+    threadId,
+  } = useSessionBranches({
+    onActiveRunChange: selectBranchRun,
+    onSelectBranchId: handleBranchResolved,
+    selectedBranchId,
+    sessionId,
+  });
+
+  const [createBranchTarget, setCreateBranchTarget] = useState<{
+    checkpointId: string | null;
+    sequence: number | null;
+  } | null>(null);
+
+  const handleOpenCreateBranchFromHead = useCallback(() => {
+    setCreateBranchTarget({
+      checkpointId: activeBranch?.head_checkpoint_id ?? null,
+      sequence: null,
+    });
+  }, [activeBranch?.head_checkpoint_id]);
+
+  const handleForkFromMessage = useCallback(
+    (target: { checkpointId: string; sequence: number }) => {
+      setCreateBranchTarget(target);
+    },
+    [],
+  );
+
+  const handleConfirmCreateBranch = useCallback(
+    (branchName: string) =>
+      createBranch({
+        branchName,
+        targetCheckpointId: createBranchTarget?.checkpointId ?? null,
+      }),
+    [createBranch, createBranchTarget?.checkpointId],
+  );
+
+  const handleSelectBranch = useCallback(
+    (branchId: string) => {
+      void switchBranch(branchId);
+    },
+    [switchBranch],
+  );
 
   const triggerMessageText = useMemo(() => {
     if (!run?.trigger_message_id) {
@@ -520,12 +626,20 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         sessionId={sessionId}
       />
 
-      <SessionBranchBar disabled={isActive} sessionId={sessionId} />
+      <SessionBranchBar
+        activeBranchId={activeBranchId}
+        branches={branches}
+        disabled={isBranchBusy}
+        onOpenCreateBranch={handleOpenCreateBranchFromHead}
+        onSelectBranch={handleSelectBranch}
+        threadId={threadId}
+      />
 
       {/* 中间唯一纵向滚动区：消除嵌套滚动条，消息居中 max-w-[780px]。 */}
       <ChatMessageList
         autoScrollRequest={autoScrollRequest}
         beforeLatestAssistantSlot={progressSlot}
+        branchMessageMetaById={branchMessageMetaById}
         currentReasoningDisclosure={reasoningDisclosure}
         currentRunId={currentRunId}
         currentRunModelLabel={currentRunModelLabel}
@@ -533,12 +647,15 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         error={messagesQuery.isError ? messagesQuery.error : null}
         footerSlot={footerSlot}
         hasMore={Boolean(messagesQuery.hasNextPage)}
+        isBranchMutating={isBranchBusy}
         isLatestRun={isLatestRun}
         isLoading={messagesQuery.isPending}
         isLoadingMore={messagesQuery.isFetchingNextPage}
         key={sessionId}
         messages={messages}
+        onEditForkMessage={editMessageAndFork}
         onEditResend={handleEditResend}
+        onForkFromMessage={handleForkFromMessage}
         onLoadMore={handleLoadMoreMessages}
         onPreviewFile={handlePreviewFile}
         onRetry={handleRetryMessages}
@@ -547,12 +664,25 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
             ? handleRetryFromAssistantMessage
             : undefined
         }
+        onSelectBranch={handleSelectBranch}
         sessionFilesById={sessionFilesById}
         sessionId={sessionId}
         suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
         topAlertSlot={topAlertSlot}
         transientText={transientText}
         transientUnfinished={transientUnfinished}
+      />
+
+      <CreateBranchDialog
+        onConfirm={handleConfirmCreateBranch}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCreateBranchTarget(null);
+          }
+        }}
+        open={createBranchTarget !== null}
+        submitting={isBranchForking}
+        targetSequence={createBranchTarget?.sequence ?? null}
       />
 
       {/* 底部固定吸底区：统一停靠交互卡片（审批/用户输入/计划审阅/改参审批） + 命令反馈 + 一体化输入器。 */}

@@ -31,6 +31,98 @@ import org.springframework.http.HttpStatus;
 class TimeTravelBranchIntegrationTest {
 
     @Test
+    void activeBranchFiltersSessionRunsAndUserEditForkQueuesUserMessage() throws Exception {
+        Stage3PostgresTestSupport.withIsolatedSchema("s3_branch_runs", ctx -> {
+            String owner = "u_owner";
+            String threadId = "thr_runs";
+            String mainBranchId = "br_main_runs";
+            String sessionId = "sess_runs_1";
+            ctx.seedUser(owner, "member");
+            Instant now = Instant.now();
+            ctx.jdbc().update(
+                    "INSERT INTO sessions (id, owner_id, title, created_at, updated_at) VALUES (?, ?, 'branch test', ?, ?)",
+                    sessionId, owner, java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+            ctx.seedThreadAndRootBranch(threadId, mainBranchId, owner);
+            ctx.jdbc().update(
+                    "UPDATE threads SET session_id = ? WHERE id = ?", sessionId, threadId);
+            GraphRunEntity mainRun = new GraphRunEntity();
+            mainRun.setId("run_main_1");
+            mainRun.setThreadId(threadId);
+            mainRun.setBranchId(mainBranchId);
+            mainRun.setGraphVersionId("gv_athena_conversation_v1");
+            mainRun.setSessionId(sessionId);
+            mainRun.setOwnerId(owner);
+            mainRun.setOrigin("user");
+            mainRun.setTriggerType(GraphRunTriggerType.USER_MESSAGE);
+            mainRun.setTriggerPayload(Map.of("user_text", "原始问题"));
+            mainRun.setStatus(GraphRunStatus.COMPLETED);
+            mainRun.setExecutionEpoch(1L);
+            mainRun.setMaxAttempts(3);
+            mainRun.setUsage(com.athena.graph.checkpoint.model.GraphRunUsage.EMPTY);
+            mainRun.setQueuedAt(now);
+            mainRun.setCreatedAt(now);
+            mainRun.setUpdatedAt(now);
+            ctx.graphRunMapper().insert(mainRun);
+
+            CheckpointEntity ckpt1 = new CheckpointEntity();
+            ckpt1.setThreadId(threadId);
+            ckpt1.setCheckpointNs("");
+            ckpt1.setCheckpointId("ckpt_runs_1");
+            ckpt1.setGraphVersionId("gv_athena_conversation_v1");
+            ckpt1.setRunId("run_main_1");
+            ckpt1.setSuperstep(1);
+            ckpt1.setStatus(CheckpointStatus.COMMITTED);
+            ckpt1.setChannelVersions(Map.of());
+            ckpt1.setVersionsSeen(Map.of());
+            ckpt1.setNextFrontier(NextFrontier.empty());
+            ckpt1.setMetadata(Map.of());
+            ckpt1.setCreatedAt(now);
+            ctx.checkpointMapper().insert(ckpt1);
+
+            ForkResult edited = ctx.timeTravelService().forkAndResume(
+                    owner,
+                    false,
+                    new ForkRequest(
+                            threadId,
+                            "ckpt_runs_1",
+                            mainBranchId,
+                            "edit-branch",
+                            ForkReason.USER_EDIT,
+                            null,
+                            null,
+                            null,
+                            true,
+                            Map.of("user_text", "修改后的问题"),
+                            true,
+                            null,
+                            Map.of()));
+            assertNotNull(edited.runId());
+            assertEquals(edited.branchId(), edited.activeBranchId());
+
+            GraphRunEntity forkedRun = ctx.graphRunMapper().selectById(edited.runId());
+            assertNotNull(forkedRun);
+            assertEquals(GraphRunStatus.QUEUED, forkedRun.getStatus());
+            assertEquals(GraphRunTriggerType.USER_MESSAGE, forkedRun.getTriggerType());
+            assertEquals("修改后的问题", forkedRun.getTriggerPayload().get("user_text"));
+
+            List<GraphRunEntity> activeBranchRuns = ctx.graphRunMapper()
+                    .listBySessionAndBranchCursor(
+                            new com.athena.graph.checkpoint.mapper.GraphRunMapper.SessionBranchRunCursorQuery(
+                                    sessionId, owner, edited.branchId(), null, null, 10));
+            assertEquals(1, activeBranchRuns.size());
+            assertEquals(edited.runId(), activeBranchRuns.getFirst().getId());
+
+            ctx.timeTravelService().activateBranch(threadId, mainBranchId, owner, false);
+            List<GraphRunEntity> mainBranchRuns = ctx.graphRunMapper()
+                    .listBySessionAndBranchCursor(
+                            new com.athena.graph.checkpoint.mapper.GraphRunMapper.SessionBranchRunCursorQuery(
+                                    sessionId, owner, mainBranchId, null, null, 10));
+            assertEquals(1, mainBranchRuns.size());
+            assertEquals("run_main_1", mainBranchRuns.getFirst().getId());
+        });
+    }
+
+    @Test
     void forkAncestorChainAndStatePatchIsolationWorkOnPostgres() throws Exception {
         Stage3PostgresTestSupport.withIsolatedSchema("s3_tt", ctx -> {
             String owner = "u_owner";

@@ -16,7 +16,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 public final class ToolEffectLedgerSupport {
@@ -48,8 +47,7 @@ public final class ToolEffectLedgerSupport {
         return "tkt_unk_" + idempotencyKey.substring(0, Math.min(20, idempotencyKey.length()));
     }
 
-    public ToolInvocationResult executeWithLedger(
-            ToolInvocation invocation, ToolExecutionPort port) {
+    public ToolInvocationResult executeWithLedger(ToolInvocation invocation, ToolExecutionPort port) {
         NodeContext ctx = invocation.nodeContext();
         String key = idempotencyKey(ctx, invocation.toolCallSeq());
         ToolEffectLedgerEntity existing = mapper.selectById(key);

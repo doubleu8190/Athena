@@ -4,6 +4,7 @@ import com.athena.common.execution.ExecutionControl;
 import com.athena.llm.client.LlmToolDefinition;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 
 /**
@@ -177,9 +178,17 @@ public interface ToolExecutionBridge {
         return List.of();
     }
 
-    default java.util.Optional<ToolProvider.ToolDescriptor> findDescriptor(
+    /**
+     * 按函数名查找当前运行上下文可见的工具描述符。
+     *
+     * @param run 当前运行只读视图
+     * @param toolName 模型请求调用的工具函数名
+     * @param options 工具解析与过滤选项
+     * @return 匹配的工具描述符；未找到或当前运行无权调用时返回 {@link Optional#empty()}
+     */
+    default Optional<ToolProvider.ToolDescriptor> findDescriptor(
             ToolRunView run, String toolName, ToolOptions options) {
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context);

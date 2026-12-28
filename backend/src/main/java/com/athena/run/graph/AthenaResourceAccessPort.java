@@ -18,19 +18,23 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.lang.Nullable;
 
+/**
+ * 基于当前运行视图、访问控制策略及资源映射表的工具资源访问校验端口。
+ * <p>构造参数中可选依赖缺失时采用 fail-closed 策略，涉及对应资源类型的访问一律拒绝。
+ */
 public final class AthenaResourceAccessPort implements ResourceAccessPort {
 
-    private final ToolExecutionBridge toolBridge;
-    private final ToolRunView runView;
+    private final @Nullable ToolExecutionBridge toolBridge;
+    private final @Nullable ToolRunView runView;
     private final ToolOptions toolOptions;
-    private final AccessPolicyService accessPolicyService;
-    private final KnowledgeBaseMapper knowledgeBaseMapper;
-    private final SessionFileMapper sessionFileMapper;
+    private final @Nullable AccessPolicyService accessPolicyService;
+    private final @Nullable KnowledgeBaseMapper knowledgeBaseMapper;
+    private final @Nullable SessionFileMapper sessionFileMapper;
 
     public AthenaResourceAccessPort(
-            ToolExecutionBridge toolBridge,
-            ToolRunView runView,
-            ToolOptions toolOptions,
+            @Nullable ToolExecutionBridge toolBridge,
+            @Nullable ToolRunView runView,
+            @Nullable ToolOptions toolOptions,
             @Nullable AccessPolicyService accessPolicyService,
             @Nullable KnowledgeBaseMapper knowledgeBaseMapper,
             @Nullable SessionFileMapper sessionFileMapper) {

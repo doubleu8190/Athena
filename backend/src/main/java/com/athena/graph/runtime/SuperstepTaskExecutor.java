@@ -22,25 +22,30 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.core.SubgraphNodeDefinition;
 import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.middleware.NodeInvocation;
+import com.athena.graph.nodes.NodeExecutionServices;
 import com.athena.common.store.GraphStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.StructuredTaskScope;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.lang.Nullable;
 
 final class SuperstepTaskExecutor {
 
     private static final long MIN_INTERRUPT_GRACE_MILLIS = 100L;
     private static final String GRACE_THREAD_NAME = "athena-graph-interrupt-grace";
-    private static final String SCOPE_NAME_PREFIX = "pregel-step-";
     private static final String TASK_THREAD_NAME_PREFIX = "athena-graph-task-";
 
     private static final String ERROR_TASK_EXECUTION_FAILED = "task_execution_failed";
@@ -78,6 +83,16 @@ final class SuperstepTaskExecutor {
         private GraphStore effectiveStore() {
             return store != null ? store : runtimeContext.graphStore();
         }
+    }
+
+    private record ScopeCoordination(
+            @Nullable NodeExecutionServices nodeServices,
+            Map<String, TaskExecutionOutput> completedInScope,
+            InterruptGraceController graceController,
+            AtomicReference<Throwable> firstFailure,
+            CountDownLatch remaining,
+            Thread ownerThread,
+            List<Future<TaskExecutionOutput>> futures) {
     }
 
     private static final class InterruptGraceController implements AutoCloseable {
@@ -209,21 +224,33 @@ final class SuperstepTaskExecutor {
         Duration scopeTimeout = resolveScopeTimeout(
                 batchContext.graph(), pendingTasks, batchContext.inheritedPolicy());
         Thread ownerThread = Thread.currentThread();
+        NodeExecutionServices nodeServices = NodeExecutionServices.CURRENT.isBound()
+                ? NodeExecutionServices.CURRENT.get()
+                : null;
         InterruptGraceController graceController = new InterruptGraceController(
                 ownerThread, interruptGraceMillis, pendingTasks.size(), completedInScope);
+        ScopeCoordination coordination = new ScopeCoordination(
+                nodeServices,
+                completedInScope,
+                graceController,
+                new AtomicReference<>(),
+                new CountDownLatch(pendingTasks.size()),
+                ownerThread,
+                new ArrayList<>(pendingTasks.size()));
 
-        // StructuredTaskScope.open(Joiner) 在 owner 线程被中断或任一子任务抛出异常时取消剩余虚拟线程。
+        // 使用标准虚拟线程执行器替代预览版 StructuredTaskScope，显式透传 ScopedValue 并保持快速失败与取消收敛。
         try (graceController;
                 AutoCloseable ignoredBind = batchContext.runtimeContext().cancellationToken()
                         .bind(ownerThread::interrupt);
-                StructuredTaskScope<TaskExecutionOutput, Void> scope = openStructuredScope(
-                        batchContext.superstep(), scopeTimeout)) {
+                ExecutorService executor = newVirtualTaskExecutor(batchContext.superstep())) {
             for (ScheduledTask task : pendingTasks) {
-                scope.fork(() -> executeTaskInScope(batchContext, task, completedInScope, graceController));
+                coordination.futures().add(
+                        executor.submit(() -> executeManagedTask(batchContext, coordination, task)));
             }
-            joinScope(scope, batchContext.runtimeContext(), graceController);
+            awaitTasksOrFailFast(coordination, scopeTimeout, batchContext.runtimeContext());
             return new ArrayList<>(completedInScope.values());
         } catch (Exception exception) {
+            cancelAll(coordination.futures());
             if (graceController.isTimedOut()) {
                 Thread.interrupted();
                 return new ArrayList<>(completedInScope.values());
@@ -232,38 +259,70 @@ final class SuperstepTaskExecutor {
         }
     }
 
-    private static StructuredTaskScope<TaskExecutionOutput, Void> openStructuredScope(
-            int superstep, Duration scopeTimeout) {
-        return StructuredTaskScope.open(
-                StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow(),
-                configuration -> configuration
-                        .withName(SCOPE_NAME_PREFIX + superstep)
-                        .withThreadFactory(Thread.ofVirtual().name(TASK_THREAD_NAME_PREFIX, 0).factory())
-                        .withTimeout(scopeTimeout));
+    private static ExecutorService newVirtualTaskExecutor(int superstep) {
+        ThreadFactory factory = Thread.ofVirtual()
+                .name(TASK_THREAD_NAME_PREFIX + superstep + "-", 0)
+                .factory();
+        return Executors.newThreadPerTaskExecutor(factory);
     }
 
-    private TaskExecutionOutput executeTaskInScope(
+    private TaskExecutionOutput executeManagedTask(
             BatchExecutionContext batchContext,
-            ScheduledTask task,
-            Map<String, TaskExecutionOutput> completedInScope,
-            InterruptGraceController graceController) {
-        TaskExecutionOutput output = executeSingleTask(batchContext, task);
-        completedInScope.put(task.taskId(), output);
-        if (!output.interrupts().isEmpty()) {
-            graceController.startIfNeeded();
+            ScopeCoordination coordination,
+            ScheduledTask task) throws Exception {
+        try {
+            return runWithScopedBindings(batchContext, coordination.nodeServices(), () -> {
+                TaskExecutionOutput output = executeSingleTask(batchContext, task);
+                coordination.completedInScope().put(task.taskId(), output);
+                if (!output.interrupts().isEmpty()) {
+                    coordination.graceController().startIfNeeded();
+                }
+                return output;
+            });
+        } catch (Throwable throwable) {
+            if (coordination.firstFailure().compareAndSet(null, throwable)) {
+                coordination.ownerThread().interrupt();
+            }
+            throw throwable;
+        } finally {
+            coordination.remaining().countDown();
         }
-        return output;
     }
 
-    private static void joinScope(
-            StructuredTaskScope<TaskExecutionOutput, Void> scope,
-            ExecutionRuntimeContext runtimeContext,
-            InterruptGraceController graceController)
-            throws InterruptedException {
+    private static TaskExecutionOutput runWithScopedBindings(
+            BatchExecutionContext batchContext,
+            @Nullable NodeExecutionServices nodeServices,
+            Callable<TaskExecutionOutput> action) throws Exception {
+        if (nodeServices != null) {
+            return ScopedValue.where(NodeExecutionServices.CURRENT, nodeServices)
+                    .call(() -> ExecutionRuntimeScope.callWith(batchContext.runtimeContext(), action));
+        }
+        return ExecutionRuntimeScope.callWith(batchContext.runtimeContext(), action);
+    }
+
+    private static void awaitTasksOrFailFast(
+            ScopeCoordination coordination,
+            Duration scopeTimeout,
+            ExecutionRuntimeContext runtimeContext) throws InterruptedException {
         try {
-            scope.join();
+            boolean completed = coordination.remaining().await(scopeTimeout.toNanos(), TimeUnit.NANOSECONDS);
+            Throwable failure = coordination.firstFailure().get();
+            if (failure != null) {
+                Thread.interrupted();
+                cancelAll(coordination.futures());
+                throw unwrapTaskFailure(failure, runtimeContext);
+            }
+            if (!completed) {
+                cancelAll(coordination.futures());
+                throw new GraphExecutionException(ERROR_SUPERSTEP_TIMEOUT, "Superstep execution timed out");
+            }
         } catch (InterruptedException exception) {
-            if (graceController.isTimedOut()) {
+            cancelAll(coordination.futures());
+            Throwable failure = coordination.firstFailure().get();
+            if (failure != null) {
+                throw unwrapTaskFailure(failure, runtimeContext);
+            }
+            if (coordination.graceController().isTimedOut()) {
                 Thread.interrupted();
                 return;
             }
@@ -272,19 +331,26 @@ final class SuperstepTaskExecutor {
         }
     }
 
+    private static void cancelAll(List<Future<TaskExecutionOutput>> futures) {
+        for (Future<TaskExecutionOutput> future : futures) {
+            future.cancel(true);
+        }
+    }
+
+    private static RuntimeException unwrapTaskFailure(
+            Throwable cause, ExecutionRuntimeContext runtimeContext) {
+        if (cause instanceof Error error) {
+            throw error;
+        }
+        if (cause instanceof RuntimeException runtimeException) {
+            return runtimeException;
+        }
+        runtimeContext.cancellationToken().throwIfCancelled();
+        return new GraphExecutionException(ERROR_TASK_EXECUTION_FAILED, cause.getMessage(), cause);
+    }
+
     private static RuntimeException unwrapScopeException(
             Exception exception, ExecutionRuntimeContext runtimeContext) {
-        if (exception instanceof StructuredTaskScope.FailedException failed && failed.getCause() != null) {
-            Throwable cause = failed.getCause();
-            if (cause instanceof RuntimeException runtimeException) {
-                return runtimeException;
-            }
-            return new GraphExecutionException(ERROR_TASK_EXECUTION_FAILED, cause.getMessage(), cause);
-        }
-        if (exception instanceof StructuredTaskScope.TimeoutException) {
-            return new GraphExecutionException(
-                    ERROR_SUPERSTEP_TIMEOUT, "Superstep execution timed out", exception);
-        }
         if (exception instanceof RuntimeException runtimeException) {
             return runtimeException;
         }

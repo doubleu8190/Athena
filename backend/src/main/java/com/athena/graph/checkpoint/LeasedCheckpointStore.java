@@ -124,14 +124,13 @@ public class LeasedCheckpointStore implements Checkpointer {
         transactionTemplate.executeWithoutResult(
                 status -> {
                     verifyLeaseOwnerOrThrow(ctx);
-                    Map<String, Long> effectiveVersions =
-                            persistChangedBlobs(
-                                    graph,
-                                    request.threadId(),
-                                    request.checkpointNs(),
-                                    request.channelValues(),
-                                    request.changedChannels(),
-                                    request.channelVersions());
+                    Map<String, Long> effectiveVersions = persistChangedBlobs(
+                            graph,
+                            request.threadId(),
+                            request.checkpointNs(),
+                            request.channelValues(),
+                            request.changedChannels(),
+                            request.channelVersions());
 
                     insertCheckpointRow(
                             CheckpointRowSpec.forSuperstep(request, ctx.runId(), effectiveVersions));
@@ -155,14 +154,13 @@ public class LeasedCheckpointStore implements Checkpointer {
         transactionTemplate.executeWithoutResult(
                 status -> {
                     verifyLeaseOwnerOrThrow(ctx);
-                    Map<String, Long> effectiveVersions =
-                            persistChangedBlobs(
-                                    graph,
-                                    request.threadId(),
-                                    request.checkpointNs(),
-                                    request.channelValues(),
-                                    request.changedChannels(),
-                                    request.channelVersions());
+                    Map<String, Long> effectiveVersions = persistChangedBlobs(
+                            graph,
+                            request.threadId(),
+                            request.checkpointNs(),
+                            request.channelValues(),
+                            request.changedChannels(),
+                            request.channelVersions());
 
                     insertCheckpointRow(
                             CheckpointRowSpec.forInterrupt(request, ctx.runId(), effectiveVersions));
@@ -192,40 +190,36 @@ public class LeasedCheckpointStore implements Checkpointer {
         if (checkpointId == null || checkpointId.isBlank()) {
             return Optional.empty();
         }
-        CheckpointEntity entity =
-                checkpointMapper.selectByKey(threadId, checkpointNs, checkpointId);
+        CheckpointEntity entity = checkpointMapper.selectByKey(threadId, checkpointNs, checkpointId);
         return entity == null ? Optional.empty() : Optional.of(hydrateCheckpoint(graph, entity));
     }
 
     @Override
     public Optional<LoadedCheckpoint> loadLatestCheckpoint(
             CompiledGraph graph, String threadId, String checkpointNs) {
-        CheckpointEntity entity =
-                checkpointMapper.selectLatestByThreadAndNs(threadId, checkpointNs);
+        CheckpointEntity entity = checkpointMapper.selectLatestByThreadAndNs(threadId, checkpointNs);
         return entity == null ? Optional.empty() : Optional.of(hydrateCheckpoint(graph, entity));
     }
 
     @Override
     public List<CheckpointWriteEntity> loadWrites(
             String threadId, String checkpointNs, String targetCheckpointId) {
-        List<CheckpointWriteEntity> rows =
-                checkpointWriteMapper.selectByTargetCheckpoint(
-                        threadId, checkpointNs, targetCheckpointId);
+        List<CheckpointWriteEntity> rows = checkpointWriteMapper.selectByTargetCheckpoint(
+                threadId, checkpointNs, targetCheckpointId);
         return rows == null ? List.of() : rows;
     }
 
     @Override
     public List<CheckpointWriteEntity> loadWritesByRunAndSuperstep(
             String runId, String checkpointNs, int superstep) {
-        List<CheckpointWriteEntity> rows =
-                checkpointWriteMapper.selectByRunNsAndSuperstep(runId, checkpointNs, superstep);
+        List<CheckpointWriteEntity> rows = checkpointWriteMapper.selectByRunNsAndSuperstep(runId, checkpointNs,
+                superstep);
         return rows == null ? List.of() : rows;
     }
 
     private void verifyLeaseOwnerOrThrow(ExecutionRuntimeContext ctx) {
-        String locked =
-                graphRunMapper.lockActiveLeaseOwner(
-                        ctx.runId(), ctx.workerId(), ctx.executionEpoch());
+        String locked = graphRunMapper.lockActiveLeaseOwner(
+                ctx.runId(), ctx.workerId(), ctx.executionEpoch());
         if (locked == null) {
             throw new GraphLeaseLostException(
                     ctx.runId(), ctx.workerId(), ctx.executionEpoch());
@@ -246,8 +240,7 @@ public class LeasedCheckpointStore implements Checkpointer {
         }
         Instant now = Instant.now();
         for (String channelName : changedChannels) {
-            Channel<Object, Object> channel =
-                    (Channel<Object, Object>) graph.channels().get(channelName);
+            Channel<Object, Object> channel = (Channel<Object, Object>) graph.channels().get(channelName);
             if (channel == null || channel.isEphemeral()) {
                 continue;
             }
@@ -374,8 +367,10 @@ public class LeasedCheckpointStore implements Checkpointer {
             Map<String, Object> framePayload = new LinkedHashMap<>();
             framePayload.put("ticket_id", ticket.getId());
             framePayload.put("interrupt_type", ticket.getInterruptType().value());
-            framePayload.put("summary_for_initiator", ticket.getSummaryForInitiator() == null ? "" : ticket.getSummaryForInitiator());
-            framePayload.put("editable_schema", ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema());
+            framePayload.put("summary_for_initiator",
+                    ticket.getSummaryForInitiator() == null ? "" : ticket.getSummaryForInitiator());
+            framePayload.put("editable_schema",
+                    ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema());
             framePayload.put("assigned_actor_ids", ticket.getAssignedActorIds());
             framePayload.put("assigned_role_ids", ticket.getAssignedRoleIds());
             if (ticket.getExpiresAt() != null) {
@@ -422,8 +417,7 @@ public class LeasedCheckpointStore implements Checkpointer {
 
     @SuppressWarnings("unchecked")
     private LoadedCheckpoint hydrateCheckpoint(CompiledGraph graph, CheckpointEntity entity) {
-        Map<String, Long> versions =
-                entity.getChannelVersions() == null ? Map.of() : entity.getChannelVersions();
+        Map<String, Long> versions = entity.getChannelVersions() == null ? Map.of() : entity.getChannelVersions();
         List<BlobKey> keys = new ArrayList<>();
         for (Map.Entry<String, Long> entry : versions.entrySet()) {
             Channel<?, ?> channel = graph.channels().get(entry.getKey());
@@ -438,27 +432,23 @@ public class LeasedCheckpointStore implements Checkpointer {
         }
 
         if (!keys.isEmpty()) {
-            List<CheckpointBlobEntity> blobs =
-                    checkpointBlobMapper.selectByKeys(
-                            entity.getThreadId(), entity.getCheckpointNs(), keys);
+            List<CheckpointBlobEntity> blobs = checkpointBlobMapper.selectByKeys(
+                    entity.getThreadId(), entity.getCheckpointNs(), keys);
             for (CheckpointBlobEntity blob : blobs) {
-                Channel<Object, Object> channel =
-                        (Channel<Object, Object>) graph.channels().get(blob.getChannelName());
+                Channel<Object, Object> channel = (Channel<Object, Object>) graph.channels().get(blob.getChannelName());
                 if (channel == null) {
                     continue;
                 }
-                Object decoded =
-                        codecRegistry.decode(
-                                blob.getCodec(),
-                                blob.getSchemaVersion(),
-                                blob.getPayloadBytes(),
-                                channel);
+                Object decoded = codecRegistry.decode(
+                        blob.getCodec(),
+                        blob.getSchemaVersion(),
+                        blob.getPayloadBytes(),
+                        channel);
                 values.put(blob.getChannelName(), decoded);
             }
         }
 
-        NextFrontier frontier =
-                entity.getNextFrontier() == null ? NextFrontier.empty() : entity.getNextFrontier();
+        NextFrontier frontier = entity.getNextFrontier() == null ? NextFrontier.empty() : entity.getNextFrontier();
         for (Map.Entry<String, Object> entry : frontier.ephemeralValues().entrySet()) {
             values.put(entry.getKey(), entry.getValue());
         }

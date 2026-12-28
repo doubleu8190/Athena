@@ -36,8 +36,7 @@ public final class StateCodecRegistry {
         if (upcaster == null) {
             return;
         }
-        upcasters
-                .computeIfAbsent(upcaster.codecId(), ignored -> new CopyOnWriteArrayList<>())
+        upcasters.computeIfAbsent(upcaster.codecId(), ignored -> new CopyOnWriteArrayList<>())
                 .add(upcaster);
     }
 

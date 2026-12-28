@@ -17,6 +17,7 @@ import com.athena.graph.core.EdgeDescriptor;
 import com.athena.graph.core.NodeAction;
 import com.athena.graph.core.NodeDefinition;
 import com.athena.graph.core.NodeDescriptor;
+import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.StaticEdge;
 import com.athena.graph.declarative.GraphSpecModels.BudgetsSpec;
 import com.athena.graph.declarative.GraphSpecModels.CompileResult;
@@ -30,6 +31,7 @@ import com.athena.graph.dsl.StateGraphCompiler;
 import com.athena.graph.nodes.SubgraphNodeExecutor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.ArrayList;
+import java.util.function.BiFunction;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -123,8 +125,8 @@ public class DeclarativeGraphCompiler {
             appendCompiledEdge(i, rawEdges.get(i), fanOutDelegateMap, edges, edgeDescriptors);
         }
         appendImplicitRouterEdges(spec.nodes(), edges, edgeDescriptors);
-        fanOutDelegateMap.forEach((fanOutId, childSubId) ->
-                edges.add(new ConditionalEdge(fanOutId, state -> List.of(), Set.of(childSubId))));
+        fanOutDelegateMap.forEach((fanOutId, childSubId) -> edges
+                .add(new ConditionalEdge(fanOutId, state -> List.of(), Set.of(childSubId))));
 
         int recursionLimit = spec.recursionLimit() == null ? 24 : spec.recursionLimit();
         CapabilityPolicy defaultPolicy = toCapabilityPolicy(spec.policy());
@@ -242,8 +244,8 @@ public class DeclarativeGraphCompiler {
             String fanOutExpr = stringVal(cfg.get("fan_out_expr"));
             Map<String, String> outputMapping = SubgraphNodeExecutor.extractStringMap(cfg.get("output_mapping"));
             var resolver = SubgraphNodeExecutor.createSubgraphResolver(nodeSpec, celEngine);
-            java.util.function.BiFunction<com.athena.graph.core.NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper =
-                    (s, childOut) -> SubgraphNodeExecutor.mapOutput(
+            BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper = (s,
+                    childOut) -> SubgraphNodeExecutor.mapOutput(
                             outputChannel, outputMapping, s, childOut, celEngine);
             if (fanOutExpr.isEmpty()) {
                 nodes.put(

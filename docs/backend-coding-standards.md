@@ -7,7 +7,7 @@
 本规范适用于 `backend/` 目录下的 Java 后端代码，涵盖业务源码（`backend/src/main/java`）、测试源码（`backend/src/test/java`）及数据库迁移脚本（`backend/src/main/resources/db/migration`）。
 
 核心技术栈版本以 [pom.xml](file:///Users/udouble/Documents/code/Athena_Java/backend/pom.xml) 为准：
-- JDK 25（启用 `--enable-preview`）
+- JDK 25（仅使用正式稳定 API，不启用 `--enable-preview`）
 - Spring Boot 3.5.13
 - MyBatis-Plus 3.5.9
 - Flyway 11.20.0（PostgreSQL）
@@ -138,7 +138,7 @@ public void cancelRunBad(String runId, String operatorId) {
   - 不可变 DTO、值对象、查询投影优先使用 `record`。
   - 有限状态分支与协议事件优先使用 `sealed interface` 配合穷举 `switch` 表达式。
   - `var` 仅用于右侧构造表达式或字面量已直接表明类型的局部变量。
-  - 预览特性（`--enable-preview`）仅限核心运行时确有收益的场景（例如 `SuperstepTaskExecutor`），业务 CRUD 代码避免无必要依赖预览 API。
+  - 禁止依赖 JDK 预览特性（`--enable-preview`），并发与上下文传播统一使用 JDK 25 正式 API（如虚拟线程与已转正的 `ScopedValue`）。
 
 ---
 
@@ -327,7 +327,7 @@ throw new DomainException(HttpStatus.CONFLICT, "mcp_server_name_conflict", "name
 
 ### 7.3 本地自查与 CI 门禁命令
 
-本机默认 JDK 为 26 时，需显式指定 Homebrew 安装的 JDK 25 运行 Maven（`pom.xml` 配置了 `--enable-preview` 与 `release=25`）：
+本机默认 JDK 为 26 时，需显式指定 Homebrew 安装的 JDK 25 运行 Maven（`pom.xml` 配置了 `release=25`）：
 
 ```bash
 # 1. Checkstyle 静态检查（0 违规）

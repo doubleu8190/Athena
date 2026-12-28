@@ -2,8 +2,7 @@ package com.athena.graph.core;
 
 import java.util.List;
 
-public sealed interface Channel<T, D>
-        permits LastValueChannel, ReducerChannel, EphemeralChannel, BarrierChannel {
+public sealed interface Channel<T, D> permits LastValueChannel, ReducerChannel, EphemeralChannel, BarrierChannel {
 
     String name();
 

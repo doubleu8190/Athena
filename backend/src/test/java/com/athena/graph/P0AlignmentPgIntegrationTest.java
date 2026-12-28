@@ -319,7 +319,7 @@ class P0AlignmentPgIntegrationTest {
                     forkBranch.setId("br_fork_1");
                     forkBranch.setThreadId(seed.threadId());
                     forkBranch.setName("fork-1");
-                    forkBranch.setBaseCheckpointId("ck_2");
+                    forkBranch.setForkCheckpointId("ck_2");
                     forkBranch.setHeadCheckpointId("ck_2");
                     forkBranch.setCreatedFromBranchId(seed.branchId());
                     forkBranch.setForkAfterSequence(2L);

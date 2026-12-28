@@ -30,7 +30,7 @@ public class GraphRunEntity {
     private GraphRunTriggerType triggerType;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> triggerPayload;
-    private String baseCheckpointId;
+    private String startCheckpointId;
     private String headCheckpointId;
     private GraphRunStatus status;
     private String workerId;
@@ -152,12 +152,12 @@ public class GraphRunEntity {
         this.triggerPayload = triggerPayload;
     }
 
-    public String getBaseCheckpointId() {
-        return baseCheckpointId;
+    public String getStartCheckpointId() {
+        return startCheckpointId;
     }
 
-    public void setBaseCheckpointId(String baseCheckpointId) {
-        this.baseCheckpointId = baseCheckpointId;
+    public void setStartCheckpointId(String startCheckpointId) {
+        this.startCheckpointId = startCheckpointId;
     }
 
     public String getHeadCheckpointId() {

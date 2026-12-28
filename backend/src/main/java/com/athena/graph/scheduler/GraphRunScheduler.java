@@ -262,8 +262,7 @@ public class GraphRunScheduler {
         emitTerminalUpdate(streamSink, "run_cancelled", runId, GraphRunStatus.CANCELLED.value(), null);
     }
 
-    private void emitLeaseSwitchedIfRetry(
-            GraphStreamSink streamSink, String assignedWorker, long epoch) {
+    private void emitLeaseSwitchedIfRetry(GraphStreamSink streamSink, String assignedWorker, long epoch) {
         if (epoch <= 1) {
             return;
         }
@@ -409,7 +408,7 @@ public class GraphRunScheduler {
                 yield new RunTrigger.ResumeInterruptTrigger(
                         run.getThreadId(),
                         run.getBranchId(),
-                        run.getBaseCheckpointId(),
+                        run.getStartCheckpointId(),
                         resumePayloads,
                         namespaces);
             }
@@ -421,14 +420,14 @@ public class GraphRunScheduler {
                 yield new RunTrigger.ForkReplayTrigger(
                         run.getThreadId(),
                         run.getBranchId(),
-                        run.getBaseCheckpointId(),
+                        run.getStartCheckpointId(),
                         patch,
                         checkpointNs);
             }
             case USER_MESSAGE -> new RunTrigger.InitialInputTrigger(
                     run.getThreadId(),
                     run.getBranchId(),
-                    run.getBaseCheckpointId(),
+                    run.getStartCheckpointId(),
                     payload);
         };
     }

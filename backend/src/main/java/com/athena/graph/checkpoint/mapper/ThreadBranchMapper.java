@@ -47,13 +47,13 @@ public interface ThreadBranchMapper extends BaseMapper<ThreadBranchEntity> {
         List<ThreadBranchEntity> listByThreadId(@Param("threadId") String threadId);
 
         @Select("SELECT * FROM thread_branches "
-                        + "WHERE thread_id = #{threadId} AND base_checkpoint_id = #{baseCheckpointId} "
+                        + "WHERE thread_id = #{threadId} AND fork_checkpoint_id = #{forkCheckpointId} "
                         + "AND status = 'ACTIVE' "
                         + "ORDER BY created_at ASC, id ASC")
         @ResultMap("mybatis-plus_ThreadBranchEntity")
-        List<ThreadBranchEntity> listSiblingsByBaseCheckpoint(
+        List<ThreadBranchEntity> listSiblingsByForkCheckpoint(
                         @Param("threadId") String threadId,
-                        @Param("baseCheckpointId") String baseCheckpointId);
+                        @Param("forkCheckpointId") String forkCheckpointId);
 
         @Update("UPDATE thread_branches SET status = 'ARCHIVED', updated_at = clock_timestamp() "
                         + "WHERE id = #{branchId} AND thread_id = #{threadId} AND status = 'ACTIVE'")

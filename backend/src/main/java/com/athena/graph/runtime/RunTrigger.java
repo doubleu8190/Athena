@@ -8,12 +8,12 @@ public sealed interface RunTrigger {
 
     String branchId();
 
-    String baseCheckpointId();
+    String startCheckpointId();
 
     record InitialInputTrigger(
             String threadId,
             String branchId,
-            String baseCheckpointId,
+            String startCheckpointId,
             Map<String, Object> input)
             implements RunTrigger {
     }
@@ -21,7 +21,7 @@ public sealed interface RunTrigger {
     record ResumeInterruptTrigger(
             String threadId,
             String branchId,
-            String baseCheckpointId,
+            String startCheckpointId,
             Map<String, Object> resumePayloads,
             Map<String, String> interruptNamespaces)
             implements RunTrigger {
@@ -30,7 +30,7 @@ public sealed interface RunTrigger {
     record ForkReplayTrigger(
             String threadId,
             String branchId,
-            String baseCheckpointId,
+            String startCheckpointId,
             Map<String, Object> statePatch,
             String checkpointNs)
             implements RunTrigger {
@@ -42,9 +42,9 @@ public sealed interface RunTrigger {
         public ForkReplayTrigger(
                 String threadId,
                 String branchId,
-                String baseCheckpointId,
+                String startCheckpointId,
                 Map<String, Object> statePatch) {
-            this(threadId, branchId, baseCheckpointId, statePatch, "");
+            this(threadId, branchId, startCheckpointId, statePatch, "");
         }
     }
 }

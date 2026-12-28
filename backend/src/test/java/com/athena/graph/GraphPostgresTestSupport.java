@@ -197,7 +197,7 @@ public final class GraphPostgresTestSupport {
                 String branchId,
                 String graphVersionId,
                 GraphRunTriggerType triggerType,
-                String baseCheckpointId,
+                String startCheckpointId,
                 Map<String, Object> triggerPayload,
                 int maxAttempts) {
             GraphRunEntity run = new GraphRunEntity();
@@ -207,7 +207,7 @@ public final class GraphPostgresTestSupport {
             run.setGraphVersionId(graphVersionId);
             run.setTriggerType(triggerType);
             run.setTriggerPayload(triggerPayload == null ? Map.of() : triggerPayload);
-            run.setBaseCheckpointId(baseCheckpointId);
+            run.setStartCheckpointId(startCheckpointId);
             run.setStatus(GraphRunStatus.QUEUED);
             run.setExecutionEpoch(0L);
             run.setMaxAttempts(maxAttempts);

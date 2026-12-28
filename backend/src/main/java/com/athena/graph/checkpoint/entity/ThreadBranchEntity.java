@@ -15,7 +15,7 @@ public class ThreadBranchEntity {
     private String id;
     private String threadId;
     private String name;
-    private String baseCheckpointId;
+    private String forkCheckpointId;
     private String headCheckpointId;
     private String createdFromBranchId;
     private Long forkAfterSequence;
@@ -51,12 +51,12 @@ public class ThreadBranchEntity {
         this.name = name;
     }
 
-    public String getBaseCheckpointId() {
-        return baseCheckpointId;
+    public String getForkCheckpointId() {
+        return forkCheckpointId;
     }
 
-    public void setBaseCheckpointId(String baseCheckpointId) {
-        this.baseCheckpointId = baseCheckpointId;
+    public void setForkCheckpointId(String forkCheckpointId) {
+        this.forkCheckpointId = forkCheckpointId;
     }
 
     public String getHeadCheckpointId() {

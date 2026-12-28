@@ -120,9 +120,9 @@ public class TimeTravelService {
 
         String effectiveNs = req.checkpointNs() == null ? GraphConstants.ROOT_NAMESPACE : req.checkpointNs();
         ThreadBranchEntity sourceBranch = requireSourceBranch(thread, req.sourceBranchId());
-        CheckpointEntity targetCheckpoint = resolveForkBaseCheckpoint(
+        CheckpointEntity targetCheckpoint = resolveForkCheckpoint(
                 thread.getId(), effectiveNs, req.targetCheckpointId(), hasStatePatch);
-        String baseCheckpointId = targetCheckpoint == null ? null : targetCheckpoint.getCheckpointId();
+        String forkCheckpointId = targetCheckpoint == null ? null : targetCheckpoint.getCheckpointId();
         long forkAfterSeq = computeForkAfterSequence(thread.getId(), sourceBranch.getId(), targetCheckpoint);
         ForkReason forkReason = req.forkReason() == null ? ForkReason.USER_RETRY : req.forkReason();
         Instant now = clock.instant();
@@ -134,14 +134,14 @@ public class TimeTravelService {
         ThreadBranchEntity newBranch = insertForkBranch(
                 thread.getId(),
                 sourceBranch.getId(),
-                baseCheckpointId,
+                forkCheckpointId,
                 forkAfterSeq,
                 forkReason,
                 effectiveGraphVersionId,
                 req,
                 now);
 
-        String headCheckpointId = baseCheckpointId;
+        String headCheckpointId = forkCheckpointId;
         GraphRunEntity queuedRun = null;
         if (req.resumeImmediately() || hasStatePatch) {
             GraphRunEntity run = insertForkRun(
@@ -154,7 +154,7 @@ public class TimeTravelService {
         }
 
         String activeBranchId = maybeActivateBranch(thread, newBranch.getId(), forkReason, req.activateBranch());
-        return buildForkResult(thread.getId(), newBranch, baseCheckpointId, headCheckpointId, forkAfterSeq, forkReason, activeBranchId, queuedRun);
+        return buildForkResult(thread.getId(), newBranch, forkCheckpointId, headCheckpointId, forkAfterSeq, forkReason, activeBranchId, queuedRun);
     }
 
     private String applyStatePatchIfPresent(
@@ -174,7 +174,7 @@ public class TimeTravelService {
         CheckpointEntity patchCkpt = createPatchCheckpoint(
                 threadId, checkpointNs, targetCheckpoint, run.getId(), graphVersionId, statePatch, now);
         String newHeadId = patchCkpt.getCheckpointId();
-        run.setBaseCheckpointId(newHeadId);
+        run.setStartCheckpointId(newHeadId);
         run.setHeadCheckpointId(newHeadId);
         graphRunMapper.updateById(run);
         threadBranchMapper.updateHeadCheckpoint(threadId, branchId, newHeadId);
@@ -184,7 +184,7 @@ public class TimeTravelService {
     private static ForkResult buildForkResult(
             String threadId,
             ThreadBranchEntity newBranch,
-            String baseCheckpointId,
+            String forkCheckpointId,
             String headCheckpointId,
             long forkAfterSeq,
             ForkReason forkReason,
@@ -194,7 +194,7 @@ public class TimeTravelService {
                 threadId,
                 newBranch.getId(),
                 newBranch.getName(),
-                baseCheckpointId,
+                forkCheckpointId,
                 headCheckpointId,
                 forkAfterSeq,
                 forkReason.value(),
@@ -217,7 +217,7 @@ public class TimeTravelService {
         return sourceBranch;
     }
 
-    private CheckpointEntity resolveForkBaseCheckpoint(
+    private CheckpointEntity resolveForkCheckpoint(
             String threadId, String checkpointNs, String targetCheckpointId, boolean hasStatePatch) {
         CheckpointEntity target = resolveTargetCheckpoint(threadId, checkpointNs, targetCheckpointId);
         if (target == null && targetCheckpointId != null && !targetCheckpointId.isBlank()) {
@@ -237,7 +237,7 @@ public class TimeTravelService {
     private ThreadBranchEntity insertForkBranch(
             String threadId,
             String sourceBranchId,
-            String baseCheckpointId,
+            String forkCheckpointId,
             long forkAfterSeq,
             ForkReason forkReason,
             String graphVersionId,
@@ -249,8 +249,8 @@ public class TimeTravelService {
         newBranch.setName(req.branchName() != null && !req.branchName().isBlank()
                 ? req.branchName().trim()
                 : "branch-" + newBranch.getId().substring(Math.max(0, newBranch.getId().length() - 6)));
-        newBranch.setBaseCheckpointId(baseCheckpointId);
-        newBranch.setHeadCheckpointId(baseCheckpointId);
+        newBranch.setForkCheckpointId(forkCheckpointId);
+        newBranch.setHeadCheckpointId(forkCheckpointId);
         newBranch.setCreatedFromBranchId(sourceBranchId);
         newBranch.setForkAfterSequence(forkAfterSeq);
         newBranch.setForkReason(forkReason.value());
@@ -352,7 +352,7 @@ public class TimeTravelService {
         run.setMetadata(Map.of("fork_reason", forkReason.value(), "source_branch_id", sourceBranchId));
         run.setTriggerType(triggerType);
         run.setTriggerPayload(triggerPayload);
-        run.setBaseCheckpointId(headCheckpointId);
+        run.setStartCheckpointId(headCheckpointId);
         run.setStatus(req.resumeImmediately() ? GraphRunStatus.QUEUED : GraphRunStatus.COMPLETED);
         run.setExecutionEpoch(0L);
         run.setMaxAttempts(3);
@@ -443,8 +443,8 @@ public class TimeTravelService {
         List<ThreadBranchEntity> allBranches = threadBranchMapper.listByThreadId(threadId);
         Map<String, List<ThreadBranchEntity>> forksByBaseCkpt = new HashMap<>();
         for (ThreadBranchEntity b : allBranches) {
-            if (b.getBaseCheckpointId() != null && b.getStatus() == ThreadBranchStatus.ACTIVE) {
-                forksByBaseCkpt.computeIfAbsent(b.getBaseCheckpointId(), k -> new ArrayList<>()).add(b);
+            if (b.getForkCheckpointId() != null && b.getStatus() == ThreadBranchStatus.ACTIVE) {
+                forksByBaseCkpt.computeIfAbsent(b.getForkCheckpointId(), k -> new ArrayList<>()).add(b);
             }
         }
         List<BranchMessageItem> result = new ArrayList<>(messages.size());

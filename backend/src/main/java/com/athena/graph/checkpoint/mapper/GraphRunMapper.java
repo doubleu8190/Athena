@@ -95,7 +95,7 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "status = 'QUEUED', "
                         + "trigger_type = 'RESUME_INTERRUPT', "
                         + "trigger_payload = #{triggerPayload,typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
-                        + "base_checkpoint_id = head_checkpoint_id, "
+                        + "start_checkpoint_id = head_checkpoint_id, "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
                         + "queued_at = #{now}, "

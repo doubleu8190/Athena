@@ -155,11 +155,9 @@ final class TaskWriteCodec {
         Map<String, TaskExecutionOutput> cached = new LinkedHashMap<>();
         for (Map.Entry<String, List<CheckpointWriteEntity>> entry : rowsByTask.entrySet()) {
             List<CheckpointWriteEntity> rows = entry.getValue();
-            boolean hasCompleted =
-                    rows.stream()
-                            .anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.TASK_COMPLETED);
-            boolean hasInterrupt =
-                    rows.stream().anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.INTERRUPT);
+            boolean hasCompleted = rows.stream()
+                    .anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.TASK_COMPLETED);
+            boolean hasInterrupt = rows.stream().anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.INTERRUPT);
             if (!hasCompleted || hasInterrupt) {
                 continue;
             }
@@ -192,11 +190,10 @@ final class TaskWriteCodec {
                     sends.add(new Send(target, payload));
                 }
                 case GOTO -> gotos.add(String.valueOf(value.get("target")));
-                case PARENT_COMMAND -> parentCommand =
-                        new Command(
-                                asMap(value.get("update")),
-                                (String) value.get("goto_target"),
-                                GraphScope.valueOf(String.valueOf(value.get("scope"))));
+                case PARENT_COMMAND -> parentCommand = new Command(
+                        asMap(value.get("update")),
+                        (String) value.get("goto_target"),
+                        GraphScope.valueOf(String.valueOf(value.get("scope"))));
                 case INTERRUPT -> interrupts.add(decodeInterrupt(value));
                 case TASK_COMPLETED -> {
                 }
@@ -250,13 +247,12 @@ final class TaskWriteCodec {
     }
 
     private static BubbledInterrupt decodeInterrupt(Map<String, Object> value) {
-        InterruptSpec spec =
-                new InterruptSpec(
-                        String.valueOf(value.get("interrupt_id")),
-                        InterruptType.fromValue(String.valueOf(value.get("type"))),
-                        asMap(value.get("payload")),
-                        asMap(value.get("editable_schema")),
-                        asMap(value.get("routing_policy")));
+        InterruptSpec spec = new InterruptSpec(
+                String.valueOf(value.get("interrupt_id")),
+                InterruptType.fromValue(String.valueOf(value.get("type"))),
+                asMap(value.get("payload")),
+                asMap(value.get("editable_schema")),
+                asMap(value.get("routing_policy")));
         return new BubbledInterrupt(
                 String.valueOf(value.get("checkpoint_ns")),
                 String.valueOf(value.get("checkpoint_id")),

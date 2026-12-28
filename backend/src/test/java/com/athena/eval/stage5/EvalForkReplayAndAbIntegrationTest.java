@@ -180,7 +180,7 @@ class EvalForkReplayAndAbIntegrationTest {
             srcBranch.setId(srcBranchId);
             srcBranch.setThreadId(srcThreadId);
             srcBranch.setName("main");
-            srcBranch.setBaseCheckpointId(srcCkptId);
+            srcBranch.setForkCheckpointId(srcCkptId);
             srcBranch.setHeadCheckpointId(srcCkptId);
             srcBranch.setStatus(ThreadBranchStatus.ACTIVE);
             srcBranch.setCreatedAt(now);
@@ -359,7 +359,7 @@ class EvalForkReplayAndAbIntegrationTest {
                                             new RunTrigger.ForkReplayTrigger(
                                                     claimed.getThreadId(),
                                                     claimed.getBranchId(),
-                                                    claimed.getBaseCheckpointId(),
+                                                    claimed.getStartCheckpointId(),
                                                     Map.of()),
                                             checkpointer,
                                             null));

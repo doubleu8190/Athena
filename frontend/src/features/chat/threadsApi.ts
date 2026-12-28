@@ -12,7 +12,7 @@ export interface ThreadBranchSummary {
   id: string;
   thread_id: string;
   name: string;
-  base_checkpoint_id: string | null;
+  fork_checkpoint_id: string | null;
   head_checkpoint_id: string | null;
   created_from_branch_id: string | null;
   fork_after_sequence: number | null;
@@ -73,7 +73,7 @@ export interface ThreadForkResult {
   thread_id: string;
   branch_id: string;
   branch_name: string;
-  base_checkpoint_id: string | null;
+  fork_checkpoint_id: string | null;
   head_checkpoint_id: string | null;
   fork_after_sequence: number | null;
   fork_reason: string;

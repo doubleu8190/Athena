@@ -110,7 +110,7 @@ class EvalCheckpointSnapshotIntegrationTest {
             br.setId(branchId);
             br.setThreadId(threadId);
             br.setName("main");
-            br.setBaseCheckpointId(ckptId);
+            br.setForkCheckpointId(ckptId);
             br.setHeadCheckpointId(ckptId);
             br.setStatus(ThreadBranchStatus.ACTIVE);
             br.setCreatedAt(now);

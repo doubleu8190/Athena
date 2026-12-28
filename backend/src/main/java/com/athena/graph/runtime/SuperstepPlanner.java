@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class SuperstepPlanner {
@@ -28,22 +29,18 @@ public final class SuperstepPlanner {
             CompiledGraph graph,
             String checkpointNs,
             int superstep,
-            Map<String, Object> initialInput) {
+            Map<String, Object> input) {
         String taskId = DeterministicIds.taskId(checkpointNs, superstep, graph.entryNode(), 0);
-        Map<String, Object> input = initialInput == null ? Map.of() : initialInput;
-        return List.of(new ScheduledTask(taskId, graph.entryNode(), 0, input, graph.entryNode()));
+        Map<String, Object> effectiveInput = input == null ? Map.of() : input;
+        return List.of(new ScheduledTask(taskId, graph.entryNode(), 0, effectiveInput, graph.entryNode()));
     }
 
-    public static List<ScheduledTask> plan(
+    public static List<ScheduledTask> planContinuation(
             CompiledGraph graph,
             String checkpointNs,
             LoadedCheckpoint parent,
-            int nextSuperstep,
-            Map<String, Object> initialInput) {
-        if (parent == null) {
-            return planEntry(graph, checkpointNs, nextSuperstep, initialInput);
-        }
-
+            int nextSuperstep) {
+        Objects.requireNonNull(parent, "parent must not be null");
         if (parent.status() == CheckpointStatus.INTERRUPTED) {
             return planFromFrontier(graph, checkpointNs, parent.nextFrontier(), nextSuperstep, Map.of());
         }

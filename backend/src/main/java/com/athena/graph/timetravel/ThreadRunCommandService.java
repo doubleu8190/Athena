@@ -43,7 +43,7 @@ public class ThreadRunCommandService {
             String triggerType,
             Map<String, Object> resumePayloads,
             Map<String, String> interruptNamespaces,
-            String baseCheckpointId,
+            String startCheckpointId,
             String checkpointNs,
             Map<String, Object> metadata) {
     }
@@ -54,7 +54,7 @@ public class ThreadRunCommandService {
             String branchId,
             String graphVersionId,
             String status,
-            String baseCheckpointId,
+            String startCheckpointId,
             Instant createdAt) {
     }
 
@@ -145,7 +145,7 @@ public class ThreadRunCommandService {
                 run.getBranchId(),
                 run.getGraphVersionId(),
                 run.getStatus().value(),
-                run.getBaseCheckpointId(),
+                run.getStartCheckpointId(),
                 run.getCreatedAt());
     }
 
@@ -231,8 +231,8 @@ public class ThreadRunCommandService {
         Instant now = clock.instant();
         GraphRunTriggerType triggerType = resolveTriggerType(cmd.triggerType(), cmd.resumePayloads());
         Map<String, Object> triggerPayload = buildTriggerPayload(triggerType, cmd);
-        String baseCheckpointId = hasText(cmd.baseCheckpointId())
-                ? cmd.baseCheckpointId().trim()
+        String startCheckpointId = hasText(cmd.startCheckpointId())
+                ? cmd.startCheckpointId().trim()
                 : branch.getHeadCheckpointId();
 
         GraphRunEntity run = new GraphRunEntity();
@@ -247,7 +247,7 @@ public class ThreadRunCommandService {
         run.setMetadata(cmd.metadata() == null ? Map.of() : cmd.metadata());
         run.setTriggerType(triggerType);
         run.setTriggerPayload(triggerPayload);
-        run.setBaseCheckpointId(baseCheckpointId);
+        run.setStartCheckpointId(startCheckpointId);
         run.setStatus(GraphRunStatus.QUEUED);
         run.setExecutionEpoch(0L);
         run.setMaxAttempts(3);

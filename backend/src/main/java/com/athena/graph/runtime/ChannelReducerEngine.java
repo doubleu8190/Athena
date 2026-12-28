@@ -48,11 +48,10 @@ public final class ChannelReducerEngine {
             Map<String, Object> currentValues,
             Map<String, Long> currentVersions,
             List<TaskExecutionOutput> outputs) {
-        List<TaskExecutionOutput> sorted =
-                outputs.stream()
-                        .filter(o -> !o.completed() && !o.interrupts().isEmpty() && !o.channelWrites().isEmpty())
-                        .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
-                        .toList();
+        List<TaskExecutionOutput> sorted = outputs.stream()
+                .filter(o -> !o.completed() && !o.interrupts().isEmpty() && !o.channelWrites().isEmpty())
+                .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
+                .toList();
         if (sorted.isEmpty()) {
             return new PartialWriteReduction(
                     new LinkedHashMap<>(currentValues),
@@ -77,17 +76,15 @@ public final class ChannelReducerEngine {
         return new PartialWriteReduction(nextValues, changedChannels, nextVersions, ephemeralValues);
     }
 
-    @SuppressWarnings("unchecked")
     public static ReductionResult reduce(
             CompiledGraph graph,
             Map<String, Object> currentValues,
             Map<String, Long> currentVersions,
             Map<String, Map<String, Long>> currentSeen,
             List<TaskExecutionOutput> outputs) {
-        List<TaskExecutionOutput> sorted =
-                outputs.stream()
-                        .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
-                        .toList();
+        List<TaskExecutionOutput> sorted = outputs.stream()
+                .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
+                .toList();
 
         Map<String, List<Object>> deltasByChannel = new LinkedHashMap<>();
         List<Send> nextSends = new ArrayList<>();
@@ -97,9 +94,7 @@ public final class ChannelReducerEngine {
 
         for (TaskExecutionOutput output : sorted) {
             for (Map.Entry<String, Object> write : output.channelWrites().entrySet()) {
-                deltasByChannel
-                        .computeIfAbsent(write.getKey(), ignored -> new ArrayList<>())
-                        .add(write.getValue());
+                deltasByChannel.computeIfAbsent(write.getKey(), ignored -> new ArrayList<>()).add(write.getValue());
             }
             nextSends.addAll(output.sends());
             nextGotos.addAll(output.gotos());
@@ -114,18 +109,15 @@ public final class ChannelReducerEngine {
         Set<String> changedChannels = new LinkedHashSet<>();
         Map<String, Object> ephemeralValues = new LinkedHashMap<>();
 
-        applyChannelDeltas(
-                graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
+        applyChannelDeltas(graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
 
-        Map<String, Map<String, Long>> nextSeen =
-                updateVersionsSeen(graph, currentSeen, currentVersions, sorted);
+        Map<String, Map<String, Long>> nextSeen = updateVersionsSeen(graph, currentSeen, currentVersions, sorted);
 
         if (allInterrupts.isEmpty() && parentCommand == null) {
             collectNextTargetsFromOutputs(graph, nextValues, nextVersions, sorted, nextGotos);
         }
 
-        NextFrontier nextFrontier =
-                new NextFrontier(nextSends, List.copyOf(nextGotos), ephemeralValues, Map.of());
+        NextFrontier nextFrontier = new NextFrontier(nextSends, List.copyOf(nextGotos), ephemeralValues, Map.of());
         return new ReductionResult(
                 nextValues,
                 changedChannels,
@@ -199,8 +191,7 @@ public final class ChannelReducerEngine {
             if (def == null) {
                 continue;
             }
-            Map<String, Long> nodeSeen =
-                    nextSeen.computeIfAbsent(nodeId, ignored -> new LinkedHashMap<>());
+            Map<String, Long> nodeSeen = nextSeen.computeIfAbsent(nodeId, ignored -> new LinkedHashMap<>());
             for (String channelName : def.triggers()) {
                 nodeSeen.put(channelName, previousVersions.getOrDefault(channelName, 0L));
             }

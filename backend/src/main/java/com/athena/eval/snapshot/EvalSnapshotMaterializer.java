@@ -109,7 +109,7 @@ public class EvalSnapshotMaterializer {
         rootBranch.setId(branchId);
         rootBranch.setThreadId(threadId);
         rootBranch.setName("snapshot-base");
-        rootBranch.setBaseCheckpointId(baseCheckpointId);
+        rootBranch.setForkCheckpointId(baseCheckpointId);
         rootBranch.setHeadCheckpointId(baseCheckpointId);
         rootBranch.setForkAfterSequence(0L);
         rootBranch.setForkReason(ForkReason.EVAL_REPLAY.value());

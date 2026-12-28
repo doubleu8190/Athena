@@ -90,7 +90,7 @@ public class RunService {
 
     private record RetryTriggerSpec(
             GraphRunTriggerType triggerType,
-            String baseCheckpointId,
+            String startCheckpointId,
             Map<String, Object> triggerPayload) {
     }
 
@@ -301,18 +301,18 @@ public class RunService {
 
     private RetryTriggerSpec resolveRetryTrigger(GraphRunEntity original) {
         GraphRunTriggerType triggerType = GraphRunTriggerType.USER_MESSAGE;
-        String baseCheckpointId = original.getBaseCheckpointId();
+        String startCheckpointId = original.getStartCheckpointId();
         Map<String, Object> triggerPayload = original.getTriggerPayload() == null ? Map.of()
                 : original.getTriggerPayload();
-        if (original.getStatus() == GraphRunStatus.FAILED && original.getBaseCheckpointId() == null) {
+        if (original.getStatus() == GraphRunStatus.FAILED && original.getStartCheckpointId() == null) {
             ThreadBranchEntity branch = threadBranchMapper.selectById(original.getBranchId());
             if (branch != null && branch.getHeadCheckpointId() != null) {
                 triggerType = GraphRunTriggerType.FORK_RETRY;
-                baseCheckpointId = branch.getHeadCheckpointId();
+                startCheckpointId = branch.getHeadCheckpointId();
                 triggerPayload = Map.of("state_patch", Map.of());
             }
         }
-        return new RetryTriggerSpec(triggerType, baseCheckpointId, triggerPayload);
+        return new RetryTriggerSpec(triggerType, startCheckpointId, triggerPayload);
     }
 
     private static GraphRunEntity buildRetryGraphRun(
@@ -337,14 +337,14 @@ public class RunService {
                 : new LinkedHashMap<>(original.getMetadata()));
         retry.setTriggerType(triggerSpec.triggerType());
         retry.setTriggerPayload(triggerSpec.triggerPayload());
-        retry.setBaseCheckpointId(triggerSpec.baseCheckpointId());
+        retry.setStartCheckpointId(triggerSpec.startCheckpointId());
         initQueuedRunDefaults(retry, now);
         return retry;
     }
 
     private RunResponse tryForkRetry(
             GraphRunEntity original, IdempotencyKey idempotencyKey, Instant now) {
-        if (timeTravelService == null || original.getBaseCheckpointId() == null) {
+        if (timeTravelService == null || original.getStartCheckpointId() == null) {
             return null;
         }
         ForkResult forked = timeTravelService.forkAndResume(
@@ -352,7 +352,7 @@ public class RunService {
                 false,
                 new ForkRequest(
                         original.getThreadId(),
-                        original.getBaseCheckpointId(),
+                        original.getStartCheckpointId(),
                         original.getBranchId(),
                         null,
                         ForkReason.USER_RETRY,
@@ -565,7 +565,7 @@ public class RunService {
         run.setMetadata(metadata);
         run.setTriggerType(GraphRunTriggerType.USER_MESSAGE);
         run.setTriggerPayload(Map.of("user_text", text));
-        run.setBaseCheckpointId(branch.getHeadCheckpointId());
+        run.setStartCheckpointId(branch.getHeadCheckpointId());
         initQueuedRunDefaults(run, now);
 
         graphRunMapper.insert(run);

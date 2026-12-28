@@ -32,7 +32,7 @@ function makeBranch(
 ): ThreadBranchSummary {
   const { id, name, ...rest } = overrides;
   return {
-    base_checkpoint_id: null,
+    fork_checkpoint_id: null,
     created_at: "2026-12-27T10:00:00Z",
     created_from_branch_id: null,
     fork_after_sequence: null,
@@ -69,7 +69,7 @@ function installBranchFetchHarness(): BranchFetchHarness {
         name: "main",
       }),
       makeBranch({
-        base_checkpoint_id: "ckpt-1",
+        fork_checkpoint_id: "ckpt-1",
         created_from_branch_id: BRANCH_MAIN,
         fork_after_sequence: 1,
         fork_reason: "USER_EDIT",
@@ -336,7 +336,7 @@ function installBranchFetchHarness(): BranchFetchHarness {
         state.forkRequests.push(body);
         const newBranchId = `br-fork-${state.forkRequests.length}`;
         const newBranch = makeBranch({
-          base_checkpoint_id: body.target_checkpoint_id ?? null,
+          fork_checkpoint_id: body.target_checkpoint_id ?? null,
           created_from_branch_id: body.source_branch_id ?? state.activeBranchId,
           fork_reason: body.fork_reason ?? "USER_EDIT",
           head_checkpoint_id: body.target_checkpoint_id ?? null,
@@ -353,7 +353,7 @@ function installBranchFetchHarness(): BranchFetchHarness {
         return jsonResponse(
           {
             active_branch_id: state.activeBranchId,
-            base_checkpoint_id: body.target_checkpoint_id ?? null,
+            fork_checkpoint_id: body.target_checkpoint_id ?? null,
             branch_id: newBranchId,
             branch_name: newBranch.name,
             fork_after_sequence: 1,
@@ -526,7 +526,7 @@ describe("Session branching UI", () => {
         name: "main",
       }),
       makeBranch({
-        base_checkpoint_id: "ckpt-1",
+        fork_checkpoint_id: "ckpt-1",
         created_from_branch_id: BRANCH_MAIN,
         fork_after_sequence: 1,
         fork_reason: "USER_EDIT",

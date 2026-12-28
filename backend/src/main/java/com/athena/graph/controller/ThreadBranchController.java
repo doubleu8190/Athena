@@ -67,7 +67,7 @@ public class ThreadBranchController {
             @JsonProperty("trigger_type") String triggerType,
             @JsonProperty("resume_payloads") Map<String, Object> resumePayloads,
             @JsonProperty("interrupt_namespaces") Map<String, String> interruptNamespaces,
-            @JsonProperty("base_checkpoint_id") String baseCheckpointId,
+            @JsonProperty("start_checkpoint_id") String startCheckpointId,
             @JsonProperty("checkpoint_ns") String checkpointNs,
             @JsonProperty("metadata") Map<String, Object> metadata) {
     }
@@ -78,7 +78,7 @@ public class ThreadBranchController {
             @JsonProperty("branch_id") String branchId,
             @JsonProperty("graph_version_id") String graphVersionId,
             @JsonProperty("status") String status,
-            @JsonProperty("base_checkpoint_id") String baseCheckpointId,
+            @JsonProperty("start_checkpoint_id") String startCheckpointId,
             @JsonProperty("created_at") Instant createdAt) {
     }
 
@@ -185,7 +185,7 @@ public class ThreadBranchController {
                         body.triggerType(),
                         body.resumePayloads(),
                         body.interruptNamespaces(),
-                        body.baseCheckpointId(),
+                        body.startCheckpointId(),
                         body.checkpointNs(),
                         body.metadata()));
         return ResponseEntity.created(
@@ -196,7 +196,7 @@ public class ThreadBranchController {
                         created.branchId(),
                         created.graphVersionId(),
                         created.status(),
-                        created.baseCheckpointId(),
+                        created.startCheckpointId(),
                         created.createdAt()));
     }
 

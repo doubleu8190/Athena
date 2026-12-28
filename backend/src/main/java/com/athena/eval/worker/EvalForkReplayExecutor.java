@@ -153,7 +153,7 @@ public class EvalForkReplayExecutor {
                 materialized.sessionId(),
                 materialized.threadId(),
                 forkResult.branchId(),
-                forkResult.baseCheckpointId(),
+                forkResult.forkCheckpointId(),
                 headCkptId,
                 effectiveGraphVersion,
                 forkResult.runId(),

@@ -221,8 +221,7 @@ final class SuperstepTaskExecutor {
             BatchExecutionContext batchContext,
             List<ScheduledTask> pendingTasks) {
         Map<String, TaskExecutionOutput> completedInScope = new ConcurrentHashMap<>();
-        Duration scopeTimeout = resolveScopeTimeout(
-                batchContext.graph(), pendingTasks, batchContext.inheritedPolicy());
+        Duration scopeTimeout = resolveScopeTimeout(batchContext.graph(), pendingTasks, batchContext.inheritedPolicy());
         Thread ownerThread = Thread.currentThread();
         NodeExecutionServices nodeServices = NodeExecutionServices.CURRENT.isBound()
                 ? NodeExecutionServices.CURRENT.get()
@@ -358,8 +357,7 @@ final class SuperstepTaskExecutor {
         return new GraphExecutionException(ERROR_TASK_EXECUTION_FAILED, exception.getMessage(), exception);
     }
 
-    private TaskExecutionOutput executeSingleTask(
-            BatchExecutionContext batchContext, ScheduledTask task) {
+    private TaskExecutionOutput executeSingleTask(BatchExecutionContext batchContext, ScheduledTask task) {
         ExecutionRuntimeContext runtimeContext = batchContext.runtimeContext();
         runtimeContext.cancellationToken().throwIfCancelled();
 
@@ -457,21 +455,20 @@ final class SuperstepTaskExecutor {
             ScheduledTask task,
             NodeOutcome outcome) {
         if (outcome == null) {
-            return new TaskExecutionOutput(
-                    task, true, Map.of(), List.of(), List.of(), List.of(), null, false);
+            return new TaskExecutionOutput(task, true, Map.of(), List.of(), List.of(), List.of(), null, false);
         }
         return switch (outcome) {
-            case StateUpdate update -> new TaskExecutionOutput(
-                    task, true, update.writes(), List.of(), List.of(), List.of(), null, false);
+            case StateUpdate update ->
+                new TaskExecutionOutput(task, true, update.writes(), List.of(), List.of(), List.of(), null, false);
             case Command command -> toCommandOutput(task, command);
-            case SendBatch batch -> new TaskExecutionOutput(
-                    task, true, batch.update(), batch.sends(), List.of(), List.of(), null, false);
+            case SendBatch batch ->
+                new TaskExecutionOutput(task, true, batch.update(), batch.sends(), List.of(), List.of(), null, false);
             case InterruptSignal signal -> {
                 List<BubbledInterrupt> interrupts = signal.specs().stream()
                         .map(spec -> new BubbledInterrupt(checkpointNs, targetCheckpointId, task.taskId(), spec))
                         .toList();
-                yield new TaskExecutionOutput(
-                        task, false, signal.partialWrites(), List.of(), List.of(), interrupts, null, false);
+                yield new TaskExecutionOutput(task, false, signal.partialWrites(), List.of(), List.of(), interrupts,
+                        null, false);
             }
         };
     }

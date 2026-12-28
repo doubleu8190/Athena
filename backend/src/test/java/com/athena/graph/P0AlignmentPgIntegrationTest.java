@@ -2,6 +2,7 @@ package com.athena.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -33,14 +34,15 @@ import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
-import com.athena.tool.pipeline.ApprovalRoutingInterceptor;
+import com.athena.tool.pipeline.BoundArguments;
 import com.athena.tool.pipeline.CircuitBreakerState;
-import com.athena.tool.pipeline.IdentityParamBindingInterceptor.BoundArguments;
-import com.athena.tool.pipeline.PostEditRevalidationInterceptor;
-import com.athena.tool.pipeline.ToolApprovalInterruptException;
+import com.athena.tool.pipeline.ToolApprovalGate;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
+import com.athena.tool.pipeline.ToolExecutionOutcome;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
+import com.athena.tool.pipeline.ToolPostEditValidator;
+import com.athena.tool.pipeline.ToolPostEditValidator.RevalidationOutcome;
 import com.athena.tool.pipeline.ToolResumeSupport;
 import com.athena.tool.pipeline.ToolResumeSupport.ResolvedToolResume;
 import com.athena.tool.pipeline.ToolResumeSupport.TerminalDecision;
@@ -163,10 +165,11 @@ class P0AlignmentPgIntegrationTest {
                             Set.of(), true, false, "u1", null, null, nodeCtx, 0, CircuitBreakerState.empty());
 
                     AtomicInteger invocations = new AtomicInteger(0);
-                    ToolInvocationResult first = ledger.executeWithLedger(writeInv, inv -> {
-                        invocations.incrementAndGet();
-                        return ToolInvocationResult.ok("receipt-42", Map.of("ok", true));
-                    });
+                    ToolInvocationResult first = ((ToolExecutionOutcome.Completed)
+                            ledger.executeWithLedger(writeInv, inv -> {
+                                invocations.incrementAndGet();
+                                return ToolInvocationResult.ok("receipt-42", Map.of("ok", true));
+                            })).result();
                     assertTrue(first.success());
                     assertEquals(1, invocations.get());
 
@@ -176,10 +179,11 @@ class P0AlignmentPgIntegrationTest {
                     assertEquals(ToolEffectStatus.COMMITTED, stored.getStatus());
                     assertNotNull(stored.getResultRef());
 
-                    ToolInvocationResult replayed = ledger.executeWithLedger(writeInv, inv -> {
-                        invocations.incrementAndGet();
-                        return ToolInvocationResult.ok("should-not-run", Map.of());
-                    });
+                    ToolInvocationResult replayed = ((ToolExecutionOutcome.Completed)
+                            ledger.executeWithLedger(writeInv, inv -> {
+                                invocations.incrementAndGet();
+                                return ToolInvocationResult.ok("should-not-run", Map.of());
+                            })).result();
                     assertTrue(replayed.success());
                     assertEquals("receipt-42", replayed.outputText());
                     assertEquals(1, invocations.get());
@@ -196,9 +200,9 @@ class P0AlignmentPgIntegrationTest {
                             "pay_tool", "pay_tool", "tc_2", "mcp", 0, "srv_1", Set.of(), "write",
                             false, false, Map.of(), Map.of("amount", 200), Map.of("amount", 200), Map.of(),
                             Set.of(), true, false, "u1", null, null, crashCtx, 0, CircuitBreakerState.empty());
-                    ToolApprovalInterruptException unkEx = assertThrows(
-                            ToolApprovalInterruptException.class,
-                            () -> ledger.executeWithLedger(crashInv, inv -> ToolInvocationResult.ok("dup", Map.of())));
+                    ToolExecutionOutcome.Interrupted unkEx = assertInstanceOf(
+                            ToolExecutionOutcome.Interrupted.class,
+                            ledger.executeWithLedger(crashInv, inv -> ToolInvocationResult.ok("dup", Map.of())));
                     assertEquals(InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM, unkEx.interruptSpec().type());
                     String unkTicketId = unkEx.interruptSpec().interruptId();
 
@@ -215,8 +219,9 @@ class P0AlignmentPgIntegrationTest {
                             "pay_tool", "pay_tool", "tc_2", "mcp", 0, "srv_1", Set.of(), "write",
                             false, false, Map.of(), Map.of("amount", 200), Map.of("amount", 200), Map.of(),
                             Set.of(), true, false, "u1", null, null, resumedCtx, 0, CircuitBreakerState.empty());
-                    ToolInvocationResult confirmed = ledger.executeWithLedger(
-                            resumedInv, inv -> ToolInvocationResult.ok("dup", Map.of()));
+                    ToolInvocationResult confirmed = ((ToolExecutionOutcome.Completed)
+                            ledger.executeWithLedger(
+                                    resumedInv, inv -> ToolInvocationResult.ok("dup", Map.of()))).result();
                     assertTrue(confirmed.success());
                     assertEquals("已人工核实入账", confirmed.outputText());
                     assertEquals(
@@ -229,9 +234,9 @@ class P0AlignmentPgIntegrationTest {
     void escalationInterruptIdScopedToThreadAndConsumedOnResume() {
         NodeContext ctxA = new NodeContext("thr_a", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         NodeContext ctxB = new NodeContext("thr_b", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
-        String idA = PostEditRevalidationInterceptor.escalationInterruptIdFor(
+        String idA = ToolPostEditValidator.escalationInterruptIdFor(
                 ctxA, 0, "transfer");
-        String idB = PostEditRevalidationInterceptor.escalationInterruptIdFor(
+        String idB = ToolPostEditValidator.escalationInterruptIdFor(
                 ctxB, 0, "transfer");
         assertNotEquals(idA, idB);
 
@@ -263,12 +268,10 @@ class P0AlignmentPgIntegrationTest {
                 true, false, Map.of(), Map.of("tier", "executive"), Map.of("tier", "normal"), Map.of(),
                 Set.of(), true, true, "u_app1", Instant.now(), policy, resumedCtx, 0, CircuitBreakerState.empty());
 
-        PostEditRevalidationInterceptor interceptor = new PostEditRevalidationInterceptor(
+        ToolPostEditValidator validator = new ToolPostEditValidator(
                 null, null, (a, i) -> true, null);
-        ToolInvocationResult result = interceptor.intercept(
-                inv, next -> ToolInvocationResult.ok("transferred", Map.of()));
-        assertTrue(result.success());
-        assertEquals("transferred", result.outputText());
+        RevalidationOutcome outcome = validator.revalidate(inv);
+        assertInstanceOf(RevalidationOutcome.Passed.class, outcome);
 
         assertTrue(ToolResumeSupport.isExpiredDecision(Map.of("decision", "expired")));
         assertFalse(ToolResumeSupport.isExpiredDecision(Map.of("decision", "approved")));
@@ -421,7 +424,7 @@ class P0AlignmentPgIntegrationTest {
                 DataBoundary.unrestricted());
 
         NodeContext baseCtx = new NodeContext("thr_esc", "run_esc", "", "ck_1", "task_1", 0, Map.of(), () -> false);
-        String primaryId = ApprovalRoutingInterceptor.interruptIdFor(baseCtx, 0, "transfer");
+        String primaryId = ToolApprovalGate.interruptIdFor(baseCtx, 0, "transfer");
 
         ToolInvocation baseInv = new ToolInvocation(
                 "transfer", "transfer", "tc_esc", "mcp", 0, "srv_1", Set.of(), "write",
@@ -441,7 +444,7 @@ class P0AlignmentPgIntegrationTest {
                         "approved_by", "approver_1")),
                 () -> false);
 
-        PostEditRevalidationInterceptor interceptor = new PostEditRevalidationInterceptor(
+        ToolPostEditValidator validator = new ToolPostEditValidator(
                 null,
                 inv -> {
                     Map<String, Object> bound = new LinkedHashMap<>(inv.arguments());
@@ -455,10 +458,9 @@ class P0AlignmentPgIntegrationTest {
                 withContext(baseInv, afterPrimaryEditCtx), afterPrimaryEditCtx, 0, "transfer", "tc_esc")
                 .invocation();
 
-        ToolApprovalInterruptException escEx = assertThrows(
-                ToolApprovalInterruptException.class,
-                () -> interceptor.intercept(afterPrimary, next -> ToolInvocationResult.ok("should_not_run", Map.of())));
-        String escId = escEx.interruptSpec().interruptId();
+        RevalidationOutcome.Escalated escOutcome = assertInstanceOf(
+                RevalidationOutcome.Escalated.class, validator.revalidate(afterPrimary));
+        String escId = escOutcome.interruptSpec().interruptId();
         assertTrue(escId.startsWith("tkt_esc_"));
 
         NodeContext afterEscSecondEditCtx = new NodeContext(
@@ -484,16 +486,10 @@ class P0AlignmentPgIntegrationTest {
         assertEquals(TerminalDecision.NONE, resolvedAfterEsc.terminalDecision());
         assertEquals("v2_final", resolvedAfterEsc.invocation().arguments().get("note"));
 
-        AtomicReference<Map<String, Object>> executedArgs = new AtomicReference<>();
-        ToolInvocationResult executed = interceptor.intercept(
-                resolvedAfterEsc.invocation(),
-                next -> {
-                    executedArgs.set(next.arguments());
-                    return ToolInvocationResult.ok("done", Map.of());
-                });
-        assertTrue(executed.success());
-        assertEquals("v2_final", executedArgs.get().get("note"));
-        assertEquals("locked_tenant_1", executedArgs.get().get("tenant_id"));
+        RevalidationOutcome.Passed afterEscOutcome = assertInstanceOf(
+                RevalidationOutcome.Passed.class, validator.revalidate(resolvedAfterEsc.invocation()));
+        assertEquals("v2_final", afterEscOutcome.invocation().arguments().get("note"));
+        assertEquals("locked_tenant_1", afterEscOutcome.invocation().arguments().get("tenant_id"));
     }
 
     @Test

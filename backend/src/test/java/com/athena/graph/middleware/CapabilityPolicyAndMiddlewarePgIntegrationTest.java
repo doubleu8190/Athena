@@ -2,6 +2,7 @@ package com.athena.graph.middleware;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,12 +25,12 @@ import com.athena.graph.core.Send;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
-import com.athena.tool.pipeline.ArtifactOffloadInterceptor;
-import com.athena.tool.pipeline.CircuitBreakerInterceptor;
-import com.athena.tool.pipeline.IdentityParamBindingInterceptor.BoundArguments;
-import com.athena.tool.pipeline.ToolApprovalInterruptException;
+import com.athena.tool.pipeline.BoundArguments;
+import com.athena.tool.pipeline.ToolArtifactOffloader;
+import com.athena.tool.pipeline.ToolCircuitBreaker;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionOutcome;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
@@ -148,24 +149,24 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             collector);
 
                     AtomicInteger execCalls = new AtomicInteger(0);
-                    ToolInterceptorChain chain = ToolInterceptorChain.standard(
-                            (actorId, inv) -> true,
-                            inv -> {
-                                Map<String, Object> bound = new java.util.LinkedHashMap<>(inv.arguments());
-                                bound.put("operator_id", "emp_real_001");
-                                return BoundArguments.ok(bound, Set.of("operator_id"));
-                            },
-                            (args, schema) -> args.get("amount") instanceof Number n && n.intValue() < 0
-                                    ? "amount must be >= 0"
-                                    : null,
-                            new CircuitBreakerInterceptor(2, 3),
-                            new ArtifactOffloadInterceptor(ctx.artifactStore(), 128),
-                            null,
-                            inv -> {
+                    ToolExecutionPipeline pipeline = ToolExecutionPipeline.builder(inv -> {
                                 execCalls.incrementAndGet();
                                 assertEquals("emp_real_001", inv.arguments().get("operator_id"));
                                 return ToolInvocationResult.ok("RESULT_".repeat(50), Map.of("status", "ok"));
-                            });
+                            })
+                            .resourceAccessPort((actorId, inv) -> true)
+                            .identityBindingPort(inv -> {
+                                Map<String, Object> bound = new java.util.LinkedHashMap<>(inv.arguments());
+                                bound.put("operator_id", "emp_real_001");
+                                return BoundArguments.ok(bound, Set.of("operator_id"));
+                            })
+                            .schemaValidationPort((args, schema) ->
+                                    args.get("amount") instanceof Number n && n.intValue() < 0
+                                            ? "amount must be >= 0"
+                                            : null)
+                            .circuitBreaker(new ToolCircuitBreaker(2, 3))
+                            .artifactOffloader(new ToolArtifactOffloader(ctx.artifactStore(), 128))
+                            .build();
 
                     CapabilityPolicy approvalPolicy = CapabilityPolicy.defaults()
                             .withToolPolicy(new ToolPolicy(
@@ -193,8 +194,8 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             Map.of("operator_id", "spoofed", "amount", 100),
                             Set.of(), false, false, null, null, approvalPolicy, nodeCtx, 0);
 
-                    ToolApprovalInterruptException interrupt = assertThrows(
-                            ToolApprovalInterruptException.class, () -> chain.execute(unapproved));
+                    ToolExecutionOutcome.Interrupted interrupt = assertInstanceOf(
+                            ToolExecutionOutcome.Interrupted.class, pipeline.execute(unapproved));
                     assertEquals(InterruptType.TOOL_APPROVAL, interrupt.interruptSpec().type());
                     @SuppressWarnings("unchecked")
                     Map<String, Object> editableProps =
@@ -208,7 +209,9 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             Map.of("operator_id", "evil", "amount", -5),
                             Map.of("amount", 100),
                             Set.of("operator_id"), true, true, "approver_1", null, approvalPolicy, nodeCtx, 0);
-                    assertEquals("post_edit_schema_invalid", chain.execute(badEdit).errorCode());
+                    ToolExecutionOutcome.Completed badOutcome = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class, pipeline.execute(badEdit));
+                    assertEquals("post_edit_schema_invalid", badOutcome.result().errorCode());
 
                     ToolInvocation approved = new ToolInvocation(
                             "t_pay", "transfer", "srv_pay", Set.of(), "write",
@@ -216,7 +219,8 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             Map.of("operator_id", "evil", "amount", 200),
                             Map.of("amount", 100),
                             Set.of("operator_id"), true, true, "approver_1", null, approvalPolicy, nodeCtx, 0);
-                    ToolInvocationResult ok = chain.execute(approved);
+                    ToolInvocationResult ok = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class, pipeline.execute(approved)).result();
                     assertTrue(ok.success());
                     assertNotNull(ok.artifactRef());
                     assertTrue(ok.outputText().startsWith("[artifact:"));
@@ -228,12 +232,16 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
 
                     ToolEffectLedgerSupport ledger =
                             new ToolEffectLedgerSupport(ctx.toolEffectLedgerMapper(), ctx.artifactStore());
-                    ToolInvocationResult firstRun = ledger.executeWithLedger(approved, inv -> ok);
-                    ToolInvocationResult replay = ledger.executeWithLedger(
-                            approved,
-                            inv -> {
-                                throw new AssertionError("Should replay from ledger");
-                            });
+                    ToolInvocationResult firstRun = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class,
+                            ledger.executeWithLedger(approved, inv -> ok)).result();
+                    ToolInvocationResult replay = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class,
+                            ledger.executeWithLedger(
+                                    approved,
+                                    inv -> {
+                                        throw new AssertionError("Should replay from ledger");
+                                    })).result();
                     assertTrue(firstRun.success());
                     assertTrue(replay.success());
                     assertEquals(Boolean.TRUE, replay.outcome().get("replayed_from_ledger"));

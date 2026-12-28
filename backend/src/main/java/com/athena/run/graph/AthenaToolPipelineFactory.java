@@ -8,20 +8,20 @@ import com.athena.config.JacksonConfig;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.declarative.CelApprovalConditionEvaluator;
-import com.athena.tool.pipeline.ArtifactOffloadInterceptor;
-import com.athena.tool.pipeline.CircuitBreakerInterceptor;
-import com.athena.tool.pipeline.IdentityParamBindingInterceptor.BoundArguments;
-import com.athena.tool.pipeline.IdentityParamBindingInterceptor.IdentityBindingPort;
-import com.athena.tool.pipeline.PolicyIntersectionInterceptor.ResourceAccessPort;
-import com.athena.tool.pipeline.PostEditRevalidationInterceptor.SchemaValidationPort;
-import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolExecutionPort;
-import com.athena.tool.pipeline.ToolInterceptorChain;
-import com.athena.tool.pipeline.ToolInvocation;
-import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.llm.client.LlmToolCall;
+import com.athena.tool.pipeline.BoundArguments;
+import com.athena.tool.pipeline.IdentityBindingPort;
+import com.athena.tool.pipeline.ResourceAccessPort;
+import com.athena.tool.pipeline.SchemaValidationPort;
+import com.athena.tool.pipeline.ToolArtifactOffloader;
+import com.athena.tool.pipeline.ToolCircuitBreaker;
+import com.athena.tool.pipeline.ToolEffectLedgerSupport;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
+import com.athena.tool.pipeline.ToolExecutionPort;
+import com.athena.tool.pipeline.ToolInvocation;
+import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
 import com.athena.tool.runtime.McpIdentityArgumentBinder.BindResult;
 import com.athena.tool.runtime.ToolArgumentsValidator;
@@ -40,71 +40,99 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.lang.Nullable;
 
-public final class AthenaToolInterceptorAdapter {
+/**
+ * 图运行时工具执行流水线与初始调用对象装配工厂，负责将运行视图、身份绑定、参数校验、
+ * 产物存储与工具执行桥接器适配为 {@link ToolExecutionPipeline}。
+ */
+public final class AthenaToolPipelineFactory {
 
     private static final String TOOL_SANDBOX_EXECUTE = "sandbox_execute";
     private static final String ARG_SCRIPT = "script";
     private static final String META_SCRIPT_SHA256 = "script_sha256";
     private static final String TOOL_KIND_MCP = "mcp";
     private static final String TOOL_KIND_BUILTIN = "builtin";
-    private static final String DEFAULT_SIDE_EFFECT_LEVEL = "read";
+    private static final String SIDE_EFFECT_LEVEL_READ = "read";
+    private static final String JSON_PATH_ROOT = "$";
+    private static final String FALLBACK_CALL_ID_PREFIX = "tc_";
+    private static final String ERROR_TOOL_BRIDGE_UNAVAILABLE = "tool_bridge_unavailable";
+    private static final int CIRCUIT_BREAKER_SAME_ARGS_LIMIT = 2;
+    private static final int CIRCUIT_BREAKER_SAME_TOOL_LIMIT = 3;
 
-    private final ToolExecutionBridge toolBridge;
-    private final McpIdentityArgumentBinder identityBinder;
-    private final ToolArgumentsValidator argumentsValidator;
-    private final GraphArtifactStore artifactStore;
+    private final @Nullable ToolExecutionBridge toolBridge;
+    private final @Nullable McpIdentityArgumentBinder identityBinder;
+    private final @Nullable ToolArgumentsValidator argumentsValidator;
+    private final @Nullable GraphArtifactStore artifactStore;
     private final ApprovalConditionEvaluator conditionEvaluator = new CelApprovalConditionEvaluator();
 
-    public AthenaToolInterceptorAdapter(
-            ToolExecutionBridge toolBridge,
-            McpIdentityArgumentBinder identityBinder,
-            ToolArgumentsValidator argumentsValidator,
-            GraphArtifactStore artifactStore) {
+    /**
+     * 构造工具执行流水线工厂实例。
+     *
+     * @param toolBridge         工具执行桥接器；可为 {@code null}
+     * @param identityBinder     MCP 身份参数绑定器；可为 {@code null}
+     * @param argumentsValidator 工具参数 Schema 校验器；可为 {@code null}
+     * @param artifactStore      图产物存储；可为 {@code null}
+     */
+    public AthenaToolPipelineFactory(
+            @Nullable ToolExecutionBridge toolBridge,
+            @Nullable McpIdentityArgumentBinder identityBinder,
+            @Nullable ToolArgumentsValidator argumentsValidator,
+            @Nullable GraphArtifactStore artifactStore) {
         this.toolBridge = toolBridge;
         this.identityBinder = identityBinder;
         this.argumentsValidator = argumentsValidator;
         this.artifactStore = artifactStore;
     }
 
-    public ToolInterceptorChain buildChain(
-            ToolRunView runView,
-            ToolOptions options,
-            ResourceAccessPort resourceAccessPort,
-            Set<String> lockedFields,
+    /**
+     * 基于运行视图与资源鉴权端口构建标准工具执行流水线。
+     *
+     * @param runView            当前工具运行视图；可为 {@code null}
+     * @param options            工具执行选项；可为 {@code null}
+     * @param resourceAccessPort 资源访问鉴权端口；可为 {@code null}
+     * @param lockedFields       额外锁定的不可编辑字段集合；可为 {@code null}
+     * @param effectLedger       副作用幂等账本支持组件；可为 {@code null}
+     * @return 装配完成的工具执行流水线
+     */
+    public ToolExecutionPipeline buildPipeline(
+            @Nullable ToolRunView runView,
+            @Nullable ToolOptions options,
+            @Nullable ResourceAccessPort resourceAccessPort,
+            @Nullable Set<String> lockedFields,
             @Nullable ToolEffectLedgerSupport effectLedger) {
         IdentityBindingPort identityPort = invocation -> bindIdentity(runView, invocation, lockedFields);
         SchemaValidationPort schemaPort = this::validateSchema;
         ToolExecutionPort terminalPort = invocation -> executeViaBridge(runView, options, invocation);
-        // 幂等账本仅包裹审批与二次校验通过后的终端执行端口，防止审批中断前误写入 IN_FLIGHT。
-        ToolExecutionPort guardedTerminal = effectLedger == null
-                ? terminalPort
-                : invocation -> effectLedger.executeWithLedger(invocation, terminalPort);
-        return ToolInterceptorChain.standard(
-                resourceAccessPort,
-                identityPort,
-                schemaPort,
-                new CircuitBreakerInterceptor(),
-                new ArtifactOffloadInterceptor(artifactStore, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES),
-                conditionEvaluator,
-                guardedTerminal);
+        return ToolExecutionPipeline.builder(terminalPort)
+                .resourceAccessPort(resourceAccessPort)
+                .identityBindingPort(identityPort)
+                .schemaValidationPort(schemaPort)
+                .circuitBreaker(new ToolCircuitBreaker(
+                        CIRCUIT_BREAKER_SAME_ARGS_LIMIT, CIRCUIT_BREAKER_SAME_TOOL_LIMIT))
+                .artifactOffloader(new ToolArtifactOffloader(
+                        artifactStore, GraphArtifactStore.DEFAULT_OFFLOAD_THRESHOLD_BYTES))
+                .conditionEvaluator(conditionEvaluator)
+                .effectLedger(effectLedger)
+                .build();
     }
 
-    public ToolInvocation buildInvocation(
-            ToolRunView runView,
-            ToolOptions options,
-            LlmToolCall call,
-            int seq,
-            CapabilityPolicy effectivePolicy,
-            NodeContext context) {
-        ToolDescriptor descriptor = findDescriptor(runView, call.name(), options);
-        Map<String, Object> args = fromJson(call.argumentsJson());
-        Map<String, Object> approvalMetadata = buildApprovalMetadata(call.name(), args);
-        return toInitialInvocation(call, seq, descriptor, args, approvalMetadata, effectivePolicy, context);
+    /**
+     * 根据工具调用请求解析描述符、参数与审批元数据并构造初始 {@link ToolInvocation}。
+     *
+     * @param request 工具调用装配请求参数对象
+     * @return 初始化后的工具调用上下文
+     */
+    public ToolInvocation buildInvocation(InvocationRequest request) {
+        ToolDescriptor descriptor = findDescriptor(
+                request.runView(), request.call().name(), request.options());
+        Map<String, Object> args = fromJson(request.call().argumentsJson());
+        Map<String, Object> approvalMetadata = buildApprovalMetadata(request.call().name(), args);
+        return toInitialInvocation(request, descriptor, args, approvalMetadata);
     }
 
     @Nullable
-    private ToolDescriptor findDescriptor(ToolRunView runView, String toolName, @Nullable ToolOptions options) {
-        if (toolBridge == null) {
+    private ToolDescriptor findDescriptor(
+            @Nullable ToolRunView runView, String toolName, @Nullable ToolOptions options) {
+        if (toolBridge == null || runView == null) {
             return null;
         }
         ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
@@ -124,13 +152,11 @@ public final class AthenaToolInterceptorAdapter {
     }
 
     private static ToolInvocation toInitialInvocation(
-            LlmToolCall call,
-            int seq,
+            InvocationRequest request,
             @Nullable ToolDescriptor descriptor,
             Map<String, Object> args,
-            Map<String, Object> approvalMetadata,
-            CapabilityPolicy effectivePolicy,
-            NodeContext context) {
+            Map<String, Object> approvalMetadata) {
+        LlmToolCall call = request.call();
         String serverId = descriptor != null ? descriptor.serverId() : null;
         String toolKind = serverId != null && !serverId.isBlank() ? TOOL_KIND_MCP : TOOL_KIND_BUILTIN;
         return ToolInvocation.builder()
@@ -138,24 +164,24 @@ public final class AthenaToolInterceptorAdapter {
                 .functionName(call.name())
                 .protocolToolCallId(call.id())
                 .toolKind(toolKind)
-                .ordinal(seq)
+                .ordinal(request.seq())
                 .serverId(serverId)
                 .tags(descriptor != null ? descriptor.tags() : Set.of())
-                .sideEffectLevel(descriptor != null ? descriptor.sideEffectLevel() : DEFAULT_SIDE_EFFECT_LEVEL)
+                .sideEffectLevel(descriptor != null ? descriptor.sideEffectLevel() : SIDE_EFFECT_LEVEL_READ)
                 .requiresApproval(descriptor != null && descriptor.requiresApproval())
                 .approvalWorkflowAccess(descriptor != null && descriptor.approvalWorkflowAccess())
                 .inputSchema(descriptor != null ? descriptor.inputSchema() : Map.of())
                 .arguments(args)
                 .proposedArguments(args)
                 .approvalMetadata(approvalMetadata)
-                .effectivePolicy(effectivePolicy)
-                .nodeContext(context)
-                .toolCallSeq(seq)
+                .effectivePolicy(request.effectivePolicy())
+                .nodeContext(request.context())
+                .toolCallSeq(request.seq())
                 .build();
     }
 
     private BoundArguments bindIdentity(
-            ToolRunView runView, ToolInvocation invocation, Set<String> lockedFields) {
+            @Nullable ToolRunView runView, ToolInvocation invocation, @Nullable Set<String> lockedFields) {
         Set<String> effectiveLocked = collectLockedFields(invocation, lockedFields);
         if (identityBinder == null || runView == null) {
             return BoundArguments.ok(invocation.arguments(), effectiveLocked);
@@ -184,16 +210,20 @@ public final class AthenaToolInterceptorAdapter {
         return Set.copyOf(effectiveLocked);
     }
 
-    private String validateSchema(Map<String, Object> arguments, Map<String, Object> schema) {
+    @Nullable
+    private String validateSchema(Map<String, Object> arguments, @Nullable Map<String, Object> schema) {
         if (argumentsValidator == null || schema == null || schema.isEmpty()) {
             return null;
         }
-        var outcome = argumentsValidator.validateMapArguments(arguments, schema, "$");
+        var outcome = argumentsValidator.validateMapArguments(arguments, schema, JSON_PATH_ROOT);
         return outcome.valid() ? null : outcome.errorMessage();
     }
 
     private ToolInvocationResult executeViaBridge(
-            ToolRunView runView, ToolOptions options, ToolInvocation invocation) {
+            @Nullable ToolRunView runView, @Nullable ToolOptions options, ToolInvocation invocation) {
+        if (toolBridge == null) {
+            return ToolInvocationResult.error(ERROR_TOOL_BRIDGE_UNAVAILABLE, "工具执行桥接器未初始化。");
+        }
         NodeContext nodeContext = invocation.nodeContext();
         String callId = resolveCallId(invocation, nodeContext);
         String idempotencyKey = resolveIdempotencyKey(nodeContext, invocation.toolCallSeq(), callId);
@@ -223,7 +253,7 @@ public final class AthenaToolInterceptorAdapter {
         if (nodeContext != null) {
             return nodeContext.taskId() + "_" + invocation.toolCallSeq();
         }
-        return "tc_" + invocation.toolCallSeq();
+        return FALLBACK_CALL_ID_PREFIX + invocation.toolCallSeq();
     }
 
     private static String resolveIdempotencyKey(
@@ -239,22 +269,43 @@ public final class AthenaToolInterceptorAdapter {
                 .orElse(ExecutionControl.NONE);
     }
 
-    private static String toJson(Map<String, Object> map) {
+    private static String toJson(@Nullable Map<String, Object> map) {
         try {
             return JacksonConfig.sharedJsonMapper().writeValueAsString(map == null ? Map.of() : map);
         } catch (JsonProcessingException e) {
+            // 参数含不可序列化对象时降级为空 JSON 对象，交由下游 Schema 校验拦截。
             return "{}";
         }
     }
 
-    private static Map<String, Object> fromJson(String json) {
+    private static Map<String, Object> fromJson(@Nullable String json) {
         try {
             return JacksonConfig.sharedJsonMapper().readValue(
                     json == null || json.isBlank() ? "{}" : json,
                     new TypeReference<>() {
                     });
         } catch (JsonProcessingException e) {
+            // LLM 返回非法参数 JSON 时降级为空映射，由后续参数校验或工具层给出业务错误。
             return Map.of();
         }
+    }
+
+    /**
+     * 构造初始 {@link ToolInvocation} 所需的参数对象。
+     *
+     * @param runView         当前工具运行视图；可为 {@code null}
+     * @param options         工具执行选项；可为 {@code null}
+     * @param call            LLM 产生的工具调用声明
+     * @param seq             同一任务内的工具调用序号
+     * @param effectivePolicy 当前节点生效的能力策略
+     * @param context         节点执行上下文
+     */
+    public record InvocationRequest(
+            @Nullable ToolRunView runView,
+            @Nullable ToolOptions options,
+            LlmToolCall call,
+            int seq,
+            CapabilityPolicy effectivePolicy,
+            NodeContext context) {
     }
 }

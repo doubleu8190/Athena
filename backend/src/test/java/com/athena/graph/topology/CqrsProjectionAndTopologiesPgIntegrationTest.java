@@ -26,7 +26,7 @@ import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.projection.ConversationMessageViewEntity;
@@ -83,14 +83,9 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                                             false, false, Map.of(), Map.of("msg", "hi"),
                                             Map.of("msg", "hi"), Set.of(), false, false,
                                             null, null, nctx.effectivePolicy(), nctx, seq),
-                                    ToolInterceptorChain.standard(
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            inv -> ToolInvocationResult.ok("echoed:hi", Map.of("status", "ok"))),
+                                    ToolExecutionPipeline.builder(
+                                            inv -> ToolInvocationResult.ok("echoed:hi", Map.of("status", "ok")))
+                                            .build(),
                                     Map.of()));
 
                     ctx.seedGraphVersion(graph, "u1");

@@ -37,7 +37,7 @@ public final class ToolExecNodeExecutor {
 
         ToolNodeRuntime runtime = ctx.extension(ToolNodeRuntime.class).orElse(null);
         if (runtime != null
-                && runtime.toolInterceptorChain() != null
+                && runtime.toolExecutionPipeline() != null
                 && runtime.toolInvocationBuilder() != null
                 && !toolId.isEmpty()) {
             return executeWithRuntime(nodeId, outputChannel, state, ctx, runtime, toolId, callId, argsJson, seq);
@@ -72,12 +72,13 @@ public final class ToolExecNodeExecutor {
                 ? cb
                 : CircuitBreakerState.empty();
         ToolInvocation invocation = resume.invocation().withCircuitBreakerState(cbState);
-        try {
-            ToolInvocationResult result = runtime.toolInterceptorChain().execute(invocation);
-            return buildResultOutcome(nodeId, outputChannel, state, toolId, effectiveCallId, result);
-        } catch (ToolApprovalInterruptException e) {
-            return new InterruptSignal(List.of(e.interruptSpec()), Map.of());
-        }
+        ToolExecutionOutcome outcome = runtime.toolExecutionPipeline().execute(invocation);
+        return switch (outcome) {
+            case ToolExecutionOutcome.Completed completed ->
+                    buildResultOutcome(nodeId, outputChannel, state, toolId, effectiveCallId, completed.result());
+            case ToolExecutionOutcome.Interrupted interrupted ->
+                    new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
+        };
     }
 
     private static NodeOutcome buildTerminalOutcome(

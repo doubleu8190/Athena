@@ -25,7 +25,7 @@ import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.SubgraphLookup;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.conversation.nodes.LlmNodeRuntime;
 import com.athena.graph.runtime.GraphStreamSink;
@@ -79,10 +79,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private final RunWorkerProperties workerProperties;
         private final StringRedisTemplate redisTemplate;
         private final GraphVersionResolver graphVersionResolver;
-        private final SandboxExecutionClient sandboxClient;
-        private final SystemPromptService systemPromptService;
         private final SystemPromptVersionMapper systemPromptVersionMapper;
-        private final GraphStore graphStore;
         private final AccessPolicyService accessPolicyService;
         private final KnowledgeBaseMapper knowledgeBaseMapper;
         private final SessionFileMapper sessionFileMapper;
@@ -104,10 +101,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         RunWorkerProperties workerProperties,
                         @Nullable StringRedisTemplate redisTemplate,
                         GraphVersionResolver graphVersionResolver,
-                        SandboxExecutionClient sandboxClient,
-                        SystemPromptService systemPromptService,
                         SystemPromptVersionMapper systemPromptVersionMapper,
-                        GraphStore graphStore,
                         AccessPolicyService accessPolicyService,
                         KnowledgeBaseMapper knowledgeBaseMapper,
                         SessionFileMapper sessionFileMapper,
@@ -126,10 +120,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 this.workerProperties = workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
                 this.redisTemplate = redisTemplate;
                 this.graphVersionResolver = graphVersionResolver;
-                this.sandboxClient = sandboxClient;
-                this.systemPromptService = systemPromptService;
                 this.systemPromptVersionMapper = systemPromptVersionMapper;
-                this.graphStore = graphStore;
                 this.accessPolicyService = accessPolicyService;
                 this.knowledgeBaseMapper = knowledgeBaseMapper;
                 this.sessionFileMapper = sessionFileMapper;
@@ -170,23 +161,24 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 List<LlmToolDefinition> mainTools = toolBridge.listToolsForRun(mainRunView, toolOptions);
 
                 ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
-                AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
+                AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
-                ToolInterceptorChain mainChain = adapter.buildChain(
+                ToolExecutionPipeline mainPipeline = pipelineFactory.buildPipeline(
                                 mainRunView,
                                 toolOptions,
                                 createResourceAccessPort(mainRunView, toolOptions),
                                 Set.of(),
                                 effectLedger);
-                ToolCallResolver mainResolver = (call, seq, state, ctx) -> adapter.buildInvocation(
-                                mainRunView, toolOptions, call, seq, ctx.effectivePolicy(), ctx);
+                ToolCallResolver mainResolver = (call, seq, state, ctx) -> pipelineFactory.buildInvocation(
+                                new AthenaToolPipelineFactory.InvocationRequest(
+                                                mainRunView, toolOptions, call, seq, ctx.effectivePolicy(), ctx));
 
                 String cacheKey = "athena:thread:" + run.getThreadId();
                 LlmTurnPort mainLlmPort = llmTurnPortFactory.build(
                                 run.getSessionId(), modelProfile, mainTools, execOptions, cacheKey, true);
                 EpisodeSummarizer summarizer = new LlmEpisodeSummarizer(llmClient, modelProfile);
                 SubgraphResolver subagentResolver = subagentResolverFactory.build(
-                                run, modelProfile, toolOptions, execOptions, adapter, effectLedger,
+                                run, modelProfile, toolOptions, execOptions, pipelineFactory, effectLedger,
                                 this::createResourceAccessPort, 1);
 
                 String effectiveVersionId = run.getGraphVersionId() != null && !run.getGraphVersionId().isBlank()
@@ -206,7 +198,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                                 maxRounds,
                                                 mainLlmPort,
                                                 mainResolver,
-                                                mainChain,
+                                                mainPipeline,
                                                 Map.of(),
                                                 subagentResolver,
                                                 effectLedger,
@@ -304,26 +296,27 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
                 ToolRunView declRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), effectiveRootPolicy);
                 ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
-                AthenaToolInterceptorAdapter adapter = new AthenaToolInterceptorAdapter(
+                AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
                                 toolBridge, identityBinder, argumentsValidator, artifactStore);
-                ToolInterceptorChain declChain = adapter.buildChain(
+                ToolExecutionPipeline pipeline = pipelineFactory.buildPipeline(
                                 declRunView,
                                 toolOptions,
                                 createResourceAccessPort(declRunView, toolOptions),
                                 Set.of(),
                                 effectLedger);
                 ToolNodeRuntime toolRuntime = new ToolNodeRuntime(
-                                declChain,
-                                (callInput, nodeCtx) -> adapter.buildInvocation(
-                                                declRunView,
-                                                toolOptions,
-                                                new LlmToolCall(
-                                                                callInput.callId(),
-                                                                callInput.toolName(),
-                                                                callInput.argumentsJson()),
-                                                callInput.seq(),
-                                                nodeCtx.effectivePolicy(),
-                                                nodeCtx));
+                                pipeline,
+                                (callInput, nodeCtx) -> pipelineFactory.buildInvocation(
+                                                new AthenaToolPipelineFactory.InvocationRequest(
+                                                                declRunView,
+                                                                toolOptions,
+                                                                new LlmToolCall(
+                                                                                callInput.callId(),
+                                                                                callInput.toolName(),
+                                                                                callInput.argumentsJson()),
+                                                                callInput.seq(),
+                                                                nodeCtx.effectivePolicy(),
+                                                                nodeCtx)));
                 LlmNodeRuntime llmRuntime = new LlmNodeRuntime(
                                 run.getSessionId(),
                                 run.getModelProfileId(),

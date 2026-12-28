@@ -5,7 +5,7 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.tool.pipeline.PolicyIntersectionInterceptor.ResourceAccessPort;
+import com.athena.tool.pipeline.ResourceAccessPort;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
@@ -47,7 +47,7 @@ public final class AthenaResourceAccessPort implements ResourceAccessPort {
     }
 
     @Override
-    public boolean canAccess(String actorId, ToolInvocation invocation) {
+    public boolean canAccess(@Nullable String actorId, ToolInvocation invocation) {
         if (invocation == null) {
             return false;
         }

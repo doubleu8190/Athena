@@ -1,8 +1,8 @@
 package com.athena.graph.middleware;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.graph.GraphPostgresTestSupport;
@@ -15,11 +15,11 @@ import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.tool.pipeline.CircuitBreakerChannel;
-import com.athena.tool.pipeline.CircuitBreakerInterceptor;
 import com.athena.tool.pipeline.CircuitBreakerState;
-import com.athena.tool.pipeline.ToolApprovalInterruptException;
+import com.athena.tool.pipeline.ToolCircuitBreaker;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionOutcome;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import java.util.List;
@@ -37,23 +37,28 @@ class CircuitBreakerAndOffloadPgIntegrationTest {
                 ctx -> {
                     ctx.seedUser("u1");
                     var channel = CircuitBreakerChannel.create();
-                    CircuitBreakerInterceptor cb = new CircuitBreakerInterceptor(2, 3);
-                    ToolInterceptorChain chain = new ToolInterceptorChain(
-                            List.of(cb),
-                            inv -> ToolInvocationResult.error("boom", "failed"));
+                    ToolExecutionPipeline pipeline = ToolExecutionPipeline.builder(
+                                    inv -> ToolInvocationResult.error("boom", "failed"))
+                            .circuitBreaker(new ToolCircuitBreaker(2, 3))
+                            .build();
 
                     ToolInvocation firstInv = new ToolInvocation(
                             "flaky", "flaky", "tc_1", "builtin", 0, null, Set.of(), "read",
                             false, false, Map.of(), Map.of("id", 1), Map.of("id", 1), Map.of(),
                             Set.of(), false, false, null, null, null, null, 0, CircuitBreakerState.empty());
-                    ToolInvocationResult r1 = chain.execute(firstInv);
+                    ToolInvocationResult r1 = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class, pipeline.execute(firstInv)).result();
                     assertNotNull(r1.circuitBreakerDelta());
                     CircuitBreakerState s1 = channel.apply(channel.initialValue(), List.of(r1.circuitBreakerDelta()));
 
-                    ToolInvocationResult r2 = chain.execute(firstInv.withCircuitBreakerState(s1));
+                    ToolInvocationResult r2 = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class,
+                            pipeline.execute(firstInv.withCircuitBreakerState(s1))).result();
                     CircuitBreakerState s2 = channel.apply(s1, List.of(r2.circuitBreakerDelta()));
 
-                    ToolInvocationResult r3 = chain.execute(firstInv.withCircuitBreakerState(s2));
+                    ToolInvocationResult r3 = assertInstanceOf(
+                            ToolExecutionOutcome.Completed.class,
+                            pipeline.execute(firstInv.withCircuitBreakerState(s2))).result();
                     assertEquals("tool_circuit_breaker_open", r3.errorCode());
 
                     CompiledGraph noopGraph = new StateGraphBuilder()
@@ -80,9 +85,9 @@ class CircuitBreakerAndOffloadPgIntegrationTest {
                                     + " VALUES (?, ?, ?, '', 'pay_tool', 'IN_FLIGHT')",
                             key, seed.threadId(), run.getId());
 
-                    ToolApprovalInterruptException ex = assertThrows(
-                            ToolApprovalInterruptException.class,
-                            () -> ledger.executeWithLedger(
+                    ToolExecutionOutcome.Interrupted ex = assertInstanceOf(
+                            ToolExecutionOutcome.Interrupted.class,
+                            ledger.executeWithLedger(
                                     writeInv, inv -> ToolInvocationResult.ok("paid", Map.of())));
                     assertEquals(InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM, ex.interruptSpec().type());
                     assertTrue(ex.interruptSpec().interruptId().startsWith("tkt_unk_"));

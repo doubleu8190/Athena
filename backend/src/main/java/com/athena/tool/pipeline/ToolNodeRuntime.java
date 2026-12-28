@@ -3,13 +3,13 @@ package com.athena.tool.pipeline;
 import com.athena.graph.core.NodeContext;
 
 /**
- * 声明式工具执行节点的运行时依赖载体，封装工具拦截链与调用构造器。
+ * 声明式工具执行节点的运行时依赖载体，封装工具执行流水线与调用构造器。
  *
- * @param toolInterceptorChain  工具执行拦截链。
+ * @param toolExecutionPipeline 工具执行流水线。
  * @param toolInvocationBuilder 工具调用对象构造器。
  */
 public record ToolNodeRuntime(
-        ToolInterceptorChain toolInterceptorChain,
+        ToolExecutionPipeline toolExecutionPipeline,
         ToolInvocationBuilder toolInvocationBuilder) {
 
     /**

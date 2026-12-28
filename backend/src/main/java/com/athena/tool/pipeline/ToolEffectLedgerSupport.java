@@ -44,7 +44,7 @@ public final class ToolEffectLedgerSupport {
         return "tkt_unk_" + idempotencyKey.substring(0, Math.min(20, idempotencyKey.length()));
     }
 
-    public ToolInvocationResult executeWithLedger(ToolInvocation invocation, ToolExecutionPort port) {
+    public ToolExecutionOutcome executeWithLedger(ToolInvocation invocation, ToolExecutionPort port) {
         NodeContext ctx = invocation.nodeContext();
         String key = idempotencyKey(ctx, invocation.toolCallSeq());
         ToolEffectLedgerEntity existing = mapper.selectById(key);
@@ -67,7 +67,7 @@ public final class ToolEffectLedgerSupport {
         return executeAndRecord(entry, invocation, port, key);
     }
 
-    private ToolInvocationResult executeAndRecord(
+    private ToolExecutionOutcome executeAndRecord(
             ToolEffectLedgerEntity entry,
             ToolInvocation invocation,
             ToolExecutionPort port,
@@ -90,7 +90,8 @@ public final class ToolEffectLedgerSupport {
             entry.setStatus(ToolEffectStatus.FAILED);
             entry.setUpdatedAt(Instant.now());
             mapper.updateById(entry);
-            return ToolInvocationResult.error("tool_execution_null_result", "工具执行未返回结果。");
+            return ToolExecutionOutcome.completed(
+                    ToolInvocationResult.error("tool_execution_null_result", "工具执行未返回结果。"));
         }
         entry.setStatus(result.success() ? ToolEffectStatus.COMMITTED : ToolEffectStatus.FAILED);
         if (result.success()) {
@@ -99,10 +100,10 @@ public final class ToolEffectLedgerSupport {
         }
         entry.setUpdatedAt(Instant.now());
         mapper.updateById(entry);
-        return result;
+        return ToolExecutionOutcome.completed(result);
     }
 
-    private ToolInvocationResult handleExistingEntry(
+    private ToolExecutionOutcome handleExistingEntry(
             ToolEffectLedgerEntity existing,
             ToolInvocation invocation,
             ToolExecutionPort port,
@@ -112,9 +113,10 @@ public final class ToolEffectLedgerSupport {
             String content = existing.getResultRef() != null && artifactStore != null
                     ? artifactStore.readText(ctx.threadId(), existing.getResultRef()).orElse("")
                     : "";
-            return ToolInvocationResult.ok(
-                    content,
-                    Map.of("status", "ok", "replayed_from_ledger", true, "idempotency_key", key));
+            return ToolExecutionOutcome.completed(
+                    ToolInvocationResult.ok(
+                            content,
+                            Map.of("status", "ok", "replayed_from_ledger", true, "idempotency_key", key)));
         }
         if (existing.getStatus() == ToolEffectStatus.IN_FLIGHT && isHighRisk(invocation.sideEffectLevel())) {
             String ticketId = unknownSideEffectInterruptId(key);
@@ -125,7 +127,7 @@ public final class ToolEffectLedgerSupport {
                 payload.put("tool_id", invocation.toolId() == null ? "" : invocation.toolId());
                 payload.put("function_name", invocation.functionName());
                 payload.put("reason", "Previous execution remained IN_FLIGHT during recovery");
-                throw new ToolApprovalInterruptException(
+                return ToolExecutionOutcome.interrupted(
                         new InterruptSpec(
                                 ticketId,
                                 InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM,
@@ -138,12 +140,13 @@ public final class ToolEffectLedgerSupport {
         if (existing.getStatus() == ToolEffectStatus.IN_FLIGHT) {
             return executeAndRecord(existing, invocation, port, key);
         }
-        return ToolInvocationResult.error(
-                "tool_effect_ledger_state_conflict",
-                "Tool effect already recorded with status: " + existing.getStatus());
+        return ToolExecutionOutcome.completed(
+                ToolInvocationResult.error(
+                        "tool_effect_ledger_state_conflict",
+                        "Tool effect already recorded with status: " + existing.getStatus()));
     }
 
-    private ToolInvocationResult handleUnknownSideEffectResume(
+    private ToolExecutionOutcome handleUnknownSideEffectResume(
             ToolEffectLedgerEntity existing,
             ToolInvocation invocation,
             ToolExecutionPort port,
@@ -163,9 +166,10 @@ public final class ToolEffectLedgerSupport {
             existing.setStatus(ToolEffectStatus.FAILED);
             existing.setUpdatedAt(Instant.now());
             mapper.updateById(existing);
-            return ToolInvocationResult.error(
-                    "unknown_side_effect_aborted",
-                    "不确定副作用工具调用已被中止或超时放弃。");
+            return ToolExecutionOutcome.completed(
+                    ToolInvocationResult.error(
+                            "unknown_side_effect_aborted",
+                            "不确定副作用工具调用已被中止或超时放弃。"));
         }
         String confirmedText = extractConfirmedText(resumeRaw);
         String resultRef = null;
@@ -181,9 +185,10 @@ public final class ToolEffectLedgerSupport {
         existing.setResultRef(resultRef);
         existing.setUpdatedAt(Instant.now());
         mapper.updateById(existing);
-        return ToolInvocationResult.ok(
-                confirmedText,
-                Map.of("status", "ok", "confirmed_side_effect", true, "idempotency_key", key));
+        return ToolExecutionOutcome.completed(
+                ToolInvocationResult.ok(
+                        confirmedText,
+                        Map.of("status", "ok", "confirmed_side_effect", true, "idempotency_key", key)));
     }
 
     private String persistResultRef(NodeContext ctx, ToolInvocationResult result, String key) {

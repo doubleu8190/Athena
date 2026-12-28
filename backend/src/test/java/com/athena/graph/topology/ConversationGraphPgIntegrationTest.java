@@ -16,7 +16,7 @@ import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.projection.ConversationMessageViewEntity;
@@ -115,14 +115,7 @@ class ConversationGraphPgIntegrationTest {
                                                 seq,
                                                 null);
                                     },
-                                    ToolInterceptorChain.standard(
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            null,
-                                            inv -> {
+                                    ToolExecutionPipeline.builder(inv -> {
                                                 if ("read_info".equals(inv.functionName())) {
                                                     readToolCalls.incrementAndGet();
                                                     return ToolInvocationResult.ok("read_ok", Map.of("status", "ok"));
@@ -131,7 +124,8 @@ class ConversationGraphPgIntegrationTest {
                                                 return ToolInvocationResult.ok(
                                                         "write_ok_x=" + inv.arguments().get("x"),
                                                         Map.of("status", "ok"));
-                                            }),
+                                            })
+                                            .build(),
                                     Map.of()));
 
                     ctx.seedGraphVersion(graph, "u1");

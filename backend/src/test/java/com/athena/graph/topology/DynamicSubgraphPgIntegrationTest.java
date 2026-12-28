@@ -18,7 +18,7 @@ import com.athena.tool.runtime.AthenaToolPolicies;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.ResolvedSubgraph;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnResponse;
 import com.athena.llm.client.LlmToolCall;
 import com.athena.llm.client.LlmUsage;
@@ -57,7 +57,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 "A_DONE", List.of(), new LlmUsage(5, 3, 8, 0), 5L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
+                                    ToolExecutionPipeline.builder(inv -> null).build(),
                                     Map.of()));
 
                     CompiledGraph childB = ConversationGraphFactory.build(
@@ -87,7 +87,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 "B_DONE", List.of(), new LlmUsage(6, 4, 10, 0), 5L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
+                                    ToolExecutionPipeline.builder(inv -> null).build(),
                                     Map.of()));
 
                     CompiledGraph parent = ConversationGraphFactory.build(
@@ -122,7 +122,7 @@ class DynamicSubgraphPgIntegrationTest {
                                                 8L);
                                     },
                                     null,
-                                    ToolInterceptorChain.standard(null, null, null, null, null, null, inv -> null),
+                                    ToolExecutionPipeline.builder(inv -> null).build(),
                                     Map.of(),
                                     (parentState, nctx) -> {
                                         String args = String.valueOf(parentState.inputPayload().get("arguments_json"));

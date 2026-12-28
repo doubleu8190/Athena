@@ -1,6 +1,7 @@
 package com.athena.graph.stage3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,11 +22,10 @@ import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
 import com.athena.approval.ApprovalModels.ApprovalDecisionRequest;
-import com.athena.tool.pipeline.IdentityParamBindingInterceptor.BoundArguments;
-import com.athena.tool.pipeline.PostEditRevalidationInterceptor;
-import com.athena.tool.pipeline.ToolApprovalInterruptException;
+import com.athena.tool.pipeline.BoundArguments;
+import com.athena.tool.pipeline.ToolPostEditValidator;
+import com.athena.tool.pipeline.ToolPostEditValidator.RevalidationOutcome;
 import com.athena.tool.pipeline.ToolInvocation;
-import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.common.store.StoreAccessContext;
 import com.athena.web.DomainException;
 import java.time.Instant;
@@ -131,7 +131,7 @@ class ApprovalEditSecurityIntegrationTest {
 
     @Test
     void postEditRevalidationEnforcesInitiatorBindingRevocationAndRiskEscalation() {
-        PostEditRevalidationInterceptor interceptor = new PostEditRevalidationInterceptor(
+        ToolPostEditValidator validator = new ToolPostEditValidator(
                 (args, schema) -> null,
                 inv -> BoundArguments.ok(
                         Map.of(
@@ -186,9 +186,8 @@ class ApprovalEditSecurityIntegrationTest {
                 0,
                 null);
 
-        ToolApprovalInterruptException esc = assertThrows(
-                ToolApprovalInterruptException.class,
-                () -> interceptor.intercept(escalatedInvocation, inv -> ToolInvocationResult.ok("ok", null)));
+        RevalidationOutcome.Escalated esc = assertInstanceOf(
+                RevalidationOutcome.Escalated.class, validator.revalidate(escalatedInvocation));
         assertEquals("post_edit_risk_escalation", esc.interruptSpec().payload().get("reason"));
         assertTrue(esc.interruptSpec().interruptId().startsWith("tkt_esc_"));
 
@@ -221,9 +220,9 @@ class ApprovalEditSecurityIntegrationTest {
                 revokedCtx,
                 0,
                 null);
-        ToolInvocationResult denied = interceptor.intercept(
-                revokedInvocation, inv -> ToolInvocationResult.ok("ok", null));
-        assertEquals("post_edit_access_denied", denied.errorCode());
+        RevalidationOutcome.Failed denied = assertInstanceOf(
+                RevalidationOutcome.Failed.class, validator.revalidate(revokedInvocation));
+        assertEquals("post_edit_access_denied", denied.errorResult().errorCode());
     }
 
     @Test

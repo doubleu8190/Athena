@@ -28,7 +28,7 @@ public final class ToolResumeSupport {
         if (ctx == null) {
             return null;
         }
-        String interruptId = ApprovalRoutingInterceptor.interruptIdFor(ctx, toolCallSeq, functionName);
+        String interruptId = ToolApprovalGate.interruptIdFor(ctx, toolCallSeq, functionName);
         Object resumeRaw = ctx.resumePayloadFor(interruptId);
         if (resumeRaw == null && protocolCallId != null && !protocolCallId.isBlank()) {
             resumeRaw = ctx.resumePayloadFor(protocolCallId);
@@ -47,7 +47,7 @@ public final class ToolResumeSupport {
         Object effectiveResume = primaryResume;
 
         if (current.resumedAfterEdit() && ctx != null) {
-            String escId = PostEditRevalidationInterceptor.escalationInterruptIdFor(
+            String escId = ToolPostEditValidator.escalationInterruptIdFor(
                     ctx, toolCallSeq, functionName);
             Object escResume = ctx.resumePayloadFor(escId);
             if (escResume != null) {

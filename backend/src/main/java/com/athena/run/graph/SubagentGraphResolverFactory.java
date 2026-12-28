@@ -12,7 +12,7 @@ import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.conversation.workflow.ConversationGraphFactory;
 import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnPort;
 import com.athena.conversation.workflow.ConversationGraphFactory.ToolCallResolver;
@@ -70,7 +70,7 @@ public class SubagentGraphResolverFactory {
             RuntimeModelProfile defaultProfile,
             ToolOptions toolOptions,
             RunExecutionOptions execOptions,
-            AthenaToolInterceptorAdapter adapter,
+            AthenaToolPipelineFactory pipelineFactory,
             ToolEffectLedgerSupport effectLedger,
             BiFunction<ToolRunView, ToolOptions, AthenaResourceAccessPort> resourceAccessFactory,
             int nextDepth) {
@@ -107,14 +107,15 @@ public class SubagentGraphResolverFactory {
             String subCacheKey = "athena:thread:" + parentRun.getThreadId() + ":sub:" + subagent.getSlug();
             LlmTurnPort subLlmPort = llmTurnPortFactory.build(
                     parentRun.getSessionId(), subProfile, subTools, execOptions, subCacheKey, false);
-            ToolInterceptorChain subChain = adapter.buildChain(
+            ToolExecutionPipeline subPipeline = pipelineFactory.buildPipeline(
                     subRunView,
                     toolOptions,
                     resourceAccessFactory.apply(subRunView, toolOptions),
                     Set.of(),
                     effectLedger);
-            ToolCallResolver subResolver = (call, seq, state, nodeCtx) -> adapter.buildInvocation(
-                    subRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(), nodeCtx);
+            ToolCallResolver subResolver = (call, seq, state, nodeCtx) -> pipelineFactory.buildInvocation(
+                    new AthenaToolPipelineFactory.InvocationRequest(
+                            subRunView, toolOptions, call, seq, nodeCtx.effectivePolicy(), nodeCtx));
             int maxRounds = subagent.getMaxLlmRequests() != null && subagent.getMaxLlmRequests() > 0
                     ? subagent.getMaxLlmRequests()
                     : workerProperties.subagentDefaultMaxLlmRequests();
@@ -124,7 +125,7 @@ public class SubagentGraphResolverFactory {
                             subProfile,
                             toolOptions,
                             execOptions,
-                            adapter,
+                            pipelineFactory,
                             effectLedger,
                             resourceAccessFactory,
                             nextDepth + 1)
@@ -142,7 +143,7 @@ public class SubagentGraphResolverFactory {
                             Math.max(4, maxRounds * 3 + 4),
                             subLlmPort,
                             subResolver,
-                            subChain,
+                            subPipeline,
                             Map.of(),
                             nestedResolver,
                             effectLedger,

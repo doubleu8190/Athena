@@ -30,9 +30,9 @@ import com.athena.graph.middleware.ToolAuditRecord;
 import com.athena.tool.pipeline.CircuitBreakerChannel;
 import com.athena.tool.pipeline.CircuitBreakerDelta;
 import com.athena.tool.pipeline.CircuitBreakerState;
-import com.athena.tool.pipeline.ToolApprovalInterruptException;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
-import com.athena.tool.pipeline.ToolInterceptorChain;
+import com.athena.tool.pipeline.ToolExecutionOutcome;
+import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.tool.pipeline.ToolResumeSupport;
@@ -149,7 +149,7 @@ public final class ConversationGraphFactory {
             int recursionLimit,
             LlmTurnPort llmPort,
             ToolCallResolver toolCallResolver,
-            ToolInterceptorChain toolInterceptorChain,
+            ToolExecutionPipeline toolExecutionPipeline,
             Map<String, CompiledGraph> subgraphs,
             SubgraphResolver subagentResolver,
             ToolEffectLedgerSupport effectLedger,
@@ -166,7 +166,7 @@ public final class ConversationGraphFactory {
                 int recursionLimit,
                 LlmTurnPort llmPort,
                 ToolCallResolver toolCallResolver,
-                ToolInterceptorChain toolInterceptorChain,
+                ToolExecutionPipeline toolExecutionPipeline,
                 Map<String, CompiledGraph> subgraphs) {
             this(
                     graphVersionId,
@@ -178,7 +178,7 @@ public final class ConversationGraphFactory {
                     recursionLimit,
                     llmPort,
                     toolCallResolver,
-                    toolInterceptorChain,
+                    toolExecutionPipeline,
                     subgraphs,
                     null,
                     null,
@@ -388,7 +388,7 @@ public final class ConversationGraphFactory {
     private static NodeOutcome runSingleToolExec(
             Config config, NodeStateView state, NodeContext ctx) {
         Optional<ToolCallTask> taskOpt = parseToolCallTask(state);
-        if (taskOpt.isEmpty() || config.toolCallResolver() == null || config.toolInterceptorChain() == null) {
+        if (taskOpt.isEmpty() || config.toolCallResolver() == null || config.toolExecutionPipeline() == null) {
             return StateUpdate.empty();
         }
         ToolCallTask task = taskOpt.get();
@@ -406,29 +406,32 @@ public final class ConversationGraphFactory {
         }
 
         ToolInvocation invocation = resume.invocation().withCircuitBreakerState(circuitBreakerState);
-        try {
-            ToolInvocationResult result = config.toolInterceptorChain().execute(invocation);
-            recordResolvedApprovalAuditIfApplicable(ctx, invocation, resume.effectiveResumeRaw(), result);
-            emitToolCompleted(ctx, call, result);
+        ToolExecutionOutcome outcome = config.toolExecutionPipeline().execute(invocation);
+        return switch (outcome) {
+            case ToolExecutionOutcome.Interrupted interrupted ->
+                    new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
+            case ToolExecutionOutcome.Completed completed -> {
+                ToolInvocationResult result = completed.result();
+                recordResolvedApprovalAuditIfApplicable(ctx, invocation, resume.effectiveResumeRaw(), result);
+                emitToolCompleted(ctx, call, result);
 
-            CanonicalHistoryEntry toolEntry = new CanonicalHistoryEntry(
-                    task.resultSeq(),
-                    ROLE_TOOL,
-                    result.outputText(),
-                    call.id(),
-                    call.name(),
-                    result.artifactRef(),
-                    Map.of("success", result.success()));
+                CanonicalHistoryEntry toolEntry = new CanonicalHistoryEntry(
+                        task.resultSeq(),
+                        ROLE_TOOL,
+                        result.outputText(),
+                        call.id(),
+                        call.name(),
+                        result.artifactRef(),
+                        Map.of("success", result.success()));
 
-            Map<String, Object> writes = new LinkedHashMap<>();
-            writes.put(CanonicalHistoryChannel.DEFAULT_NAME, List.of(toolEntry));
-            if (result.circuitBreakerDelta() != null) {
-                writes.put(CircuitBreakerChannel.DEFAULT_NAME, result.circuitBreakerDelta());
+                Map<String, Object> writes = new LinkedHashMap<>();
+                writes.put(CanonicalHistoryChannel.DEFAULT_NAME, List.of(toolEntry));
+                if (result.circuitBreakerDelta() != null) {
+                    writes.put(CircuitBreakerChannel.DEFAULT_NAME, result.circuitBreakerDelta());
+                }
+                yield StateUpdate.of(writes);
             }
-            return StateUpdate.of(writes);
-        } catch (ToolApprovalInterruptException interrupt) {
-            return new InterruptSignal(List.of(interrupt.interruptSpec()), Map.of());
-        }
+        };
     }
 
     private static NodeOutcome handleTerminalToolDecision(
@@ -616,7 +619,7 @@ public final class ConversationGraphFactory {
 
     private static void recordResolvedApprovalAuditIfApplicable(
             NodeContext ctx, ToolInvocation invocation, Object resumeRaw, ToolInvocationResult result) {
-        // ArtifactOffloadInterceptor 已在身份参数重绑定完成后写入包含 ticket_id 与真实 approved_arguments 的审计记录，
+        // ToolAuditRecorder 已在身份参数重绑定完成后写入包含 ticket_id 与真实 approved_arguments 的审计记录，
         // 避免此处用重绑定前的 invocation.arguments() 覆盖审计表。
         if (ctx == null || !(resumeRaw instanceof Map<?, ?> map)) {
             return;

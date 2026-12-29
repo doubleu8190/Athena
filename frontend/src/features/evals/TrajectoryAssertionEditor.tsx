@@ -1,5 +1,16 @@
 import { useState } from "react";
-import { Badge, Button, InlineAlert, Input, Textarea } from "../../shared/ui";
+import {
+  Badge,
+  Button,
+  InlineAlert,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+} from "../../shared/ui";
 import { validateEvalAssertions } from "./api";
 import type { EvalCaseGraderDef } from "./model";
 
@@ -126,23 +137,24 @@ export function TrajectoryAssertionEditor({
         图轨迹断言构建器
       </div>
       <div className="grid grid-cols-3 gap-2">
-        <select
-          className="rounded-md border border-border-subtle bg-canvas px-2 py-1.5 text-xs"
-          onChange={(e) => setRule(e.target.value)}
-          value={rule}
-        >
-          {RULE_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </select>
+        <Select onValueChange={setRule} value={rule}>
+          <SelectTrigger aria-label="断言类型">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {RULE_OPTIONS.map((opt) => (
+              <SelectItem key={opt} value={opt}>
+                {opt}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Input
           onChange={(e) => setName(e.target.value)}
           placeholder="断言名称"
           value={name}
         />
-        <Button onClick={handleValidateAndAdd} size="sm" variant="secondary">
+        <Button onClick={handleValidateAndAdd} variant="secondary">
           校验并添加
         </Button>
       </div>

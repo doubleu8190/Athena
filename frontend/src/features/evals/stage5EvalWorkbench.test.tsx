@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckpointImportDrawer } from "./CheckpointImportDrawer";
 import { ExperimentComparisonView } from "./ExperimentComparisonView";
@@ -87,6 +88,40 @@ describe("Stage 5 Eval Workbench", () => {
       ).toBeInTheDocument();
     });
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("switches trajectory assertion rule through the shared Select", async () => {
+    const user = userEvent.setup();
+    apiMocks.validateEvalAssertions.mockResolvedValue({
+      valid: true,
+      errors: [],
+    });
+    const onChange = vi.fn();
+    render(<TrajectoryAssertionEditor onChange={onChange} value={[]} />);
+
+    const ruleSelect = screen.getByRole("combobox", { name: "断言类型" });
+    expect(ruleSelect).toHaveTextContent("cel_assertion");
+
+    await user.click(ruleSelect);
+    await user.click(screen.getByRole("option", { name: "max_supersteps" }));
+    expect(ruleSelect).toHaveTextContent("max_supersteps");
+
+    fireEvent.change(
+      screen.getByPlaceholderText("输入节点/子图列表（逗号分隔）或数值阈值"),
+      { target: { value: "5" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "校验并添加" }));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith([
+        {
+          type: "rule",
+          name: "max_supersteps_1",
+          rule: "max_supersteps",
+          params: { max_supersteps: 5 },
+        },
+      ]);
+    });
   });
 
   it("previews redacted checkpoint and imports snapshot", async () => {

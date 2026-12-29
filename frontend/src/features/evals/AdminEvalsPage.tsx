@@ -81,6 +81,11 @@ import {
 
 type EvalsTab = "datasets" | "experiments" | "runs";
 
+const EVAL_DATASET_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{1,126}$/;
+const EVAL_DATASET_SLUG_RULE =
+  "Slug 需为 2-127 位小写字母、数字、下划线或连字符，且以字母或数字开头。";
+const EVAL_DATASET_NAME_RULE = "评测集名称不能为空且不能超过 200 个字符。";
+
 export function AdminEvalsPage() {
   const [activeTab, setActiveTab] = useState<EvalsTab>("datasets");
   const [runsPage, setRunsPage] = useState(1);
@@ -662,12 +667,36 @@ function CreateDatasetDialog({
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const mutation = useCreateEvalDatasetMutation();
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setFormError(null);
+      mutation.reset();
+    }
+    onOpenChange(nextOpen);
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const normalizedSlug = slug.trim().toLowerCase();
+    const trimmedName = name.trim();
+    if (!EVAL_DATASET_SLUG_PATTERN.test(normalizedSlug)) {
+      setFormError(EVAL_DATASET_SLUG_RULE);
+      return;
+    }
+    if (trimmedName.length === 0 || trimmedName.length > 200) {
+      setFormError(EVAL_DATASET_NAME_RULE);
+      return;
+    }
+    setFormError(null);
     mutation.mutate(
-      { slug, name, description: description || undefined },
+      {
+        slug: normalizedSlug,
+        name: trimmedName,
+        description: description.trim() || undefined,
+      },
       {
         onSuccess: (created) => {
           setSlug("");
@@ -681,7 +710,7 @@ function CreateDatasetDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>新建评测集</DialogTitle>
@@ -689,7 +718,9 @@ function CreateDatasetDialog({
         </DialogHeader>
         <form onSubmit={handleSubmit}>
           <DialogBody className="space-y-3">
-            {mutation.isError ? (
+            {formError ? (
+              <InlineAlert variant="danger">{formError}</InlineAlert>
+            ) : mutation.isError ? (
               <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
             ) : null}
             <div>
@@ -698,8 +729,13 @@ function CreateDatasetDialog({
                 required
                 placeholder="例如: athena-agent-smoke"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => {
+                  setSlug(e.target.value);
+                  setFormError(null);
+                  mutation.reset();
+                }}
               />
+              <p className="mt-1 text-xs text-text-muted">{EVAL_DATASET_SLUG_RULE}</p>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium">名称</label>
@@ -707,7 +743,11 @@ function CreateDatasetDialog({
                 required
                 placeholder="例如: Athena 核心回归集"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setFormError(null);
+                  mutation.reset();
+                }}
               />
             </div>
             <div>
@@ -720,7 +760,7 @@ function CreateDatasetDialog({
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="secondary" onClick={() => handleOpenChange(false)}>
               取消
             </Button>
             <Button type="submit" disabled={mutation.isPending}>

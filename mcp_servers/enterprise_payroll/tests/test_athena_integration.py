@@ -18,6 +18,23 @@ from mcp_servers.enterprise_payroll.athena_integration import (
     register_profiles,
 )
 
+SUBAGENT_UPDATE_FIELDS = frozenset(
+    {
+        "version",
+        "slug",
+        "name",
+        "description",
+        "system_prompt",
+        "model_profile_id",
+        "allowed_tool_ids",
+        "max_llm_requests",
+        "timeout_seconds",
+        "visibility_scope",
+        "owner_department_id",
+        "visibility_grants",
+    }
+)
+
 
 class _FakeAthenaState:
     def __init__(self) -> None:
@@ -99,6 +116,9 @@ def _make_handler(state: _FakeAthenaState):
                 self._send_json(200, {"ok": True})
                 return
             if parsed.path.startswith("/api/v1/admin/subagents/"):
+                if not set(body) <= SUBAGENT_UPDATE_FIELDS:
+                    self._send_json(422, {"detail": "request_invalid"})
+                    return
                 aid = parsed.path.split("/")[-1]
                 cur = state.subagents[aid]
                 updated = {**cur, **body, "version": cur["version"] + 1}

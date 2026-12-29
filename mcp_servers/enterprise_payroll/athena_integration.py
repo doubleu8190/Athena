@@ -438,6 +438,7 @@ def ensure_comp_analytics_subagent(
         return {"action": "created", "subagent": client.create_subagent(payload)}
     patch = {**payload, "version": existing["version"]}
     patch.pop("slug", None)
+    patch.pop("enabled", None)
     return {
         "action": "updated",
         "subagent": client.update_subagent(existing["id"], patch),
@@ -473,6 +474,7 @@ def ensure_payroll_audit_subagent(
         return {"action": "created", "subagent": client.create_subagent(payload)}
     patch = {**payload, "version": existing["version"]}
     patch.pop("slug", None)
+    patch.pop("enabled", None)
     return {
         "action": "updated",
         "subagent": client.update_subagent(existing["id"], patch),

@@ -490,4 +490,84 @@ describe("AdminEvalsPage", () => {
     expect(await screen.findByText("第二页实验")).toBeInTheDocument();
     expect(runCalls[runCalls.length - 1]?.searchParams.get("page")).toBe("2");
   });
+
+  it("新建评测集校验 Slug 规则并展示重名提示", async () => {
+    const postBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects" || url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        postBodies.push(body);
+        if (body.slug === "existing-eval") {
+          return jsonResponse({ detail: "eval_dataset_slug_exists" }, 409);
+        }
+        return jsonResponse(
+          {
+            id: "eds_2",
+            slug: body.slug,
+            name: body.name,
+            description: body.description ?? null,
+            latest_version_no: 0,
+            draft_dirty: false,
+            tags: [],
+            created_by: TEST_ADMIN.id,
+            created_at: "2026-12-10T00:00:00Z",
+            updated_at: "2026-12-10T00:00:00Z",
+          },
+          201,
+        );
+      }
+      if (/^\/api\/v1\/admin\/evals\/datasets\/[^/]+\/cases$/.test(url.pathname)) {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "新建" }));
+    const dialog = screen.getByRole("dialog", { name: "新建评测集" });
+    const slugInput = within(dialog).getByPlaceholderText("例如: athena-agent-smoke");
+    const nameInput = within(dialog).getByPlaceholderText("例如: Athena 核心回归集");
+
+    await user.type(slugInput, "测试评测集");
+    await user.type(nameInput, "回归评测集");
+    await user.click(within(dialog).getByRole("button", { name: "创建" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Slug 需为 2-127 位小写字母、数字、下划线或连字符，且以字母或数字开头。",
+    );
+    expect(postBodies).toHaveLength(0);
+
+    await user.clear(slugInput);
+    await user.type(slugInput, "Existing-Eval");
+    await user.click(within(dialog).getByRole("button", { name: "创建" }));
+    expect(
+      await within(dialog).findByText("该 Slug 已被其他评测集使用，请更换后重试。"),
+    ).toBeInTheDocument();
+    expect(postBodies).toEqual([{ slug: "existing-eval", name: "回归评测集" }]);
+
+    await user.clear(slugInput);
+    await user.type(slugInput, "New-Eval");
+    await user.click(within(dialog).getByRole("button", { name: "创建" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "新建评测集" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(postBodies[postBodies.length - 1]).toEqual({
+      slug: "new-eval",
+      name: "回归评测集",
+    });
+  });
 });

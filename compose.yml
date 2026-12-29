@@ -162,7 +162,7 @@ services:
     ports:
       - "${FRONTEND_PORT:-8081}:80"
     environment:
-      ATHENA_BACKEND_UPSTREAM: backend:8000
+      ATHENA_BACKEND_UPSTREAM: athena-backend:8000
     depends_on:
       backend:
         condition: service_healthy

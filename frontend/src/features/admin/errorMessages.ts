@@ -146,6 +146,13 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   eval_session_empty: "该会话不包含可用的用户输入消息，无法生成用例。",
   eval_session_import_invalid: "会话导入参数无效，请检查会话 ID。",
   eval_case_key_exists: "该 Case Key 在当前评测集中已存在，请更换后重试。",
+  eval_dataset_invalid:
+    "评测集名称需为 1-200 个字符，Slug 需为 2-127 位小写字母、数字、下划线或连字符，并以字母或数字开头。",
+  eval_dataset_slug_invalid:
+    "Slug 需为 2-127 位小写字母、数字、下划线或连字符，并以字母或数字开头。",
+  eval_dataset_slug_exists: "该 Slug 已被其他评测集使用，请更换后重试。",
+  eval_dataset_not_found: "目标评测集不存在或已被删除。",
+  eval_dataset_id_invalid: "评测集标识无效。",
   eval_report_days_invalid: "报表统计天数必须在 1 到 365 之间。",
   eval_report_format_invalid: "不支持的导出报告格式。",
   resource_not_found: "目标资源不存在或已被删除。",

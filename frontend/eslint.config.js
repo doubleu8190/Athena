@@ -53,4 +53,17 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXOpeningElement[name.name='select']",
+          message: "禁止使用原生 select，请使用 src/shared/ui/Select 中的共享 Select 组件。",
+        },
+      ],
+    },
+  },
 );

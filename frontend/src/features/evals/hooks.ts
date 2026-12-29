@@ -8,15 +8,19 @@ import {
   deleteEvalCase,
   deleteEvalDataset,
   getEvalTrialDetail,
+  importEvalSessionCase,
   listEvalCases,
   listEvalDatasets,
   listEvalRuns,
   listEvalTrials,
+  previewEvalSessionImport,
   publishEvalDatasetVersion,
+  submitEvalHumanReview,
 } from "./api";
 import type {
   EvalCaseCreateInput,
   EvalDatasetCreateInput,
+  EvalHumanReviewInput,
   EvalRunCreateInput,
 } from "./model";
 
@@ -154,6 +158,40 @@ export function useCancelEvalRunMutation() {
     mutationFn: (runId: string) => cancelEvalRun(runId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin", "evals", "runs"] });
+    },
+  });
+}
+
+
+export function useSubmitEvalHumanReviewMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ trialId, input }: { trialId: string; input: EvalHumanReviewInput }) =>
+      submitEvalHumanReview(trialId, input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: evalQueryKeys.trialDetail(vars.trialId) });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "trials"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "runs"] });
+    },
+  });
+}
+
+export function usePreviewEvalSessionImportMutation() {
+  return useMutation({
+    mutationFn: (sessionId: string) => previewEvalSessionImport(sessionId),
+  });
+}
+
+export function useImportEvalSessionCaseMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ datasetId, input }: {
+      datasetId: string;
+      input: { session_id: string; case_key?: string; title?: string; apply_redaction?: boolean };
+    }) => importEvalSessionCase(datasetId, input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: evalQueryKeys.cases(vars.datasetId) });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
     },
   });
 }

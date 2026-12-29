@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+  ADMIN_CARD_CLASS,
+  ADMIN_CARD_LIST_CLASS,
+  ADMIN_DATA_COUNT_CLASS,
+  ADMIN_SECTION_CLASS,
+  ADMIN_SECTION_HEADING_CLASS,
   Badge,
   Button,
   Dialog,
@@ -13,6 +18,7 @@ import {
   EmptyState,
   InlineAlert,
   Input,
+  PAGE_LOADING_CLASS,
 } from "../../shared/ui";
 import {
   cancelEvalExperiment,
@@ -96,12 +102,13 @@ export function ExperimentsPanel() {
   const items = listQuery.data?.items ?? [];
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-text-primary">
-          多版本 A/B 实验台 ({items.length})
+    <section className={ADMIN_SECTION_CLASS}>
+      <header className={ADMIN_SECTION_HEADING_CLASS}>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2>多版本 A/B 实验台</h2>
+          <span className={ADMIN_DATA_COUNT_CLASS}>共 {items.length} 个</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             onClick={() => setDatasetExpOpen(true)}
             size="sm"
@@ -109,55 +116,61 @@ export function ExperimentsPanel() {
           >
             新建数据集 A/B 实验
           </Button>
-          <Button onClick={() => setWizardOpen(true)} size="sm">
+          <Button onClick={() => setWizardOpen(true)} size="sm" variant="primary">
             新建分叉回放 A/B 实验
           </Button>
         </div>
-      </div>
+      </header>
 
-      {items.length === 0 ? (
+      {listQuery.isLoading ? (
+        <p className={PAGE_LOADING_CLASS}>加载 A/B 实验中…</p>
+      ) : items.length === 0 ? (
         <EmptyState
+          className="border-0 bg-transparent"
+          compact
           description="从任意历史 Checkpoint 或已发布数据集版本派生多组变体进行对比评测。"
           title="暂无 A/B 实验"
         />
       ) : (
-        <div className="flex flex-col gap-2">
+        <ul className={ADMIN_CARD_LIST_CLASS}>
           {items.map((exp) => {
             const canCancel = exp.status === "queued" || exp.status === "running";
             return (
-              <div
-                className="flex items-center justify-between rounded-xl border border-border-subtle bg-canvas p-3 text-xs hover:bg-surface-subtle/40"
+              <li
+                className={ADMIN_CARD_CLASS}
                 key={exp.id}
               >
-                <button
-                  className="flex flex-1 flex-col items-start text-left"
-                  onClick={() => setSelectedExpId(exp.id)}
-                  type="button"
-                >
-                  <div className="flex w-full items-center gap-2">
-                    <span className="font-semibold text-text-primary">
-                      {exp.name}
-                    </span>
-                    <Badge variant="neutral">{exp.status}</Badge>
-                  </div>
-                  <div className="mt-1 text-text-secondary">
-                    {exp.mode} · 变体数：{exp.variants.length}
-                  </div>
-                </button>
-                {canCancel ? (
-                  <Button
-                    disabled={cancelMutation.isPending}
-                    onClick={() => cancelMutation.mutate(exp.id)}
-                    size="sm"
-                    variant="ghost"
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    className="flex min-w-0 flex-1 flex-col items-start text-left"
+                    onClick={() => setSelectedExpId(exp.id)}
+                    type="button"
                   >
-                    取消
-                  </Button>
-                ) : null}
-              </div>
+                    <div className="flex w-full flex-wrap items-center gap-2">
+                      <span className="font-semibold text-text-primary">
+                        {exp.name}
+                      </span>
+                      <Badge variant="neutral">{exp.status}</Badge>
+                    </div>
+                    <div className="mt-1 text-xs text-text-secondary">
+                      {exp.mode} · 变体数：{exp.variants.length}
+                    </div>
+                  </button>
+                  {canCancel ? (
+                    <Button
+                      disabled={cancelMutation.isPending}
+                      onClick={() => cancelMutation.mutate(exp.id)}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      取消
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
       <ForkReplayWizardModal
@@ -226,6 +239,6 @@ export function ExperimentsPanel() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }

@@ -22,6 +22,10 @@ import com.athena.eval.enums.EvalCaseKind;
 import com.athena.eval.enums.EvalRunStatus;
 import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.enums.EvalTriggerSource;
+import com.athena.eval.grader.EvalGraderEngine;
+import com.athena.eval.grader.GraphTrialEvidenceCollector;
+import com.athena.eval.grader.LlmJudgeGrader;
+import com.athena.eval.grader.RuleGraderEvaluator;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.mapper.EvalCheckpointSnapshotMapper;
 import com.athena.eval.mapper.EvalDatasetMapper;
@@ -341,6 +345,64 @@ class EvalTrialRunnerIntegrationTest {
         });
     }
 
+    @Test
+    void conversationTrialRejectsTurnsBeyondMaxTurnsBudget() throws Exception {
+        EvalStage5PostgresSupport.withIsolatedSchema("trial_maxturns", ctx -> {
+            String userId = "trial_maxturns_u_" + Ids.newId("u");
+            ctx.seedUser(userId);
+            Instant now = Instant.now();
+            CompiledGraph convGraph =
+                    new StateGraphBuilder()
+                            .channel(LastValueChannel.of("final_reply", String.class, ""))
+                            .addNode(
+                                    "respond",
+                                    (s, c) -> StateUpdate.of(Map.of("final_reply", "turn_done")))
+                            .entryPoint("respond")
+                            .addEdge("respond", GraphConstants.END)
+                            .compile("gv_trial_maxturns_" + Ids.newId("g"));
+            RuntimeWiring wiring = buildRealWiring(ctx, convGraph, true, userId, now);
+            String modelProfileId = seedModelProfile(ctx, now);
+
+            EvalCasePayload payload =
+                    new EvalCasePayload(
+                            null,
+                            "conv_max_turns",
+                            "budget max turns test",
+                            null,
+                            null,
+                            EvalCaseKind.CONVERSATION,
+                            null,
+                            ContextSetup.EMPTY,
+                            List.of(EvalTurn.user("first turn"), EvalTurn.user("second turn")),
+                            List.of(),
+                            ApprovalPolicy.EMPTY,
+                            List.of());
+            BudgetConfig budget = new BudgetConfig(null, null, null, null, null, 1, null, null);
+            EvalTrialEntity trial =
+                    seedEvalRunAndTrial(
+                            ctx,
+                            userId,
+                            now,
+                            EvalCaseKind.CONVERSATION,
+                            payload,
+                            new ExecutionOverrides(
+                                    modelProfileId, null, null, null, null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null, null, null,
+                                    null, null, null),
+                            budget);
+
+            wiring.trialRunner().executeTrial(trial);
+
+            EvalTrialEntity persisted =
+                    ctx.mapper(EvalTrialMapper.class).selectById(trial.getId());
+            assertEquals(EvalTrialStatus.FAILED, persisted.getStatus());
+            assertEquals("eval_trial_max_turns_exceeded", persisted.getErrorMessage());
+            assertEquals(Boolean.FALSE, persisted.getFinalPassed());
+            assertTrue(persisted.getRunIds().isEmpty());
+            assertEquals(null, persisted.getSessionId());
+        });
+    }
+
     private record RuntimeWiring(
             EvalCheckpointSnapshotService snapshotService,
             EvalTrialRunner trialRunner) {}
@@ -599,7 +661,11 @@ class EvalTrialRunnerIntegrationTest {
                         ctx.mapper(EvalTrialMapper.class),
                         ctx.mapper(EvalVersionCaseMapper.class),
                         evalRunService,
-                        null,
+                        new EvalGraderEngine(
+                                new RuleGraderEvaluator(),
+                                new LlmJudgeGrader(null, null),
+                                ctx.mapper(EvalGraderResultMapper.class),
+                                Clock.systemUTC()),
                         fixtureManager,
                         runService,
                         queryFacade,
@@ -612,7 +678,7 @@ class EvalTrialRunnerIntegrationTest {
                         null,
                         null,
                         forkExecutor,
-                        null);
+                        new GraphTrialEvidenceCollector(queryFacade));
         return new RuntimeWiring(snapshotService, trialRunner);
     }
 
@@ -670,6 +736,18 @@ class EvalTrialRunnerIntegrationTest {
             EvalCaseKind caseKind,
             EvalCasePayload payload,
             ExecutionOverrides overrides) {
+        return seedEvalRunAndTrial(
+                ctx, userId, now, caseKind, payload, overrides, BudgetConfig.EMPTY);
+    }
+
+    private static EvalTrialEntity seedEvalRunAndTrial(
+            EvalStage5PostgresSupport.Context ctx,
+            String userId,
+            Instant now,
+            EvalCaseKind caseKind,
+            EvalCasePayload payload,
+            ExecutionOverrides overrides,
+            BudgetConfig budget) {
         String datasetId = Ids.newId("eds");
         EvalDatasetEntity dataset = new EvalDatasetEntity();
         dataset.setId(datasetId);
@@ -711,7 +789,7 @@ class EvalTrialRunnerIntegrationTest {
         evalRun.setStatus(EvalRunStatus.RUNNING);
         evalRun.setTriggerSource(EvalTriggerSource.WEB);
         evalRun.setTriggeredBy(userId);
-        evalRun.setBudgetConfig(BudgetConfig.EMPTY);
+        evalRun.setBudgetConfig(budget != null ? budget : BudgetConfig.EMPTY);
         evalRun.setExecutionOverrides(overrides);
         evalRun.setCreatedAt(now);
         evalRun.setUpdatedAt(now);

@@ -1,4 +1,5 @@
-import { apiJson } from "../../shared/api/client";
+import { apiDownload, apiJson } from "../../shared/api/client";
+import type { DownloadedFile } from "../../shared/api/client";
 import type {
   EvalAssertionValidateResponse,
   EvalBranchDiffResponse,
@@ -8,6 +9,7 @@ import type {
   EvalCaseListResponse,
   EvalCheckpointPreviewResponse,
   EvalCheckpointSnapshotResponse,
+  EvalCostReport,
   EvalDataset,
   EvalDatasetCreateInput,
   EvalDatasetListResponse,
@@ -16,10 +18,13 @@ import type {
   EvalExperimentListResponse,
   EvalExperimentReportResponse,
   EvalForkReplayInput,
+  EvalHumanReviewInput,
   EvalRun,
   EvalRunCreateInput,
   EvalRunComparison,
   EvalRunListResponse,
+  EvalSessionImportPreview,
+  EvalSessionImportResponse,
   EvalTrialDetailResponse,
   EvalTrialListResponse,
 } from "./model";
@@ -265,4 +270,64 @@ export function setEvalBaseline(runId: string, enabled: boolean): Promise<EvalRu
 
 export function compareEvalRuns(runId: string, baselineId: string): Promise<EvalRunComparison> {
   return apiJson(`/admin/evals/runs/${encodeURIComponent(runId)}/diff?baseline=${encodeURIComponent(baselineId)}`);
+}
+
+
+export function submitEvalHumanReview(
+  trialId: string,
+  input: EvalHumanReviewInput,
+): Promise<EvalTrialDetailResponse> {
+  return apiJson(`/admin/evals/trials/${encodeURIComponent(trialId)}/review`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export function previewEvalSessionImport(
+  sessionId: string,
+): Promise<EvalSessionImportPreview> {
+  return apiJson(
+    `/admin/evals/sessions/${encodeURIComponent(sessionId)}/import-preview`,
+  );
+}
+
+export function importEvalSessionCase(
+  datasetId: string,
+  input: {
+    session_id: string;
+    case_key?: string;
+    title?: string;
+    apply_redaction?: boolean;
+  },
+): Promise<EvalSessionImportResponse> {
+  return apiJson(
+    `/admin/evals/datasets/${encodeURIComponent(datasetId)}/cases/import-session`,
+    {
+      method: "POST",
+      body: input,
+    },
+  );
+}
+
+export function getEvalCostReport(
+  days = 30,
+  datasetId?: string,
+): Promise<EvalCostReport> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (datasetId) {
+    params.set("dataset_id", datasetId);
+  }
+  return apiJson(`/admin/evals/reports/costs?${params.toString()}`);
+}
+
+export function downloadEvalRunMarkdown(
+  runId: string,
+  gatePassRate?: number,
+): Promise<DownloadedFile> {
+  const query = gatePassRate != null ? `?gate_pass_rate=${encodeURIComponent(String(gatePassRate))}` : "";
+  return apiDownload(`/admin/evals/runs/${encodeURIComponent(runId)}/report.md${query}`);
+}
+
+export function downloadEvalRunJunit(runId: string): Promise<DownloadedFile> {
+  return apiDownload(`/admin/evals/runs/${encodeURIComponent(runId)}/report.xml`);
 }

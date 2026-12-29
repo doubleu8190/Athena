@@ -9,8 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
+import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.mapper.EvalCheckpointSnapshotMapper;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalCaseValidator;
 import com.athena.eval.snapshot.EvalCheckpointSnapshotService;
 import com.athena.eval.snapshot.EvalSnapshotMaterializer;
 import com.athena.eval.snapshot.EvalSnapshotModels.CheckpointPreviewRequest;
@@ -173,11 +176,27 @@ class EvalCheckpointSnapshotIntegrationTest {
                     ctx.mapper(EvalCaseDraftMapper.class),
                     Clock.systemUTC());
 
+            ctx.jdbc().update(
+                    "INSERT INTO tool_call_audit (id, thread_id, branch_id, run_id, checkpoint_ns,"
+                            + " checkpoint_id, tool_id, function_name, tool_kind, status,"
+                            + " proposed_arguments, output_text) VALUES (?, ?, ?, ?, '', ?, ?, ?,"
+                            + " 'mcp', 'COMPLETED', '{}'::jsonb, 'OK')",
+                    Ids.newId("tca"), threadId, branchId, "run_src", ckptId, "lookup_order",
+                    "lookup_order");
+
             CheckpointPreviewResponse preview = snapshotService.previewCheckpoint(
                     actor, new CheckpointPreviewRequest(threadId, ckptId, "", true, null));
             assertFalse(preview.redactionHits().isEmpty());
             assertTrue(String.valueOf(preview.channels().get("working_context")).contains("[REDACTED_EMAIL]"));
             assertEquals(1, preview.artifacts().size());
+            GraderSpec suggestedTool =
+                    preview.suggestedGraders().stream()
+                            .filter(g -> g.rule() == EvalGraderRule.TOOL_CALLED)
+                            .findFirst()
+                            .orElseThrow();
+            assertEquals("lookup_order", suggestedTool.safeParams().get("tool_name"));
+            assertFalse(suggestedTool.safeParams().containsKey("tools"));
+            EvalCaseValidator.validateGraders(preview.suggestedGraders());
 
             CheckpointSnapshotResponse snap = snapshotService.createSnapshot(
                     actor,

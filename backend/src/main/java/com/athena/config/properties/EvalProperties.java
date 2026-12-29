@@ -1,9 +1,11 @@
 package com.athena.config.properties;
 
 import com.athena.common.enums.EvalToolExecutionMode;
-import java.math.BigDecimal;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import java.math.BigDecimal;
 
 @ConfigurationProperties(prefix = "athena.eval")
 public record EvalProperties(
@@ -16,7 +18,9 @@ public record EvalProperties(
         @DefaultValue("120") int defaultGradingTimeoutSeconds,
         @DefaultValue("0") BigDecimal inputCostPer1mTokensUsd,
         @DefaultValue("0") BigDecimal outputCostPer1mTokensUsd,
-        @DefaultValue("mock_external") EvalToolExecutionMode defaultToolExecutionMode) {
+        @DefaultValue("mock_external") EvalToolExecutionMode defaultToolExecutionMode,
+        @DefaultValue("60") int trialLeaseSeconds,
+        @DefaultValue("10000") long leaseRenewIntervalMs) {
 
     public EvalProperties {
         if (inputCostPer1mTokensUsd == null) {
@@ -36,11 +40,13 @@ public record EvalProperties(
                 4,
                 4,
                 1500L,
-                 30000L,
+                30000L,
                 120,
                 120,
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
-                EvalToolExecutionMode.MOCK_EXTERNAL);
+                EvalToolExecutionMode.MOCK_EXTERNAL,
+                60,
+                10000L);
     }
 }

@@ -24,18 +24,16 @@ import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.config.properties.WorkersProperties;
+
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 测试代码专用的不可变 *Properties record 构造辅助工厂。
- */
+/** 测试代码专用的不可变 *Properties record 构造辅助工厂。 */
 public final class TestProperties {
 
-    private TestProperties() {
-    }
+    private TestProperties() {}
 
     public static EmbeddingBuilder embedding() {
         return new EmbeddingBuilder(EmbeddingProperties.defaults());
@@ -74,7 +72,8 @@ public final class TestProperties {
     }
 
     public static KnowledgeWorkerBuilder knowledgeWorker(KnowledgeWorkerProperties base) {
-        return new KnowledgeWorkerBuilder(base != null ? base : KnowledgeWorkerProperties.defaults());
+        return new KnowledgeWorkerBuilder(
+                base != null ? base : KnowledgeWorkerProperties.defaults());
     }
 
     public static LlmBuilder llm() {
@@ -90,7 +89,8 @@ public final class TestProperties {
     }
 
     public static MaintenanceWorkerBuilder maintenanceWorker(MaintenanceWorkerProperties base) {
-        return new MaintenanceWorkerBuilder(base != null ? base : MaintenanceWorkerProperties.defaults());
+        return new MaintenanceWorkerBuilder(
+                base != null ? base : MaintenanceWorkerProperties.defaults());
     }
 
     public static McpBuilder mcp() {
@@ -260,7 +260,8 @@ public final class TestProperties {
         }
 
         public EmbeddingProperties build() {
-            return new EmbeddingProperties(baseUrl, apiKey, model, dimensions, sendDimensions, timeoutSeconds, batchSize);
+            return new EmbeddingProperties(
+                    baseUrl, apiKey, model, dimensions, sendDimensions, timeoutSeconds, batchSize);
         }
     }
 
@@ -275,6 +276,8 @@ public final class TestProperties {
         private BigDecimal inputCostPer1mTokensUsd;
         private BigDecimal outputCostPer1mTokensUsd;
         private EvalToolExecutionMode defaultToolExecutionMode;
+        private int trialLeaseSeconds;
+        private long leaseRenewIntervalMs;
 
         private EvalBuilder(EvalProperties base) {
             this.enabled = base.enabled();
@@ -287,6 +290,8 @@ public final class TestProperties {
             this.inputCostPer1mTokensUsd = base.inputCostPer1mTokensUsd();
             this.outputCostPer1mTokensUsd = base.outputCostPer1mTokensUsd();
             this.defaultToolExecutionMode = base.defaultToolExecutionMode();
+            this.trialLeaseSeconds = base.trialLeaseSeconds();
+            this.leaseRenewIntervalMs = base.leaseRenewIntervalMs();
         }
 
         public EvalBuilder enabled(boolean enabled) {
@@ -334,13 +339,36 @@ public final class TestProperties {
             return this;
         }
 
-        public EvalBuilder defaultToolExecutionMode(EvalToolExecutionMode defaultToolExecutionMode) {
+        public EvalBuilder defaultToolExecutionMode(
+                EvalToolExecutionMode defaultToolExecutionMode) {
             this.defaultToolExecutionMode = defaultToolExecutionMode;
             return this;
         }
 
+        public EvalBuilder trialLeaseSeconds(int trialLeaseSeconds) {
+            this.trialLeaseSeconds = trialLeaseSeconds;
+            return this;
+        }
+
+        public EvalBuilder leaseRenewIntervalMs(long leaseRenewIntervalMs) {
+            this.leaseRenewIntervalMs = leaseRenewIntervalMs;
+            return this;
+        }
+
         public EvalProperties build() {
-            return new EvalProperties(enabled, maxConcurrency, gradingMaxConcurrency, pollIntervalMs, reclaimIntervalMs, defaultTrialTimeoutSeconds, defaultGradingTimeoutSeconds, inputCostPer1mTokensUsd, outputCostPer1mTokensUsd, defaultToolExecutionMode);
+            return new EvalProperties(
+                    enabled,
+                    maxConcurrency,
+                    gradingMaxConcurrency,
+                    pollIntervalMs,
+                    reclaimIntervalMs,
+                    defaultTrialTimeoutSeconds,
+                    defaultGradingTimeoutSeconds,
+                    inputCostPer1mTokensUsd,
+                    outputCostPer1mTokensUsd,
+                    defaultToolExecutionMode,
+                    trialLeaseSeconds,
+                    leaseRenewIntervalMs);
         }
     }
 
@@ -423,7 +451,15 @@ public final class TestProperties {
         }
 
         public HttpClientProperties build() {
-            return new HttpClientProperties(maxRequests, maxRequestsPerHost, maxIdleConnections, keepAliveDurationMinutes, connectTimeoutSeconds, writeTimeoutSeconds, readTimeoutSeconds, retryOnConnectionFailure);
+            return new HttpClientProperties(
+                    maxRequests,
+                    maxRequestsPerHost,
+                    maxIdleConnections,
+                    keepAliveDurationMinutes,
+                    connectTimeoutSeconds,
+                    writeTimeoutSeconds,
+                    readTimeoutSeconds,
+                    retryOnConnectionFailure);
         }
     }
 
@@ -475,7 +511,13 @@ public final class TestProperties {
         }
 
         public KnowledgeWorkerProperties build() {
-            return new KnowledgeWorkerProperties(enabled, semanticMinScore, defaultContextBudget, ocrCacheRoot, ownerConcurrency, workerConcurrency);
+            return new KnowledgeWorkerProperties(
+                    enabled,
+                    semanticMinScore,
+                    defaultContextBudget,
+                    ocrCacheRoot,
+                    ownerConcurrency,
+                    workerConcurrency);
         }
     }
 
@@ -639,7 +681,29 @@ public final class TestProperties {
         }
 
         public LlmProperties build() {
-            return new LlmProperties(defaultTriggerTokens, defaultTriggerRatio, defaultTargetRatio, defaultRecentRatio, defaultRecentTokenCap, defaultSummaryRatio, defaultSummaryTokenCap, cancelPollIntervalMillis, compressionChunkMaxInputTokens, episodeFoldBatchSize, maxToolResultContextChars, piiMaskingEnabled, maxConcurrentPerModel, maxConcurrentBackground, rateLimitAcquireTimeoutMillis, maxRpmPerModel, rateLimitLeaseMillis, rateLimitRenewIntervalMillis, promptCacheKeyEnabled, allowPrivateEndpoints, allowedPrivateHosts, toolClearingExcludeTools);
+            return new LlmProperties(
+                    defaultTriggerTokens,
+                    defaultTriggerRatio,
+                    defaultTargetRatio,
+                    defaultRecentRatio,
+                    defaultRecentTokenCap,
+                    defaultSummaryRatio,
+                    defaultSummaryTokenCap,
+                    cancelPollIntervalMillis,
+                    compressionChunkMaxInputTokens,
+                    episodeFoldBatchSize,
+                    maxToolResultContextChars,
+                    piiMaskingEnabled,
+                    maxConcurrentPerModel,
+                    maxConcurrentBackground,
+                    rateLimitAcquireTimeoutMillis,
+                    maxRpmPerModel,
+                    rateLimitLeaseMillis,
+                    rateLimitRenewIntervalMillis,
+                    promptCacheKeyEnabled,
+                    allowPrivateEndpoints,
+                    allowedPrivateHosts,
+                    toolClearingExcludeTools);
         }
     }
 
@@ -700,12 +764,14 @@ public final class TestProperties {
             return this;
         }
 
-        public MaintenanceWorkerBuilder softDeletedSessionRetentionDays(int softDeletedSessionRetentionDays) {
+        public MaintenanceWorkerBuilder softDeletedSessionRetentionDays(
+                int softDeletedSessionRetentionDays) {
             this.softDeletedSessionRetentionDays = softDeletedSessionRetentionDays;
             return this;
         }
 
-        public MaintenanceWorkerBuilder orphanEvalSessionRetentionHours(int orphanEvalSessionRetentionHours) {
+        public MaintenanceWorkerBuilder orphanEvalSessionRetentionHours(
+                int orphanEvalSessionRetentionHours) {
             this.orphanEvalSessionRetentionHours = orphanEvalSessionRetentionHours;
             return this;
         }
@@ -726,7 +792,18 @@ public final class TestProperties {
         }
 
         public MaintenanceWorkerProperties build() {
-            return new MaintenanceWorkerProperties(enabled, initialDelaySeconds, intervalSeconds, batchSize, authSessionRetentionDays, idempotencyRetentionDays, softDeletedSessionRetentionDays, orphanEvalSessionRetentionHours, memoryReconcileEnabled, memoryReconcilePageSize, memoryReconcileMaxPages);
+            return new MaintenanceWorkerProperties(
+                    enabled,
+                    initialDelaySeconds,
+                    intervalSeconds,
+                    batchSize,
+                    authSessionRetentionDays,
+                    idempotencyRetentionDays,
+                    softDeletedSessionRetentionDays,
+                    orphanEvalSessionRetentionHours,
+                    memoryReconcileEnabled,
+                    memoryReconcilePageSize,
+                    memoryReconcileMaxPages);
         }
     }
 
@@ -771,7 +848,12 @@ public final class TestProperties {
         }
 
         public McpProperties build() {
-            return new McpProperties(secretKey, secretKeyVersion, stdioBaseEnvNames, deadlineSeconds, maxResponseBytes);
+            return new McpProperties(
+                    secretKey,
+                    secretKeyVersion,
+                    stdioBaseEnvNames,
+                    deadlineSeconds,
+                    maxResponseBytes);
         }
     }
 
@@ -816,7 +898,8 @@ public final class TestProperties {
         }
 
         public OcrProperties build() {
-            return new OcrProperties(baseUrl, apiKey, timeoutSeconds, maxPagesPerBatch, minTextChars);
+            return new OcrProperties(
+                    baseUrl, apiKey, timeoutSeconds, maxPagesPerBatch, minTextChars);
         }
     }
 
@@ -869,7 +952,12 @@ public final class TestProperties {
 
         public QdrantProperties build() {
             return new QdrantProperties(
-                    url, apiKey, collection, memoryCollection, graphStoreCollection, timeoutSeconds);
+                    url,
+                    apiKey,
+                    collection,
+                    memoryCollection,
+                    graphStoreCollection,
+                    timeoutSeconds);
         }
     }
 
@@ -945,7 +1033,8 @@ public final class TestProperties {
         }
 
         public RerankProperties build() {
-            return new RerankProperties(baseUrl, apiKey, model, candidateLimit, minScore, timeoutSeconds, maxRetries);
+            return new RerankProperties(
+                    baseUrl, apiKey, model, candidateLimit, minScore, timeoutSeconds, maxRetries);
         }
     }
 
@@ -997,7 +1086,13 @@ public final class TestProperties {
         }
 
         public RetryProperties build() {
-            return new RetryProperties(maxRetries, initialBackoffMs, maxBackoffMs, totalTimeoutMs, sameArgsCircuitLimit, sameToolCircuitLimit);
+            return new RetryProperties(
+                    maxRetries,
+                    initialBackoffMs,
+                    maxBackoffMs,
+                    totalTimeoutMs,
+                    sameArgsCircuitLimit,
+                    sameToolCircuitLimit);
         }
     }
 
@@ -1216,7 +1311,24 @@ public final class TestProperties {
         }
 
         public RunWorkerProperties build() {
-            return new RunWorkerProperties(enabled, workerConcurrency, leaseSeconds, heartbeatSeconds, executionSeconds, cancelPollSeconds, queuePollSeconds, reclaimSeconds, toolTimeoutSeconds, toolConcurrency, shutdownDrainSeconds, contextCacheEnabled, contextCacheTtlSeconds, contextCacheMaxBytes, subagentDefaultMaxLlmRequests, subagentDefaultTimeoutSeconds, cancelGraceSeconds);
+            return new RunWorkerProperties(
+                    enabled,
+                    workerConcurrency,
+                    leaseSeconds,
+                    heartbeatSeconds,
+                    executionSeconds,
+                    cancelPollSeconds,
+                    queuePollSeconds,
+                    reclaimSeconds,
+                    toolTimeoutSeconds,
+                    toolConcurrency,
+                    shutdownDrainSeconds,
+                    contextCacheEnabled,
+                    contextCacheTtlSeconds,
+                    contextCacheMaxBytes,
+                    subagentDefaultMaxLlmRequests,
+                    subagentDefaultTimeoutSeconds,
+                    cancelGraceSeconds);
         }
     }
 
@@ -1310,7 +1422,19 @@ public final class TestProperties {
         }
 
         public SandboxProperties build() {
-            return new SandboxProperties(mode, endpoint, authToken, toolEnabled, toolRequiresApproval, timeoutSeconds, maxTimeoutSeconds, maxInputTotalBytes, maxArtifactBytes, maxArtifactsTotalBytes, maxArtifacts, maxResponseBytes);
+            return new SandboxProperties(
+                    mode,
+                    endpoint,
+                    authToken,
+                    toolEnabled,
+                    toolRequiresApproval,
+                    timeoutSeconds,
+                    maxTimeoutSeconds,
+                    maxInputTotalBytes,
+                    maxArtifactBytes,
+                    maxArtifactsTotalBytes,
+                    maxArtifacts,
+                    maxResponseBytes);
         }
     }
 
@@ -1328,7 +1452,8 @@ public final class TestProperties {
             return this;
         }
 
-        public SecurityBuilder identitySpoofingPolicy(IdentitySpoofingPolicy identitySpoofingPolicy) {
+        public SecurityBuilder identitySpoofingPolicy(
+                IdentitySpoofingPolicy identitySpoofingPolicy) {
             this.identitySpoofingPolicy = identitySpoofingPolicy;
             return this;
         }
@@ -1372,7 +1497,8 @@ public final class TestProperties {
         }
 
         public SkillProperties build() {
-            return new SkillProperties(pythonExecutable, tempRoot, executionTimeoutSeconds, maxZipCompressionRatio);
+            return new SkillProperties(
+                    pythonExecutable, tempRoot, executionTimeoutSeconds, maxZipCompressionRatio);
         }
     }
 
@@ -1462,7 +1588,12 @@ public final class TestProperties {
         }
 
         public ToolProperties build() {
-            return new ToolProperties(retry, historySearchDefaultLimit, historySearchMaxLimit, toolCallResultDefaultLength, toolCallResultMaxLength);
+            return new ToolProperties(
+                    retry,
+                    historySearchDefaultLimit,
+                    historySearchMaxLimit,
+                    toolCallResultDefaultLength,
+                    toolCallResultMaxLength);
         }
     }
 

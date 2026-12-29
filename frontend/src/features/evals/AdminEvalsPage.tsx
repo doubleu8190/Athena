@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
+  Database,
   FlaskConical,
+  GitCompareArrows,
+  History,
   Play,
   Plus,
   Trash2,
@@ -12,7 +15,6 @@ import { useId, useState } from "react";
 
 import { formatDateTime } from "../../shared/lib/format";
 import {
-  ADMIN_CARD_ACTIONS_CLASS,
   ADMIN_CARD_CLASS,
   ADMIN_CARD_HEADING_CLASS,
   ADMIN_CARD_LIST_CLASS,
@@ -46,12 +48,22 @@ import {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Textarea,
   cn,
 } from "../../shared/ui";
 import { adminErrorMessage } from "../admin/errorMessages";
 import { AdminPagination } from "../admin/AdminPagination";
-import { compareEvalRuns, listEvalRuns, setEvalBaseline } from "./api";
+import {
+  compareEvalRuns,
+  downloadEvalRunJunit,
+  downloadEvalRunMarkdown,
+  listEvalRuns,
+  setEvalBaseline,
+} from "./api";
 import {
   useCancelEvalRunMutation,
   useCreateEvalCaseMutation,
@@ -64,7 +76,10 @@ import {
   useEvalRuns,
   useEvalTrialDetail,
   useEvalTrials,
+  useImportEvalSessionCaseMutation,
+  usePreviewEvalSessionImportMutation,
   usePublishEvalDatasetMutation,
+  useSubmitEvalHumanReviewMutation,
 } from "./hooks";
 import { CheckpointImportDrawer } from "./CheckpointImportDrawer";
 import { ExperimentsPanel } from "./ExperimentsPanel";
@@ -77,6 +92,7 @@ import {
   type EvalCaseSeverity,
   type EvalDataset,
   type EvalRun,
+  type EvalTrial,
 } from "./model";
 
 type EvalsTab = "datasets" | "experiments" | "runs";
@@ -97,6 +113,7 @@ export function AdminEvalsPage() {
   const [createCaseOpen, setCreateCaseOpen] = useState(false);
   const [createRunOpen, setCreateRunOpen] = useState(false);
   const [importCkptOpen, setImportCkptOpen] = useState(false);
+  const [importSessionOpen, setImportSessionOpen] = useState(false);
 
   const datasetsQuery = useEvalDatasets(1);
   const datasets = datasetsQuery.data?.items ?? [];
@@ -140,33 +157,18 @@ export function AdminEvalsPage() {
             管理端到端 Agent 评测集版本快照，发起多轮回归实验并查看规则与 LLM Judge 评分报告。
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant={activeTab === "datasets" ? "primary" : "secondary"}
-            onClick={() => setActiveTab("datasets")}
-          >
-            评测集与用例
-          </Button>
-          <Button
-            type="button"
-            variant={activeTab === "experiments" ? "primary" : "secondary"}
-            onClick={() => setActiveTab("experiments")}
-          >
-            A/B 实验台
-          </Button>
-          <Button
-            type="button"
-            variant={activeTab === "runs" ? "primary" : "secondary"}
-            onClick={() => setActiveTab("runs")}
-          >
-            实验运行与报告
-          </Button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="secondary"
             onClick={() => setImportCkptOpen(true)}
           >
+            <History
+              aria-hidden="true"
+              focusable="false"
+              size={15}
+              strokeWidth={1.7}
+            />
             导入 Checkpoint 样本
           </Button>
           <Button
@@ -175,54 +177,316 @@ export function AdminEvalsPage() {
             onClick={() => setCreateRunOpen(true)}
             disabled={datasets.length === 0}
           >
-            <Play className="h-4 w-4" aria-hidden="true" />
+            <Play
+              aria-hidden="true"
+              focusable="false"
+              size={15}
+              strokeWidth={1.7}
+            />
             发起评测
           </Button>
         </div>
       </header>
 
-      {activeTab === "datasets" ? (
-        <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
-          {/* 左侧评测集列表 */}
-          <section className={ADMIN_SECTION_CLASS}>
-            <div className={ADMIN_SECTION_HEADING_CLASS}>
-              <div>
-                <h2 className="text-sm font-semibold text-text-primary">评测集</h2>
-                <span className={ADMIN_DATA_COUNT_CLASS}>共 {datasets.length} 个</span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setCreateDatasetOpen(true)}
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                新建
-              </Button>
-            </div>
+      <Tabs
+        onValueChange={(value) => setActiveTab(value as EvalsTab)}
+        value={activeTab}
+        variant="underline"
+      >
+        <TabsList aria-label="评测系统视图" className="w-full">
+          <TabsTrigger value="datasets">
+            <Database
+              aria-hidden="true"
+              focusable="false"
+              size={15}
+              strokeWidth={1.7}
+            />
+            评测集与用例
+          </TabsTrigger>
+          <TabsTrigger value="experiments">
+            <GitCompareArrows
+              aria-hidden="true"
+              focusable="false"
+              size={15}
+              strokeWidth={1.7}
+            />
+            A/B 实验台
+          </TabsTrigger>
+          <TabsTrigger value="runs">
+            <FlaskConical
+              aria-hidden="true"
+              focusable="false"
+              size={15}
+              strokeWidth={1.7}
+            />
+            实验运行与报告
+          </TabsTrigger>
+        </TabsList>
 
-            {datasetsQuery.isLoading ? (
-              <p className={PAGE_LOADING_CLASS}>加载评测集中…</p>
-            ) : datasets.length === 0 ? (
-              <EmptyState
-                icon="book"
-                title="暂无评测集"
-                description="创建一个评测集并添加端到端对话用例。"
-              />
-            ) : (
-              <ul className={ADMIN_CARD_LIST_CLASS}>
-                {datasets.map((ds) => {
-                  const isSelected = activeDataset?.id === ds.id;
-                  return (
-                    <li key={ds.id}>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setSelectedDatasetId(ds.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setSelectedDatasetId(ds.id);
-                          }
+        <TabsContent className="mt-5" value="datasets">
+          <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+            {/* 左侧评测集列表 */}
+            <section className={ADMIN_SECTION_CLASS}>
+              <header className={ADMIN_SECTION_HEADING_CLASS}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2>评测集</h2>
+                  <span className={ADMIN_DATA_COUNT_CLASS}>共 {datasets.length} 个</span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setCreateDatasetOpen(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  新建
+                </Button>
+              </header>
+
+              {datasetsQuery.isLoading ? (
+                <p className={PAGE_LOADING_CLASS}>加载评测集中…</p>
+              ) : datasets.length === 0 ? (
+                <EmptyState
+                  action={
+                    <Button
+                      onClick={() => setCreateDatasetOpen(true)}
+                      size="sm"
+                      type="button"
+                      variant="primary"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      新建评测集
+                    </Button>
+                  }
+                  className="border-0 bg-transparent"
+                  compact
+                  description="创建一个评测集并添加端到端对话用例。"
+                  icon="book"
+                  title="暂无评测集"
+                />
+              ) : (
+                <ul className={ADMIN_CARD_LIST_CLASS}>
+                  {datasets.map((ds) => {
+                    const isSelected = activeDataset?.id === ds.id;
+                    return (
+                      <li key={ds.id}>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setSelectedDatasetId(ds.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setSelectedDatasetId(ds.id);
+                            }
+                          }}
+                          className={cn(
+                            ADMIN_CARD_CLASS,
+                            "cursor-pointer transition-colors",
+                            isSelected && "border-brand bg-brand/5",
+                          )}
+                        >
+                          <div className={ADMIN_CARD_HEADING_CLASS}>
+                            <div className={ADMIN_TITLE_LINE_CLASS}>
+                              <span className="font-medium text-text-primary">
+                                {ds.name}
+                              </span>
+                              <Badge variant="neutral">v{ds.latest_version_no}</Badge>
+                              {ds.draft_dirty ? (
+                                <Badge variant="warning">未发布</Badge>
+                              ) : null}
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`删除评测集 ${ds.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteDatasetMutation.mutate(ds.id);
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                          <p className="mt-1 font-mono text-xs text-text-muted">
+                            {ds.slug}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* 右侧用例列表 */}
+            <section className={ADMIN_SECTION_CLASS}>
+              {activeDataset ? (
+                <>
+                  <header className={ADMIN_SECTION_HEADING_CLASS}>
+                    <div>
+                      <h2>{activeDataset.name} — 用例草稿</h2>
+                      <p className={cn(ADMIN_MUTED_CLASS, "mt-1")}>
+                        {activeDataset.description || "无描述"} · 当前发布版本 v
+                        {activeDataset.latest_version_no}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          publishDatasetMutation.mutate({
+                            datasetId: activeDataset.id,
+                            changelog: "手动发布快照",
+                          })
+                        }
+                        disabled={publishDatasetMutation.isPending}
+                      >
+                        <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                        发布版本
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setImportSessionOpen(true)}
+                      >
+                        导入会话
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setCreateCaseOpen(true)}
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        添加用例
+                      </Button>
+                    </div>
+                  </header>
+
+                  {publishDatasetMutation.isError ? (
+                    <InlineAlert variant="danger">
+                      {adminErrorMessage(publishDatasetMutation.error)}
+                    </InlineAlert>
+                  ) : null}
+
+                  {casesQuery.isLoading ? (
+                    <p className={PAGE_LOADING_CLASS}>加载用例中…</p>
+                  ) : (casesQuery.data?.items ?? []).length === 0 ? (
+                    <EmptyState
+                      className="border-0 bg-transparent"
+                      compact
+                      description="点击右上角「添加用例」录入单轮或多轮对话及评分标准。"
+                      icon="book"
+                      title="暂无测试用例"
+                    />
+                  ) : (
+                    <ul className={ADMIN_CARD_LIST_CLASS}>
+                      {(casesQuery.data?.items ?? []).map((item) => (
+                        <li key={item.id} className={ADMIN_CARD_CLASS}>
+                          <div className={ADMIN_CARD_HEADING_CLASS}>
+                            <div className={ADMIN_TITLE_LINE_CLASS}>
+                              <span className="font-medium text-text-primary">
+                                {item.title}
+                              </span>
+                              <Badge variant="neutral">{item.severity}</Badge>
+                              {item.category ? (
+                                <Badge variant="info">{item.category}</Badge>
+                              ) : null}
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`删除用例 ${item.title}`}
+                              onClick={() => deleteCaseMutation.mutate(item.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                          <div className={ADMIN_DETAIL_GRID_CLASS}>
+                            <div>
+                              <span className={ADMIN_MUTED_CLASS}>Key: </span>
+                              <span className="font-mono text-xs">{item.case_key}</span>
+                            </div>
+                            <div>
+                              <span className={ADMIN_MUTED_CLASS}>轮次: </span>
+                              <span>{item.turns.length} 轮</span>
+                            </div>
+                            <div>
+                              <span className={ADMIN_MUTED_CLASS}>评分器: </span>
+                              <span>{item.graders.length} 项</span>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <EmptyState
+                  className="border-0 bg-transparent"
+                  compact
+                  description="左侧选择评测集后即可管理其测试用例与版本快照。"
+                  icon="book"
+                  title="请选择或创建一个评测集"
+                />
+              )}
+            </section>
+          </div>
+        </TabsContent>
+
+        <TabsContent className="mt-5" value="experiments">
+          <ExperimentsPanel />
+        </TabsContent>
+
+        <TabsContent className="mt-5" value="runs">
+          <div className="space-y-6">
+            {/* 实验 Run 列表 */}
+            <section className={ADMIN_SECTION_CLASS}>
+              <header className={ADMIN_SECTION_HEADING_CLASS}>
+                <div>
+                  <h2>实验运行记录</h2>
+                </div>
+                <span className={ADMIN_DATA_COUNT_CLASS}>共 {runsTotal} 次</span>
+              </header>
+
+              {runsQuery.isLoading ? (
+                <p className={PAGE_LOADING_CLASS}>加载实验记录中…</p>
+              ) : runs.length === 0 ? (
+                <EmptyState
+                  action={
+                    <Button
+                      disabled={datasets.length === 0}
+                      onClick={() => setCreateRunOpen(true)}
+                      size="sm"
+                      type="button"
+                      variant="primary"
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      发起评测
+                    </Button>
+                  }
+                  className="border-0 bg-transparent"
+                  compact
+                  description="点击「发起评测」启动第一次端到端回归。"
+                  icon="spark"
+                  title="暂无评测运行记录"
+                />
+              ) : (
+                <ul className={ADMIN_CARD_LIST_CLASS}>
+                  {runs.map((run) => {
+                    const badge = evalRunStatusBadge(run.status);
+                    const isSelected = activeRun?.id === run.id;
+                    const m = run.summary_metrics ?? {};
+                    return (
+                      <li
+                        key={run.id}
+                        onClick={() => {
+                          setSelectedRunId(run.id);
+                          setSelectedTrialId(null);
                         }}
                         className={cn(
                           ADMIN_CARD_CLASS,
@@ -232,391 +496,224 @@ export function AdminEvalsPage() {
                       >
                         <div className={ADMIN_CARD_HEADING_CLASS}>
                           <div className={ADMIN_TITLE_LINE_CLASS}>
-                            <span className="font-medium text-text-primary">
-                              {ds.name}
-                            </span>
-                            <Badge variant="neutral">v{ds.latest_version_no}</Badge>
-                            {ds.draft_dirty ? (
-                              <Badge variant="warning">未发布</Badge>
-                            ) : null}
+                            <FlaskConical className="h-4 w-4 text-brand" aria-hidden="true" />
+                            <span className="font-medium text-text-primary">{run.name}</span>
+                            <Badge variant={badge.variant}>{badge.label}</Badge>
+                            <Badge variant="neutral">x{run.trials_per_case}</Badge>
+                            {run.baseline && <Badge variant="neutral">推荐基线</Badge>}
                           </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`删除评测集 ${ds.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              deleteDatasetMutation.mutate(ds.id);
-                            }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </Button>
-                        </div>
-                        <p className="mt-1 font-mono text-xs text-text-muted">
-                          {ds.slug}
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          {/* 右侧用例列表 */}
-          <section className={ADMIN_SECTION_CLASS}>
-            {activeDataset ? (
-              <>
-                <div className={ADMIN_SECTION_HEADING_CLASS}>
-                  <div>
-                    <h2 className="text-sm font-semibold text-text-primary">
-                      {activeDataset.name} — 用例草稿
-                    </h2>
-                    <p className={ADMIN_MUTED_CLASS}>
-                      {activeDataset.description || "无描述"} · 当前发布版本 v
-                      {activeDataset.latest_version_no}
-                    </p>
-                  </div>
-                  <div className={ADMIN_CARD_ACTIONS_CLASS}>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        publishDatasetMutation.mutate({
-                          datasetId: activeDataset.id,
-                          changelog: "手动发布快照",
-                        })
-                      }
-                      disabled={publishDatasetMutation.isPending}
-                    >
-                      <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
-                      发布版本
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setCreateCaseOpen(true)}
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      添加用例
-                    </Button>
-                  </div>
-                </div>
-
-                {publishDatasetMutation.isError ? (
-                  <InlineAlert variant="danger">
-                    {adminErrorMessage(publishDatasetMutation.error)}
-                  </InlineAlert>
-                ) : null}
-
-                {casesQuery.isLoading ? (
-                  <p className={PAGE_LOADING_CLASS}>加载用例中…</p>
-                ) : (casesQuery.data?.items ?? []).length === 0 ? (
-                  <EmptyState
-                    icon="book"
-                    title="暂无测试用例"
-                    description="点击右上角「添加用例」录入单轮或多轮对话及评分标准。"
-                  />
-                ) : (
-                  <ul className={ADMIN_CARD_LIST_CLASS}>
-                    {(casesQuery.data?.items ?? []).map((item) => (
-                      <li key={item.id} className={ADMIN_CARD_CLASS}>
-                        <div className={ADMIN_CARD_HEADING_CLASS}>
-                          <div className={ADMIN_TITLE_LINE_CLASS}>
-                            <span className="font-medium text-text-primary">
-                              {item.title}
-                            </span>
-                            <Badge variant="neutral">{item.severity}</Badge>
-                            {item.category ? (
-                              <Badge variant="info">{item.category}</Badge>
-                            ) : null}
-                          </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`删除用例 ${item.title}`}
-                            onClick={() => deleteCaseMutation.mutate(item.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </Button>
+                          {run.status === "queued" || run.status === "running" ? (
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  cancelRunMutation.mutate(run.id);
+                                }}
+                              >
+                                取消
+                              </Button>
+                            </div>
+                          ) : null}
                         </div>
                         <div className={ADMIN_DETAIL_GRID_CLASS}>
                           <div>
-                            <span className={ADMIN_MUTED_CLASS}>Key: </span>
-                            <span className="font-mono text-xs">{item.case_key}</span>
-                          </div>
-                          <div>
-                            <span className={ADMIN_MUTED_CLASS}>轮次: </span>
-                            <span>{item.turns.length} 轮</span>
-                          </div>
-                          <div>
-                            <span className={ADMIN_MUTED_CLASS}>评分器: </span>
-                            <span>{item.graders.length} 项</span>
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            ) : (
-              <EmptyState
-                icon="book"
-                title="请选择或创建一个评测集"
-                description="左侧选择评测集后即可管理其测试用例与版本快照。"
-              />
-            )}
-          </section>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {/* 实验 Run 列表 */}
-          <section className={ADMIN_SECTION_CLASS}>
-            <div className={ADMIN_SECTION_HEADING_CLASS}>
-              <h2 className="text-sm font-semibold text-text-primary">实验运行记录</h2>
-              <span className={ADMIN_DATA_COUNT_CLASS}>共 {runsTotal} 次</span>
-            </div>
-
-            {runsQuery.isLoading ? (
-              <p className={PAGE_LOADING_CLASS}>加载实验记录中…</p>
-            ) : runs.length === 0 ? (
-              <EmptyState
-                icon="spark"
-                title="暂无评测运行记录"
-                description="点击右上角「发起评测」启动第一次端到端回归。"
-              />
-            ) : (
-              <ul className={ADMIN_CARD_LIST_CLASS}>
-                {runs.map((run) => {
-                  const badge = evalRunStatusBadge(run.status);
-                  const isSelected = activeRun?.id === run.id;
-                  const m = run.summary_metrics ?? {};
-                  return (
-                    <li
-                      key={run.id}
-                      onClick={() => {
-                        setSelectedRunId(run.id);
-                        setSelectedTrialId(null);
-                      }}
-                      className={cn(
-                        ADMIN_CARD_CLASS,
-                        "cursor-pointer transition-colors",
-                        isSelected && "border-brand bg-brand/5",
-                      )}
-                    >
-                      <div className={ADMIN_CARD_HEADING_CLASS}>
-                        <div className={ADMIN_TITLE_LINE_CLASS}>
-                          <FlaskConical className="h-4 w-4 text-brand" aria-hidden="true" />
-                          <span className="font-medium text-text-primary">{run.name}</span>
-                          <Badge variant={badge.variant}>{badge.label}</Badge>
-                          <Badge variant="neutral">x{run.trials_per_case}</Badge>
-                          {run.baseline && <Badge variant="neutral">推荐基线</Badge>}
-                        </div>
-                        <div className={ADMIN_CARD_ACTIONS_CLASS}>
-                          {run.status === "queued" || run.status === "running" ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                cancelRunMutation.mutate(run.id);
-                              }}
-                            >
-                              取消
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                      <div className={ADMIN_DETAIL_GRID_CLASS}>
-                        <div>
-                          <span className={ADMIN_MUTED_CLASS}>通过率: </span>
-                          <strong>{formatPercent(m.pass_rate)}</strong>
-                          <span className={ADMIN_MUTED_CLASS}>
-                            {" "}
-                            ({m.passed_trials ?? 0}/{m.total_trials ?? 0})
-                          </span>
-                        </div>
-                        <div>
-                          <span className={ADMIN_MUTED_CLASS}>pass@k / pass^k: </span>
-                          <span>
-                            {formatPercent(m.case_pass_at_k)} / {formatPercent(m.case_pass_pow_k)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className={ADMIN_MUTED_CLASS}>P95 延迟: </span>
-                          <span>{m.p95_latency_ms ?? 0} ms</span>
-                        </div>
-                        <div>
-                          <span className={ADMIN_MUTED_CLASS}>创建时间: </span>
-                          <span>{formatDateTime(run.created_at)}</span>
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <AdminPagination
-              label="实验运行分页"
-              onPageChange={(nextPage) => {
-                setRunsPage(nextPage);
-                setSelectedRunId(null);
-                setSelectedTrialId(null);
-              }}
-              page={runsPage}
-              pageSize={runsQuery.data?.page_size ?? 20}
-              total={runsTotal}
-            />
-          </section>
-
-          {activeRun?.status === "completed" && (
-            <RunComparisonPanel key={activeRun.id} run={activeRun} runs={runs} />
-          )}
-
-          {/* Trial 列表与详情 */}
-          {activeRun ? (
-            <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-              <section className={ADMIN_SECTION_CLASS}>
-                <div className={ADMIN_SECTION_HEADING_CLASS}>
-                  <h2 className="text-sm font-semibold text-text-primary">
-                    Trial 明细（{activeRun.name}）
-                  </h2>
-                </div>
-                {trialsQuery.isLoading ? (
-                  <p className={PAGE_LOADING_CLASS}>加载 Trial 中…</p>
-                ) : (
-                  <ul className={ADMIN_CARD_LIST_CLASS}>
-                    {(trialsQuery.data?.items ?? []).map((t) => (
-                      <li
-                        key={t.id}
-                        onClick={() => setSelectedTrialId(t.id)}
-                        className={cn(
-                          ADMIN_CARD_CLASS,
-                          "cursor-pointer transition-colors",
-                          selectedTrialId === t.id && "border-brand bg-brand/5",
-                        )}
-                      >
-                        <div className={ADMIN_CARD_HEADING_CLASS}>
-                          <div className={ADMIN_TITLE_LINE_CLASS}>
-                            {t.final_passed === true ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                            ) : t.final_passed === false ? (
-                              <XCircle className="h-4 w-4 text-rose-600" />
-                            ) : null}
-                            <span className="font-medium text-text-primary">
-                              {t.case_title || t.case_key}
+                            <span className={ADMIN_MUTED_CLASS}>通过率: </span>
+                            <strong>{formatPercent(m.pass_rate)}</strong>
+                            <span className={ADMIN_MUTED_CLASS}>
+                              {" "}
+                              ({m.passed_trials ?? 0}/{m.total_trials ?? 0})
                             </span>
-                            <Badge variant="neutral">#{t.trial_index}</Badge>
                           </div>
-                          {(() => {
-                            const badge = evalTrialStatusBadge(t.status, t.final_passed);
-                            return <Badge variant={badge.variant}>{badge.label}</Badge>;
-                          })()}
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>pass@k / pass^k: </span>
+                            <span>
+                              {formatPercent(m.case_pass_at_k)} / {formatPercent(m.case_pass_pow_k)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>P95 延迟: </span>
+                            <span>{m.p95_latency_ms ?? 0} ms</span>
+                          </div>
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>创建时间: </span>
+                            <span>{formatDateTime(run.created_at)}</span>
+                          </div>
                         </div>
-                        <p className="mt-1 text-xs text-text-muted">
-                          得分: {t.auto_score ?? "—"} · 执行耗时: {t.latency_ms ?? 0} ms
-                          {t.grading_latency_ms != null
-                            ? ` · 评判耗时: ${t.grading_latency_ms} ms`
-                            : ""}{" "}
-                          · Tokens: {t.input_tokens + t.output_tokens}
-                        </p>
-                        {t.error_message ? (
-                          <p className="mt-1 text-xs text-rose-600">{t.error_message}</p>
-                        ) : null}
                       </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                    );
+                  })}
+                </ul>
+              )}
+              {runsTotal > 0 ? (
+                <AdminPagination
+                  label="实验运行分页"
+                  onPageChange={(nextPage) => {
+                    setRunsPage(nextPage);
+                    setSelectedRunId(null);
+                    setSelectedTrialId(null);
+                  }}
+                  page={runsPage}
+                  pageSize={runsQuery.data?.page_size ?? 20}
+                  total={runsTotal}
+                />
+              ) : null}
+            </section>
 
-              <section className={ADMIN_SECTION_CLASS}>
-                <div className={ADMIN_SECTION_HEADING_CLASS}>
-                  <h2 className="text-sm font-semibold text-text-primary">
-                    轨迹与评分详情
-                  </h2>
-                </div>
-                {!selectedTrialId ? (
-                  <EmptyState
-                    icon="book"
-                    title="选择一个 Trial"
-                    description="点击左侧任意 Trial 查看对话记录、工具轨迹与 Grader 得分明细。"
-                  />
-                ) : trialDetailQuery.isLoading ? (
-                  <p className={PAGE_LOADING_CLASS}>加载详情中…</p>
-                ) : trialDetailQuery.data ? (
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                        评分器明细
-                      </h3>
-                      {trialDetailQuery.data.grader_results.length === 0 ? (
-                        <p className={ADMIN_MUTED_CLASS}>无评分器明细</p>
-                      ) : (
-                        trialDetailQuery.data.grader_results.map((gr) => (
-                          <div key={gr.id} className={ADMIN_CARD_CLASS}>
-                            <div className={ADMIN_CARD_HEADING_CLASS}>
-                              <span className="font-medium text-text-primary">
-                                {gr.grader_name} ({gr.grader_type})
-                              </span>
-                              <Badge variant={gr.passed ? "success" : "danger"}>
-                                {gr.score} / {gr.max_score}
-                              </Badge>
-                            </div>
-                            {gr.reasoning ? (
-                              <p className="mt-1 text-xs text-text-secondary">
-                                {gr.reasoning}
-                              </p>
-                            ) : null}
-                          </div>
-                        ))
-                      )}
+            {activeRun?.status === "completed" && (
+              <RunComparisonPanel key={activeRun.id} run={activeRun} runs={runs} />
+            )}
+
+            {/* Trial 列表与详情 */}
+            {activeRun ? (
+              <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
+                <section className={ADMIN_SECTION_CLASS}>
+                  <header className={ADMIN_SECTION_HEADING_CLASS}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2>Trial 明细（{activeRun.name}）</h2>
+                      <RunReportButtons run={activeRun} />
                     </div>
-
-                    <div className="space-y-2">
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                        工具调用轨迹 ({trialDetailQuery.data.tool_calls.length})
-                      </h3>
-                      {trialDetailQuery.data.tool_calls.map((tc) => (
-                        <div key={tc.id} className={ADMIN_CARD_CLASS}>
+                  </header>
+                  {trialsQuery.isLoading ? (
+                    <p className={PAGE_LOADING_CLASS}>加载 Trial 中…</p>
+                  ) : (
+                    <ul className={ADMIN_CARD_LIST_CLASS}>
+                      {(trialsQuery.data?.items ?? []).map((t) => (
+                        <li
+                          key={t.id}
+                          onClick={() => setSelectedTrialId(t.id)}
+                          className={cn(
+                            ADMIN_CARD_CLASS,
+                            "cursor-pointer transition-colors",
+                            selectedTrialId === t.id && "border-brand bg-brand/5",
+                          )}
+                        >
                           <div className={ADMIN_CARD_HEADING_CLASS}>
-                            <span className="font-mono text-xs">
-                              {tc.function_name || tc.tool_id}
-                            </span>
-                            <div className="flex gap-1">
-                              {tc.mocked ? <Badge variant="warning">MOCKED</Badge> : null}
-                              <Badge variant="neutral">{tc.status}</Badge>
+                            <div className={ADMIN_TITLE_LINE_CLASS}>
+                              {t.final_passed === true ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              ) : t.final_passed === false ? (
+                                <XCircle className="h-4 w-4 text-rose-600" />
+                              ) : null}
+                              <span className="font-medium text-text-primary">
+                                {t.case_title || t.case_key}
+                              </span>
+                              <Badge variant="neutral">#{t.trial_index}</Badge>
+                            </div>
+                            {(() => {
+                              const badge = evalTrialStatusBadge(t.status, t.final_passed);
+                              return <Badge variant={badge.variant}>{badge.label}</Badge>;
+                            })()}
+                          </div>
+                          <p className="mt-1 text-xs text-text-muted">
+                            得分: {t.auto_score ?? "—"} · 执行耗时: {t.latency_ms ?? 0} ms
+                            {t.grading_latency_ms != null
+                              ? ` · 评判耗时: ${t.grading_latency_ms} ms`
+                              : ""}{" "}
+                            · Tokens: {t.input_tokens + t.output_tokens}
+                          </p>
+                          {t.error_message ? (
+                            <p className="mt-1 text-xs text-rose-600">{t.error_message}</p>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className={ADMIN_SECTION_CLASS}>
+                  <header className={ADMIN_SECTION_HEADING_CLASS}>
+                    <div>
+                      <h2>轨迹与评分详情</h2>
+                    </div>
+                  </header>
+                  {!selectedTrialId ? (
+                    <EmptyState
+                      className="border-0 bg-transparent"
+                      compact
+                      description="点击左侧任意 Trial 查看对话记录、工具轨迹与 Grader 得分明细。"
+                      icon="book"
+                      title="选择一个 Trial"
+                    />
+                  ) : trialDetailQuery.isLoading ? (
+                    <p className={PAGE_LOADING_CLASS}>加载详情中…</p>
+                  ) : trialDetailQuery.data ? (
+                    <div className="space-y-4">
+                      <HumanReviewForm
+                        key={trialDetailQuery.data.trial.id}
+                        trial={trialDetailQuery.data.trial}
+                      />
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                          评分器明细
+                        </h3>
+                        {trialDetailQuery.data.grader_results.length === 0 ? (
+                          <p className={ADMIN_MUTED_CLASS}>无评分器明细</p>
+                        ) : (
+                          trialDetailQuery.data.grader_results.map((gr) => (
+                            <div key={gr.id} className={ADMIN_CARD_CLASS}>
+                              <div className={ADMIN_CARD_HEADING_CLASS}>
+                                <span className="font-medium text-text-primary">
+                                  {gr.grader_name} ({gr.grader_type})
+                                </span>
+                                <Badge variant={gr.passed ? "success" : "danger"}>
+                                  {gr.score} / {gr.max_score}
+                                </Badge>
+                              </div>
+                              {gr.reasoning ? (
+                                <p className="mt-1 text-xs text-text-secondary">
+                                  {gr.reasoning}
+                                </p>
+                              ) : null}
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                          工具调用轨迹 ({trialDetailQuery.data.tool_calls.length})
+                        </h3>
+                        {trialDetailQuery.data.tool_calls.map((tc) => (
+                          <div key={tc.id} className={ADMIN_CARD_CLASS}>
+                            <div className={ADMIN_CARD_HEADING_CLASS}>
+                              <span className="font-mono text-xs">
+                                {tc.function_name || tc.tool_id}
+                              </span>
+                              <div className="flex gap-1">
+                                {tc.mocked ? <Badge variant="warning">MOCKED</Badge> : null}
+                                <Badge variant="neutral">{tc.status}</Badge>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
 
-                    <div className="space-y-2">
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                        对话内容
-                      </h3>
-                      {trialDetailQuery.data.messages.map((msg) => (
-                        <div key={msg.id} className={ADMIN_CARD_CLASS}>
-                          <div className="mb-1 text-xs font-semibold text-text-muted">
-                            {msg.role}
+                      <div className="space-y-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                          对话内容
+                        </h3>
+                        {trialDetailQuery.data.messages.map((msg) => (
+                          <div key={msg.id} className={ADMIN_CARD_CLASS}>
+                            <div className="mb-1 text-xs font-semibold text-text-muted">
+                              {msg.role}
+                            </div>
+                            <p className="whitespace-pre-wrap text-xs text-text-primary">
+                              {msg.content}
+                            </p>
                           </div>
-                          <p className="whitespace-pre-wrap text-xs text-text-primary">
-                            {msg.content}
-                          </p>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-              </section>
-            </div>
-          ) : null}
-        </div>
-      )}
+                  ) : null}
+                </section>
+              </div>
+            ) : null}
+          </div>
+        </TabsContent>
+      </Tabs>
 
       <CreateDatasetDialog
         open={createDatasetOpen}
@@ -632,13 +729,19 @@ export function AdminEvalsPage() {
         />
       ) : null}
 
-      {activeTab === "experiments" ? <ExperimentsPanel /> : null}
-
       <CheckpointImportDrawer
         datasetId={activeDataset?.id}
         onOpenChange={setImportCkptOpen}
         open={importCkptOpen}
       />
+
+      {activeDataset ? (
+        <ImportSessionDialog
+          datasetId={activeDataset.id}
+          open={importSessionOpen}
+          onOpenChange={setImportSessionOpen}
+        />
+      ) : null}
 
       <CreateRunDialog
         datasets={datasets}
@@ -1240,8 +1343,10 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
   );
   return (
     <section className={ADMIN_SECTION_CLASS}>
-      <div className={ADMIN_SECTION_HEADING_CLASS}>
-        <h2 className="text-sm font-semibold text-text-primary">逐条回归对比</h2>
+      <header className={ADMIN_SECTION_HEADING_CLASS}>
+        <div>
+          <h2>逐条回归对比</h2>
+        </div>
         <Button
           type="button"
           size="sm"
@@ -1251,7 +1356,7 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
         >
           {run.baseline ? "取消推荐基线" : "设为推荐基线"}
         </Button>
-      </div>
+      </header>
       {baselineMutation.isError ? (
         <InlineAlert variant="danger">{adminErrorMessage(baselineMutation.error)}</InlineAlert>
       ) : null}
@@ -1302,40 +1407,48 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
           只看回归
         </label>
       </div>
-      {comparison.isFetching && <p>加载对比结果中…</p>}
+      {comparison.isFetching && (
+        <p className="mt-4 text-xs text-text-secondary">加载对比结果中…</p>
+      )}
       {comparison.isError ? (
-        <InlineAlert variant="danger">{adminErrorMessage(comparison.error)}</InlineAlert>
+        <div className="mt-4">
+          <InlineAlert variant="danger">{adminErrorMessage(comparison.error)}</InlineAlert>
+        </div>
       ) : null}
-      {cases?.length === 0 && <p>没有符合筛选的用例</p>}
+      {cases?.length === 0 && (
+        <p className="mt-4 text-xs text-text-secondary">没有符合筛选的用例</p>
+      )}
       {cases && cases.length > 0 && (
-        <div className="overflow-auto">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-border-subtle">
           <table className="w-full text-left text-sm">
-            <thead>
+            <thead className="bg-subtle text-xs text-text-secondary">
               <tr>
-                <th>用例</th>
-                <th>变化</th>
-                <th>通过率</th>
-                <th>平均分</th>
-                <th>平均延迟（ms）</th>
-                <th>平均 Token</th>
+                <th className="px-3 py-2 font-medium">用例</th>
+                <th className="px-3 py-2 font-medium">变化</th>
+                <th className="px-3 py-2 font-medium">通过率</th>
+                <th className="px-3 py-2 font-medium">平均分</th>
+                <th className="px-3 py-2 font-medium">平均延迟（ms）</th>
+                <th className="px-3 py-2 font-medium">平均 Token</th>
               </tr>
             </thead>
             <tbody>
               {cases.map(({ case_id, change, baseline: before, current: after }) => (
-                <tr key={case_id}>
-                  <th scope="row">{(after ?? before)?.title}</th>
-                  <td>{comparisonLabels[change]}</td>
-                  <td>
+                <tr className="border-t border-border-subtle" key={case_id}>
+                  <th className="px-3 py-2 font-medium text-text-primary" scope="row">
+                    {(after ?? before)?.title}
+                  </th>
+                  <td className="px-3 py-2">{comparisonLabels[change]}</td>
+                  <td className="px-3 py-2">
                     {before ? formatPercent(before.pass_rate) : "—"} →{" "}
                     {after ? formatPercent(after.pass_rate) : "—"}
                   </td>
-                  <td>
+                  <td className="px-3 py-2">
                     {before?.mean_score ?? "—"} → {after?.mean_score ?? "—"}
                   </td>
-                  <td>
+                  <td className="px-3 py-2">
                     {before?.mean_latency_ms ?? "—"} → {after?.mean_latency_ms ?? "—"}
                   </td>
-                  <td>
+                  <td className="px-3 py-2">
                     {before?.mean_tokens ?? "—"} → {after?.mean_tokens ?? "—"}
                   </td>
                 </tr>
@@ -1345,5 +1458,305 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
         </div>
       )}
     </section>
+  );
+}
+
+
+function triggerBlobDownload(file: { blob: Blob; filename: string }, fallbackName: string) {
+  const url = URL.createObjectURL(file.blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = file.filename !== "download" ? file.filename : fallbackName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function RunReportButtons({ run }: { run: EvalRun }) {
+  const markdownMutation = useMutation({
+    mutationFn: () => downloadEvalRunMarkdown(run.id),
+    onSuccess: (file) => triggerBlobDownload(file, `${run.name || run.id}.md`),
+  });
+  const junitMutation = useMutation({
+    mutationFn: () => downloadEvalRunJunit(run.id),
+    onSuccess: (file) => triggerBlobDownload(file, `${run.name || run.id}.xml`),
+  });
+  const failed = markdownMutation.isError || junitMutation.isError;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={markdownMutation.isPending}
+        onClick={() => markdownMutation.mutate()}
+      >
+        导出 Markdown
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={junitMutation.isPending}
+        onClick={() => junitMutation.mutate()}
+      >
+        导出 JUnit XML
+      </Button>
+      {failed ? <span className="text-xs text-rose-600">导出失败，请稍后重试。</span> : null}
+    </div>
+  );
+}
+
+function HumanReviewForm({ trial }: { trial: EvalTrial }) {
+  const [score, setScore] = useState("");
+  const [reasoning, setReasoning] = useState("");
+  const [scoreError, setScoreError] = useState<string | null>(null);
+  const mutation = useSubmitEvalHumanReviewMutation();
+  const terminal = ["completed", "failed", "timeout", "cancelled"].includes(
+    trial.status,
+  );
+
+  function submit(passed: boolean) {
+    const trimmed = score.trim();
+    if (trimmed) {
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        setScoreError("分数须为 0 到 1 之间的数字。");
+        return;
+      }
+    }
+    setScoreError(null);
+    mutation.mutate({
+      trialId: trial.id,
+      input: {
+        passed,
+        score: trimmed ? Number(trimmed) : undefined,
+        reasoning: reasoning.trim() || undefined,
+      },
+    });
+  }
+
+  return (
+    <div className={ADMIN_CARD_CLASS}>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+        人工复核
+      </h3>
+      <p className="mt-1 text-xs text-text-secondary">
+        {trial.human_override_passed == null
+          ? "尚未人工复核"
+          : `已复核：${trial.human_override_passed ? "通过" : "不通过"}${
+              trial.human_override_score != null
+                ? `（${trial.human_override_score}）`
+                : ""
+            }`}
+      </p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-[130px_1fr]">
+        <Input
+          aria-label="人工复核分数"
+          inputMode="decimal"
+          placeholder="分数 0-1（可选）"
+          value={score}
+          onChange={(e) => {
+            setScore(e.target.value);
+            if (scoreError) {
+              setScoreError(null);
+            }
+          }}
+          disabled={!terminal || mutation.isPending}
+        />
+        <Input
+          aria-label="人工复核理由"
+          placeholder="复核理由（可选）"
+          value={reasoning}
+          onChange={(e) => setReasoning(e.target.value)}
+          disabled={!terminal || mutation.isPending}
+        />
+      </div>
+      {scoreError ? (
+        <p className="mt-2 text-xs text-rose-600" role="alert">
+          {scoreError}
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={!terminal || mutation.isPending}
+          onClick={() => submit(true)}
+        >
+          复核通过
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={!terminal || mutation.isPending}
+          onClick={() => submit(false)}
+        >
+          复核不通过
+        </Button>
+        {mutation.isError ? (
+          <span className="text-xs text-rose-600">
+            {adminErrorMessage(mutation.error)}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ImportSessionDialog({
+  datasetId,
+  open,
+  onOpenChange,
+}: {
+  datasetId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [sessionId, setSessionId] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const previewMutation = usePreviewEvalSessionImportMutation();
+  const importMutation = useImportEvalSessionCaseMutation();
+  const preview = previewMutation.data ?? null;
+
+  function reset() {
+    setSessionId("");
+    setFormError(null);
+    previewMutation.reset();
+    importMutation.reset();
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      reset();
+    }
+    onOpenChange(nextOpen);
+  }
+
+  function handlePreview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!sessionId.trim()) {
+      setFormError("请输入线上会话 ID。");
+      return;
+    }
+    setFormError(null);
+    importMutation.reset();
+    previewMutation.mutate(sessionId.trim());
+  }
+
+  function handleImport() {
+    if (!preview) {
+      return;
+    }
+    importMutation.mutate(
+      {
+        datasetId,
+        input: {
+          session_id: preview.session_id,
+          case_key: preview.suggested_case_key,
+          title: preview.suggested_title,
+          apply_redaction: true,
+        },
+      },
+      {
+        onSuccess: () => handleOpenChange(false),
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>从线上会话导入用例</DialogTitle>
+          <DialogDescription>
+            按会话 ID 预览脱敏后的对话轮次、工具 Mock 与建议评分器，再导入为当前评测集的草稿用例。
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-3">
+          <form className="flex items-end gap-2" onSubmit={handlePreview}>
+            <div className="flex-1">
+              <label
+                className="mb-1 block text-xs text-text-muted"
+                htmlFor="eval-session-import-id"
+              >
+                会话 ID
+              </label>
+              <Input
+                id="eval-session-import-id"
+                placeholder="ses_..."
+                value={sessionId}
+                onChange={(e) => setSessionId(e.target.value)}
+              />
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              variant="secondary"
+              disabled={previewMutation.isPending}
+            >
+              预览
+            </Button>
+          </form>
+          {formError ? <InlineAlert variant="danger">{formError}</InlineAlert> : null}
+          {previewMutation.isError ? (
+            <InlineAlert variant="danger">
+              {adminErrorMessage(previewMutation.error)}
+            </InlineAlert>
+          ) : null}
+          {preview ? (
+            <div className="space-y-2 text-xs">
+              <p>
+                <span className={ADMIN_MUTED_CLASS}>建议 Key：</span>
+                <span className="font-mono">{preview.suggested_case_key}</span>
+              </p>
+              <p>
+                <span className={ADMIN_MUTED_CLASS}>建议标题：</span>
+                {preview.suggested_title}
+              </p>
+              <p>
+                <span className={ADMIN_MUTED_CLASS}>对话轮次：</span>
+                {preview.turns.length} · <span className={ADMIN_MUTED_CLASS}>工具 Mock：</span>
+                {preview.suggested_tool_mocks.length} ·{" "}
+                <span className={ADMIN_MUTED_CLASS}>建议评分器：</span>
+                {preview.suggested_graders.length}
+              </p>
+              <p>
+                <span className={ADMIN_MUTED_CLASS}>观测到的工具：</span>
+                {preview.observed_tools.join("、") || "—"}
+              </p>
+              <p>
+                <span className={ADMIN_MUTED_CLASS}>脱敏命中：</span>
+                {preview.redactions.length === 0
+                  ? "无"
+                  : preview.redactions
+                      .map((hit) => `${hit.type}×${hit.count}`)
+                      .join("、")}
+              </p>
+            </div>
+          ) : null}
+          {importMutation.isError ? (
+            <InlineAlert variant="danger">
+              {adminErrorMessage(importMutation.error)}
+            </InlineAlert>
+          ) : null}
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
+            取消
+          </Button>
+          <Button
+            type="button"
+            disabled={!preview || importMutation.isPending}
+            onClick={handleImport}
+          >
+            {importMutation.isPending ? "导入中…" : "确认导入"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

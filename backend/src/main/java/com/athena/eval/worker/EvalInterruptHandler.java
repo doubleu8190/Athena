@@ -15,11 +15,13 @@ import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
 import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.run.service.RunService;
+
+import org.springframework.stereotype.Component;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 
 @Component
 class EvalInterruptHandler {
@@ -41,7 +43,8 @@ class EvalInterruptHandler {
             return false;
         }
         ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
-        List<InterruptTicketEntity> pending = workflowQueryFacade.listPendingInterruptTicketsByRunId(run.getId());
+        List<InterruptTicketEntity> pending =
+                workflowQueryFacade.listPendingInterruptTicketsByRunId(run.getId());
         if (pending.isEmpty()) {
             return false;
         }
@@ -52,7 +55,13 @@ class EvalInterruptHandler {
 
         for (InterruptTicketEntity ticket : pending) {
             if (!stageTicketDecision(
-                    run.getId(), ticket, safePolicy, answers, approvalItems, inputItems, stagedDecisions)) {
+                    run.getId(),
+                    ticket,
+                    safePolicy,
+                    answers,
+                    approvalItems,
+                    inputItems,
+                    stagedDecisions)) {
                 return false;
             }
         }
@@ -75,13 +84,13 @@ class EvalInterruptHandler {
             List<UserInputAnswerItem> inputItems,
             List<InterruptDecision> stagedDecisions) {
         Map<String, Object> payload = ticket.getPayload() == null ? Map.of() : ticket.getPayload();
-        String protoId = payload.get("protocol_tool_call_id") instanceof String s
-                ? s
-                : ticket.getId();
+        String protoId =
+                payload.get("protocol_tool_call_id") instanceof String s ? s : ticket.getId();
         if (ticket.getInterruptType() == InterruptType.USER_INPUT) {
-            String answer = answers.isEmpty()
-                    ? Objects.toString(safePolicy.defaultInputAnswer(), "")
-                    : answers.removeFirst();
+            String answer =
+                    answers.isEmpty()
+                            ? Objects.toString(safePolicy.defaultInputAnswer(), "")
+                            : answers.removeFirst();
             if (answer.isBlank()) {
                 return false;
             }
@@ -96,16 +105,17 @@ class EvalInterruptHandler {
             stagedDecisions.add(InterruptDecision.approvalFailed(runId, protoId));
             return false;
         }
-        String sha = decision.action() == EvalApprovalAction.APPROVE
-                && payload.get("script_sha256") instanceof String s
+        String sha =
+                decision.action() == EvalApprovalAction.APPROVE
+                                && payload.get("script_sha256") instanceof String s
                         ? s
                         : null;
-        approvalItems.add(new ToolApprovalDecisionItem(
-                protoId,
-                ApprovalDecision.fromValue(decision.action().value()),
-                sha));
-        stagedDecisions.add(InterruptDecision.toolApproval(
-                runId, protoId, decision.action().value(), decision.comment()));
+        approvalItems.add(
+                new ToolApprovalDecisionItem(
+                        protoId, ApprovalDecision.fromValue(decision.action().value()), sha));
+        stagedDecisions.add(
+                InterruptDecision.toolApproval(
+                        runId, protoId, decision.action().value(), decision.comment()));
         return true;
     }
 
@@ -118,6 +128,5 @@ class EvalInterruptHandler {
         return new EvaluatedRuleDecision(policy.effectiveDefaultAction(), "");
     }
 
-    private record EvaluatedRuleDecision(EvalApprovalAction action, String comment) {
-    }
+    private record EvaluatedRuleDecision(EvalApprovalAction action, String comment) {}
 }

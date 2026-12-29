@@ -1,9 +1,11 @@
 package com.athena.tool.runtime;
+
 import com.athena.config.properties.RetryProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.tool.model.ToolModels;
 import com.athena.web.DomainException;
+
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.ConnectException;
@@ -16,9 +18,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeoutException;
 import java.util.function.DoubleSupplier;
 
-/**
- * 工具调用失败重试策略、瞬态错误判定、观测性元数据丰富与结构化 LLM 错误格式化。
- */
+/** 工具调用失败重试策略、瞬态错误判定、观测性元数据丰富与结构化 LLM 错误格式化。 */
 public record ToolRetryPolicy(
         int maxRetries,
         long initialBackoffMs,
@@ -27,28 +27,33 @@ public record ToolRetryPolicy(
         int sameArgsCircuitLimit,
         int sameToolCircuitLimit) {
 
-    private static final Set<String> RETRYABLE_READ_ONLY_BUILTINS = Set.of("knowledge_search", "memory_search");
+    private static final Set<String> RETRYABLE_READ_ONLY_BUILTINS =
+            Set.of("knowledge_search", "memory_search");
 
-    private static final Set<String> TRANSIENT_ERROR_CODES = Set.of(
-            "mcp_tool_timeout",
-            "mcp_tool_transient_failed",
-            "mcp_tool_protocol_failed",
-            "knowledge_search_unavailable",
-            "memory_service_unavailable",
-            "tool_transient_error");
+    private static final Set<String> TRANSIENT_ERROR_CODES =
+            Set.of(
+                    "mcp_tool_timeout",
+                    "mcp_tool_transient_failed",
+                    "mcp_tool_protocol_failed",
+                    "knowledge_search_unavailable",
+                    "memory_service_unavailable",
+                    "tool_transient_error");
 
-    private static final Set<String> VALIDATION_ERROR_CODES = Set.of(
-            "tool_arguments_invalid",
-            "tool_arguments_schema_invalid",
-            "tool_arguments_malformed");
+    private static final Set<String> VALIDATION_ERROR_CODES =
+            Set.of(
+                    "tool_arguments_invalid",
+                    "tool_arguments_schema_invalid",
+                    "tool_arguments_malformed");
 
-    private static final Set<String> NON_RETRYABLE_ACCESS_OR_POLICY_CODES = Set.of(
-            "mcp_access_denied",
-            "mcp_redirect_rejected",
-            "tool_unavailable",
-            "tool_permission_denied",
-            "eval_tool_execution_blocked",
-            "sandbox_approval_hash_mismatch");
+    private static final Set<String> NON_RETRYABLE_ACCESS_OR_POLICY_CODES =
+            Set.of(
+                    "mcp_access_denied",
+                    "mcp_redirect_rejected",
+                    "tool_unavailable",
+                    "tool_permission_denied",
+                    "eval_tool_execution_blocked",
+                    "eval_trial_max_tool_calls_exceeded",
+                    "sandbox_approval_hash_mismatch");
 
     public ToolRetryPolicy {
         maxRetries = Math.max(0, maxRetries);
@@ -77,19 +82,16 @@ public record ToolRetryPolicy(
                 cfg.sameToolCircuitLimit());
     }
 
-    /**
-     * 仅允许只读内置检索工具自动重试（写记忆、沙盒、技能脚本不自动重试）。
-     */
+    /** 仅允许只读内置检索工具自动重试（写记忆、沙盒、技能脚本不自动重试）。 */
     public boolean isRetryableReadOnlyBuiltin(String modelName) {
         return modelName != null && RETRYABLE_READ_ONLY_BUILTINS.contains(modelName);
     }
 
-    /**
-     * Fail-Closed：仅当外部 MCP 显式标注为 READ_ONLY 时允许服务端自动重试。
-     */
+    /** Fail-Closed：仅当外部 MCP 显式标注为 READ_ONLY 时允许服务端自动重试。 */
     public boolean isRetryableMcpTool(McpToolEntity tool) {
         return tool != null
-                && ToolModels.SIDE_EFFECT_READ_ONLY == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
+                && ToolModels.SIDE_EFFECT_READ_ONLY
+                        == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
     }
 
     public boolean isTransientErrorCode(String errorCode) {
@@ -113,9 +115,7 @@ public record ToolRetryPolicy(
         return false;
     }
 
-    /**
-     * 计算第 retryIndex 次重试（从 0 开始）的退避等待毫秒数，叠加 ±25% 随机抖动并受剩余总预算封顶。
-     */
+    /** 计算第 retryIndex 次重试（从 0 开始）的退避等待毫秒数，叠加 ±25% 随机抖动并受剩余总预算封顶。 */
     public long computeBackoffMs(int retryIndex, long remainingBudgetMs) {
         return computeBackoffMs(
                 retryIndex, remainingBudgetMs, () -> ThreadLocalRandom.current().nextDouble());
@@ -127,18 +127,18 @@ public record ToolRetryPolicy(
         }
         int shift = Math.min(Math.max(0, retryIndex), 10);
         long base = Math.min(maxBackoffMs, initialBackoffMs * (1L << shift));
-        double unit = randomUnit != null ? Math.max(0.0, Math.min(1.0, randomUnit.getAsDouble())) : 0.5;
+        double unit =
+                randomUnit != null ? Math.max(0.0, Math.min(1.0, randomUnit.getAsDouble())) : 0.5;
         double jitterFactor = 0.75 + unit * 0.5;
         long jittered = Math.round(base * jitterFactor);
         return Math.max(0L, Math.min(remainingBudgetMs, Math.min(maxBackoffMs, jittered)));
     }
 
-    /**
-     * 在既有 outcome JSONB Map 中补充重试与熔断可观测性字段（不改表结构）。
-     */
+    /** 在既有 outcome JSONB Map 中补充重试与熔断可观测性字段（不改表结构）。 */
     public static Map<String, Object> enrichOutcomeWithRetryMetadata(
             Map<String, Object> outcome, int attempts, boolean retryable, boolean circuitBroken) {
-        Map<String, Object> enriched = outcome != null ? new LinkedHashMap<>(outcome) : new LinkedHashMap<>();
+        Map<String, Object> enriched =
+                outcome != null ? new LinkedHashMap<>(outcome) : new LinkedHashMap<>();
         int normalizedAttempts = Math.max(1, attempts);
         enriched.put("attempts", normalizedAttempts);
         enriched.put("retried", normalizedAttempts > 1);
@@ -147,9 +147,7 @@ public record ToolRetryPolicy(
         return Collections.unmodifiableMap(enriched);
     }
 
-    /**
-     * 格式化返回给模型的结构化错误提示：保留原始错误信息，附加结构化状态标签与行动建议。
-     */
+    /** 格式化返回给模型的结构化错误提示：保留原始错误信息，附加结构化状态标签与行动建议。 */
     public static String formatStructuredErrorForLlm(
             String errorCode,
             String baseMessage,
@@ -157,7 +155,8 @@ public record ToolRetryPolicy(
             boolean retryable,
             boolean circuitBroken) {
         String code = (errorCode != null && !errorCode.isBlank()) ? errorCode : "tool_error";
-        String rawMsg = (baseMessage != null && !baseMessage.isBlank()) ? baseMessage.trim() : "工具调用失败。";
+        String rawMsg =
+                (baseMessage != null && !baseMessage.isBlank()) ? baseMessage.trim() : "工具调用失败。";
         int normalizedAttempts = Math.max(1, attempts);
 
         StringBuilder meta = new StringBuilder();
@@ -180,11 +179,12 @@ public record ToolRetryPolicy(
         } else if (NON_RETRYABLE_ACCESS_OR_POLICY_CODES.contains(code)) {
             guidance = "建议：当前权限、安全策略或配置限制导致不可调用，请勿重复尝试，直接向用户说明原因。";
         } else if (retryable) {
-            guidance = normalizedAttempts > 1
-                    ? "建议：后端已自动重试 "
-                            + normalizedAttempts
-                            + " 次仍未恢复（瞬态故障或超时），请勿继续重复相同调用，可改用其他工具或向用户说明情况。"
-                    : "建议：发生瞬态故障或超时，如工具非只读未自动重试，请谨慎确认后决定是否重试或向用户说明。";
+            guidance =
+                    normalizedAttempts > 1
+                            ? "建议：后端已自动重试 "
+                                    + normalizedAttempts
+                                    + " 次仍未恢复（瞬态故障或超时），请勿继续重复相同调用，可改用其他工具或向用户说明情况。"
+                            : "建议：发生瞬态故障或超时，如工具非只读未自动重试，请谨慎确认后决定是否重试或向用户说明。";
         } else {
             guidance = "建议：工具返回业务或执行错误，请检查入参语义是否准确，避免使用完全相同的参数重复调用。";
         }

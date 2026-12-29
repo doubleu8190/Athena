@@ -1,6 +1,5 @@
 package com.athena.eval.worker;
 
-import com.athena.common.Ids;
 import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.config.properties.EvalProperties;
 import com.athena.eval.entity.EvalRunEntity;
@@ -16,29 +15,21 @@ import com.athena.eval.grader.TrialEvidence;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
-import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
-import com.athena.eval.model.EvalCaseModels.AttachmentRef;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
-import com.athena.eval.model.EvalCaseModels.EvalTurn;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
-import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalAuthHelper;
 import com.athena.eval.service.EvalRunService;
+import com.athena.eval.worker.EvalTurnExecutor.TurnExecutionRequest;
+import com.athena.eval.worker.EvalTurnExecutor.TurnExecutionSummary;
 import com.athena.graph.api.WorkflowCommandFacade;
 import com.athena.graph.api.WorkflowQueryFacade;
-import com.athena.graph.checkpoint.entity.GraphRunEntity;
-import com.athena.graph.checkpoint.enums.GraphRunStatus;
-import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
-import com.athena.message.model.MessageModels;
 import com.athena.org.service.UserLookupService;
-import com.athena.run.model.RunModels.RunResponse;
-import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.run.scheduler.RunDispatchOptions;
 import com.athena.run.service.RunService;
@@ -55,11 +46,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Component
 public class EvalTrialRunner {
 
     private static final Logger log = LoggerFactory.getLogger(EvalTrialRunner.class);
+    private static final String GRADING_TIMEOUT_ERROR = "eval_grading_timeout";
+    private final AtomicLong gradingTimeoutTotal = new AtomicLong();
+    private final AtomicLong budgetExceededTotal = new AtomicLong();
 
     private final EvalRunMapper evalRunMapper;
     private final EvalTrialMapper evalTrialMapper;
@@ -67,18 +62,14 @@ public class EvalTrialRunner {
     private final EvalRunService evalRunService;
     private final EvalGraderEngine graderEngine;
     private final EvalTrialFixtureManager fixtureManager;
-    private final WorkflowQueryFacade workflowQueryFacade;
     private final WorkflowCommandFacade workflowCommandFacade;
-    private final ConversationMessageViewMapper messageViewMapper;
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final EvalProperties evalProperties;
     private final Clock clock;
-    private final EvalInterruptHandler interrupts;
     private final UserLookupService userLookupService;
-    private final RunService runService;
     private final EvalForkReplayExecutor forkReplayExecutor;
     private final GraphTrialEvidenceCollector evidenceCollector;
-    private final GraphRunScheduler graphRunScheduler;
+    private final EvalTurnExecutor turnExecutor;
 
     @Autowired
     public EvalTrialRunner(
@@ -106,22 +97,33 @@ public class EvalTrialRunner {
         this.evalRunService = evalRunService;
         this.graderEngine = graderEngine;
         this.fixtureManager = fixtureManager;
-        this.runService = runService;
-        this.workflowQueryFacade = workflowQueryFacade;
         this.workflowCommandFacade = workflowCommandFacade;
-        this.graphRunScheduler = graphRunScheduler;
-        this.messageViewMapper = messageViewMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
         this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
-        this.interrupts = interrupts;
         this.userLookupService = userLookupService;
         this.forkReplayExecutor = forkReplayExecutor;
         this.evidenceCollector = evidenceCollector;
+        this.turnExecutor =
+                new EvalTurnExecutor(
+                        runService,
+                        workflowQueryFacade,
+                        workflowCommandFacade,
+                        graphRunScheduler,
+                        interrupts,
+                        clock);
     }
 
     public EvalProperties getConfig() {
         return evalProperties;
+    }
+
+    public long getGradingTimeoutTotal() {
+        return gradingTimeoutTotal.get();
+    }
+
+    public long getBudgetExceededTotal() {
+        return budgetExceededTotal.get();
     }
 
     public void executeTrial(EvalTrialEntity trial) {
@@ -134,12 +136,13 @@ public class EvalTrialRunner {
     public void executeTrialPhase(EvalTrialEntity trial) {
         String trialId = trial.getId();
         String evalRunId = trial.getEvalRunId();
+        String leaseWorkerId = trial.getWorkerId();
         long startNs = System.nanoTime();
         Instant trialStarted = clock.instant();
         try {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (isRunAborted(evalRun)) {
-                markTrialCancelled(trial, clock.instant());
+                markTrialCancelled(trial, EvalTrialStatus.RUNNING, leaseWorkerId, clock.instant());
                 return;
             }
             if (evalRun.getStatus() == EvalRunStatus.QUEUED) {
@@ -149,19 +152,28 @@ public class EvalTrialRunner {
                     versionCaseMapper.selectById(trial.getVersionCaseId());
             if (versionCase == null || versionCase.getPayload() == null) {
                 markTrialFailed(
-                        trial, "eval_version_case_missing", startNs, clock.instant(), false);
+                        trial,
+                        EvalTrialStatus.RUNNING,
+                        leaseWorkerId,
+                        "eval_version_case_missing",
+                        startNs,
+                        clock.instant(),
+                        false);
                 return;
             }
             if (versionCase.getCaseKind() == EvalCaseKind.CHECKPOINT_FORK) {
-                runForkReplayTrial(trial, evalRun, versionCase, trialStarted, startNs);
+                runForkReplayTrial(
+                        trial, leaseWorkerId, evalRun, versionCase, trialStarted, startNs);
             } else {
-                runTrialTurns(trial, evalRun, versionCase, trialStarted, startNs);
+                runTrialTurns(trial, leaseWorkerId, evalRun, versionCase, trialStarted, startNs);
             }
         } catch (Exception ex) {
             log.warn(
                     "eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
             markTrialFailed(
                     trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
                     ex.getClass().getSimpleName() + ": " + ex.getMessage(),
                     startNs,
                     clock.instant(),
@@ -176,23 +188,50 @@ public class EvalTrialRunner {
     public void gradeTrialPhase(EvalTrialEntity trial) {
         String trialId = trial.getId();
         String evalRunId = trial.getEvalRunId();
+        String leaseWorkerId = trial.getWorkerId();
         long startNs = System.nanoTime();
         try {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (isRunAborted(evalRun)) {
-                markTrialCancelled(trial, clock.instant());
+                markTrialCancelled(trial, EvalTrialStatus.GRADING, leaseWorkerId, clock.instant());
                 return;
             }
             EvalVersionCaseEntity versionCase =
                     versionCaseMapper.selectById(trial.getVersionCaseId());
             if (versionCase == null || versionCase.getPayload() == null) {
                 markTrialFailed(
-                        trial, "eval_version_case_missing", startNs, clock.instant(), false);
+                        trial,
+                        EvalTrialStatus.GRADING,
+                        leaseWorkerId,
+                        "eval_version_case_missing",
+                        startNs,
+                        clock.instant(),
+                        false);
                 return;
             }
-            TrialEvidence evidence = evidenceCollector.collect(trial, evalRun, versionCase);
+            Instant gradingDeadline =
+                    clock.instant()
+                            .plusSeconds(
+                                    EvalTrialExecutionSupport.resolveGradingTimeoutSeconds(
+                                            evalRun, evalProperties));
+            TrialEvidence evidence =
+                    evidenceCollector
+                            .collect(trial, evalRun, versionCase)
+                            .withDeadline(gradingDeadline);
 
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
+            if (outcome.timedOut()) {
+                gradingTimeoutTotal.incrementAndGet();
+                markTrialFailed(
+                        trial,
+                        EvalTrialStatus.GRADING,
+                        leaseWorkerId,
+                        GRADING_TIMEOUT_ERROR,
+                        startNs,
+                        clock.instant(),
+                        true);
+                return;
+            }
             trial.setStatus(EvalTrialStatus.COMPLETED);
             trial.setAutoPassed(outcome.autoPassed());
             trial.setAutoScore(
@@ -201,11 +240,13 @@ public class EvalTrialRunner {
                             : outcome.autoScore().setScale(4, RoundingMode.HALF_UP));
             trial.setFinalPassed(outcome.autoPassed());
             trial.setFinishedAt(clock.instant());
-            evalTrialMapper.updateById(trial);
+            persistIfLeaseHeld(trial, EvalTrialStatus.GRADING, leaseWorkerId);
         } catch (Exception ex) {
             log.warn("eval_trial_grading_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
             markTrialFailed(
                     trial,
+                    EvalTrialStatus.GRADING,
+                    leaseWorkerId,
                     ex.getClass().getSimpleName() + ": " + ex.getMessage(),
                     startNs,
                     clock.instant(),
@@ -217,6 +258,7 @@ public class EvalTrialRunner {
 
     private void runForkReplayTrial(
             EvalTrialEntity trial,
+            String leaseWorkerId,
             EvalRunEntity evalRun,
             EvalVersionCaseEntity versionCase,
             Instant trialStarted,
@@ -235,11 +277,11 @@ public class EvalTrialRunner {
             EvalAuthHelper.validateRunAsUser(userLookupService, effectiveRunAs);
         }
         String ownerId = effectiveRunAs != null ? effectiveRunAs : evalRun.getTriggeredBy();
-        int timeoutSeconds = resolveTrialTimeoutSeconds(budget);
+        int timeoutSeconds =
+                EvalTrialExecutionSupport.resolveTrialTimeoutSeconds(budget, evalProperties);
         Instant deadline = trialStarted.plusSeconds(timeoutSeconds);
-        RunExecutionOptions options =
-                buildExecutionOptions(trial.getId(), payload, overrides, budget);
-        RunDispatchOptions dispatchOptions = new RunDispatchOptions(options, true);
+        PreparedTrialExecution execution = buildExecutionOptions(payload, overrides, budget);
+        RunDispatchOptions dispatchOptions = new RunDispatchOptions(execution.options(), true);
 
         EvalForkReplayExecutor.ForkReplayOutcome outcome =
                 forkReplayExecutor.executeForkReplay(
@@ -263,29 +305,42 @@ public class EvalTrialRunner {
         trial.setLatencyMs(Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L));
         trial.setInputTokens(outcome.inputTokens());
         trial.setOutputTokens(outcome.outputTokens());
+        trial.setTotalCostUsd(
+                EvalTrialExecutionSupport.estimateTrialCost(
+                        outcome.inputTokens(), outcome.outputTokens(), budget, evalProperties));
         trial.setRunIds(outcome.runId() == null ? List.of() : List.of(outcome.runId()));
         trial.setTrajectorySummary(outcome.trajectorySummary());
 
         if (outcome.errorCode() != null) {
             markTrialFailed(
-                    trial, outcome.errorCode(), startNs, clock.instant(), outcome.timedOut());
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    outcome.errorCode(),
+                    startNs,
+                    clock.instant(),
+                    outcome.timedOut());
             return;
         }
-        boolean hasGraders = payload.graders() != null && !payload.graders().isEmpty();
-        if (!hasGraders) {
-            trial.setStatus(EvalTrialStatus.COMPLETED);
-            trial.setAutoPassed(true);
-            trial.setAutoScore(BigDecimal.ONE.setScale(4, RoundingMode.HALF_UP));
-            trial.setFinalPassed(true);
-            trial.setFinishedAt(clock.instant());
-        } else {
-            trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
+        if (execution.toolMock().maxToolCallsExceeded()) {
+            budgetExceededTotal.incrementAndGet();
+            markTrialFailed(
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    EvalToolMockDecorator.MAX_TOOL_CALLS_ERROR,
+                    startNs,
+                    clock.instant(),
+                    false);
+            return;
         }
-        evalTrialMapper.updateById(trial);
+        trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
+        persistIfLeaseHeld(trial, EvalTrialStatus.RUNNING, leaseWorkerId);
     }
 
     private void runTrialTurns(
             EvalTrialEntity trial,
+            String leaseWorkerId,
             EvalRunEntity evalRun,
             EvalVersionCaseEntity versionCase,
             Instant trialStarted,
@@ -298,7 +353,31 @@ public class EvalTrialRunner {
                         ? evalRun.getExecutionOverrides()
                         : ExecutionOverrides.EMPTY;
         BudgetConfig budget = evalRun.getBudgetConfig();
-        RunExecutionOptions options = buildExecutionOptions(trialId, payload, overrides, budget);
+        List<String> userTurns = EvalTrialExecutionSupport.extractUserTurns(payload.turns(), false);
+        if (userTurns.isEmpty()) {
+            markTrialFailed(
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    "eval_turns_empty",
+                    startNs,
+                    clock.instant(),
+                    false);
+            return;
+        }
+        if (EvalTrialExecutionSupport.exceedsMaxTurns(budget, userTurns.size())) {
+            budgetExceededTotal.incrementAndGet();
+            markTrialFailed(
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    "eval_trial_max_turns_exceeded",
+                    startNs,
+                    clock.instant(),
+                    false);
+            return;
+        }
+        PreparedTrialExecution execution = buildExecutionOptions(payload, overrides, budget);
 
         String effectiveRunAs =
                 contextSetup.runAsUserId() != null
@@ -319,125 +398,48 @@ public class EvalTrialRunner {
                 contextSetup.initialMemories());
         List<String> evalInputFileIds =
                 fixtureManager.cloneAttachments(
-                        ownerId, sessionId, trialId, extractAttachmentIds(contextSetup));
+                        ownerId,
+                        sessionId,
+                        trialId,
+                        EvalTrialExecutionSupport.extractAttachmentIds(contextSetup));
 
-        List<String> userTurns = extractUserTurns(payload.turns(), false);
-        if (userTurns.isEmpty()) {
-            markTrialFailed(trial, "eval_turns_empty", startNs, clock.instant(), false);
-            return;
-        }
-
-        int timeoutSeconds = resolveTrialTimeoutSeconds(budget);
+        int timeoutSeconds =
+                EvalTrialExecutionSupport.resolveTrialTimeoutSeconds(budget, evalProperties);
         Instant deadline = trialStarted.plusSeconds(timeoutSeconds);
-        List<String> inputAnswers = new ArrayList<>(extractUserTurns(payload.turns(), true));
+        List<String> inputAnswers =
+                new ArrayList<>(EvalTrialExecutionSupport.extractUserTurns(payload.turns(), true));
         inputAnswers.addAll(payload.approvalPolicy().inputAnswers());
 
         TurnExecutionSummary summary =
-                executeTurns(
-                        trialId,
-                        sessionId,
-                        ownerId,
-                        userTurns,
-                        contextSetup,
-                        overrides,
-                        evalInputFileIds,
-                        options,
-                        payload.approvalPolicy(),
-                        inputAnswers,
-                        timeoutSeconds,
-                        deadline);
-        finalizeTrialExecution(trial, payload, summary, startNs);
-    }
-
-    private record TurnExecutionSummary(
-            List<String> runIds,
-            int inputTokens,
-            int outputTokens,
-            List<InterruptDecision> decisions,
-            String lastError,
-            boolean timedOut,
-            String sessionId) {}
-
-    private TurnExecutionSummary executeTurns(
-            String trialId,
-            String sessionId,
-            String ownerId,
-            List<String> userTurns,
-            ContextSetup contextSetup,
-            ExecutionOverrides overrides,
-            List<String> evalInputFileIds,
-            RunExecutionOptions options,
-            ApprovalPolicy approvalPolicy,
-            List<String> inputAnswers,
-            int timeoutSeconds,
-            Instant deadline) {
-        List<String> runIds = new ArrayList<>();
-        List<InterruptDecision> decisions = new ArrayList<>();
-        int inputTokens = 0;
-        int outputTokens = 0;
-        String lastError = null;
-        boolean timedOut = false;
-
-        RunDispatchOptions dispatchOptions = new RunDispatchOptions(options, true);
-
-        for (String turnText : userTurns) {
-            if (clock.instant().isAfter(deadline)) {
-                timedOut = true;
-                lastError = "eval_trial_timeout";
-                break;
-            }
-            RunResponse created =
-                    runService.createEvalRun(
-                            sessionId,
-                            ownerId,
-                            trialId,
-                            new RunSubmitRequest(
-                                    Ids.newId("ereq"),
-                                    turnText,
-                                    contextSetup.defaultSkillIds(),
-                                    evalInputFileIds,
-                                    contextSetup.knowledgeBaseIds(),
-                                    overrides.modelProfileId()));
-            runIds.add(created.id());
-            GraphRunEntity finished =
-                    driveRunToTerminal(
-                            created.id(),
-                            approvalPolicy,
-                            inputAnswers,
-                            decisions,
-                            dispatchOptions,
-                            timeoutSeconds,
-                            deadline);
-            if (finished == null) {
-                lastError = "eval_run_missing";
-                break;
-            }
-            if (finished.getUsage() != null) {
-                inputTokens +=
-                        finished.getUsage().inputTokens() == null
-                                ? 0
-                                : finished.getUsage().inputTokens();
-                outputTokens +=
-                        finished.getUsage().outputTokens() == null
-                                ? 0
-                                : finished.getUsage().outputTokens();
-            }
-            if (finished.getStatus() != GraphRunStatus.COMPLETED) {
-                lastError =
-                        finished.getErrorCode() != null
-                                ? finished.getErrorCode()
-                                : finished.getStatus().value();
-                break;
-            }
-        }
-        return new TurnExecutionSummary(
-                runIds, inputTokens, outputTokens, decisions, lastError, timedOut, sessionId);
+                turnExecutor.executeTurns(
+                        new TurnExecutionRequest(
+                                trialId,
+                                sessionId,
+                                ownerId,
+                                userTurns,
+                                contextSetup,
+                                overrides,
+                                evalInputFileIds,
+                                execution.options(),
+                                payload.approvalPolicy(),
+                                inputAnswers,
+                                timeoutSeconds,
+                                deadline));
+        finalizeTrialExecution(
+                trial,
+                leaseWorkerId,
+                summary,
+                budget,
+                execution.toolMock().maxToolCallsExceeded(),
+                startNs);
     }
 
     private void finalizeTrialExecution(
             EvalTrialEntity trial,
-            EvalCasePayload payload,
+            String leaseWorkerId,
             TurnExecutionSummary summary,
+            BudgetConfig budget,
+            boolean maxToolCallsExceeded,
             long startNs) {
         long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
         List<ToolCallAuditEntity> audits =
@@ -454,6 +456,9 @@ public class EvalTrialRunner {
         trial.setLatencyMs(latencyMs);
         trial.setInputTokens(summary.inputTokens());
         trial.setOutputTokens(summary.outputTokens());
+        trial.setTotalCostUsd(
+                EvalTrialExecutionSupport.estimateTrialCost(
+                        summary.inputTokens(), summary.outputTokens(), budget, evalProperties));
         trial.setRunIds(summary.runIds());
         trial.setTrajectorySummary(
                 new TrajectorySummary(
@@ -465,70 +470,47 @@ public class EvalTrialRunner {
 
         if (summary.lastError() != null) {
             markTrialFailed(
-                    trial, summary.lastError(), startNs, clock.instant(), summary.timedOut());
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    summary.lastError(),
+                    startNs,
+                    clock.instant(),
+                    summary.timedOut());
             return;
         }
-        boolean hasGraders = payload.graders() != null && !payload.graders().isEmpty();
-        if (!hasGraders) {
-            trial.setStatus(EvalTrialStatus.COMPLETED);
-            trial.setAutoPassed(true);
-            trial.setAutoScore(BigDecimal.ONE.setScale(4, RoundingMode.HALF_UP));
-            trial.setFinalPassed(true);
-            trial.setFinishedAt(clock.instant());
-        } else {
-            trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
+        if (maxToolCallsExceeded) {
+            budgetExceededTotal.incrementAndGet();
+            markTrialFailed(
+                    trial,
+                    EvalTrialStatus.RUNNING,
+                    leaseWorkerId,
+                    EvalToolMockDecorator.MAX_TOOL_CALLS_ERROR,
+                    startNs,
+                    clock.instant(),
+                    false);
+            return;
         }
-        evalTrialMapper.updateById(trial);
+        trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
+        persistIfLeaseHeld(trial, EvalTrialStatus.RUNNING, leaseWorkerId);
     }
 
-    private GraphRunEntity driveRunToTerminal(
-            String runId,
-            ApprovalPolicy approvalPolicy,
-            List<String> inputAnswers,
-            List<InterruptDecision> decisions,
-            RunDispatchOptions dispatchOptions,
-            int timeoutSeconds,
-            Instant deadline) {
-        int maxIterations = 20;
-        for (int i = 0; i < maxIterations; i++) {
-            if (clock.instant().isAfter(deadline)) {
-                return workflowQueryFacade.findRun(runId).orElse(null);
-            }
-            GraphRunEntity claimed =
-                    workflowCommandFacade
-                            .claimRunById(
-                                    runId,
-                                    "eval-" + runId,
-                                    Math.max(30, timeoutSeconds),
-                                    Math.max(30, timeoutSeconds))
-                            .orElse(null);
-            if (claimed != null && graphRunScheduler != null) {
-                graphRunScheduler.executeClaimedRun(claimed, dispatchOptions);
-            }
-            GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
-            if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
-                return current;
-            }
-            boolean resolved = interrupts.resolve(current, approvalPolicy, inputAnswers, decisions);
-            if (!resolved) {
-                return current;
-            }
-        }
-        return workflowQueryFacade.findRun(runId).orElse(null);
-    }
-
-    private RunExecutionOptions buildExecutionOptions(
-            String trialId,
-            EvalCasePayload payload,
-            ExecutionOverrides overrides,
-            BudgetConfig budget) {
+    private PreparedTrialExecution buildExecutionOptions(
+            EvalCasePayload payload, ExecutionOverrides overrides, BudgetConfig budget) {
         EvalToolExecutionMode mode =
                 overrides.toolExecutionMode() != null
                         ? overrides.toolExecutionMode()
                         : evalProperties.defaultToolExecutionMode();
-        EvalToolMockDecorator mockDecorator = new EvalToolMockDecorator(payload.toolMocks(), mode);
-        return EvalExecutionOverrides.build(overrides, mockDecorator, size -> true);
+        EvalToolMockDecorator mockDecorator =
+                new EvalToolMockDecorator(
+                        payload.toolMocks(), mode, budget != null ? budget.maxToolCalls() : null);
+        RunExecutionOptions options =
+                EvalExecutionOverrides.build(overrides, mockDecorator, size -> true);
+        return new PreparedTrialExecution(options, mockDecorator);
     }
+
+    private record PreparedTrialExecution(
+            RunExecutionOptions options, EvalToolMockDecorator toolMock) {}
 
     private boolean isRunAborted(EvalRunEntity run) {
         return run == null
@@ -536,76 +518,42 @@ public class EvalTrialRunner {
                 || run.getStatus() == EvalRunStatus.BUDGET_EXCEEDED;
     }
 
-    private void markTrialCancelled(EvalTrialEntity trial, Instant now) {
+    private void markTrialCancelled(
+            EvalTrialEntity trial,
+            EvalTrialStatus expectedStatus,
+            String leaseWorkerId,
+            Instant now) {
         trial.setStatus(EvalTrialStatus.CANCELLED);
         trial.setFinishedAt(now);
-        evalTrialMapper.updateById(trial);
+        persistIfLeaseHeld(trial, expectedStatus, leaseWorkerId);
     }
 
     private void markTrialFailed(
-            EvalTrialEntity trial, String errorCode, long startNs, Instant now, boolean timeout) {
+            EvalTrialEntity trial,
+            EvalTrialStatus expectedStatus,
+            String leaseWorkerId,
+            String errorCode,
+            long startNs,
+            Instant now,
+            boolean timeout) {
         trial.setStatus(timeout ? EvalTrialStatus.TIMEOUT : EvalTrialStatus.FAILED);
         trial.setErrorMessage(errorCode);
         trial.setAutoPassed(false);
         trial.setFinalPassed(false);
         trial.setLatencyMs(Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L));
         trial.setFinishedAt(now);
-        evalTrialMapper.updateById(trial);
+        persistIfLeaseHeld(trial, expectedStatus, leaseWorkerId);
     }
 
-    private int resolveTrialTimeoutSeconds(BudgetConfig budget) {
-        if (budget != null
-                && budget.trialTimeoutSeconds() != null
-                && budget.trialTimeoutSeconds() > 0) {
-            return budget.trialTimeoutSeconds();
+    private void persistIfLeaseHeld(
+            EvalTrialEntity trial, EvalTrialStatus expectedStatus, String leaseWorkerId) {
+        int updated = evalTrialMapper.updateTrialIfLeaseHeld(trial, expectedStatus, leaseWorkerId);
+        if (updated == 0) {
+            log.warn(
+                    "eval_trial_lease_lost_on_persist trial_id={} expected_status={} worker_id={}",
+                    trial.getId(),
+                    expectedStatus.value(),
+                    leaseWorkerId);
         }
-        return evalProperties.defaultTrialTimeoutSeconds();
-    }
-
-    private static List<String> extractAttachmentIds(ContextSetup setup) {
-        if (setup == null || setup.attachments() == null) {
-            return List.of();
-        }
-        List<String> ids = new ArrayList<>();
-        for (AttachmentRef ref : setup.attachments()) {
-            if (ref != null && ref.fileId() != null && !ref.fileId().isBlank()) {
-                ids.add(ref.fileId().trim());
-            }
-        }
-        return ids;
-    }
-
-    private static List<String> extractUserTurns(List<EvalTurn> turns, boolean followUpOnly) {
-        if (turns == null || turns.isEmpty()) {
-            return List.of();
-        }
-        List<String> out = new ArrayList<>();
-        for (EvalTurn turn : turns) {
-            if (turn == null || turn.content() == null || turn.content().isBlank()) {
-                continue;
-            }
-            boolean isInput = turn.isInputAnswer();
-            if (followUpOnly == isInput) {
-                out.add(turn.content().trim());
-            }
-        }
-        return out;
-    }
-
-    private static String extractLastAssistantReply(List<ConversationMessageViewEntity> messages) {
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            ConversationMessageViewEntity msg = messages.get(i);
-            if ("ASSISTANT".equalsIgnoreCase(msg.getRole())) {
-                String text = MessageModels.extractViewText(msg.getParts());
-                if (!text.isBlank()) {
-                    return text;
-                }
-            }
-        }
-        return "";
-    }
-
-    private static int intOf(Object raw) {
-        return raw instanceof Number n ? n.intValue() : 0;
     }
 }

@@ -12,6 +12,7 @@ import com.athena.eval.grader.LlmJudgeGrader;
 import com.athena.eval.grader.RuleGraderEvaluator;
 import com.athena.eval.grader.TrajectoryAssertionGrader;
 import com.athena.eval.grader.TrialEvidence;
+import com.athena.eval.grader.TrialTranscriptMessage;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalCaseValidator;
@@ -21,6 +22,7 @@ import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.projection.RunStepMetricEntity;
+import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.web.DomainException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -211,6 +213,52 @@ class TrajectoryAssertionGraderIntegrationTest {
 
         String withoutTraj = invokeBuildJudgePrompt(evidence, false);
         assertFalse(withoutTraj.contains("图执行轨迹摘要"));
+    }
+
+    @Test
+    void judgePromptIncludesFullTranscriptAndToolArgumentsAndOutputs() {
+        ToolCallAuditEntity call = new ToolCallAuditEntity();
+        call.setId("tc_1");
+        call.setFunctionName("lookup_order");
+        call.setToolKind("mcp");
+        call.setStatus("COMPLETED");
+        call.setDurationMs(120L);
+        call.setProposedArguments(Map.of("order_id", "ORD-9001"));
+        call.setOutputText("订单状态已发货");
+        TrialEvidence evidence = new TrialEvidence(
+                "trial_1",
+                List.of("帮我查订单 ORD-9001"),
+                "您的订单 ORD-9001 已发货。",
+                List.of(call),
+                800L,
+                300,
+                120,
+                EvalCasePayload.EMPTY,
+                null,
+                null,
+                GraphTrialEvidence.EMPTY,
+                List.of(
+                        new TrialTranscriptMessage("user", "帮我查订单 ORD-9001"),
+                        new TrialTranscriptMessage(
+                                "assistant",
+                                "[工具调用] id=tc_1 name=lookup_order arguments={\"order_id\":\"ORD-9001\"}"),
+                        new TrialTranscriptMessage(
+                                "tool",
+                                "[工具结果] id=tc_1 status=COMPLETED output=订单状态已发货"),
+                        new TrialTranscriptMessage("assistant", "您的订单 ORD-9001 已发货。")));
+
+        String prompt = invokeBuildJudgePrompt(evidence, false);
+        assertTrue(prompt.contains("## 完整对话记录"));
+        assertTrue(prompt.contains("### user"));
+        assertTrue(prompt.contains("### assistant"));
+        assertTrue(prompt.contains("### tool"));
+        assertTrue(prompt.contains("[工具调用] id=tc_1 name=lookup_order"));
+        assertTrue(prompt.contains("[工具结果] id=tc_1 status=COMPLETED output=订单状态已发货"));
+        assertTrue(prompt.contains("arguments: {\"order_id\":\"ORD-9001\"}"));
+        assertTrue(prompt.contains("output: 订单状态已发货"));
+        assertTrue(prompt.contains("kind=mcp"));
+        assertTrue(prompt.contains("duration_ms=120"));
+        assertFalse(prompt.contains("图执行轨迹摘要"));
     }
 
     private static String invokeBuildJudgePrompt(TrialEvidence evidence, boolean includeTrajectory) {

@@ -1,7 +1,6 @@
 package com.athena.eval.entity;
 
 import com.athena.config.typehandler.JsonbTypeHandler;
-
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
@@ -9,13 +8,12 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-/**
- * 单条评测用例的单次采样执行实体（映射 eval_trials）。
- */
+/** 单条评测用例的单次采样执行实体（映射 eval_trials）。 */
 @TableName(value = "eval_trials", autoResultMap = true)
 public class EvalTrialEntity {
 
@@ -61,9 +59,45 @@ public class EvalTrialEntity {
     private String errorMessage;
     private Instant createdAt;
     private Instant finishedAt;
+    private Instant claimedAt;
+    private Instant leaseExpiresAt;
+    private String workerId;
+    private Integer attemptCount;
 
     public String getId() {
         return id;
+    }
+
+    public Instant getClaimedAt() {
+        return claimedAt;
+    }
+
+    public void setClaimedAt(Instant claimedAt) {
+        this.claimedAt = claimedAt;
+    }
+
+    public Instant getLeaseExpiresAt() {
+        return leaseExpiresAt;
+    }
+
+    public void setLeaseExpiresAt(Instant leaseExpiresAt) {
+        this.leaseExpiresAt = leaseExpiresAt;
+    }
+
+    public String getWorkerId() {
+        return workerId;
+    }
+
+    public void setWorkerId(String workerId) {
+        this.workerId = workerId;
+    }
+
+    public Integer getAttemptCount() {
+        return attemptCount;
+    }
+
+    public void setAttemptCount(Integer attemptCount) {
+        this.attemptCount = attemptCount;
     }
 
     public void setId(String id) {

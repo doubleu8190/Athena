@@ -1,14 +1,15 @@
 package com.athena.eval.worker;
 
 import com.athena.common.enums.EvalToolExecutionMode;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
+import com.athena.tool.model.ToolModels;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptor;
-import com.athena.common.enums.ToolSideEffectLevel;
-import com.athena.tool.model.ToolModels;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -17,23 +18,37 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 final class EvalToolMockDecorator implements ToolInterceptor {
 
+    static final String MAX_TOOL_CALLS_ERROR = "eval_trial_max_tool_calls_exceeded";
+
     private final List<CompiledRule> rules;
     private final EvalToolExecutionMode toolExecutionMode;
+    private final Integer maxToolCalls;
+    private final AtomicInteger invocationCount = new AtomicInteger();
+    private final AtomicBoolean toolCallLimitExceeded = new AtomicBoolean(false);
 
     EvalToolMockDecorator(List<ToolMockRule> mocks) {
-        this(mocks, EvalToolExecutionMode.LIVE_WITH_MOCK);
+        this(mocks, EvalToolExecutionMode.LIVE_WITH_MOCK, null);
     }
 
     EvalToolMockDecorator(List<ToolMockRule> mocks, EvalToolExecutionMode toolExecutionMode) {
+        this(mocks, toolExecutionMode, null);
+    }
+
+    EvalToolMockDecorator(
+            List<ToolMockRule> mocks,
+            EvalToolExecutionMode toolExecutionMode,
+            Integer maxToolCalls) {
         // Fail-Closed: 未指定策略时按最严格的 MOCK_EXTERNAL 处理
-        this.toolExecutionMode = toolExecutionMode != null
-                ? toolExecutionMode
-                : EvalToolExecutionMode.MOCK_EXTERNAL;
+        this.toolExecutionMode =
+                toolExecutionMode != null ? toolExecutionMode : EvalToolExecutionMode.MOCK_EXTERNAL;
+        this.maxToolCalls = maxToolCalls;
         if (mocks == null || mocks.isEmpty()) {
             this.rules = List.of();
             return;
@@ -49,12 +64,14 @@ final class EvalToolMockDecorator implements ToolInterceptor {
             }
             ToolExecutionResult mockedResult = buildMockedResult(response);
             ToolMockMatch condition = mock.match();
-            Map<String, Object> expectedArgs = condition != null && condition.args() != null
-                    && !condition.args().isEmpty()
+            Map<String, Object> expectedArgs =
+                    condition != null && condition.args() != null && !condition.args().isEmpty()
                             ? condition.args()
                             : null;
-            Map<String, Pattern> argPatterns = compilePatterns(condition != null ? condition.argsRegex() : null);
-            compiled.add(new CompiledRule(mock.toolName(), expectedArgs, argPatterns, mockedResult));
+            Map<String, Pattern> argPatterns =
+                    compilePatterns(condition != null ? condition.argsRegex() : null);
+            compiled.add(
+                    new CompiledRule(mock.toolName(), expectedArgs, argPatterns, mockedResult));
         }
         this.rules = List.copyOf(compiled);
     }
@@ -67,6 +84,11 @@ final class EvalToolMockDecorator implements ToolInterceptor {
     @Override
     public ToolExecutionResult intercept(
             String name, Map<String, Object> arguments, ToolInterceptTarget target) {
+        if (exceedsToolCallLimit()) {
+            return ToolExecutionResult.error(
+                    MAX_TOOL_CALLS_ERROR,
+                    "评测预算 max_tool_calls=" + maxToolCalls + " 已用尽，已阻断工具调用: " + name);
+        }
         if (toolExecutionMode == EvalToolExecutionMode.ISOLATED_LIVE) {
             return null;
         }
@@ -80,9 +102,10 @@ final class EvalToolMockDecorator implements ToolInterceptor {
         if (toolExecutionMode == EvalToolExecutionMode.LIVE_WITH_MOCK) {
             return null;
         }
-        ToolSideEffectLevel effectiveLevel = target.sideEffectLevel() != null
-                ? ToolSideEffectLevel.fromValue(target.sideEffectLevel())
-                : ToolSideEffectLevel.UNKNOWN;
+        ToolSideEffectLevel effectiveLevel =
+                target.sideEffectLevel() != null
+                        ? ToolSideEffectLevel.fromValue(target.sideEffectLevel())
+                        : ToolSideEffectLevel.UNKNOWN;
         if (toolExecutionMode == EvalToolExecutionMode.READ_ONLY_LIVE
                 && ToolModels.SIDE_EFFECT_READ_ONLY == effectiveLevel) {
             return null;
@@ -96,6 +119,21 @@ final class EvalToolMockDecorator implements ToolInterceptor {
                         + " (side_effect_level="
                         + effectiveLevel.value()
                         + ")");
+    }
+
+    boolean maxToolCallsExceeded() {
+        return toolCallLimitExceeded.get();
+    }
+
+    private boolean exceedsToolCallLimit() {
+        if (maxToolCalls == null) {
+            return false;
+        }
+        boolean exceeded = invocationCount.incrementAndGet() > maxToolCalls;
+        if (exceeded) {
+            toolCallLimitExceeded.set(true);
+        }
+        return exceeded;
     }
 
     ToolExecutionResult match(String name, Map<String, Object> arguments) {
@@ -112,18 +150,23 @@ final class EvalToolMockDecorator implements ToolInterceptor {
         if (response.status() == null) {
             throw new IllegalArgumentException("eval_tool_mock_status_invalid");
         }
-        ToolExecutionResult result = switch (response.status()) {
-            case SUCCESS -> ToolExecutionResult.ok(
-                    output, Map.of("status", "success", "summary", output, "truncated", false));
-            case ERROR, FAILED -> ToolExecutionResult.error(
-                    response.effectiveErrorCode(), output);
-        };
+        ToolExecutionResult result =
+                switch (response.status()) {
+                    case SUCCESS ->
+                            ToolExecutionResult.ok(
+                                    output,
+                                    Map.of(
+                                            "status",
+                                            "success",
+                                            "summary",
+                                            output,
+                                            "truncated",
+                                            false));
+                    case ERROR, FAILED ->
+                            ToolExecutionResult.error(response.effectiveErrorCode(), output);
+                };
         return new ToolExecutionResult(
-                result.success(),
-                result.outputText(),
-                result.errorCode(),
-                result.outcome(),
-                true);
+                result.success(), result.outputText(), result.errorCode(), result.outcome(), true);
     }
 
     private static Map<String, Pattern> compilePatterns(Map<String, String> regexes) {
@@ -153,7 +196,8 @@ final class EvalToolMockDecorator implements ToolInterceptor {
             ToolExecutionResult result) {
 
         boolean matches(Map<String, Object> arguments) {
-            if (expectedArgs != null && (arguments == null || !mapSubsetMatches(expectedArgs, arguments))) {
+            if (expectedArgs != null
+                    && (arguments == null || !mapSubsetMatches(expectedArgs, arguments))) {
                 return false;
             }
             if (argPatterns != null) {

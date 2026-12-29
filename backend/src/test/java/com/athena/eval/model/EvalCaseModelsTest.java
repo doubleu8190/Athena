@@ -123,6 +123,24 @@ class EvalCaseModelsTest {
     }
 
     @Test
+    void deserializesIncludeTrajectoryFlagForGraderSpec() throws Exception {
+        GraderSpec parsed =
+                JSONB.readValue(
+                        """
+                        {"type":"llm_judge","rubric":"检查工具轨迹","include_trajectory":true}
+                        """,
+                        GraderSpec.class);
+        assertThat(parsed.includeTrajectory()).isTrue();
+        assertThat(parsed.shouldIncludeTrajectory()).isTrue();
+        assertThat(JSONB.writeValueAsString(parsed)).contains("\"include_trajectory\":true");
+
+        GraderSpec defaulted =
+                JSONB.readValue("{\"type\":\"llm_judge\"}", GraderSpec.class);
+        assertThat(defaulted.includeTrajectory()).isNull();
+        assertThat(defaulted.shouldIncludeTrajectory()).isFalse();
+    }
+
+    @Test
     void rejectsUnknownFieldsInToolMockMatch() {
         String invalidJson =
                 """

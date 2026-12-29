@@ -7,31 +7,29 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 评测运行任务（EvalRun）强类型配置与汇总指标模型（映射 eval_runs 表的 4 个 JSONB 字段）。
- */
+/** 评测运行任务（EvalRun）强类型配置与汇总指标模型（映射 eval_runs 表的 4 个 JSONB 字段）。 */
 public final class EvalRunModels {
 
-    private EvalRunModels() {
-    }
+    private EvalRunModels() {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record CompactionPolicyOverride(
             @DecimalMin("0.0") @DecimalMax("1.0") Double triggerRatio,
-            @DecimalMin("0.0") @DecimalMax("1.0") Double targetRatio) {
-    }
+            @DecimalMin("0.0") @DecimalMax("1.0") Double targetRatio) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -43,15 +41,16 @@ public final class EvalRunModels {
             Map<String, String> mcpServerEndpointOverrides) {
 
         public IsolatedEnvironmentConfig {
-            mcpServerEndpointOverrides = mcpServerEndpointOverrides == null
-                    ? Map.of()
-                    : Map.copyOf(mcpServerEndpointOverrides);
+            mcpServerEndpointOverrides =
+                    mcpServerEndpointOverrides == null
+                            ? Map.of()
+                            : Map.copyOf(mcpServerEndpointOverrides);
         }
     }
 
     /**
-     * 评测执行覆写配置（映射 execution_overrides_json）。
-     * 注意：skillIds / mcpServerIds / subagentIds 保留 null（不覆盖）与空列表（显式禁止全部）的语义差异。
+     * 评测执行覆写配置（映射 execution_overrides_json）。 注意：skillIds / mcpServerIds / subagentIds 保留
+     * null（不覆盖）与空列表（显式禁止全部）的语义差异。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -80,9 +79,10 @@ public final class EvalRunModels {
             Boolean crossVersionCompatibleConfirmed,
             IsolatedEnvironmentConfig isolatedEnvironment) {
 
-        public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
-                null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null);
+        public static final ExecutionOverrides EMPTY =
+                new ExecutionOverrides(
+                        null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, null);
 
         public ExecutionOverrides(
                 String modelProfileId,
@@ -219,15 +219,14 @@ public final class EvalRunModels {
             graphVersionId = CommonUtils.trimToNull(graphVersionId);
             promptVersionId = CommonUtils.trimToNull(promptVersionId);
             targetNodeOverride = CommonUtils.trimToNull(targetNodeOverride);
-            statePatch = statePatch == null || statePatch.isEmpty()
-                    ? null
-                    : Map.copyOf(new LinkedHashMap<>(statePatch));
+            statePatch =
+                    statePatch == null || statePatch.isEmpty()
+                            ? null
+                            : Map.copyOf(new LinkedHashMap<>(statePatch));
         }
     }
 
-    /**
-     * 评测裁判全局默认配置（映射 judge_config_json）。
-     */
+    /** 评测裁判全局默认配置（映射 judge_config_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -240,9 +239,7 @@ public final class EvalRunModels {
         }
     }
 
-    /**
-     * 评测预算与运行上限配置（映射 budget_config_json）。
-     */
+    /** 评测预算与运行上限配置（映射 budget_config_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -258,12 +255,9 @@ public final class EvalRunModels {
 
         public static final BudgetConfig EMPTY =
                 new BudgetConfig(null, null, null, null, null, null, null, null);
-
     }
 
-    /**
-     * 评测任务聚合统计指标（映射 summary_metrics_json）。
-     */
+    /** 评测任务聚合统计指标（映射 summary_metrics_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -282,11 +276,14 @@ public final class EvalRunModels {
             Long p95LatencyMs,
             Long totalInputTokens,
             Long totalOutputTokens,
-            BigDecimal totalCostUsd) {
+            BigDecimal totalCostUsd,
+            Integer humanReviewedCount,
+            Double judgeHumanAgreementRate) {
 
-        public static final RunSummaryMetrics EMPTY = new RunSummaryMetrics(
-                null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+        public static final RunSummaryMetrics EMPTY =
+                new RunSummaryMetrics(
+                        null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null);
 
         public static RunSummaryMetrics initial(int totalTrials) {
             return new RunSummaryMetrics(
@@ -304,9 +301,9 @@ public final class EvalRunModels {
                     null,
                     null,
                     null,
+                    null,
+                    null,
                     null);
         }
     }
-
-
 }

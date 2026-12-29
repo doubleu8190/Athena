@@ -258,7 +258,7 @@ describe("AdminEvalsPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
+    await user.click(screen.getByRole("tab", { name: "实验运行与报告" }));
 
     expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();
     expect(await screen.findByText("待评判")).toBeInTheDocument();
@@ -388,7 +388,7 @@ describe("AdminEvalsPage", () => {
     renderApp(["/admin/evals"]);
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "实验运行与报告" }));
+    await user.click(await screen.findByRole("tab", { name: "实验运行与报告" }));
 
     const select = await screen.findByRole("combobox", { name: "对比基线" });
     await waitFor(() => expect(select).toHaveTextContent("历史推荐基线 v1"));
@@ -480,7 +480,7 @@ describe("AdminEvalsPage", () => {
     expect(runCalls).toHaveLength(0);
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
+    await user.click(screen.getByRole("tab", { name: "实验运行与报告" }));
     expect(await screen.findByText("第一页实验")).toBeInTheDocument();
     expect(runCalls[0]?.searchParams.get("page")).toBe("1");
     expect(runCalls[0]?.searchParams.get("page_size")).toBe("20");
@@ -569,5 +569,36 @@ describe("AdminEvalsPage", () => {
       slug: "new-eval",
       name: "回归评测集",
     });
+  });
+
+  it("切换到 A/B 实验台 Tab 时仅渲染实验台内容，不显示实验运行记录", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects" || url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/experiments" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "A/B 实验台" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "多版本 A/B 实验台" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("暂无 A/B 实验")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "实验运行记录" })).not.toBeInTheDocument();
   });
 });

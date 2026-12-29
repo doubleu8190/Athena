@@ -13,6 +13,10 @@ import com.athena.eval.model.EvalModels.RunComparison;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -25,8 +29,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 
 @Service
 public class EvalRunComparisonService {
@@ -36,8 +38,7 @@ public class EvalRunComparisonService {
 
     @Autowired
     public EvalRunComparisonService(
-            EvalTrialMapper evalTrialMapper,
-            EvalVersionCaseMapper versionCaseMapper) {
+            EvalTrialMapper evalTrialMapper, EvalVersionCaseMapper versionCaseMapper) {
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
     }
@@ -63,10 +64,11 @@ public class EvalRunComparisonService {
 
     @SuppressWarnings("null")
     public Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
-        Set<String> ids = trials.stream()
-                .map(EvalTrialEntity::getVersionCaseId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<String> ids =
+                trials.stream()
+                        .map(EvalTrialEntity::getVersionCaseId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
         if (ids.isEmpty()) {
             return Map.of();
         }
@@ -76,9 +78,10 @@ public class EvalRunComparisonService {
 
     @SuppressWarnings("null")
     private Map<String, CaseMetrics> loadCaseMetrics(String runId) {
-        List<EvalTrialEntity> trials = evalTrialMapper.selectList(
-                new LambdaQueryWrapper<EvalTrialEntity>()
-                        .eq(EvalTrialEntity::getEvalRunId, runId));
+        List<EvalTrialEntity> trials =
+                evalTrialMapper.selectList(
+                        new LambdaQueryWrapper<EvalTrialEntity>()
+                                .eq(EvalTrialEntity::getEvalRunId, runId));
         return buildCaseMetrics(trials, loadVersionCaseMap(trials));
     }
 
@@ -112,15 +115,17 @@ public class EvalRunComparisonService {
                 casePassPowK++;
             }
         }
-        double passRate = acc.completedTrials > 0 ? (double) acc.passedTrials / acc.completedTrials : 0.0;
+        double passRate =
+                acc.completedTrials > 0 ? (double) acc.passedTrials / acc.completedTrials : 0.0;
         double passAtKRate = caseCount > 0 ? (double) casePassAtK / caseCount : 0.0;
         double passPowKRate = caseCount > 0 ? (double) casePassPowK / caseCount : 0.0;
-        double meanScore = acc.scores.isEmpty()
-                ? 0.0
-                : acc.scores.stream()
-                        .mapToDouble(BigDecimal::doubleValue)
-                        .average()
-                        .orElse(0.0);
+        double meanScore =
+                acc.scores.isEmpty()
+                        ? 0.0
+                        : acc.scores.stream()
+                                .mapToDouble(BigDecimal::doubleValue)
+                                .average()
+                                .orElse(0.0);
 
         Collections.sort(acc.latencies);
         return new RunSummaryMetrics(
@@ -138,14 +143,15 @@ public class EvalRunComparisonService {
                 percentile(acc.latencies, 0.95),
                 acc.totalInputTokens,
                 acc.totalOutputTokens,
-                acc.totalCost);
+                acc.totalCost,
+                acc.humanReviewedCount,
+                acc.agreementSamples > 0
+                        ? round4((double) acc.agreementMatches / acc.agreementSamples)
+                        : null);
     }
 
     private static void updateRunLifecycle(
-            EvalRunEntity run,
-            TrialAccumulator acc,
-            RunSummaryMetrics summary,
-            Instant now) {
+            EvalRunEntity run, TrialAccumulator acc, RunSummaryMetrics summary, Instant now) {
         run.setSummaryMetrics(summary);
         run.setUpdatedAt(now);
         if (run.getStatus() == EvalRunStatus.CANCELLED
@@ -201,30 +207,35 @@ public class EvalRunComparisonService {
     private static Map<String, CaseMetrics> buildCaseMetrics(
             List<EvalTrialEntity> trials, Map<String, EvalVersionCaseEntity> versions) {
         Map<String, CaseMetrics> metrics = new LinkedHashMap<>();
-        Map<String, List<EvalTrialEntity>> grouped = trials.stream()
-                .collect(Collectors.groupingBy(EvalTrialEntity::getDraftCaseId));
+        Map<String, List<EvalTrialEntity>> grouped =
+                trials.stream().collect(Collectors.groupingBy(EvalTrialEntity::getDraftCaseId));
         for (var entry : grouped.entrySet()) {
             List<EvalTrialEntity> samples = entry.getValue();
             EvalVersionCaseEntity version = versions.get(samples.getFirst().getVersionCaseId());
-            long passed = samples.stream().filter(t -> Boolean.TRUE.equals(t.getFinalPassed())).count();
-            double score = samples.stream()
-                    .map(EvalTrialEntity::getAutoScore)
-                    .filter(Objects::nonNull)
-                    .mapToDouble(BigDecimal::doubleValue)
-                    .average()
-                    .orElse(0);
-            double latency = samples.stream()
-                    .map(EvalTrialEntity::getLatencyMs)
-                    .filter(Objects::nonNull)
-                    .mapToLong(Long::longValue)
-                    .average()
-                    .orElse(0);
-            long tokens = samples.stream()
-                    .mapToLong(
-                            t -> Objects.requireNonNullElse(t.getInputTokens(), 0)
-                                    + (long) Objects.requireNonNullElse(
-                                            t.getOutputTokens(), 0))
-                    .sum();
+            long passed =
+                    samples.stream().filter(t -> Boolean.TRUE.equals(t.getFinalPassed())).count();
+            double score =
+                    samples.stream()
+                            .map(EvalTrialEntity::getAutoScore)
+                            .filter(Objects::nonNull)
+                            .mapToDouble(BigDecimal::doubleValue)
+                            .average()
+                            .orElse(0);
+            double latency =
+                    samples.stream()
+                            .map(EvalTrialEntity::getLatencyMs)
+                            .filter(Objects::nonNull)
+                            .mapToLong(Long::longValue)
+                            .average()
+                            .orElse(0);
+            long tokens =
+                    samples.stream()
+                            .mapToLong(t ->
+                                    Objects.requireNonNullElse(t.getInputTokens(), 0)
+                                            + (long)
+                                                    Objects.requireNonNullElse(
+                                                            t.getOutputTokens(), 0))
+                            .sum();
             String caseKey = version != null ? version.getCaseKey() : entry.getKey();
             String title = version != null ? version.getTitle() : "";
             metrics.put(
@@ -278,6 +289,9 @@ public class EvalRunComparisonService {
         final List<Long> latencies = new ArrayList<>();
         final List<BigDecimal> scores = new ArrayList<>();
         final Map<String, List<EvalTrialEntity>> byCase = new LinkedHashMap<>();
+        int humanReviewedCount;
+        int agreementSamples;
+        int agreementMatches;
         boolean allTerminal;
         boolean anyStarted;
 
@@ -295,9 +309,10 @@ public class EvalRunComparisonService {
             if (t.getLatencyMs() != null) {
                 latencies.add(t.getLatencyMs());
             }
-            BigDecimal effectiveScore = t.getHumanOverrideScore() != null
-                    ? t.getHumanOverrideScore()
-                    : t.getAutoScore();
+            BigDecimal effectiveScore =
+                    t.getHumanOverrideScore() != null
+                            ? t.getHumanOverrideScore()
+                            : t.getAutoScore();
             if (effectiveScore != null) {
                 scores.add(effectiveScore);
             }
@@ -305,6 +320,15 @@ public class EvalRunComparisonService {
             totalOutputTokens += t.getOutputTokens() != null ? t.getOutputTokens() : 0;
             if (t.getTotalCostUsd() != null) {
                 totalCost = totalCost.add(t.getTotalCostUsd());
+            }
+            if (t.getHumanOverridePassed() != null) {
+                humanReviewedCount++;
+                if (t.getAutoPassed() != null) {
+                    agreementSamples++;
+                    if (Objects.equals(t.getHumanOverridePassed(), t.getAutoPassed())) {
+                        agreementMatches++;
+                    }
+                }
             }
         }
 

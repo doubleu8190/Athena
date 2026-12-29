@@ -185,4 +185,31 @@ class EvalToolMockDecoratorTest {
                 "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
                 .isNull();
     }
+
+    @Test
+    void blocksToolCallsBeyondMaxToolCallsBudgetInEveryExecutionMode() {
+        var decorator =
+                new EvalToolMockDecorator(List.of(), EvalToolExecutionMode.ISOLATED_LIVE, 2);
+
+        assertThat(decorator.intercept("tool_a", Map.of(), ToolInterceptTarget.BUILTIN)).isNull();
+        assertThat(decorator.intercept("tool_b", Map.of(), ToolInterceptTarget.BUILTIN)).isNull();
+        assertThat(decorator.maxToolCallsExceeded()).isFalse();
+
+        ToolExecutionResult blocked =
+                decorator.intercept("tool_c", Map.of(), ToolInterceptTarget.BUILTIN);
+        assertThat(blocked).isNotNull();
+        assertThat(blocked.success()).isFalse();
+        assertThat(blocked.errorCode()).isEqualTo(EvalToolMockDecorator.MAX_TOOL_CALLS_ERROR);
+        assertThat(decorator.maxToolCallsExceeded()).isTrue();
+    }
+
+    @Test
+    void doesNotLimitToolCallsWhenBudgetIsAbsent() {
+        var decorator = new EvalToolMockDecorator(List.of(), EvalToolExecutionMode.MOCK_EXTERNAL);
+        for (int i = 0; i < 5; i++) {
+            assertThat(decorator.intercept("knowledge_search", Map.of(), ToolInterceptTarget.BUILTIN))
+                    .isNull();
+        }
+        assertThat(decorator.maxToolCallsExceeded()).isFalse();
+    }
 }

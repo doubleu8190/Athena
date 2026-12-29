@@ -1461,7 +1461,7 @@ erDiagram
 - **索引**：`ix_eval_runs_dataset_created (dataset_id, created_at DESC, id DESC)`；`ix_eval_runs_status (status, created_at ASC)`
 
 #### 7.6 `eval_trials`
-- **业务职责**：单条用例单次采样的执行与指标表（同时充当 `EvalTrialMapper` 的 `SKIP LOCKED` 队列）。
+- **业务职责**：单条用例单次采样的执行与指标表（同时充当 `EvalTrialMapper` 的 `SKIP LOCKED` 队列，并记录领取租约供心跳续租与过期回收）。
 - **Java 映射**：`EvalTrialEntity` / `EvalTrialMapper`
 
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
@@ -1488,8 +1488,13 @@ erDiagram
 | `error_message` | `TEXT` | YES | - | 异常信息 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `finished_at` | `TIMESTAMPTZ` | YES | - | 结束时间 |
+| `claimed_at` | `TIMESTAMPTZ` | YES | - | 最近一次被调度器领取的时间 |
+| `lease_expires_at` | `TIMESTAMPTZ` | YES | - | 当前租约到期时间，由心跳续租 |
+| `worker_id` | `VARCHAR(128)` | YES | - | 当前持有租约的后端实例标识 |
+| `attempt_count` | `INTEGER` | NO | `0` | 领取次数 |
 
-- **索引**：`ix_eval_trials_run_status (eval_run_id, status, created_at ASC, id ASC)`；`ix_eval_trials_run_case (eval_run_id, draft_case_id, trial_index ASC)`
+- **索引**：`ix_eval_trials_run_status (eval_run_id, status, created_at ASC, id ASC)`；`ix_eval_trials_run_case (eval_run_id, draft_case_id, trial_index ASC)`；`ix_eval_trials_lease_expires (status, lease_expires_at) WHERE status IN ('running', 'grading')`
+- **历史数据兼容性（V35）**：`claimed_at`、`lease_expires_at`、`worker_id` 均为可空，`attempt_count` 默认 `0`。过期租约回收 SQL 仅扫描 `lease_expires_at IS NOT NULL` 的记录；升级前若存在卡死在 `running`/`grading` 且 `lease_expires_at IS NULL` 的历史记录，须在发布前排空队列或执行一次性清理脚本。
 
 #### 7.7 `eval_grader_results`
 - **业务职责**：单次 Trial 的各评分器明细表。

@@ -1,12 +1,5 @@
 package com.athena.eval.model;
 
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.enums.EvalApprovalAction;
 import com.athena.eval.enums.EvalCaseKind;
@@ -34,17 +27,19 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
-/**
- * 评测用例强类型结构定义（草稿 JSONB、冻结快照 payload_json 与 API 请求/响应共用）。
- */
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 评测用例强类型结构定义（草稿 JSONB、冻结快照 payload_json 与 API 请求/响应共用）。 */
 public final class EvalCaseModels {
 
-    private EvalCaseModels() {
-    }
+    private EvalCaseModels() {}
 
-    /**
-     * 评测集版本冻结用例的完整快照载荷（映射 eval_version_cases.payload_json）。
-     */
+    /** 评测集版本冻结用例的完整快照载荷（映射 eval_version_cases.payload_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -62,19 +57,20 @@ public final class EvalCaseModels {
             @Valid ApprovalPolicy approvalPolicy,
             List<@Valid GraderSpec> graders) {
 
-        public static final EvalCasePayload EMPTY = new EvalCasePayload(
-                null,
-                null,
-                null,
-                null,
-                null,
-                EvalCaseKind.CONVERSATION,
-                null,
-                ContextSetup.EMPTY,
-                List.of(),
-                List.of(),
-                ApprovalPolicy.EMPTY,
-                List.of());
+        public static final EvalCasePayload EMPTY =
+                new EvalCasePayload(
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        EvalCaseKind.CONVERSATION,
+                        null,
+                        ContextSetup.EMPTY,
+                        List.of(),
+                        List.of(),
+                        ApprovalPolicy.EMPTY,
+                        List.of());
 
         public EvalCasePayload(
                 String caseId,
@@ -129,9 +125,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 用例上下文初始化配置（映射 context_setup_json）。
-     */
+    /** 用例上下文初始化配置（映射 context_setup_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -165,9 +159,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 附件引用，反序列化时兼容纯字符串 file_id 与对象 {"file_id": "..."} 两种写法。
-     */
+    /** 附件引用，反序列化时兼容纯字符串 file_id 与对象 {"file_id": "..."} 两种写法。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -179,17 +171,12 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 评测会话初始化记忆条目。
-     */
+    /** 评测会话初始化记忆条目。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record InitialMemory(
-            @NotBlank String content,
-            MemoryScope scope,
-            String category,
-            Boolean pinned) {
+            @NotBlank String content, MemoryScope scope, String category, Boolean pinned) {
 
         public InitialMemory {
             content = normalizeBlank(content);
@@ -200,9 +187,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 用例对话轮次，反序列化时兼容纯字符串简写与对象写法。
-     */
+    /** 用例对话轮次，反序列化时兼容纯字符串简写与对象写法。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -210,7 +195,10 @@ public final class EvalCaseModels {
     public record EvalTurn(
             @Pattern(regexp = "^user$", message = "role must be user") String role,
             @NotBlank String content,
-            @Pattern(regexp = "^on_waiting_for_input$", message = "trigger must be on_waiting_for_input") String trigger) {
+            @Pattern(
+                            regexp = "^on_waiting_for_input$",
+                            message = "trigger must be on_waiting_for_input")
+                    String trigger) {
 
         public EvalTurn {
             String normalizedRole = normalizeBlank(role);
@@ -232,9 +220,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 工具 Mock 拦截规则。
-     */
+    /** 工具 Mock 拦截规则。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -248,9 +234,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 工具 Mock 参数匹配条件（仅允许 args 与 args_regex）。
-     */
+    /** 工具 Mock 参数匹配条件（仅允许 args 与 args_regex）。 */
     @JsonIgnoreProperties(ignoreUnknown = false)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -262,16 +246,11 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 工具 Mock 返回体。
-     */
+    /** 工具 Mock 返回体。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record ToolMockResponse(
-            EvalMockStatus status,
-            String output,
-            String errorCode) {
+    public record ToolMockResponse(EvalMockStatus status, String output, String errorCode) {
 
         public ToolMockResponse {
             status = status != null ? status : EvalMockStatus.SUCCESS;
@@ -284,9 +263,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 评测中断与审批自动响应策略（映射 approval_policy_json）。
-     */
+    /** 评测中断与审批自动响应策略（映射 approval_policy_json）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -296,7 +273,8 @@ public final class EvalCaseModels {
             List<String> inputAnswers,
             List<@Valid ApprovalRule> rules) {
 
-        public static final ApprovalPolicy EMPTY = new ApprovalPolicy(null, null, List.of(), List.of());
+        public static final ApprovalPolicy EMPTY =
+                new ApprovalPolicy(null, null, List.of(), List.of());
 
         public ApprovalPolicy {
             defaultInputAnswer = normalizeBlank(defaultInputAnswer);
@@ -309,16 +287,12 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 针对单个工具的审批策略规则。
-     */
+    /** 针对单个工具的审批策略规则。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ApprovalRule(
-            @NotBlank String toolName,
-            @NotNull EvalApprovalAction action,
-            String comment) {
+            @NotBlank String toolName, @NotNull EvalApprovalAction action, String comment) {
 
         public ApprovalRule {
             toolName = normalizeBlank(toolName);
@@ -326,9 +300,7 @@ public final class EvalCaseModels {
         }
     }
 
-    /**
-     * 评分器定义（支持确定性 rule 与 llm_judge 两类评分器）。
-     */
+    /** 评分器定义（支持确定性 rule 与 llm_judge 两类评分器）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -336,7 +308,8 @@ public final class EvalCaseModels {
     public record GraderSpec(
             EvalGraderType type,
             String name,
-            @DecimalMin(value = "0.0", inclusive = false, message = "weight must be > 0") Double weight,
+            @DecimalMin(value = "0.0", inclusive = false, message = "weight must be > 0")
+                    Double weight,
             EvalGraderRule rule,
             Map<String, Object> params,
             String modelProfileId,
@@ -386,8 +359,11 @@ public final class EvalCaseModels {
         }
 
         public String effectiveName(int index) {
-            return name != null ? name
-                    : (type != null ? type.value() : EvalGraderType.RULE.value()) + "_" + (index + 1);
+            return name != null
+                    ? name
+                    : (type != null ? type.value() : EvalGraderType.RULE.value())
+                            + "_"
+                            + (index + 1);
         }
 
         public double effectiveWeight() {
@@ -402,8 +378,10 @@ public final class EvalCaseModels {
             return params != null ? params : Map.of();
         }
 
-        public static GraderSpec rule(String name, EvalGraderRule rule, Map<String, Object> params) {
-            return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null, null);
+        public static GraderSpec rule(
+                String name, EvalGraderRule rule, Map<String, Object> params) {
+            return new GraderSpec(
+                    EvalGraderType.RULE, name, null, rule, params, null, null, null, null, null);
         }
     }
 
@@ -516,8 +494,7 @@ public final class EvalCaseModels {
                         type = parsedType;
                     }
                 } catch (IllegalArgumentException ex) {
-                    throw ctxt.weirdStringException(
-                            rawType, EvalGraderType.class, ex.getMessage());
+                    throw ctxt.weirdStringException(rawType, EvalGraderType.class, ex.getMessage());
                 }
             }
 
@@ -542,6 +519,7 @@ public final class EvalCaseModels {
             String rubric = readOptionalText(node, "rubric", p);
             String referenceAnswer = readOptionalText(node, "reference_answer", p);
             Double passThreshold = readOptionalDouble(node, "pass_threshold", ctxt);
+            Boolean includeTrajectory = readOptionalBoolean(node, "include_trajectory", ctxt);
             return new GraderSpec(
                     type,
                     name,
@@ -551,7 +529,8 @@ public final class EvalCaseModels {
                     modelProfileId,
                     rubric,
                     referenceAnswer,
-                    passThreshold);
+                    passThreshold,
+                    includeTrajectory);
         }
     }
 
@@ -575,6 +554,15 @@ public final class EvalCaseModels {
             return null;
         }
         return ctxt.readTreeAsValue(value, Double.class);
+    }
+
+    private static Boolean readOptionalBoolean(
+            JsonNode node, String field, DeserializationContext ctxt) throws IOException {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        return ctxt.readTreeAsValue(value, Boolean.class);
     }
 
     @SuppressWarnings("unchecked")

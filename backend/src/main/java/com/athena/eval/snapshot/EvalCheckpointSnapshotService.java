@@ -40,6 +40,12 @@ import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
@@ -51,10 +57,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class EvalCheckpointSnapshotService {
@@ -94,22 +96,32 @@ public class EvalCheckpointSnapshotService {
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
-    public CheckpointPreviewResponse previewCheckpoint(AuthContext actor, CheckpointPreviewRequest req) {
+    public CheckpointPreviewResponse previewCheckpoint(
+            AuthContext actor, CheckpointPreviewRequest req) {
         EvalAuthHelper.requireSuperAdmin(actor);
         if (req == null || isBlank(req.threadId()) || isBlank(req.checkpointId())) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_ref_required");
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_ref_required");
         }
         String ns = req.checkpointNs() == null ? "" : req.checkpointNs().trim();
         boolean applyRedaction = !Boolean.FALSE.equals(req.applyRedaction());
-        SnapshotBundle bundle = collectBundle(req.threadId().trim(), req.checkpointId().trim(), ns, applyRedaction, req.customStatePatch());
+        SnapshotBundle bundle =
+                collectBundle(
+                        req.threadId().trim(),
+                        req.checkpointId().trim(),
+                        ns,
+                        applyRedaction,
+                        req.customStatePatch());
 
-        List<ArtifactPreviewItem> artifactItems = bundle.artifacts().stream()
-                .map(EvalCheckpointSnapshotService::toArtifactPreview)
-                .toList();
-        List<String> subNamespaces = bundle.subgraphSnapshots().stream()
-                .map(SubgraphSnapshotItem::checkpointNs)
-                .filter(s -> s != null && !s.isBlank())
-                .toList();
+        List<ArtifactPreviewItem> artifactItems =
+                bundle.artifacts().stream()
+                        .map(EvalSnapshotPreviewSupport::toArtifactPreview)
+                        .toList();
+        List<String> subNamespaces =
+                bundle.subgraphSnapshots().stream()
+                        .map(SubgraphSnapshotItem::checkpointNs)
+                        .filter(s -> s != null && !s.isBlank())
+                        .toList();
         List<GraderSpec> suggested = buildSuggestedGraders(bundle.checkpoint());
 
         return new CheckpointPreviewResponse(
@@ -127,29 +139,37 @@ public class EvalCheckpointSnapshotService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public CheckpointSnapshotResponse createSnapshot(AuthContext actor, CheckpointSnapshotCreateRequest req) {
+    public CheckpointSnapshotResponse createSnapshot(
+            AuthContext actor, CheckpointSnapshotCreateRequest req) {
         EvalAuthHelper.requireSuperAdmin(actor);
         return createSnapshotInternal(actor.user().id(), req);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public CheckpointSnapshotResponse createSnapshotInternal(String actorId, CheckpointSnapshotCreateRequest req) {
+    public CheckpointSnapshotResponse createSnapshotInternal(
+            String actorId, CheckpointSnapshotCreateRequest req) {
         if (req == null || isBlank(req.threadId()) || isBlank(req.checkpointId())) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_ref_required");
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_ref_required");
         }
         String ns = req.checkpointNs() == null ? "" : req.checkpointNs().trim();
         boolean applyRedaction = !Boolean.FALSE.equals(req.applyRedaction());
-        SnapshotBundle bundle = collectBundle(
-                req.threadId().trim(), req.checkpointId().trim(), ns, applyRedaction, req.customStatePatch());
+        SnapshotBundle bundle =
+                collectBundle(
+                        req.threadId().trim(),
+                        req.checkpointId().trim(),
+                        ns,
+                        applyRedaction,
+                        req.customStatePatch());
         CheckpointEntity ck = bundle.checkpoint();
         Instant now = clock.instant();
 
-        Map<String, Long> channelVersionsMap = ck.getChannelVersions() == null
-                ? Map.of()
-                : new LinkedHashMap<>(ck.getChannelVersions());
-        NextFrontier nextFrontier = ck.getNextFrontier() == null
-                ? NextFrontier.empty()
-                : ck.getNextFrontier();
+        Map<String, Long> channelVersionsMap =
+                ck.getChannelVersions() == null
+                        ? Map.of()
+                        : new LinkedHashMap<>(ck.getChannelVersions());
+        NextFrontier nextFrontier =
+                ck.getNextFrontier() == null ? NextFrontier.empty() : ck.getNextFrontier();
 
         EvalCheckpointSnapshotEntity entity = new EvalCheckpointSnapshotEntity();
         entity.setId(Ids.newId("esnap"));
@@ -176,18 +196,19 @@ public class EvalCheckpointSnapshotService {
         if (!isBlank(req.datasetId())) {
             draftCaseId = createDraftCaseForSnapshot(entity, req, bundle, now);
         }
-        return toResponse(entity, draftCaseId);
+        return EvalSnapshotPreviewSupport.toResponse(entity, draftCaseId);
     }
 
     public CheckpointSnapshotResponse getSnapshot(AuthContext actor, String snapshotId) {
         EvalAuthHelper.requireSuperAdmin(actor);
         EvalCheckpointSnapshotEntity entity = requireSnapshot(snapshotId);
-        return toResponse(entity, null);
+        return EvalSnapshotPreviewSupport.toResponse(entity, null);
     }
 
     public EvalCheckpointSnapshotEntity requireSnapshot(String snapshotId) {
         if (isBlank(snapshotId)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_snapshot_id_required");
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_snapshot_id_required");
         }
         EvalCheckpointSnapshotEntity entity = snapshotMapper.selectById(snapshotId.trim());
         if (entity == null) {
@@ -204,10 +225,16 @@ public class EvalCheckpointSnapshotService {
         EvalCaseDraftEntity draft = new EvalCaseDraftEntity();
         draft.setId(Ids.newId("ecd"));
         draft.setDatasetId(req.datasetId().trim());
-        draft.setCaseKey(isBlank(req.caseKey()) ? "ckpt_" + snapshot.getId() : req.caseKey().trim());
-        draft.setTitle(isBlank(req.title())
-                ? "Checkpoint S" + snapshot.getSuperstep() + " (" + snapshot.getSourceCheckpointId() + ")"
-                : req.title().trim());
+        draft.setCaseKey(
+                isBlank(req.caseKey()) ? "ckpt_" + snapshot.getId() : req.caseKey().trim());
+        draft.setTitle(
+                isBlank(req.title())
+                        ? "Checkpoint S"
+                                + snapshot.getSuperstep()
+                                + " ("
+                                + snapshot.getSourceCheckpointId()
+                                + ")"
+                        : req.title().trim());
         draft.setCategory(isBlank(req.category()) ? "checkpoint_fork" : req.category().trim());
         draft.setSeverity(req.severity() == null ? EvalCaseSeverity.NORMAL : req.severity());
         draft.setEnabled(true);
@@ -218,9 +245,10 @@ public class EvalCheckpointSnapshotService {
         draft.setTurns(List.of());
         draft.setToolMocks(List.of());
         draft.setApprovalPolicy(ApprovalPolicy.EMPTY);
-        draft.setGraders(req.graders() != null && !req.graders().isEmpty()
-                ? req.graders()
-                : buildSuggestedGraders(bundle.checkpoint()));
+        draft.setGraders(
+                req.graders() != null && !req.graders().isEmpty()
+                        ? req.graders()
+                        : buildSuggestedGraders(bundle.checkpoint()));
         draft.setSortOrder(0);
         draft.setCreatedAt(now);
         draft.setUpdatedAt(now);
@@ -238,28 +266,42 @@ public class EvalCheckpointSnapshotService {
         if (ck == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "checkpoint_not_found");
         }
-        if (ck.getStatus() != CheckpointStatus.COMMITTED && ck.getStatus() != CheckpointStatus.INTERRUPTED) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_status_invalid");
+        if (ck.getStatus() != CheckpointStatus.COMMITTED
+                && ck.getStatus() != CheckpointStatus.INTERRUPTED) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_status_invalid");
         }
 
         List<RedactionHit> rawHits = new ArrayList<>();
         Map<String, Object> decodedChannels = new LinkedHashMap<>();
         Map<String, Object> blobsBundle = new LinkedHashMap<>();
 
-        loadCheckpointBlobs(ck, threadId, ns, applyRedaction, rawHits, decodedChannels, blobsBundle);
-        applyCustomStatePatch(customStatePatch, applyRedaction, rawHits, decodedChannels, blobsBundle);
+        loadCheckpointBlobs(
+                ck, threadId, ns, applyRedaction, rawHits, decodedChannels, blobsBundle);
+        applyCustomStatePatch(
+                customStatePatch, applyRedaction, rawHits, decodedChannels, blobsBundle);
 
         Map<String, Object> sourceMeta = ck.getMetadata() == null ? Map.of() : ck.getMetadata();
-        Map<String, Object> redactedMetadata = applyRedaction
-                ? castMap(EvalPiiRedactor.redactObject(sourceMeta, rawHits))
-                : new LinkedHashMap<>(sourceMeta);
+        Map<String, Object> redactedMetadata =
+                applyRedaction
+                        ? castMap(EvalPiiRedactor.redactObject(sourceMeta, rawHits))
+                        : new LinkedHashMap<>(sourceMeta);
 
-        List<SnapshotArtifactItem> artifacts = collectArtifacts(threadId, decodedChannels, applyRedaction, rawHits);
-        List<SubgraphSnapshotItem> subgraphSnapshots = collectSubgraphSnapshots(threadId, ns, applyRedaction, rawHits);
+        List<SnapshotArtifactItem> artifacts =
+                collectArtifacts(threadId, decodedChannels, applyRedaction, rawHits);
+        List<SubgraphSnapshotItem> subgraphSnapshots =
+                collectSubgraphSnapshots(threadId, ns, applyRedaction, rawHits);
         @SuppressWarnings("unchecked")
         List<RedactionHit> mergedHits = EvalPiiRedactor.mergeHits(rawHits);
 
-        return new SnapshotBundle(ck, decodedChannels, blobsBundle, redactedMetadata, artifacts, subgraphSnapshots, mergedHits);
+        return new SnapshotBundle(
+                ck,
+                decodedChannels,
+                blobsBundle,
+                redactedMetadata,
+                artifacts,
+                subgraphSnapshots,
+                mergedHits);
     }
 
     private void loadCheckpointBlobs(
@@ -270,18 +312,27 @@ public class EvalCheckpointSnapshotService {
             List<RedactionHit> rawHits,
             Map<String, Object> decodedChannels,
             Map<String, Object> blobsBundle) {
-        Map<String, Long> channelVersions = ck.getChannelVersions() == null ? Map.of() : ck.getChannelVersions();
+        Map<String, Long> channelVersions =
+                ck.getChannelVersions() == null ? Map.of() : ck.getChannelVersions();
         if (channelVersions.isEmpty()) {
             return;
         }
-        List<BlobKey> keys = channelVersions.entrySet().stream()
-                .map(e -> new BlobKey(e.getKey(), e.getValue()))
-                .toList();
+        List<BlobKey> keys =
+                channelVersions.entrySet().stream()
+                        .map(e -> new BlobKey(e.getKey(), e.getValue()))
+                        .toList();
         for (CheckpointBlobEntity blob : checkpointBlobMapper.selectByKeys(threadId, ns, keys)) {
             Object decoded = decodeBlob(blob);
-            Object processed = applyRedaction ? EvalPiiRedactor.redactObject(decoded, rawHits) : decoded;
+            Object processed =
+                    applyRedaction ? EvalPiiRedactor.redactObject(decoded, rawHits) : decoded;
             decodedChannels.put(blob.getChannelName(), processed);
-            blobsBundle.put(blob.getChannelName(), buildBlobMeta(blob.getVersion(), blob.getCodec(), blob.getSchemaVersion(), processed));
+            blobsBundle.put(
+                    blob.getChannelName(),
+                    buildBlobMeta(
+                            blob.getVersion(),
+                            blob.getCodec(),
+                            blob.getSchemaVersion(),
+                            processed));
         }
     }
 
@@ -295,15 +346,17 @@ public class EvalCheckpointSnapshotService {
             return;
         }
         for (Map.Entry<String, Object> entry : customStatePatch.entrySet()) {
-            Object processed = applyRedaction
-                    ? EvalPiiRedactor.redactObject(entry.getValue(), rawHits)
-                    : entry.getValue();
+            Object processed =
+                    applyRedaction
+                            ? EvalPiiRedactor.redactObject(entry.getValue(), rawHits)
+                            : entry.getValue();
             decodedChannels.put(entry.getKey(), processed);
             blobsBundle.put(entry.getKey(), buildBlobMeta(1L, "json", 1, processed));
         }
     }
 
-    private static Map<String, Object> buildBlobMeta(Long version, String codec, Integer schemaVersion, Object value) {
+    private static Map<String, Object> buildBlobMeta(
+            Long version, String codec, Integer schemaVersion, Object value) {
         Map<String, Object> blobMeta = new LinkedHashMap<>();
         blobMeta.put("version", version == null ? 1L : version);
         blobMeta.put("codec", codec == null ? "json" : codec);
@@ -333,7 +386,10 @@ public class EvalCheckpointSnapshotService {
             if (entity == null || !threadId.equals(entity.getThreadId())) {
                 continue;
             }
-            String text = graphArtifactStore.readText(threadId, artifactId).orElse(entity.getInlineText());
+            String text =
+                    graphArtifactStore
+                            .readText(threadId, artifactId)
+                            .orElse(entity.getInlineText());
             if (text == null) {
                 text = "";
             }
@@ -342,23 +398,22 @@ public class EvalCheckpointSnapshotService {
                 text = res.redactedText();
                 rawHits.addAll(res.hits());
             }
-            result.add(new SnapshotArtifactItem(
-                    entity.getId(),
-                    entity.getMimeType() == null ? "text/plain" : entity.getMimeType(),
-                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
-                    entity.getContentSha256() == null ? "" : entity.getContentSha256(),
-                    text));
+            result.add(
+                    new SnapshotArtifactItem(
+                            entity.getId(),
+                            entity.getMimeType() == null ? "text/plain" : entity.getMimeType(),
+                            text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
+                            entity.getContentSha256() == null ? "" : entity.getContentSha256(),
+                            text));
         }
         return result;
     }
 
     private List<SubgraphSnapshotItem> collectSubgraphSnapshots(
-            String threadId,
-            String rootNs,
-            boolean applyRedaction,
-            List<RedactionHit> rawHits) {
+            String threadId, String rootNs, boolean applyRedaction, List<RedactionHit> rawHits) {
         String prefix = rootNs.isEmpty() ? "_%" : rootNs + "|%";
-        List<CheckpointEntity> subCheckpoints = checkpointMapper.listByNamespacePrefix(threadId, prefix);
+        List<CheckpointEntity> subCheckpoints =
+                checkpointMapper.listByNamespacePrefix(threadId, prefix);
         if (subCheckpoints.isEmpty()) {
             return List.of();
         }
@@ -372,22 +427,28 @@ public class EvalCheckpointSnapshotService {
         for (CheckpointEntity sub : latestByNs.values()) {
             Map<String, Object> subBlobs = new LinkedHashMap<>();
             if (sub.getChannelVersions() != null && !sub.getChannelVersions().isEmpty()) {
-                List<BlobKey> keys = sub.getChannelVersions().entrySet().stream()
-                        .map(e -> new BlobKey(e.getKey(), e.getValue()))
-                        .toList();
-                for (CheckpointBlobEntity blob : checkpointBlobMapper.selectByKeys(threadId, sub.getCheckpointNs(), keys)) {
+                List<BlobKey> keys =
+                        sub.getChannelVersions().entrySet().stream()
+                                .map(e -> new BlobKey(e.getKey(), e.getValue()))
+                                .toList();
+                for (CheckpointBlobEntity blob :
+                        checkpointBlobMapper.selectByKeys(threadId, sub.getCheckpointNs(), keys)) {
                     Object decoded = decodeBlob(blob);
-                    Object processed = applyRedaction ? EvalPiiRedactor.redactObject(decoded, rawHits) : decoded;
+                    Object processed =
+                            applyRedaction
+                                    ? EvalPiiRedactor.redactObject(decoded, rawHits)
+                                    : decoded;
                     subBlobs.put(blob.getChannelName(), processed);
                 }
             }
-            snapshots.add(new SubgraphSnapshotItem(
-                    sub.getCheckpointNs(),
-                    sub.getCheckpointId(),
-                    sub.getGraphVersionId(),
-                    sub.getSuperstep(),
-                    sub.getStatus() == null ? null : sub.getStatus().value(),
-                    subBlobs));
+            snapshots.add(
+                    new SubgraphSnapshotItem(
+                            sub.getCheckpointNs(),
+                            sub.getCheckpointId(),
+                            sub.getGraphVersionId(),
+                            sub.getSuperstep(),
+                            sub.getStatus() == null ? null : sub.getStatus().value(),
+                            subBlobs));
         }
         return snapshots;
     }
@@ -396,57 +457,66 @@ public class EvalCheckpointSnapshotService {
         List<GraderSpec> specs = new ArrayList<>();
         if (ck.getRunId() != null) {
             List<RunStepMetricEntity> metrics = stepMetricMapper.listByRunId(ck.getRunId());
-            List<String> subsequentNodes = metrics.stream()
-                    .filter(m -> m.getSuperstep() >= ck.getSuperstep())
-                    .map(RunStepMetricEntity::getNodeId)
-                    .distinct()
-                    .toList();
+            List<String> subsequentNodes =
+                    metrics.stream()
+                            .filter(m -> m.getSuperstep() >= ck.getSuperstep())
+                            .map(RunStepMetricEntity::getNodeId)
+                            .distinct()
+                            .toList();
             if (!subsequentNodes.isEmpty()) {
-                specs.add(new GraderSpec(
-                        EvalGraderType.RULE,
-                        "suggested_visited_nodes",
-                        1.0,
-                        EvalGraderRule.NODE_VISITED,
-                        Map.of("nodes", subsequentNodes, "match_mode", "ALL"),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null));
+                specs.add(
+                        new GraderSpec(
+                                EvalGraderType.RULE,
+                                "suggested_visited_nodes",
+                                1.0,
+                                EvalGraderRule.NODE_VISITED,
+                                Map.of("nodes", subsequentNodes, "match_mode", "ALL"),
+                                null,
+                                null,
+                                null,
+                                null,
+                                null));
             }
             int maxSupersteps = Math.max(4, ck.getSuperstep() + 6);
-            specs.add(new GraderSpec(
-                    EvalGraderType.RULE,
-                    "suggested_max_supersteps",
-                    0.5,
-                    EvalGraderRule.MAX_SUPERSTEPS,
-                    Map.of("max_supersteps", maxSupersteps),
-                    null,
-                    null,
-                    null,
-                    null,
-                    null));
+            specs.add(
+                    new GraderSpec(
+                            EvalGraderType.RULE,
+                            "suggested_max_supersteps",
+                            0.5,
+                            EvalGraderRule.MAX_SUPERSTEPS,
+                            Map.of("max_supersteps", maxSupersteps),
+                            null,
+                            null,
+                            null,
+                            null,
+                            null));
         }
-        List<ToolCallAuditEntity> audits = ck.getRunId() == null ? List.of() : toolCallAuditMapper.listByRunId(ck.getRunId());
+        List<ToolCallAuditEntity> audits =
+                ck.getRunId() == null ? List.of() : toolCallAuditMapper.listByRunId(ck.getRunId());
         if (audits != null && !audits.isEmpty()) {
-            List<String> toolNames = audits.stream()
-                    .map(a -> a.getFunctionName() != null ? a.getFunctionName() : a.getToolId())
-                    .filter(s -> s != null && !s.isBlank())
-                    .distinct()
-                    .limit(5)
-                    .toList();
-            if (!toolNames.isEmpty()) {
-                specs.add(new GraderSpec(
-                        EvalGraderType.RULE,
-                        "suggested_tool_called",
-                        1.0,
-                        EvalGraderRule.TOOL_CALLED,
-                        Map.of("tools", toolNames),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null));
+            List<String> toolNames =
+                    audits.stream()
+                            .map(a ->
+                                    a.getFunctionName() != null
+                                            ? a.getFunctionName()
+                                            : a.getToolId())
+                            .filter(s -> s != null && !s.isBlank())
+                            .distinct()
+                            .limit(5)
+                            .toList();
+            for (int i = 0; i < toolNames.size(); i++) {
+                specs.add(
+                        new GraderSpec(
+                                EvalGraderType.RULE,
+                                "suggested_tool_called_" + (i + 1),
+                                1.0,
+                                EvalGraderRule.TOOL_CALLED,
+                                Map.of("tool_name", toolNames.get(i), "min_calls", 1),
+                                null,
+                                null,
+                                null,
+                                null,
+                                null));
             }
         }
         return specs;
@@ -459,7 +529,11 @@ public class EvalCheckpointSnapshotService {
         try {
             return objectMapper.readValue(blob.getPayloadBytes(), Object.class);
         } catch (IOException e) {
-            return Map.of("codec", blob.getCodec() == null ? "binary" : blob.getCodec(), "byte_size", blob.getPayloadBytes().length);
+            return Map.of(
+                    "codec",
+                    blob.getCodec() == null ? "binary" : blob.getCodec(),
+                    "byte_size",
+                    blob.getPayloadBytes().length);
         }
     }
 
@@ -469,50 +543,6 @@ public class EvalCheckpointSnapshotService {
             return new LinkedHashMap<>((Map<String, Object>) m);
         }
         return new LinkedHashMap<>();
-    }
-
-    private static ArtifactPreviewItem toArtifactPreview(SnapshotArtifactItem raw) {
-        String id = raw.id() == null ? "" : raw.id();
-        String mimeType = raw.mimeType() == null ? "text/plain" : raw.mimeType();
-        String sha256 = raw.sha256() == null ? "" : raw.sha256();
-        return new ArtifactPreviewItem(id, mimeType, raw.byteSize(), sha256);
-    }
-
-    private static CheckpointSnapshotResponse toResponse(EvalCheckpointSnapshotEntity e, String draftCaseId) {
-        List<String> channelKeys = e.getBlobsBundle() == null ? List.of() : new ArrayList<>(e.getBlobsBundle().keySet());
-        List<ArtifactPreviewItem> artifacts = e.getArtifactsBundle() == null
-                ? List.of()
-                : e.getArtifactsBundle().stream().map(EvalCheckpointSnapshotService::toArtifactPreview).toList();
-        List<String> subNamespaces = e.getSubgraphSnapshots() == null
-                ? List.of()
-                : e.getSubgraphSnapshots().stream()
-                        .map(SubgraphSnapshotItem::checkpointNs)
-                        .filter(s -> s != null && !s.isBlank())
-                        .toList();
-        return new CheckpointSnapshotResponse(
-                e.getId(),
-                e.getSourceThreadId(),
-                e.getSourceRunId(),
-                e.getSourceCheckpointId(),
-                e.getSourceCheckpointNs(),
-                e.getSourceGraphVersionId(),
-                e.getEntryNodeId(),
-                e.getSuperstep() == null ? 0 : e.getSuperstep(),
-                Boolean.TRUE.equals(e.getRedactionApplied()),
-                e.getRedactionSummary() == null
-                        ? List.of()
-                        : e.getRedactionSummary().stream()
-                                .map(h -> Map.<String, Object>of(
-                                        "type", h.type() == null ? "" : h.type(),
-                                        "placeholder", h.placeholder() == null ? "" : h.placeholder(),
-                                        "count", h.count()))
-                                .toList(),
-                channelKeys,
-                artifacts,
-                subNamespaces,
-                draftCaseId,
-                e.getCreatedBy(),
-                e.getCreatedAt());
     }
 
     private static boolean isBlank(String s) {
@@ -526,6 +556,5 @@ public class EvalCheckpointSnapshotService {
             Map<String, Object> redactedMetadata,
             List<SnapshotArtifactItem> artifacts,
             List<SubgraphSnapshotItem> subgraphSnapshots,
-            List<RedactionHit> redactionHits) {
-    }
+            List<RedactionHit> redactionHits) {}
 }

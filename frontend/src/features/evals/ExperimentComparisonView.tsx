@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Badge, Button } from "../../shared/ui";
+import { ADMIN_SECTION_CLASS, Badge, Button } from "../../shared/ui";
 import { getEvalExperimentReport } from "./api";
 import { BranchTrajectoryDiffDrawer } from "./BranchTrajectoryDiffDrawer";
 import { formatPercent } from "./model";
@@ -35,8 +35,9 @@ export function ExperimentComparisonView({
     filter === "all" ? cases : cases.filter((c) => c.outcome_kind === filter);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+    <section className={ADMIN_SECTION_CLASS}>
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between">
         <div>
           <Button onClick={onBack} size="sm" variant="ghost">
             ← 返回实验列表
@@ -223,6 +224,7 @@ export function ExperimentComparisonView({
         }}
         open={Boolean(diffCaseKey)}
       />
-    </div>
+      </div>
+    </section>
   );
 }

@@ -107,6 +107,8 @@ class ApplicationConfigBindingTest {
         assertEquals("employee_no", security.identityBoundParams().get("operator_no"));
         assertEquals(1500L, eval.pollIntervalMs());
         assertEquals(30000L, eval.reclaimIntervalMs());
+        assertEquals(60, eval.trialLeaseSeconds());
+        assertEquals(10000L, eval.leaseRenewIntervalMs());
         assertEquals("INFO", env.getProperty("logging.level.com.athena"));
     }
 

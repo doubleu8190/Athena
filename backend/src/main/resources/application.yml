@@ -173,6 +173,8 @@ athena:
     reclaim-interval-ms: ${ATHENA_EVAL_RECLAIM_INTERVAL_MS:30000}
     default-trial-timeout-seconds: ${ATHENA_EVAL_DEFAULT_TRIAL_TIMEOUT_SECONDS:120}
     default-tool-execution-mode: ${ATHENA_EVAL_DEFAULT_TOOL_EXECUTION_MODE:MOCK_EXTERNAL}
+    trial-lease-seconds: ${ATHENA_EVAL_TRIAL_LEASE_SECONDS:60}
+    lease-renew-interval-ms: ${ATHENA_EVAL_LEASE_RENEW_INTERVAL_MS:10000}
   tool:
     retry:
       max-retries: ${ATHENA_TOOL_RETRY_MAX_RETRIES:2}

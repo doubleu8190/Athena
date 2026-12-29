@@ -28,6 +28,7 @@ interface DraftChatState {
   pendingUploads: PendingSessionUpload[];
   projectId: string | null;
   selectedSkillIds: string[];
+  selectedWorkflowVersionId: string | null;
 }
 
 interface DraftChatEntry extends DraftChatState {
@@ -66,11 +67,13 @@ interface DraftInputContextValue {
   modelProfileId: string | null;
   pendingUploads: PendingSessionUpload[];
   selectedSkillIds: string[];
+  selectedWorkflowVersionId: string | null;
   setDraft: (draft: string) => void;
   setKnowledgeBaseIds: (knowledgeBaseIds: string[] | null) => void;
   setModelProfileId: (modelProfileId: string | null) => void;
   setPendingUploads: (uploads: PendingSessionUpload[]) => void;
   setSelectedSkillIds: (skillIds: string[]) => void;
+  setSelectedWorkflowVersionId: (workflowVersionId: string | null) => void;
 }
 
 interface DraftHandoffContextValue {
@@ -121,6 +124,7 @@ function createEntry(requestedProjectId: string | null): DraftChatEntry {
     projectContext: requestedProjectId ? "pending" : "ready",
     projectId: null,
     selectedSkillIds: [],
+    selectedWorkflowVersionId: null,
   };
 }
 
@@ -401,6 +405,31 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
     });
   }, []);
 
+  const setSelectedWorkflowVersionId = useCallback(
+    (selectedWorkflowVersionId: string | null) => {
+      setStore((current) => {
+        if (!current.activeKey) {
+          return current;
+        }
+        const entry = current.entries[current.activeKey];
+        if (!entry) {
+          return current;
+        }
+        return {
+          ...current,
+          entries: {
+            ...current.entries,
+            [current.activeKey]: {
+              ...entry,
+              selectedWorkflowVersionId,
+            },
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const setSessionHandoff = useCallback(
     (sessionId: string, handoff: SessionSubmissionHandoff) => {
       const store = sessionHandoffsRef.current;
@@ -437,6 +466,7 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
     pendingUploads,
     projectId,
     selectedSkillIds,
+    selectedWorkflowVersionId,
   } = activeEntry;
   const projectValue = useMemo<DraftProjectContextValue>(
     () => ({
@@ -454,11 +484,13 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
       modelProfileId,
       pendingUploads,
       selectedSkillIds,
+      selectedWorkflowVersionId,
       setDraft,
       setKnowledgeBaseIds,
       setModelProfileId,
       setPendingUploads,
       setSelectedSkillIds,
+      setSelectedWorkflowVersionId,
     }),
     [
       draft,
@@ -466,11 +498,13 @@ export function DraftChatProvider({ children }: PropsWithChildren) {
       modelProfileId,
       pendingUploads,
       selectedSkillIds,
+      selectedWorkflowVersionId,
       setDraft,
       setKnowledgeBaseIds,
       setModelProfileId,
       setPendingUploads,
       setSelectedSkillIds,
+      setSelectedWorkflowVersionId,
     ],
   );
   const handoffValue = useMemo<DraftHandoffContextValue>(

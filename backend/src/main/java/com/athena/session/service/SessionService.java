@@ -3,7 +3,9 @@ package com.athena.session.service;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.common.session.SessionThreadQueryPort;
+import com.athena.common.session.SessionThreadQueryPort.InitializeWorkflowThreadCommand;
 import com.athena.common.session.SessionThreadQueryPort.SessionThreadRef;
+import com.athena.common.session.SessionThreadQueryPort.SessionWorkflowRef;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
@@ -11,6 +13,7 @@ import com.athena.session.model.SessionModels.SessionCreateRequest;
 import com.athena.session.model.SessionModels.SessionListResponse;
 import com.athena.session.model.SessionModels.SessionResponse;
 import com.athena.session.model.SessionModels.SessionUpdateRequest;
+import com.athena.session.model.SessionModels.SessionWorkflowSummary;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,6 +79,22 @@ public class SessionService {
         entity.setDeletedAt(null);
         entity.setOrigin(SessionOrigin.USER);
         sessionMapper.insert(entity);
+        String graphVersionId = request != null && request.graphVersionId() != null
+                && !request.graphVersionId().isBlank()
+                ? request.graphVersionId().trim()
+                : null;
+        if (graphVersionId != null) {
+            if (threadQueryPort == null) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_workflow_version");
+            }
+            SessionThreadRef thread = threadQueryPort.initializeWorkflowThread(
+                    new InitializeWorkflowThreadCommand(entity.getId(), owner, graphVersionId, now));
+            return SessionResponse.fromEntity(
+                    entity,
+                    thread.threadId(),
+                    thread.activeBranchId(),
+                    toWorkflowSummary(thread.workflow()));
+        }
         return SessionResponse.fromEntity(entity);
     }
 
@@ -93,16 +113,31 @@ public class SessionService {
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
+        return toSessionResponseWithThread(entity);
+    }
+
+    private SessionResponse toSessionResponseWithThread(SessionEntity entity) {
         String threadId = null;
         String activeBranchId = null;
+        SessionWorkflowSummary workflow = null;
         if (threadQueryPort != null) {
-            SessionThreadRef thread = threadQueryPort.findBySessionId(sid).orElse(null);
+            SessionThreadRef thread = threadQueryPort.findBySessionId(entity.getId()).orElse(null);
             if (thread != null) {
                 threadId = thread.threadId();
                 activeBranchId = thread.activeBranchId();
+                workflow = toWorkflowSummary(thread.workflow());
             }
         }
-        return SessionResponse.fromEntity(entity, threadId, activeBranchId);
+        return SessionResponse.fromEntity(entity, threadId, activeBranchId, workflow);
+    }
+
+    @Nullable
+    private static SessionWorkflowSummary toWorkflowSummary(@Nullable SessionWorkflowRef ref) {
+        if (ref == null) {
+            return null;
+        }
+        return new SessionWorkflowSummary(
+                ref.graphId(), ref.graphVersionId(), ref.slug(), ref.name());
     }
 
     /**
@@ -176,7 +211,7 @@ public class SessionService {
         boolean titleChanged = updateTitle && !Objects.equals(normalizedTitle, existing.getTitle());
         boolean projectChanged = updateProject && !Objects.equals(normalizedProjectId, existing.getProjectId());
         if (!titleChanged && !projectChanged) {
-            return SessionResponse.fromEntity(existing);
+            return toSessionResponseWithThread(existing);
         }
 
         if (projectChanged) {
@@ -202,7 +237,7 @@ public class SessionService {
             updateWrapper.set(SessionEntity::getProjectId, normalizedProjectId);
         }
         sessionMapper.update(null, updateWrapper);
-        return SessionResponse.fromEntity(existing);
+        return toSessionResponseWithThread(existing);
     }
 
     /**

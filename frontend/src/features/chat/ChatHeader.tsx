@@ -8,6 +8,7 @@ import {
   Paperclip,
   Pencil,
   Trash2,
+  Workflow,
   X,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -295,6 +296,21 @@ export const ChatHeader = memo(function ChatHeader({
               </button>
             </h1>
           )}
+
+          {session?.workflow ? (
+            <Tooltip
+              content={`当前工作流：${session.workflow.name}（创建会话时绑定，会话内不可切换）`}
+            >
+              <span
+                aria-label={`当前工作流：${session.workflow.name}`}
+                className="inline-flex h-6 max-w-[180px] shrink-0 items-center gap-1 rounded-full border border-brand-border bg-brand-subtle px-2.5 text-xs font-medium text-brand"
+                data-workflow-badge="true"
+              >
+                <Workflow aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <span className="truncate">{session.workflow.name}</span>
+              </span>
+            </Tooltip>
+          ) : null}
 
           {session && projectName ? (
             hasActiveRun ? (

@@ -95,6 +95,10 @@ const SUPPORTED_RUN_STREAM_EVENTS = new Set([
   "run_cancelled",
   "run_waiting_for_user_action",
   "superstep_completed",
+  "node_started",
+  "node_completed",
+  "node_interrupted",
+  "node_failed",
   "tool_started",
   "tool_completed",
   "interrupt_raised",
@@ -131,6 +135,35 @@ const GRAPH_RECONCILE_EVENTS = new Set([
   "interrupt_raised",
   "interrupt_resolved",
 ]);
+
+const WORKFLOW_NODE_EVENTS = new Set<
+  "node_started" | "node_completed" | "node_interrupted" | "node_failed"
+>([
+  "node_started",
+  "node_completed",
+  "node_interrupted",
+  "node_failed",
+]);
+
+export function appendStreamCursorParam(
+  url: string,
+  cursor: string | null | undefined,
+): string {
+  if (!cursor || !cursor.trim()) {
+    return url;
+  }
+  const hashIndex = url.indexOf("#");
+  const baseWithQuery = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+  const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
+  const queryIndex = baseWithQuery.indexOf("?");
+  const base = queryIndex >= 0 ? baseWithQuery.slice(0, queryIndex) : baseWithQuery;
+  const params = new URLSearchParams(
+    queryIndex >= 0 ? baseWithQuery.slice(queryIndex + 1) : "",
+  );
+  params.set("after_cursor", cursor.trim());
+  const query = params.toString();
+  return `${base}${query ? `?${query}` : ""}${hash}`;
+}
 
 export const REASONING_FLUSH_INTERVAL_MS = 80;
 
@@ -339,6 +372,14 @@ export function useRunStream({
   const pendingCursorRef = useRef<string | null>(null);
   const inBootstrapRef = useRef(false);
   const lastAppliedDeltaSeqRef = useRef(0);
+  const lastConfirmedEventIdRef = useRef<{ runId: string | null; id: string | null }>({
+    id: null,
+    runId: null,
+  });
+  const handledWaitingEpochRef = useRef<{ runId: string | null; epoch: number | null }>({
+    epoch: null,
+    runId: null,
+  });
   const savedReasoningRoundsRef = useRef<Set<number>>(new Set());
   const textFlushHandleRef = useRef<{
     id: number;
@@ -599,6 +640,8 @@ export function useRunStream({
     }
     if (executionEpochRef.current.runId !== runId) {
       executionEpochRef.current = { runId, epoch: null };
+      lastConfirmedEventIdRef.current = { runId, id: null };
+      handledWaitingEpochRef.current = { runId, epoch: null };
       clearLiveReasoning(sessionId, runId);
     }
     activeRunIdRef.current = runId;
@@ -608,6 +651,22 @@ export function useRunStream({
     let snapshotReceived = false;
     let terminalEventSeen = false;
     let connection: EventStreamConnection | null = null;
+    const confirmCursor = (eventId: string | null | undefined) => {
+      if (eventId === null) {
+        lastConfirmedEventIdRef.current = { runId, id: null };
+        connection?.confirmEventId(null);
+        return;
+      }
+      if (eventId && eventId.trim()) {
+        lastConfirmedEventIdRef.current = { runId, id: eventId };
+        connection?.confirmEventId(eventId);
+      }
+    };
+    const effectiveStreamUrl =
+      lastConfirmedEventIdRef.current.runId === runId &&
+      lastConfirmedEventIdRef.current.id
+        ? appendStreamCursorParam(streamUrl, lastConfirmedEventIdRef.current.id)
+        : streamUrl;
 
     let reasoningEpoch = executionEpochRef.current.epoch;
     const pendingReasoning = new Map<number, string>();
@@ -664,6 +723,9 @@ export function useRunStream({
         epoch >= 0
       ) {
         const currentEpoch = executionEpochRef.current.epoch;
+        if (currentEpoch !== null && epoch < currentEpoch) {
+          return;
+        }
         if (currentEpoch === null) {
           executionEpochRef.current = { runId, epoch };
           reasoningEpoch = epoch;
@@ -689,6 +751,7 @@ export function useRunStream({
           typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
             ? epoch
             : (executionEpochRef.current.epoch ?? 1);
+        confirmCursor(message.id);
         flushPendingText();
         clearPendingReasoning();
         clearLiveReasoning(sessionId, runId);
@@ -706,6 +769,16 @@ export function useRunStream({
           typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0
             ? epoch
             : (executionEpochRef.current.epoch ?? 1);
+        if (
+          handledWaitingEpochRef.current.runId === runId &&
+          handledWaitingEpochRef.current.epoch !== null &&
+          effectiveEpoch <= handledWaitingEpochRef.current.epoch
+        ) {
+          confirmCursor(message.id);
+          return;
+        }
+        handledWaitingEpochRef.current = { runId, epoch: effectiveEpoch };
+        confirmCursor(message.id);
         flushPendingText();
         const syntheticSnapshot = buildSyntheticGraphSnapshot("waiting_for_user_action");
         dispatch({ epoch: effectiveEpoch, payload: syntheticSnapshot, type: "snapshot" });
@@ -716,10 +789,41 @@ export function useRunStream({
         reconcileRef.current?.({ forceMessages: true });
         return;
       }
+      if (
+        WORKFLOW_NODE_EVENTS.has(
+          message.event as
+            | "node_started"
+            | "node_completed"
+            | "node_interrupted"
+            | "node_failed",
+        ) &&
+        data.run_id === runId &&
+        typeof data.node_id === "string" &&
+        data.node_id.trim().length > 0
+      ) {
+        const payloadObj = isRecord(data.payload) ? data.payload : {};
+        dispatch({
+          durationMs:
+            typeof payloadObj.duration_ms === "number"
+              ? payloadObj.duration_ms
+              : undefined,
+          errorCode:
+            typeof payloadObj.error_code === "string"
+              ? payloadObj.error_code
+              : undefined,
+          eventType: message.event as
+            | "node_started"
+            | "node_completed"
+            | "node_interrupted"
+            | "node_failed",
+          nodeId: data.node_id.trim(),
+          type: "workflow_node_event",
+        });
+        confirmCursor(message.id);
+        return;
+      }
       if (GRAPH_RECONCILE_EVENTS.has(message.event) && data.run_id === runId) {
-        if (message.id) {
-          connection?.confirmEventId(message.id);
-        }
+        confirmCursor(message.id);
         reconcileRef.current?.({
           forceMessages: message.event === "superstep_completed",
         });
@@ -855,7 +959,7 @@ export function useRunStream({
               snapshot.status !== "waiting_for_user_action" &&
               snapshot.cache_complete !== false;
             lastAppliedDeltaSeqRef.current = 0;
-            connection?.confirmEventId(null);
+            confirmCursor(null);
             if (epochChanged || !isTerminal) {
               discardPendingText();
             }
@@ -896,7 +1000,7 @@ export function useRunStream({
       }
       if (outcome.kind === "run_event") {
         if (!inBootstrapRef.current && message.id) {
-          connection?.confirmEventId(message.id);
+          confirmCursor(message.id);
         }
         if (
           outcome.eventRunId === runId &&
@@ -939,7 +1043,7 @@ export function useRunStream({
     };
 
     try {
-      connection = streamConnector(streamUrl, {
+      connection = streamConnector(effectiveStreamUrl, {
         fetch: customFetch,
         manualLastEventId: true,
         onError: (errorInfo) => {

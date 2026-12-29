@@ -67,6 +67,7 @@ const EMPTY_MESSAGE_PAGES: ConversationMessagePage[] = [];
 const EMPTY_MESSAGES: ConversationMessage[] = [];
 const EMPTY_RUN_STREAM_MESSAGES: RunStreamMessage[] = [];
 const EMPTY_RUN_EVENTS: RunEvent[] = [];
+const EMPTY_WORKFLOW_NODE_STEPS: import("./ExecutionProgressAccordion").WorkflowNodeStep[] = [];
 const EMPTY_SUBAGENT_TASKS: SubagentTaskSummary[] = [];
 const EMPTY_PENDING_SUBAGENT_INPUTS: PendingSubagentInput[] = [];
 const EMPTY_PENDING_SUBAGENT_APPROVALS: PendingSubagentApproval[] = [];
@@ -668,6 +669,9 @@ export function useSessionChatController({
   const streamEvents = streamMatchesRun
     ? stream.state.events
     : EMPTY_RUN_EVENTS;
+  const streamWorkflowNodeSteps = streamMatchesRun
+    ? stream.state.workflowNodeSteps
+    : EMPTY_WORKFLOW_NODE_STEPS;
   const streamMessages = streamMatchesRun
     ? stream.state.messages
     : EMPTY_RUN_STREAM_MESSAGES;
@@ -1458,6 +1462,7 @@ export function useSessionChatController({
     status,
     streamEvents,
     streamNotice,
+    streamWorkflowNodeSteps,
     subagentTasks,
     terminalMessageFailure,
     get liveReasoning() {

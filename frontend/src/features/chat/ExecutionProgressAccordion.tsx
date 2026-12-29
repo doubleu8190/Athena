@@ -1,6 +1,7 @@
 import { useInfiniteQuery, type InfiniteData, type QueryKey } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   Loader2,
@@ -107,10 +108,70 @@ export interface ExecutionProgressAccordionProps {
   sessionId: string;
   status: RunStatus | null;
   subagentTasks: SubagentTaskSummary[];
+  workflowNodeSteps?: readonly WorkflowNodeStep[];
 }
 
 const EMPTY_REASONING_ROUNDS: readonly ReasoningRound[] = [];
 const EMPTY_RUN_EVENTS: readonly RunEvent[] = [];
+
+const BUILTIN_CONVERSATION_NODE_IDS = new Set([
+  "llm",
+  "tool",
+  "tools",
+  "context_compact",
+  "subagent",
+]);
+
+export type WorkflowNodeStepStatus =
+  | "running"
+  | "completed"
+  | "interrupted"
+  | "failed";
+
+export interface WorkflowNodeStep {
+  durationMs?: number;
+  errorCode?: string;
+  nodeId: string;
+  status: WorkflowNodeStepStatus;
+}
+
+export function extractWorkflowNodeSteps(
+  runEvents: readonly RunEvent[],
+): WorkflowNodeStep[] {
+  const order: string[] = [];
+  const statuses = new Map<string, WorkflowNodeStepStatus>();
+  for (const event of runEvents) {
+    let nextStatus: WorkflowNodeStepStatus | null = null;
+    if (event.type === "node_started") {
+      nextStatus = "running";
+    } else if (event.type === "node_completed") {
+      nextStatus = "completed";
+    } else if (event.type === "node_interrupted") {
+      nextStatus = "interrupted";
+    } else if (event.type === "node_failed") {
+      nextStatus = "failed";
+    }
+    if (!nextStatus) {
+      continue;
+    }
+    const rawNodeId = event.payload.node_id;
+    if (typeof rawNodeId !== "string") {
+      continue;
+    }
+    const nodeId = rawNodeId.trim();
+    if (!nodeId || BUILTIN_CONVERSATION_NODE_IDS.has(nodeId)) {
+      continue;
+    }
+    if (!statuses.has(nodeId)) {
+      order.push(nodeId);
+    }
+    statuses.set(nodeId, nextStatus);
+  }
+  return order.map((nodeId) => ({
+    nodeId,
+    status: statuses.get(nodeId) ?? "running",
+  }));
+}
 
 /**
  * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与按轮次内联归组的协作任务）：
@@ -132,6 +193,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
   sessionId,
   status,
   subagentTasks,
+  workflowNodeSteps,
 }: ExecutionProgressAccordionProps) {
   const isActive = isActiveRunStatus(status);
   const isTerminal = isTerminalRunStatus(status);
@@ -182,6 +244,13 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     [matchedDispatchProtocolIds, toolCalls],
   );
 
+  const workflowNodes = useMemo(
+    () =>
+      workflowNodeSteps && workflowNodeSteps.length > 0
+        ? workflowNodeSteps
+        : extractWorkflowNodeSteps(runEvents),
+    [runEvents, workflowNodeSteps],
+  );
   const hasSteps = toolCalls.length > 0 || subagentTasks.length > 0;
   const effectiveHasReasoning = Boolean(run?.has_reasoning || hasReasoning);
   const hasLiveReasoning = isActive && liveReasoningRounds.length > 0;
@@ -284,7 +353,10 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
   if (
     !run ||
     !status ||
-    (!isActive && !hasSteps && (status === "completed" || !hasAnyReasoning))
+    (!isActive &&
+      !hasSteps &&
+      workflowNodes.length === 0 &&
+      (status === "completed" || !hasAnyReasoning))
   ) {
     return null;
   }
@@ -483,6 +555,52 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
             ) : null}
           </button>
         </CollapsibleTrigger>
+
+        {workflowNodes.length > 0 ? (
+          <div
+            aria-label="工作流节点进度"
+            className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle px-3.5 py-2 text-[11px]"
+          >
+            {workflowNodes.map((step, index) => (
+              <span className="inline-flex items-center gap-1.5" key={step.nodeId}>
+                {index > 0 ? (
+                  <ArrowRight
+                    aria-hidden="true"
+                    className="h-3 w-3 shrink-0 text-text-tertiary"
+                  />
+                ) : null}
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium",
+                    step.status === "completed"
+                      ? "border-success/30 bg-success/10 text-success"
+                      : step.status === "running"
+                        ? "border-brand-border bg-brand-subtle text-brand"
+                        : step.status === "interrupted"
+                          ? "border-warning-border bg-warning-bg text-warning"
+                          : "border-danger-border bg-danger-bg text-danger",
+                  )}
+                  data-workflow-node-status={step.status}
+                >
+                  {step.status === "completed" ? (
+                    <CheckCircle2 aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  ) : step.status === "running" ? (
+                    <Loader2
+                      aria-hidden="true"
+                      className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none"
+                    />
+                  ) : step.status === "interrupted" ? (
+                    <AlertCircle aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <XCircle aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>{step.nodeId}</span>
+                  {step.status === "interrupted" ? <span>· 待审阅</span> : null}
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : null}
 
         {canExpand ? (
           <CollapsibleContent>

@@ -16,6 +16,21 @@ import java.util.concurrent.TimeUnit;
 
 public final class TelemetryTraceInterceptor implements NodeInterceptor {
 
+    private static final String EVENT_NODE_STARTED = "node_started";
+    private static final String EVENT_NODE_COMPLETED = "node_completed";
+    private static final String EVENT_NODE_INTERRUPTED = "node_interrupted";
+    private static final String EVENT_NODE_FAILED = "node_failed";
+    private static final String KEY_DURATION_MS = "duration_ms";
+    private static final String KEY_STATUS = "status";
+    private static final String KEY_ERROR_CODE = "error_code";
+    private static final String STATUS_SUCCEEDED = "SUCCEEDED";
+    private static final String STATUS_INTERRUPTED = "INTERRUPTED";
+    private static final String STATUS_CANCELLED = "CANCELLED";
+    private static final String STATUS_FAILED = "FAILED";
+    private static final String ERROR_WORKER_SHUTDOWN = "worker_shutdown";
+    private static final String ERROR_RUN_CANCELLED = "run_cancelled";
+    private static final String ERROR_NODE_FAILED = "node_failed";
+
     @Override
     public NodeOutcome intercept(NodeInvocation invocation, NodeInvocationChain next) {
         NodeContext ctx = invocation.context();
@@ -24,7 +39,7 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
         long startNs = System.nanoTime();
         sink.emit(
                 StreamMode.TRACE,
-                "node_started",
+                EVENT_NODE_STARTED,
                 ctx.checkpointNs(),
                 ctx.superstep(),
                 nodeId,
@@ -33,51 +48,57 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
         try {
             NodeOutcome outcome = next.proceed(invocation);
             long durationMs = elapsedMs(startNs);
-            String status = outcome instanceof InterruptSignal ? "INTERRUPTED" : "SUCCEEDED";
+            boolean interrupted = outcome instanceof InterruptSignal;
+            String status = interrupted ? STATUS_INTERRUPTED : STATUS_SUCCEEDED;
             recordMetric(ctx, nodeId, durationMs, status, null);
-            String event =
-                    outcome instanceof InterruptSignal ? "node_interrupted" : "node_completed";
+            String event = interrupted ? EVENT_NODE_INTERRUPTED : EVENT_NODE_COMPLETED;
             sink.emit(
                     StreamMode.TRACE,
                     event,
                     ctx.checkpointNs(),
                     ctx.superstep(),
                     nodeId,
-                    Map.of("duration_ms", durationMs, "status", status));
+                    Map.of(KEY_DURATION_MS, durationMs, KEY_STATUS, status));
             return outcome;
         } catch (GraphShutdownException e) {
             long durationMs = elapsedMs(startNs);
-            recordMetric(ctx, nodeId, durationMs, "INTERRUPTED", "worker_shutdown");
+            recordMetric(ctx, nodeId, durationMs, STATUS_INTERRUPTED, ERROR_WORKER_SHUTDOWN);
             throw e;
         } catch (GraphCancelledException e) {
             long durationMs = elapsedMs(startNs);
-            recordMetric(ctx, nodeId, durationMs, "CANCELLED", "run_cancelled");
+            recordMetric(ctx, nodeId, durationMs, STATUS_CANCELLED, ERROR_RUN_CANCELLED);
             sink.emit(
                     StreamMode.TRACE,
-                    "node_failed",
+                    EVENT_NODE_FAILED,
                     ctx.checkpointNs(),
                     ctx.superstep(),
                     nodeId,
                     Map.of(
-                            "duration_ms",
+                            KEY_DURATION_MS,
                             durationMs,
-                            "status",
-                            "CANCELLED",
-                            "error_code",
-                            "run_cancelled"));
+                            KEY_STATUS,
+                            STATUS_CANCELLED,
+                            KEY_ERROR_CODE,
+                            ERROR_RUN_CANCELLED));
             throw e;
         } catch (RuntimeException e) {
             long durationMs = elapsedMs(startNs);
             String errorCode =
-                    e instanceof GraphExecutionException gee ? gee.errorCode() : "node_failed";
-            recordMetric(ctx, nodeId, durationMs, "FAILED", errorCode);
+                    e instanceof GraphExecutionException gee ? gee.errorCode() : ERROR_NODE_FAILED;
+            recordMetric(ctx, nodeId, durationMs, STATUS_FAILED, errorCode);
             sink.emit(
                     StreamMode.TRACE,
-                    "node_failed",
+                    EVENT_NODE_FAILED,
                     ctx.checkpointNs(),
                     ctx.superstep(),
                     nodeId,
-                    Map.of("duration_ms", durationMs, "status", "FAILED", "error_code", errorCode));
+                    Map.of(
+                            KEY_DURATION_MS,
+                            durationMs,
+                            KEY_STATUS,
+                            STATUS_FAILED,
+                            KEY_ERROR_CODE,
+                            errorCode));
             throw e;
         }
     }

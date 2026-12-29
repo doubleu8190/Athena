@@ -1,6 +1,14 @@
 import { Plus, Trash2 } from "lucide-react";
+import { useId } from "react";
 
 import { Button } from "../../../shared/ui/Button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../../shared/ui/Select";
 import type { NodeSpec, StudioCatalogResponse } from "../types";
 
 export interface NodeInspectorProps {
@@ -20,6 +28,10 @@ interface RouterCase {
   target: string;
 }
 
+const NO_MODEL_PROFILE_VALUE = "__default__";
+const NO_PROMPT_VERSION_VALUE = "__none__";
+const NO_SUBGRAPH_VALUE = "__none__";
+
 export function NodeInspector({
   node,
   allNodeIds = [],
@@ -30,6 +42,8 @@ export function NodeInspector({
   onChangeNode,
   onDeleteNode,
 }: NodeInspectorProps) {
+  const fieldId = useId();
+
   if (!node) {
     return (
       <div className="flex h-full items-center justify-center rounded-xl border border-border-subtle bg-canvas p-4 text-xs text-text-secondary">
@@ -156,101 +170,154 @@ export function NodeInspector({
                   </button>
                 )}
               </div>
-              <select
-                aria-label={`条件目标 ${idx + 1}`}
-                className="rounded border border-border-subtle bg-canvas px-1.5 py-1 font-mono text-[10px]"
+              <Select
                 disabled={readOnly}
-                onChange={(e) => {
+                onValueChange={(value) => {
                   const next = cases.map((item, i) =>
-                    i === idx ? { ...item, target: e.target.value } : item,
+                    i === idx ? { ...item, target: value } : item,
                   );
                   patchConfig({ cases: next });
                 }}
                 value={c.target ?? "__END__"}
               >
-                {targetOptions.map((t) => (
-                  <option key={t} value={t}>
-                    → {t}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label={`条件目标 ${idx + 1}`}
+                  className="font-mono"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {targetOptions.map((t) => (
+                    <SelectItem key={t} value={t}>
+                      → {t}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           ))}
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-text-secondary">
+          <div className="flex flex-col gap-1">
+            <label
+              className="text-[11px] text-text-secondary"
+              htmlFor={`${fieldId}-default-target`}
+            >
               默认目标 (default_target)
-            </span>
-            <select
-              aria-label="默认目标"
-              className="rounded border border-border-subtle bg-canvas px-1.5 py-1 font-mono text-[10px]"
+            </label>
+            <Select
               disabled={readOnly}
-              onChange={(e) => patchConfig({ default_target: e.target.value })}
+              onValueChange={(value) =>
+                patchConfig({ default_target: value })
+              }
               value={defaultTarget}
             >
-              {targetOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger
+                aria-label="默认目标"
+                className="font-mono"
+                id={`${fieldId}-default-target`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {targetOptions.map((t) => (
+                  <SelectItem key={t} value={t}>
+                    {t}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       )}
 
       {node.type === "llm_node" && (
         <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-subtle/30 p-2.5">
           <div className="font-medium text-text-primary">模型与提示词</div>
-          <select
-            className="rounded border border-border-subtle bg-canvas px-1.5 py-1 text-[11px]"
+          <Select
             disabled={readOnly}
-            onChange={(e) =>
-              patchConfig({ model_profile_id: e.target.value || undefined })
+            onValueChange={(value) =>
+              patchConfig({
+                model_profile_id:
+                  value === NO_MODEL_PROFILE_VALUE ? undefined : value,
+              })
             }
-            value={typeof cfg.model_profile_id === "string" ? cfg.model_profile_id : ""}
+            value={
+              typeof cfg.model_profile_id === "string" && cfg.model_profile_id
+                ? cfg.model_profile_id
+                : NO_MODEL_PROFILE_VALUE
+            }
           >
-            <option value="">默认模型</option>
-            {(catalog?.model_profiles ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.model})
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded border border-border-subtle bg-canvas px-1.5 py-1 text-[11px]"
+            <SelectTrigger aria-label="模型">
+              <SelectValue placeholder="默认模型" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_MODEL_PROFILE_VALUE}>默认模型</SelectItem>
+              {(catalog?.model_profiles ?? []).map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name} ({p.model})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
             disabled={readOnly}
-            onChange={(e) =>
-              patchConfig({ prompt_version_id: e.target.value || undefined })
+            onValueChange={(value) =>
+              patchConfig({
+                prompt_version_id:
+                  value === NO_PROMPT_VERSION_VALUE ? undefined : value,
+              })
             }
-            value={typeof cfg.prompt_version_id === "string" ? cfg.prompt_version_id : ""}
+            value={
+              typeof cfg.prompt_version_id === "string" && cfg.prompt_version_id
+                ? cfg.prompt_version_id
+                : NO_PROMPT_VERSION_VALUE
+            }
           >
-            <option value="">不绑定提示词版本</option>
-            {(catalog?.prompt_versions ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.kind} · {p.id.slice(0, 12)}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="提示词版本">
+              <SelectValue placeholder="不绑定提示词版本" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_PROMPT_VERSION_VALUE}>
+                不绑定提示词版本
+              </SelectItem>
+              {(catalog?.prompt_versions ?? []).map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.kind} · {p.id.slice(0, 12)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
 
       {node.type === "subgraph_node" && (
         <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-subtle/30 p-2.5">
           <div className="font-medium text-text-primary">目标子图</div>
-          <select
-            className="rounded border border-border-subtle bg-canvas px-1.5 py-1 font-mono text-[10px]"
+          <Select
             disabled={readOnly}
-            onChange={(e) =>
-              patchConfig({ graph_slug: e.target.value || undefined })
+            onValueChange={(value) =>
+              patchConfig({
+                graph_slug:
+                  value === NO_SUBGRAPH_VALUE ? undefined : value,
+              })
             }
-            value={typeof cfg.graph_slug === "string" ? cfg.graph_slug : ""}
+            value={
+              typeof cfg.graph_slug === "string" && cfg.graph_slug
+                ? cfg.graph_slug
+                : NO_SUBGRAPH_VALUE
+            }
           >
-            <option value="">选择已发布子图</option>
-            {(catalog?.published_graphs ?? []).map((g) => (
-              <option key={g.id} value={g.slug}>
-                {g.name} ({g.slug})
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="目标子图" className="font-mono">
+              <SelectValue placeholder="选择已发布子图" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_SUBGRAPH_VALUE}>选择已发布子图</SelectItem>
+              {(catalog?.published_graphs ?? []).map((g) => (
+                <SelectItem key={g.id} value={g.slug}>
+                  {g.name} ({g.slug})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
 

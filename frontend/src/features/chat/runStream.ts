@@ -20,6 +20,48 @@ export type RunStreamConnection =
   | "error"
   | "closed";
 
+export type WorkflowNodeStepStatus =
+  | "running"
+  | "completed"
+  | "interrupted"
+  | "failed";
+
+export interface WorkflowNodeStep {
+  durationMs?: number;
+  errorCode?: string;
+  nodeId: string;
+  status: WorkflowNodeStepStatus;
+}
+
+export type WorkflowNodeEventType =
+  | "node_started"
+  | "node_completed"
+  | "node_interrupted"
+  | "node_failed";
+
+const BUILTIN_CONVERSATION_NODE_IDS = new Set([
+  "llm",
+  "tool",
+  "tools",
+  "context_compact",
+  "subagent",
+]);
+
+function workflowNodeStatusForEvent(
+  eventType: WorkflowNodeEventType,
+): WorkflowNodeStepStatus {
+  switch (eventType) {
+    case "node_started":
+      return "running";
+    case "node_completed":
+      return "completed";
+    case "node_interrupted":
+      return "interrupted";
+    case "node_failed":
+      return "failed";
+  }
+}
+
 export interface RunStreamState {
   assistantMessageId: string | null;
   bootstrapping: boolean;
@@ -45,6 +87,7 @@ export interface RunStreamState {
   /** 是否已收到终态权威 snapshot；仅收到终态 run_event 预告时保持 false，避免提前切断 SSE 丢弃紧随其后的自包含快照。 */
   terminalSnapshotReceived: boolean;
   transientText: string;
+  workflowNodeSteps: WorkflowNodeStep[];
 }
 
 export type RunStreamAction =
@@ -76,6 +119,13 @@ export type RunStreamAction =
       roundNo?: number;
     }
   | { type: "run_event"; event: RunEvent }
+  | {
+      type: "workflow_node_event";
+      durationMs?: number;
+      errorCode?: string;
+      eventType: WorkflowNodeEventType;
+      nodeId: string;
+    }
   | { type: "snapshot"; epoch: number; payload: RunSnapshotPayload };
 
 export const MAX_RUN_STREAM_EVENTS = 256;
@@ -104,6 +154,7 @@ export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   subagentTasks: [],
   terminalSnapshotReceived: false,
   transientText: "",
+  workflowNodeSteps: [],
 };
 
 function boundRunEvents(events: RunEvent[]): RunEvent[] {
@@ -336,6 +387,31 @@ export function runStreamReducer(
               state.reportMessageId
             : state.reportMessageId,
         status: eventStatus(action.event.type) ?? state.status,
+      };
+    }
+    case "workflow_node_event": {
+      const nodeId = action.nodeId.trim();
+      if (!nodeId || BUILTIN_CONVERSATION_NODE_IDS.has(nodeId)) {
+        return state;
+      }
+      const nextStep: WorkflowNodeStep = {
+        durationMs: action.durationMs,
+        errorCode: action.errorCode,
+        nodeId,
+        status: workflowNodeStatusForEvent(action.eventType),
+      };
+      const existingIndex = state.workflowNodeSteps.findIndex(
+        (step) => step.nodeId === nodeId,
+      );
+      const nextSteps =
+        existingIndex === -1
+          ? [...state.workflowNodeSteps, nextStep]
+          : state.workflowNodeSteps.map((step, index) =>
+              index === existingIndex ? nextStep : step,
+            );
+      return {
+        ...state,
+        workflowNodeSteps: nextSteps,
       };
     }
     case "snapshot": {

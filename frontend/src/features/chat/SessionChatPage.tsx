@@ -280,6 +280,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     stopping,
     streamEvents,
     streamNotice,
+    streamWorkflowNodeSteps,
     subagentTasks,
     terminalMessageFailure,
     transientText,
@@ -308,6 +309,40 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     checkpointId: string | null;
     sequence: number | null;
   } | null>(null);
+  const [overlayTicketIds, setOverlayTicketIds] = useState<readonly string[]>([]);
+
+  const handleActionableTicketIdsChange = useCallback(
+    (ticketIds: readonly string[]) => {
+      setOverlayTicketIds((prev) => {
+        if (
+          prev.length === ticketIds.length &&
+          prev.every((id, idx) => id === ticketIds[idx])
+        ) {
+          return prev;
+        }
+        return ticketIds;
+      });
+    },
+    [],
+  );
+
+  const visibleDockGroups = useMemo(() => {
+    if (overlayTicketIds.length === 0) {
+      return interactionDockGroups;
+    }
+    const taken = new Set(overlayTicketIds);
+    return interactionDockGroups
+      .map((group) => {
+        const remaining = group.interactions.filter((interaction) => {
+          const callId = interaction.approval_payload?.call_id;
+          return !taken.has(interaction.id) && !(callId && taken.has(callId));
+        });
+        return remaining.length === group.interactions.length
+          ? group
+          : { ...group, interactions: remaining };
+      })
+      .filter((group) => group.interactions.length > 0);
+  }, [interactionDockGroups, overlayTicketIds]);
 
   const handleOpenCreateBranchFromHead = useCallback(() => {
     setCreateBranchTarget({
@@ -435,6 +470,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         sessionId={sessionId}
         status={status}
         subagentTasks={subagentTasks}
+        workflowNodeSteps={streamWorkflowNodeSteps}
       />
     );
   }, [
@@ -448,6 +484,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     sessionId,
     status,
     streamEvents,
+    streamWorkflowNodeSteps,
     subagentTasks,
   ]);
 
@@ -689,6 +726,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       <div className="shrink-0 bg-canvas">
         <div className="mx-auto w-full max-w-[780px] px-4 pt-1 pb-3 sm:px-6">
           <SessionInterruptOverlayDock
+            onActionableTicketIdsChange={handleActionableTicketIdsChange}
             runId={currentRunId}
             sessionId={sessionId}
             waiting={status === "waiting_for_user_action"}
@@ -696,7 +734,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
 
           <InteractionDockCard
             focusedRunId={focusedDockRunId}
-            groups={interactionDockGroups}
+            groups={visibleDockGroups}
             onFocusConsumed={handleDockFocusConsumed}
             onSubmitGroup={handleSubmitDockGroup}
             sessionId={sessionId}

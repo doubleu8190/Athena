@@ -1,17 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { StudioListPage } from "./StudioListPage";
 import { createStudioGraph } from "./api";
 import { DiagnosticsDrawer } from "./editor/DiagnosticsDrawer";
+import { END_NODE_ID, buildCanvasTopology } from "./editor/GraphCanvas";
 import { JsonSpecEditor } from "./editor/JsonSpecEditor";
 import { NodeInspector } from "./editor/NodeInspector";
 import { applyTraceEventToStatus } from "./hooks";
+import {
+  applyTemplateToSpec,
+  suggestTemplateGraphMeta,
+  summarizeTemplate,
+} from "./templates";
 import { BranchCompareSplitView } from "./timetravel/BranchCompareSplitView";
 import { StateDiffViewer } from "./timetravel/StateDiffViewer";
-import type { GraphSpec, StudioCheckpointDiffResponse } from "./types";
+import type {
+  GraphSpec,
+  NodeSpec,
+  StudioCheckpointDiffResponse,
+} from "./types";
 
 const TEMPLATE_SPEC: GraphSpec = {
   schema_version: 1,
@@ -208,6 +220,105 @@ describe("Graph Studio components", () => {
     expect(updated.config.cases).toHaveLength(1);
   });
 
+  it("NodeInspector updates model selections through the shared Select", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+
+    function ModelInspector() {
+      const [node, setNode] = useState<NodeSpec>({
+        id: "model",
+        type: "llm_node",
+        config: {},
+      });
+      return (
+        <NodeInspector
+          allNodeIds={["model"]}
+          catalog={{
+            nodes: [],
+            reducers: [],
+            channel_types: [],
+            published_graphs: [],
+            model_profiles: [
+              { id: "model_primary", name: "主模型", model: "atlas-main" },
+            ],
+            prompt_versions: [],
+          }}
+          isEntry
+          node={node}
+          onChangeNode={(next) => {
+            onChange(next);
+            setNode(next);
+          }}
+          onDeleteNode={vi.fn()}
+          onSetEntry={vi.fn()}
+        />
+      );
+    }
+
+    render(
+      <ModelInspector />,
+    );
+
+    const modelSelect = screen.getByRole("combobox", { name: "模型" });
+    expect(modelSelect).toHaveTextContent("默认模型");
+    await user.click(modelSelect);
+    await user.click(screen.getByRole("option", { name: "主模型 (atlas-main)" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({ model_profile_id: "model_primary" }),
+      }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "模型" }));
+    await user.click(screen.getByRole("option", { name: "默认模型" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({ model_profile_id: undefined }),
+      }),
+    );
+  });
+
+  it("NodeInspector updates router targets through the shared Select", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <NodeInspector
+        allNodeIds={["router", "approval"]}
+        isEntry
+        node={{
+          id: "router",
+          type: "branch_router_node",
+          label: "路由",
+          config: {
+            cases: [{ id: "case_1", expr: "true", target: "__END__" }],
+            default_target: "__END__",
+          },
+        }}
+        onChangeNode={onChange}
+        onDeleteNode={vi.fn()}
+        onSetEntry={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "条件目标 1" }));
+    await user.click(screen.getByRole("option", { name: "→ approval" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({
+          cases: [{ id: "case_1", expr: "true", target: "approval" }],
+        }),
+      }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "默认目标" }));
+    await user.click(screen.getByRole("option", { name: "approval" }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({ default_target: "approval" }),
+      }),
+    );
+  });
+
   it("BranchCompareSplitView renders both branch columns", () => {
     render(
       <BranchCompareSplitView
@@ -238,6 +349,7 @@ describe("Graph Studio components", () => {
   });
 
   it("StudioListPage creates workflow from selected built-in template", async () => {
+    const user = userEvent.setup();
     const queryClient = new QueryClient();
     render(
       <QueryClientProvider client={queryClient}>
@@ -248,8 +360,11 @@ describe("Graph Studio components", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "新建工作流" }));
-    const templateSelect = screen.getByLabelText("模板");
-    fireEvent.change(templateSelect, { target: { value: "tpl_actor_critic" } });
+    const templateSelect = screen.getByRole("combobox", { name: "模板" });
+    await user.click(templateSelect);
+    await user.click(
+      screen.getByRole("option", { name: "Actor-Critic 模板" }),
+    );
 
     const descInput = screen.getByLabelText("描述") as HTMLInputElement;
     expect(descInput.value).toBe("生成器与评审器闭环迭代");
@@ -274,5 +389,107 @@ describe("Graph Studio components", () => {
         },
       });
     });
+  });
+
+  it("buildCanvasTopology derives router edges, reject edges and END node", () => {
+    const planSpec: GraphSpec = {
+      schema_version: 1,
+      slug: "plan_and_execute",
+      name: "Plan-and-Execute",
+      entry_node: "planner",
+      nodes: [
+        { id: "planner", type: "llm_node", label: "规划器" },
+        {
+          id: "plan_review",
+          type: "human_task_node",
+          label: "计划审阅",
+          config: { on_reject_target: "planner" },
+        },
+        {
+          id: "replan_router",
+          type: "branch_router_node",
+          label: "继续执行路由",
+          config: {
+            cases: [
+              { id: "continue_exec", expr: "true", target: "executor" },
+            ],
+            default_target: "__END__",
+          },
+        },
+        { id: "executor", type: "llm_node", label: "执行器" },
+      ],
+      edges: [{ id: "e1", from: "planner", to: "plan_review", kind: "STATIC" }],
+    };
+
+    const topology = buildCanvasTopology(planSpec);
+    expect(topology.hasEndNode).toBe(true);
+    expect(topology.nodeIds).toContain(END_NODE_ID);
+    expect(
+      topology.edges.some(
+        (e) =>
+          e.kind === "REJECT" &&
+          e.from === "plan_review" &&
+          e.to === "planner",
+      ),
+    ).toBe(true);
+    expect(
+      topology.edges.some(
+        (e) =>
+          e.kind === "ROUTE" &&
+          e.from === "replan_router" &&
+          e.to === "executor" &&
+          e.label === "continue_exec",
+      ),
+    ).toBe(true);
+    expect(
+      topology.edges.some(
+        (e) =>
+          e.kind === "ROUTE_DEFAULT" &&
+          e.from === "replan_router" &&
+          e.to === END_NODE_ID,
+      ),
+    ).toBe(true);
+  });
+
+  it("template helpers derive pattern tags, unique slug and apply cleanly", () => {
+    const fanOutTemplate = {
+      id: "tpl_sup",
+      slug: "supervisor_map_reduce",
+      name: "Supervisor Map-Reduce 模板",
+      description: "扇出汇总",
+      spec: {
+        schema_version: 1,
+        slug: "supervisor_map_reduce",
+        name: "Supervisor Map-Reduce 模板",
+        entry_node: "sup",
+        nodes: [
+          { id: "sup", type: "llm_node" },
+          { id: "a", type: "llm_node" },
+          { id: "b", type: "llm_node" },
+        ],
+        edges: [
+          { id: "e1", from: "sup", to: "a", kind: "STATIC" as const },
+          { id: "e2", from: "sup", to: "b", kind: "STATIC" as const },
+        ],
+      },
+    };
+
+    const summary = summarizeTemplate(fanOutTemplate);
+    expect(summary.nodeCount).toBe(3);
+    expect(summary.patternTags).toContain("并行扇出");
+
+    const suggestion = suggestTemplateGraphMeta(fanOutTemplate, [
+      "supervisor_map_reduce",
+    ]);
+    expect(suggestion.slug).toBe("supervisor_map_reduce_1");
+
+    const applied = applyTemplateToSpec(
+      { ...SAMPLE_SPEC, slug: "custom_slug", name: "自定义工作流" },
+      fanOutTemplate,
+    );
+    expect(applied.slug).toBe("custom_slug");
+    expect(applied.name).toBe("自定义工作流");
+    expect(applied.entry_node).toBe("sup");
+    expect(applied.nodes).toHaveLength(3);
   });
 });

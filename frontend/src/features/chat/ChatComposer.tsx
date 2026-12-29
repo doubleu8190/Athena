@@ -168,6 +168,8 @@ export interface ChatComposerProps {
   /** 附件校验错误列表（非法格式、空文件、超限等）。 */
   validationErrors?: readonly string[];
   onDismissValidationErrors?: () => void;
+  /** 可选的工作流选择器（仅新建对话页传入）。 */
+  workflowControl?: ReactNode;
 }
 
 /**
@@ -213,6 +215,7 @@ export const ChatComposer = memo(function ChatComposer({
   sticky = false,
   submitButtonLabel,
   submitLoading = false,
+  workflowControl,
   textareaId,
   textareaLabel,
   textareaRef,
@@ -528,6 +531,7 @@ export const ChatComposer = memo(function ChatComposer({
               onChange={onChangeSelectedSkillIds}
               selectedSkillIds={selectedSkillIds}
             />
+            {workflowControl}
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">

@@ -57,6 +57,7 @@ import { useDraftChat } from "./DraftChatContext";
 import { chatErrorMessage, requestIdCanBeReused } from "./errorMessages";
 import { newRequestId } from "../../shared/lib/requestId";
 import { ChatComposer } from "./SessionComposer";
+import { WorkflowSelectorPopover } from "./WorkflowSelectorPopover";
 
 const UNBOUND_PROJECT_VALUE = "__unbound__";
 const MAX_FEATURED_SKILLS = 4;
@@ -133,11 +134,13 @@ export function DraftChatPage() {
     pendingUploads,
     projectId: selectedProjectId,
     selectedSkillIds,
+    selectedWorkflowVersionId,
     setDraft,
     setKnowledgeBaseIds,
     setModelProfileId,
     setPendingUploads,
     setSelectedSkillIds,
+    setSelectedWorkflowVersionId,
     setSessionHandoff,
   } = useDraftChat();
   const selectedProjectQuery = useProject(selectedProjectId);
@@ -309,6 +312,7 @@ export function DraftChatPage() {
     setSelectedSkillIds([]);
     setKnowledgeBaseIds(null);
     setModelProfileId(null);
+    setSelectedWorkflowVersionId(null);
   };
 
   const handleSubmit = async () => {
@@ -330,6 +334,9 @@ export function DraftChatPage() {
       const session = await createSession.mutateAsync({
         project_id: selectedProjectId,
         title: null,
+        ...(selectedWorkflowVersionId
+          ? { graph_version_id: selectedWorkflowVersionId }
+          : {}),
       });
       createdSessionId = session.id;
     } catch (error) {
@@ -688,6 +695,13 @@ export function DraftChatPage() {
             modelProfileId={modelProfileId}
             onAddFiles={handleAddDraftFiles}
             onChangeDraft={setDraft}
+            workflowControl={
+              <WorkflowSelectorPopover
+                disabled={submitting}
+                onChange={setSelectedWorkflowVersionId}
+                value={selectedWorkflowVersionId}
+              />
+            }
             onChangeKnowledgeBaseIds={setKnowledgeBaseIds}
             onChangeModelProfileId={setModelProfileId}
             onChangeSelectedSkillIds={setSelectedSkillIds}

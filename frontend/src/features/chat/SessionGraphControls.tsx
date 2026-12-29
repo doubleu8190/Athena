@@ -283,6 +283,7 @@ export function CreateBranchDialog({
 }
 
 interface SessionInterruptOverlayDockProps {
+  onActionableTicketIdsChange?: (ticketIds: readonly string[]) => void;
   runId: string | null;
   sessionId: string;
   waiting: boolean;
@@ -298,8 +299,36 @@ function hasEditableProperties(schema: Record<string, unknown> | undefined): boo
   );
 }
 
-function parsePlanSteps(payload: Record<string, unknown>): PlanStepItem[] {
-  const raw = payload.plan;
+function parsePlanString(rawText: string): PlanStepItem[] {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:\d+[.、)]\s*|[-*•]\s+)/, "").trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) {
+    return [{ id: "step_1", title: trimmed, enabled: true }];
+  }
+  return lines.map((line, idx) => ({
+    id: `step_${idx + 1}`,
+    title: line,
+    enabled: true,
+  }));
+}
+
+export function parsePlanSteps(payload: Record<string, unknown>): PlanStepItem[] {
+  const snapshot =
+    payload.state_snapshot &&
+    typeof payload.state_snapshot === "object" &&
+    !Array.isArray(payload.state_snapshot)
+      ? (payload.state_snapshot as Record<string, unknown>)
+      : null;
+  const raw = payload.plan !== undefined ? payload.plan : snapshot?.plan;
+  if (typeof raw === "string") {
+    return parsePlanString(raw);
+  }
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -320,6 +349,30 @@ function parsePlanSteps(payload: Record<string, unknown>): PlanStepItem[] {
   });
 }
 
+export function formatPlanPayloadForSchema(
+  steps: PlanStepItem[],
+  editableSchema?: Record<string, unknown>,
+): PlanStepItem[] | string {
+  const props =
+    editableSchema?.properties &&
+    typeof editableSchema.properties === "object" &&
+    !Array.isArray(editableSchema.properties)
+      ? (editableSchema.properties as Record<string, unknown>)
+      : null;
+  const planProp =
+    props?.plan && typeof props.plan === "object" && !Array.isArray(props.plan)
+      ? (props.plan as Record<string, unknown>)
+      : null;
+  if (planProp?.type === "string") {
+    return steps
+      .map((step) => step.title.trim())
+      .filter((title) => title.length > 0)
+      .map((title, idx) => `${idx + 1}. ${title}`)
+      .join("\n");
+  }
+  return steps;
+}
+
 function extractOriginalArguments(payload: Record<string, unknown>): Record<string, unknown> {
   const eff = payload.effective_arguments;
   if (eff && typeof eff === "object" && !Array.isArray(eff)) {
@@ -333,6 +386,7 @@ function extractOriginalArguments(payload: Record<string, unknown>): Record<stri
 }
 
 export function SessionInterruptOverlayDock({
+  onActionableTicketIdsChange,
   runId,
   sessionId,
   waiting,
@@ -379,6 +433,15 @@ export function SessionInterruptOverlayDock({
   }, [pendingTicketsQuery.data]);
 
   useEffect(() => {
+    if (!onActionableTicketIdsChange) {
+      return;
+    }
+    onActionableTicketIdsChange(
+      waiting ? actionableTickets.map((ticket) => ticket.id) : [],
+    );
+  }, [actionableTickets, onActionableTicketIdsChange, waiting]);
+
+  useEffect(() => {
     if (actionableTickets.length === 0) {
       return;
     }
@@ -416,7 +479,9 @@ export function SessionInterruptOverlayDock({
       try {
         await submitApprovalDecision(ticket.id, {
           action: "EDIT_APPROVE",
-          edited_payload: { plan: steps },
+          edited_payload: {
+            plan: formatPlanPayloadForSchema(steps, ticket.editable_schema),
+          },
         });
         await invalidateAfterDecision();
       } catch (err) {

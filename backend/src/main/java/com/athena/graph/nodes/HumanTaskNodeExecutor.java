@@ -1,5 +1,6 @@
 package com.athena.graph.nodes;
 
+import com.athena.common.Hashes;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.GraphScope;
 import com.athena.graph.core.InterruptSignal;
@@ -23,6 +24,8 @@ public final class HumanTaskNodeExecutor {
 
     private static final String CFG_EDITED_CHANNEL_MAPPING = "edited_channel_mapping";
     private static final String KEY_EDITED_ARGUMENTS = "edited_arguments";
+    private static final String TICKET_PREFIX = "tkt_";
+    private static final int TICKET_HASH_LENGTH = 24;
 
     private HumanTaskNodeExecutor() {}
 
@@ -75,7 +78,7 @@ public final class HumanTaskNodeExecutor {
             NodeStateView state,
             NodeContext ctx,
             CelExpressionEngine celEngine) {
-        String interruptId = config.nodeId() + ":" + ctx.taskId();
+        String interruptId = interruptIdFor(ctx, config.nodeId());
         Object resumeObj = ctx.resumePayloadFor(interruptId);
         if (resumeObj == null && !ctx.resumePayloads().isEmpty()) {
             resumeObj = ctx.resumePayloads().values().iterator().next();
@@ -83,10 +86,12 @@ public final class HumanTaskNodeExecutor {
         if (resumeObj == null) {
             String resolvedTitle =
                     resolveTitle(config.nodeId(), config.titleExpr(), state, celEngine);
+            Map<String, Object> snapshot = state.snapshot();
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("title", resolvedTitle);
             payload.put("node_id", config.nodeId());
-            payload.put("state_snapshot", state.snapshot());
+            payload.put("state_snapshot", snapshot);
+            projectEditableFieldsToPayload(payload, snapshot, config.type(), config.editableSchema());
             if (config.routingPolicy().containsKey("timeout_seconds")) {
                 payload.put("timeout_seconds", config.routingPolicy().get("timeout_seconds"));
             }
@@ -120,6 +125,51 @@ public final class HumanTaskNodeExecutor {
         }
         applyEditedChannelMappings(decision, config.editedChannelMapping(), writes);
         return new StateUpdate(writes);
+    }
+
+    static String interruptIdFor(NodeContext ctx, String nodeId) {
+        String seed =
+                ctx.threadId()
+                        + "|"
+                        + ctx.runId()
+                        + "|"
+                        + ctx.checkpointNs()
+                        + "|"
+                        + ctx.taskId()
+                        + "|"
+                        + nodeId;
+        return TICKET_PREFIX + Hashes.sha256Hex(seed).substring(0, TICKET_HASH_LENGTH);
+    }
+
+    private static void projectEditableFieldsToPayload(
+            Map<String, Object> payload,
+            Map<String, Object> snapshot,
+            InterruptType type,
+            Map<String, Object> editableSchema) {
+        if (snapshot == null || snapshot.isEmpty()) {
+            return;
+        }
+        if (type == InterruptType.PLAN_REVIEW && !payload.containsKey("plan")) {
+            Object planValue = snapshot.get("plan");
+            if (isPresentValue(planValue)) {
+                payload.put("plan", planValue);
+            }
+        }
+        if (editableSchema.get("properties") instanceof Map<?, ?> properties) {
+            properties.keySet().forEach(rawKey -> {
+                if (rawKey == null) {
+                    return;
+                }
+                String key = String.valueOf(rawKey).trim();
+                if (key.isEmpty() || payload.containsKey(key)) {
+                    return;
+                }
+                Object value = snapshot.get(key);
+                if (isPresentValue(value)) {
+                    payload.put(key, value);
+                }
+            });
+        }
     }
 
     private static void applyEditedChannelMappings(

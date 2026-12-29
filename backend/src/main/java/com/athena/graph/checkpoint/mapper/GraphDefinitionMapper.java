@@ -31,6 +31,14 @@ public interface GraphDefinitionMapper extends BaseMapper<GraphDefinitionEntity>
             @Param("limit") int limit,
             @Param("offset") int offset);
 
+    @Select("SELECT gd.* FROM graph_definitions gd "
+            + "JOIN graph_versions gv ON gd.active_version_id = gv.id "
+            + "WHERE gd.archived_at IS NULL "
+            + "AND gd.kind = 'DECLARATIVE' "
+            + "AND gv.status = 'PUBLISHED' "
+            + "ORDER BY gd.updated_at DESC, gd.id DESC")
+    List<GraphDefinitionEntity> listPublishedDeclarativeDefinitions();
+
     @Select("<script>"
             + "SELECT COUNT(*) FROM graph_definitions "
             + "WHERE archived_at IS NULL "

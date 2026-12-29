@@ -162,6 +162,13 @@ public class RunStreamService {
         }
     }
 
+    private static final Set<String> WORKFLOW_NODE_LIFECYCLE_EVENTS = Set.of(
+            "node_started", "node_completed", "node_interrupted", "node_failed");
+    private static final Set<String> PROJECTED_NODE_PAYLOAD_KEYS = Set.of(
+            "status", "duration_ms", "error_code");
+    private static final String NODE_STARTED_EVENT = "node_started";
+    private static final String NODE_RUNNING_STATUS = "RUNNING";
+
     private String flushRedisEntries(
             SseEmitter emitter, String runId, String afterId, Set<StreamMode> allowedModes)
             throws IOException {
@@ -187,12 +194,14 @@ public class RunStreamService {
             Map<Object, Object> value = record.getValue();
             String modeRaw = value.get("mode") instanceof String s ? s : "updates";
             StreamMode mode = StreamMode.fromValue(modeRaw);
-            if (mode == null || !allowedModes.contains(mode)) {
+            String eventName = value.get("kind") instanceof String s && !s.isBlank() ? s : "update";
+            Object rawPayload = parsePayload(value.get("payload_json"));
+            ProjectedFrame projected = projectFrameForModes(mode, eventName, rawPayload, allowedModes);
+            if (projected == null) {
                 continue;
             }
-            String eventName = value.get("kind") instanceof String s && !s.isBlank() ? s : "update";
             Map<String, Object> frame = new LinkedHashMap<>();
-            frame.put("mode", mode.value());
+            frame.put("mode", projected.mode().value());
             frame.put("event", eventName);
             frame.put("run_id", runId);
             frame.put("branch_id", value.getOrDefault("branch_id", ""));
@@ -204,7 +213,7 @@ public class RunStreamService {
             if (value.get("text") != null) {
                 frame.put("text", value.get("text"));
             }
-            frame.put("payload", parsePayload(value.get("payload_json")));
+            frame.put("payload", projected.payload());
             emitter.send(SseEmitter.event()
                     .id(recId)
                     .name(eventName)
@@ -212,6 +221,39 @@ public class RunStreamService {
         }
         return latest;
     }
+
+    /**
+     * 按订阅模式投影事件帧；当订阅方仅开启 UPDATES 时，将 TRACE 中的节点生命周期事件
+     * 安全投影为 UPDATES，仅保留白名单非敏感字段（status / duration_ms / error_code）。
+     */
+    ProjectedFrame projectFrameForModes(
+            StreamMode mode, String eventName, Object rawPayload, Set<StreamMode> allowedModes) {
+        if (mode == null) {
+            return null;
+        }
+        if (allowedModes.contains(mode)) {
+            return new ProjectedFrame(mode, rawPayload);
+        }
+        if (mode == StreamMode.TRACE
+                && allowedModes.contains(StreamMode.UPDATES)
+                && WORKFLOW_NODE_LIFECYCLE_EVENTS.contains(eventName)) {
+            Map<String, Object> projectedPayload = new LinkedHashMap<>();
+            if (NODE_STARTED_EVENT.equals(eventName)) {
+                projectedPayload.put("status", NODE_RUNNING_STATUS);
+            }
+            if (rawPayload instanceof Map<?, ?> map) {
+                for (String key : PROJECTED_NODE_PAYLOAD_KEYS) {
+                    if (map.containsKey(key) && map.get(key) != null) {
+                        projectedPayload.put(key, map.get(key));
+                    }
+                }
+            }
+            return new ProjectedFrame(StreamMode.UPDATES, projectedPayload);
+        }
+        return null;
+    }
+
+    record ProjectedFrame(StreamMode mode, Object payload) {}
 
     private void sendTerminalSnapshot(SseEmitter emitter, GraphRunEntity run) throws IOException {
         if (run == null) {

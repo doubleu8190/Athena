@@ -204,12 +204,12 @@ public class GraphRunScheduler {
         RunDispatchOptions effectiveOptions =
                 dispatchOptions != null ? dispatchOptions : RunDispatchOptions.DEFAULT;
         try {
-            ResolvedExecution resolved = runtimeFactory.resolve(run, effectiveOptions);
-            streamSink = resolved.streamSink();
-            ExecutionRuntimeContext ctx = buildExecutionContext(run, lease, resolved);
+            ResolvedExecution resolvedExecution = runtimeFactory.resolve(run, effectiveOptions);
+            streamSink = resolvedExecution.streamSink();
+            ExecutionRuntimeContext ctx = buildExecutionContext(run, lease, resolvedExecution);
             RunTrigger trigger = toTrigger(run);
             emitLeaseSwitchedIfRetry(streamSink, lease);
-            RunExecutionResult result = invokeRunner(resolved.graph(), trigger, ctx);
+            RunExecutionResult result = invokeRunner(resolvedExecution.graph(), trigger, ctx);
             handleRunOutcome(lease, result, streamSink);
         } catch (GraphLeaseLostException e) {
             log.warn(
@@ -237,7 +237,7 @@ public class GraphRunScheduler {
     }
 
     private ExecutionRuntimeContext buildExecutionContext(
-            GraphRunEntity run, RunLease lease, ResolvedExecution resolved) {
+            GraphRunEntity run, RunLease lease, ResolvedExecution resolvedExecution) {
         ExecutionIdentity identity =
                 new ExecutionIdentity(
                         lease.runId(),
@@ -250,16 +250,23 @@ public class GraphRunScheduler {
         ExecutionLifecycle lifecycle =
                 new ExecutionLifecycle(lease.cancellationToken(), run.getExecutionDeadlineAt());
         ExecutionSecurity security =
-                new ExecutionSecurity(resolved.rootPolicy(), resolved.storeAccessContext());
+                new ExecutionSecurity(
+                        resolvedExecution.rootPolicy(), resolvedExecution.storeAccessContext());
         ExecutionResources resources =
                 new ExecutionResources(
                         graphStore,
                         artifactStore,
                         IdempotencyScope.root(run.getThreadId(), lease.runId()));
         ExecutionObservability observability =
-                new ExecutionObservability(resolved.streamSink(), new StepTelemetryCollector());
+                new ExecutionObservability(
+                        resolvedExecution.streamSink(), new StepTelemetryCollector());
         return new ExecutionRuntimeContext(
-                identity, lifecycle, security, resources, observability, resolved.nodeExtensions());
+                identity,
+                lifecycle,
+                security,
+                resources,
+                observability,
+                resolvedExecution.nodeExtensions());
     }
 
     private void releaseOnShutdown(RunLease lease) {

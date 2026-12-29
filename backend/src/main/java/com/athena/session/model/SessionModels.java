@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.lang.Nullable;
+
 /**
  * 会话管理 HTTP DTO 模型。
  */
@@ -23,7 +25,15 @@ public final class SessionModels {
     private SessionModels() {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record SessionCreateRequest(String title, String projectId) {}
+    public record SessionCreateRequest(
+            @Nullable String title,
+            @Nullable String projectId,
+            @Nullable String graphVersionId) {
+
+        public SessionCreateRequest(@Nullable String title, @Nullable String projectId) {
+            this(title, projectId, null);
+        }
+    }
 
     /**
      * 修改标题或项目绑定请求：使用 Optional 表达三态语义（未传为 null，显式 null 为 Optional.empty()，非空值为 Optional.of(v)）。
@@ -79,18 +89,37 @@ public final class SessionModels {
         }
     }
 
+    public record SessionWorkflowSummary(
+            String graphId, String graphVersionId, String slug, String name) {}
+
     public record SessionResponse(
             String id,
-            String title,
-            String projectId,
+            @Nullable String title,
+            @Nullable String projectId,
             Instant createdAt,
             Instant updatedAt,
-            String threadId,
-            String activeBranchId) {
+            @Nullable String threadId,
+            @Nullable String activeBranchId,
+            @Nullable SessionWorkflowSummary workflow) {
 
         public SessionResponse(
-                String id, String title, String projectId, Instant createdAt, Instant updatedAt) {
-            this(id, title, projectId, createdAt, updatedAt, null, null);
+                String id,
+                @Nullable String title,
+                @Nullable String projectId,
+                Instant createdAt,
+                Instant updatedAt) {
+            this(id, title, projectId, createdAt, updatedAt, null, null, null);
+        }
+
+        public SessionResponse(
+                String id,
+                @Nullable String title,
+                @Nullable String projectId,
+                Instant createdAt,
+                Instant updatedAt,
+                @Nullable String threadId,
+                @Nullable String activeBranchId) {
+            this(id, title, projectId, createdAt, updatedAt, threadId, activeBranchId, null);
         }
 
         public static SessionResponse fromEntity(SessionEntity entity) {
@@ -101,11 +130,20 @@ public final class SessionModels {
                     entity.getCreatedAt(),
                     entity.getUpdatedAt(),
                     null,
+                    null,
                     null);
         }
 
         public static SessionResponse fromEntity(
-                SessionEntity entity, String threadId, String activeBranchId) {
+                SessionEntity entity, @Nullable String threadId, @Nullable String activeBranchId) {
+            return fromEntity(entity, threadId, activeBranchId, null);
+        }
+
+        public static SessionResponse fromEntity(
+                SessionEntity entity,
+                @Nullable String threadId,
+                @Nullable String activeBranchId,
+                @Nullable SessionWorkflowSummary workflow) {
             return new SessionResponse(
                     entity.getId(),
                     entity.getTitle(),
@@ -113,7 +151,8 @@ public final class SessionModels {
                     entity.getCreatedAt(),
                     entity.getUpdatedAt(),
                     threadId,
-                    activeBranchId);
+                    activeBranchId,
+                    workflow);
         }
     }
 

@@ -172,7 +172,7 @@ public final class RunModels {
         @SuppressWarnings("unchecked")
         private static RunPendingInteractionResponse toolApprovalInteraction(
                 InterruptTicketEntity ticket, Map<String, Object> payload, String protoId) {
-            String fnName = stringOrDefault(payload, "function_name", "");
+            String fnName = resolveApprovalDisplayName(ticket, payload);
             long ordinal = payload.get("ordinal") instanceof Number n ? n.longValue() : 0L;
             ToolKind kind = "mcp".equalsIgnoreCase(stringOrDefault(payload, "tool_kind", "builtin"))
                     ? ToolKind.MCP
@@ -199,6 +199,35 @@ public final class RunModels {
                             sha,
                             createdAt),
                     null);
+        }
+
+        private static String resolveApprovalDisplayName(
+                InterruptTicketEntity ticket, Map<String, Object> payload) {
+            String fnName = nonBlankString(payload, "function_name");
+            if (fnName != null) {
+                return fnName;
+            }
+            String title = nonBlankString(payload, "title");
+            if (title != null) {
+                return title;
+            }
+            InterruptType type = ticket.getInterruptType();
+            if (type == InterruptType.PLAN_REVIEW) {
+                return "执行计划审阅";
+            }
+            if (type == InterruptType.HUMAN_TASK) {
+                return "人工审阅";
+            }
+            String nodeId = nonBlankString(payload, "node_id");
+            return nodeId != null ? nodeId : "人工审批";
+        }
+
+        private static String nonBlankString(Map<String, Object> map, String key) {
+            if (map.get(key) instanceof String s) {
+                String trimmed = s.trim();
+                return trimmed.isEmpty() ? null : trimmed;
+            }
+            return null;
         }
 
         private static String stringOrDefault(Map<String, Object> map, String key, String fallback) {

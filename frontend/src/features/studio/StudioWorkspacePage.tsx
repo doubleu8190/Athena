@@ -1,17 +1,33 @@
 import type { Connection } from "@xyflow/react";
-import { ArrowLeft, GitFork, Play, RotateCcw, Save, UploadCloud } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  GitFork,
+  LayoutTemplate,
+  Play,
+  RotateCcw,
+  Save,
+  UploadCloud,
+} from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../shared/ui/Select";
+import {
   activateStudioVersion,
-  createStudioTestRun,
   publishStudioDraft,
   saveStudioDraft,
 } from "./api";
+import { TestRunDialog } from "./TestRunDialog";
+import { applyTemplateToSpec } from "./templates";
 import { ChannelStateInspector } from "./debugger/ChannelStateInspector";
 import { LiveTopologyView } from "./debugger/LiveTopologyView";
 import { SuperstepTimeline } from "./debugger/SuperstepTimeline";
@@ -44,8 +60,11 @@ import type {
 
 type WorkspaceTab = "editor" | "debug" | "timetravel";
 
+const NO_RUN_VALUE = "__none__";
+
 export function StudioWorkspacePage() {
   const { graphId } = useParams();
+  const applyTemplateSelectId = useId();
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const { data: catalog } = useStudioCatalog();
   const { data: detail, refetch } = useStudioGraphDetail(graphId, selectedVersionId);
@@ -61,6 +80,9 @@ export function StudioWorkspacePage() {
   const [selectedCheckpoint, setSelectedCheckpoint] =
     useState<StudioCheckpointItem | null>(null);
   const [showForkModal, setShowForkModal] = useState(false);
+  const [showTestRunDialog, setShowTestRunDialog] = useState(false);
+  const [showApplyTemplateModal, setShowApplyTemplateModal] = useState(false);
+  const [applyTemplateId, setApplyTemplateId] = useState("");
   const [showEvalImportModal, setShowEvalImportModal] = useState(false);
   const [showEvalAbModal, setShowEvalAbModal] = useState(false);
 
@@ -135,19 +157,15 @@ export function StudioWorkspacePage() {
     }
   }
 
-  async function handleTestRun() {
-    if (!graphId) return;
-    try {
-      const res = await createStudioTestRun(graphId, {
-        version_id: detail?.active_version_id ?? undefined,
-      });
-      setActiveRunId(res.run_id);
-      setTab("debug");
-      await refetchRuns();
-      toast.success(`已创建试运行 ${res.run_id}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "发起试运行失败");
-    }
+  function handleApplyTemplate() {
+    if (!draftSpec) return;
+    const tpl = (catalog?.templates ?? []).find((t) => t.id === applyTemplateId);
+    if (!tpl) return;
+    setDraftSpec(applyTemplateToSpec(draftSpec, tpl));
+    setSelectedNodeId(null);
+    setShowApplyTemplateModal(false);
+    setApplyTemplateId("");
+    toast.success(`已套用模板「${tpl.name}」，请保存草稿`);
   }
 
   function handleAddNode(entry: NodeCatalogEntry) {
@@ -181,6 +199,14 @@ export function StudioWorkspacePage() {
   }
 
   const runOptions = runsData?.items ?? [];
+  const runSelectValue =
+    activeRunId && runOptions.some((run) => run.id === activeRunId)
+      ? activeRunId
+      : (runOptions[0]?.id ?? NO_RUN_VALUE);
+  const compareRunSelectValue =
+    compareRunId && runOptions.some((run) => run.id === compareRunId)
+      ? compareRunId
+      : NO_RUN_VALUE;
 
   return (
     <div className="flex h-full flex-col gap-3 px-5 py-4">
@@ -206,17 +232,22 @@ export function StudioWorkspacePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="rounded-lg border border-border-subtle bg-canvas px-2 py-1 text-xs"
-            onChange={(e) => setSelectedVersionId(e.target.value || null)}
+          <Select
+            disabled={detail.versions.length === 0}
+            onValueChange={setSelectedVersionId}
             value={detail.selected_version?.id ?? ""}
           >
-            {detail.versions.map((v) => (
-              <option key={v.id} value={v.id}>
-                v{v.version_no} ({v.status})
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="选择版本" className="w-48">
+              <SelectValue placeholder="选择版本" />
+            </SelectTrigger>
+            <SelectContent>
+              {detail.versions.map((v) => (
+                <SelectItem key={v.id} value={v.id}>
+                  v{v.version_no} ({v.status})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {canActivateVersion && (
             <Button
@@ -264,7 +295,7 @@ export function StudioWorkspacePage() {
               </Button>
             </>
           )}
-          <Button onClick={() => void handleTestRun()} size="sm" variant="secondary">
+          <Button onClick={() => setShowTestRunDialog(true)} size="sm" variant="secondary">
             <Play className="mr-1 h-3.5 w-3.5" />
             试运行
           </Button>
@@ -290,6 +321,19 @@ export function StudioWorkspacePage() {
                 JSON 源码
               </button>
             </div>
+            {!readOnly && (catalog?.templates?.length ?? 0) > 0 && (
+              <Button
+                onClick={() => {
+                  setApplyTemplateId(catalog?.templates?.[0]?.id ?? "");
+                  setShowApplyTemplateModal(true);
+                }}
+                size="sm"
+                variant="secondary"
+              >
+                <LayoutTemplate className="mr-1.5 h-3.5 w-3.5" />
+                套用模板
+              </Button>
+            )}
           </div>
 
           {editorMode === "canvas" ? (
@@ -365,19 +409,29 @@ export function StudioWorkspacePage() {
         <div className="flex min-h-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-text-secondary">运行记录:</span>
-            <select
-              aria-label="选择运行记录"
-              className="rounded-lg border border-border-subtle bg-canvas px-2 py-1 font-mono text-[11px]"
-              onChange={(e) => setActiveRunId(e.target.value || null)}
-              value={activeRunId ?? ""}
+            <Select
+              onValueChange={(value) =>
+                setActiveRunId(value === NO_RUN_VALUE ? null : value)
+              }
+              value={runSelectValue}
             >
-              {runOptions.length === 0 && <option value="">暂无运行记录</option>}
-              {runOptions.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.id} ({r.status})
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="选择运行记录"
+                className="w-72 font-mono"
+              >
+                <SelectValue placeholder="暂无运行记录" />
+              </SelectTrigger>
+              <SelectContent>
+                {runOptions.length === 0 && (
+                  <SelectItem value={NO_RUN_VALUE}>暂无运行记录</SelectItem>
+                )}
+                {runOptions.map((r) => (
+                  <SelectItem key={r.id} value={r.id}>
+                    {r.id} ({r.status})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="grid min-h-[460px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_320px]">
             <LiveTopologyView
@@ -409,32 +463,48 @@ export function StudioWorkspacePage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-text-secondary">基线 Run:</span>
-              <select
-                className="rounded-lg border border-border-subtle bg-canvas px-2 py-1 font-mono text-[11px]"
-                onChange={(e) => setActiveRunId(e.target.value || null)}
-                value={activeRunId ?? ""}
+              <Select
+                onValueChange={(value) =>
+                  setActiveRunId(value === NO_RUN_VALUE ? null : value)
+                }
+                value={runSelectValue}
               >
-                {runOptions.length === 0 && <option value="">暂无运行</option>}
-                {runOptions.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.id} ({r.status})
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="基线 Run"
+                  className="w-72 font-mono"
+                >
+                  <SelectValue placeholder="暂无运行" />
+                </SelectTrigger>
+                <SelectContent>
+                  {runOptions.length === 0 && (
+                    <SelectItem value={NO_RUN_VALUE}>暂无运行</SelectItem>
+                  )}
+                  {runOptions.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.id} ({r.status})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <span className="text-text-secondary">对照 Run:</span>
-              <select
-                aria-label="对照 Run"
-                className="rounded-lg border border-border-subtle bg-canvas px-2 py-1 font-mono text-[11px]"
-                onChange={(e) => setCompareRunId(e.target.value || null)}
-                value={compareRunId ?? ""}
+              <Select
+                onValueChange={(value) =>
+                  setCompareRunId(value === NO_RUN_VALUE ? null : value)
+                }
+                value={compareRunSelectValue}
               >
-                <option value="">不对比</option>
-                {runOptions.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.id} ({r.status})
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger aria-label="对照 Run" className="w-72 font-mono">
+                  <SelectValue placeholder="不对比" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_RUN_VALUE}>不对比</SelectItem>
+                  {runOptions.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.id} ({r.status})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             {selectedCheckpoint && traceSnapshot?.thread_id && (
               <Button onClick={() => setShowForkModal(true)} size="sm">
@@ -465,6 +535,81 @@ export function StudioWorkspacePage() {
             rightMetrics={compareSnapshot?.step_metrics ?? []}
             rightTitle={`对照分支 (${compareRunId ?? "未选择"})`}
           />
+        </div>
+      )}
+
+      {showTestRunDialog && graphId && (
+        <TestRunDialog
+          activeVersionId={detail.active_version_id}
+          catalog={catalog}
+          draftSpec={draftSpec}
+          graphId={graphId}
+          onClose={() => setShowTestRunDialog(false)}
+          onPublished={async (nextDiagnostics) => {
+            setDiagnostics(nextDiagnostics);
+            await refetch();
+          }}
+          onRunCreated={async (res) => {
+            setActiveRunId(res.run_id);
+            setTab("debug");
+            await refetchRuns();
+            toast.success(`已创建试运行 ${res.run_id}`);
+          }}
+          readOnly={readOnly}
+          versions={detail.versions}
+        />
+      )}
+
+      {showApplyTemplateModal && (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border-subtle bg-canvas p-5 shadow-xl">
+            <div className="text-sm font-semibold text-text-primary">
+              从内置模板套用
+            </div>
+            <p className="mt-1 text-xs text-text-secondary">
+              套用后将替换当前草稿的节点、连线、通道与入口配置，保留当前图的 slug 与名称。
+            </p>
+            <div className="mt-3 flex flex-col gap-1 text-xs">
+              <label
+                className="text-text-secondary"
+                htmlFor={applyTemplateSelectId}
+              >
+                选择模板
+              </label>
+              <Select onValueChange={setApplyTemplateId} value={applyTemplateId}>
+                <SelectTrigger id={applyTemplateSelectId}>
+                  <SelectValue placeholder="选择模板" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(catalog?.templates ?? []).map((tpl) => (
+                    <SelectItem key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                onClick={() => setShowApplyTemplateModal(false)}
+                size="sm"
+                variant="secondary"
+              >
+                取消
+              </Button>
+              <Button
+                disabled={!applyTemplateId}
+                onClick={handleApplyTemplate}
+                size="sm"
+              >
+                确认套用
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

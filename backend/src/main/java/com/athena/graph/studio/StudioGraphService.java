@@ -26,12 +26,16 @@ import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.nodes.StandardNodeCatalog;
 import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.studio.PublishedWorkflowModels.PublishedWorkflowListResponse;
+import com.athena.graph.studio.PublishedWorkflowModels.PublishedWorkflowSummary;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -39,6 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class StudioGraphService {
+
+    private static final String HUMAN_TASK_NODE_TYPE = "human_task_node";
 
     private final GraphDefinitionMapper graphDefinitionMapper;
     private final GraphVersionMapper graphVersionMapper;
@@ -94,6 +100,48 @@ public class StudioGraphService {
         result.put("prompt_versions", resourceCatalogPort.listPromptVersions());
         result.put("tools", resourceCatalogPort.listTools());
         return result;
+    }
+
+    public PublishedWorkflowListResponse listPublishedDeclarativeWorkflows() {
+        List<GraphDefinitionEntity> defs =
+                graphDefinitionMapper.listPublishedDeclarativeDefinitions();
+        if (defs.isEmpty()) {
+            return new PublishedWorkflowListResponse(List.of());
+        }
+        List<String> versionIds = defs.stream()
+                .map(GraphDefinitionEntity::getActiveVersionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<String, GraphVersionEntity> versionsById = graphVersionMapper.selectBatchIds(versionIds)
+                .stream()
+                .collect(Collectors.toMap(GraphVersionEntity::getId, v -> v));
+        List<PublishedWorkflowSummary> items = new ArrayList<>(defs.size());
+        for (GraphDefinitionEntity def : defs) {
+            GraphVersionEntity active = versionsById.get(def.getActiveVersionId());
+            if (active == null || active.getStatus() != GraphVersionStatus.PUBLISHED) {
+                continue;
+            }
+            items.add(toPublishedWorkflowSummary(def, active));
+        }
+        return new PublishedWorkflowListResponse(items);
+    }
+
+    private static PublishedWorkflowSummary toPublishedWorkflowSummary(
+            GraphDefinitionEntity def, GraphVersionEntity active) {
+        GraphSpec spec = active.getSpec();
+        int nodeCount = spec != null && spec.nodes() != null ? spec.nodes().size() : 0;
+        boolean hasHumanTask = spec != null
+                && spec.nodes() != null
+                && spec.nodes().stream().anyMatch(n -> HUMAN_TASK_NODE_TYPE.equals(n.type()));
+        return new PublishedWorkflowSummary(
+                def.getId(),
+                def.getSlug(),
+                def.getName(),
+                def.getDescription() == null ? "" : def.getDescription(),
+                active.getId(),
+                nodeCount,
+                hasHumanTask);
     }
 
     public Map<String, Object> listGraphs(String kind, String keyword, int limit, int offset) {

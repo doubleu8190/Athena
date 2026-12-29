@@ -1561,6 +1561,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Published Workflows
+         * @description 查询当前用户可用的已发布声明式工作流列表。
+         */
+        get: operations["list_published_workflows_api_v1_workflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -3955,6 +3975,8 @@ export interface components {
          * @description 创建会话请求；项目绑定与标题均可省略。
          */
         SessionCreateRequest: {
+            /** Graph Version Id */
+            graph_version_id?: string | null;
             /** Project Id */
             project_id?: string | null;
             /** Title */
@@ -4037,6 +4059,34 @@ export interface components {
             total: number;
         };
         /**
+         * PublishedWorkflowSummary
+         * @description 已发布声明式工作流摘要信息。
+         */
+        PublishedWorkflowSummary: {
+            /** Active Version Id */
+            active_version_id: string;
+            /** Description */
+            description: string;
+            /** Has Human Task */
+            has_human_task: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Node Count */
+            node_count: number;
+            /** Slug */
+            slug: string;
+        };
+        /**
+         * PublishedWorkflowListResponse
+         * @description 已发布声明式工作流列表响应。
+         */
+        PublishedWorkflowListResponse: {
+            /** Items */
+            items: components["schemas"]["PublishedWorkflowSummary"][];
+        };
+        /**
          * SessionResponse
          * @description 公开会话字段。
          */
@@ -4061,6 +4111,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Workflow */
+            workflow?: {
+                graph_id: string;
+                graph_version_id: string;
+                name: string;
+                slug: string;
+            } | null;
         };
         /**
          * SessionUpdateRequest
@@ -8488,6 +8545,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_published_workflows_api_v1_workflows_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedWorkflowListResponse"];
                 };
             };
         };

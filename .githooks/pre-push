@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+backend_touched=0
+
+resolve_base_sha() {
+  local local_sha="$1"
+  local candidate
+  for candidate in origin/main origin/athena_java main athena_java; do
+    if git rev-parse --verify --quiet "$candidate" >/dev/null; then
+      local merge_base
+      merge_base="$(git merge-base "$candidate" "$local_sha" 2>/dev/null || true)"
+      if [ -n "$merge_base" ]; then
+        echo "$merge_base"
+        return 0
+      fi
+    fi
+  done
+
+  if git rev-parse --verify --quiet "${local_sha}~1" >/dev/null; then
+    git rev-parse "${local_sha}~1"
+    return 0
+  fi
+
+  git hash-object -t tree /dev/null
+}
+
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+  if [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+
+  if [ "$remote_sha" = "$ZERO_SHA" ]; then
+    base_sha="$(resolve_base_sha "$local_sha")"
+    changed="$(git diff --name-only "$base_sha" "$local_sha")"
+  else
+    changed="$(git diff --name-only "${remote_sha}..${local_sha}")"
+  fi
+
+  if printf '%s\n' "$changed" | grep -q '^backend/'; then
+    backend_touched=1
+    break
+  fi
+done
+
+if [ "$backend_touched" -eq 0 ]; then
+  exit 0
+fi
+
+echo "[pre-push] 检测到 backend/ 变更，执行快速静态门禁（Checkstyle + ArchUnit）..."
+echo "[pre-push] 若需紧急推送临时分支，可使用 git push --no-verify，但合入前必须通过门禁。"
+exec "${REPO_ROOT}/scripts/review/gate.sh" --fast

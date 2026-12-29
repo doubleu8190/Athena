@@ -37,7 +37,7 @@ docker/test.env.tmp
 var/
 data/
 secrets/
-.agents/
+.agents/worktrees/
 AGENTS.md
 
 .vscode/

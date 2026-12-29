@@ -10,15 +10,18 @@ import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmStreamListener;
 import com.athena.llm.client.LlmStreamResult;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
-import java.util.List;
-import java.util.Objects;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.Objects;
 
 public final class LlmEpisodeSummarizer implements EpisodeSummarizer {
 
     private static final Logger log = LoggerFactory.getLogger(LlmEpisodeSummarizer.class);
-    private static final String SYSTEM_PROMPT = "请将给定历史对话片段压缩为简洁准确的中文事实摘要，保留关键实体标识、数值、决策与未完成事项。仅输出摘要正文。";
+    private static final String SYSTEM_PROMPT =
+            "请将给定历史对话片段压缩为简洁准确的中文事实摘要，保留关键实体标识、数值、决策与未完成事项。仅输出摘要正文。";
 
     private final LlmClient llmClient;
     private final RuntimeModelProfile modelProfile;
@@ -56,21 +59,21 @@ public final class LlmEpisodeSummarizer implements EpisodeSummarizer {
         }
         String rawTranscript = EpisodeSummarizer.DETERMINISTIC.summarize(entries);
         try {
-            LlmRequest request = LlmRequest.builder()
-                    .messages(List.of(
-                            LlmMessage.ofText(LlmRole.SYSTEM, SYSTEM_PROMPT),
-                            LlmMessage.ofText(LlmRole.USER, rawTranscript)))
-                    .maxTokens(maxTokens)
-                    .temperature(0.0)
-                    .timeoutSeconds(Math.max(5, modelProfile.requestTimeoutSeconds()))
-                    .build();
+            LlmRequest request =
+                    LlmRequest.builder()
+                            .messages(
+                                    List.of(
+                                            LlmMessage.ofText(LlmRole.SYSTEM, SYSTEM_PROMPT),
+                                            LlmMessage.ofText(LlmRole.USER, rawTranscript)))
+                            .maxTokens(maxTokens)
+                            .temperature(0.0)
+                            .timeoutSeconds(Math.max(5, modelProfile.requestTimeoutSeconds()))
+                            .build();
             ExecutionControl control = token == null ? ExecutionControl.NONE : token;
-            LlmStreamResult result = llmClient.stream(
-                    modelProfile, request, new LlmStreamListener() {
-                    }, control);
-            String summary = result != null && result.content() != null
-                    ? result.content().trim()
-                    : "";
+            LlmStreamResult result =
+                    llmClient.stream(modelProfile, request, new LlmStreamListener() {}, control);
+            String summary =
+                    result != null && result.content() != null ? result.content().trim() : "";
             return summary.isEmpty() ? rawTranscript : summary;
         } catch (com.athena.graph.core.GraphCancelledException cancelled) {
             throw cancelled;
@@ -85,7 +88,7 @@ public final class LlmEpisodeSummarizer implements EpisodeSummarizer {
             return explicitCancellationToken;
         }
         return ExecutionRuntimeScope.currentOptional()
-                .map(com.athena.graph.runtime.ExecutionRuntimeContext::cancellationToken)
+                .map(ctx -> ctx.lifecycle().cancellationToken())
                 .orElse(null);
     }
 }

@@ -1,17 +1,18 @@
 package com.athena.graph.runtime;
 
+import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.checkpoint.Checkpointer;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
-import com.athena.common.policy.CapabilityPolicy;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.GraphScope;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeStateView;
+import com.athena.graph.core.NodeTaskAddress;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphNodeDefinition;
-import com.athena.common.store.GraphStore;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,8 +20,7 @@ import java.util.function.BiFunction;
 
 final class SubgraphExecutor {
 
-    private SubgraphExecutor() {
-    }
+    private SubgraphExecutor() {}
 
     static TaskExecutionOutput execute(
             PregelRunner runner,
@@ -31,19 +31,26 @@ final class SubgraphExecutor {
             NodeStateView parentState,
             RunTrigger parentTrigger,
             Checkpointer checkpointer,
-            GraphStore store,
-            CapabilityPolicy inheritedPolicy) {
+            ExecutionRuntimeContext ctx) {
         String childNs = DeterministicIds.childNamespace(parentNs, node.id(), task.taskId());
         Map<String, Object> mappedInput = node.inputMapper().apply(parentState);
-        CapabilityPolicy basePolicy = inheritedPolicy == null ? CapabilityPolicy.defaults() : inheritedPolicy;
-        CapabilityPolicy childPolicy = basePolicy
-                .intersect(parentGraph.defaultPolicy())
-                .intersect(node.policy());
+        CapabilityPolicy childPolicy =
+                ctx.security()
+                        .rootPolicy()
+                        .intersect(parentGraph.defaultPolicy())
+                        .intersect(node.policy());
 
-        return runChildGraph(
-                new RuntimeDeps(runner, checkpointer, store),
-                new ParentContext(task, parentState, parentTrigger),
-                new ChildTarget(node.compiledSubgraph(), childNs, mappedInput, childPolicy, node.outputMapper()));
+        return ExecutionRuntimeScope.supplyWith(
+                ctx.withRootPolicy(childPolicy),
+                () ->
+                        runChildGraph(
+                                new RuntimeDeps(runner, checkpointer),
+                                new ParentContext(task, parentState, parentTrigger),
+                                new ChildTarget(
+                                        node.compiledSubgraph(),
+                                        childNs,
+                                        mappedInput,
+                                        node.outputMapper())));
     }
 
     static TaskExecutionOutput executeDynamic(
@@ -57,40 +64,34 @@ final class SubgraphExecutor {
             NodeStateView parentState,
             RunTrigger parentTrigger,
             Checkpointer checkpointer,
-            GraphStore store,
-            CapabilityPolicy inheritedPolicy,
             ExecutionRuntimeContext ctx) {
         String childNs = DeterministicIds.childNamespace(parentNs, node.id(), task.taskId());
-        CapabilityPolicy basePolicy = inheritedPolicy == null ? CapabilityPolicy.defaults() : inheritedPolicy;
-        CapabilityPolicy effectivePolicy = basePolicy
-                .intersect(parentGraph.defaultPolicy())
-                .intersect(node.policy());
+        CapabilityPolicy effectivePolicy =
+                ctx.security()
+                        .rootPolicy()
+                        .intersect(parentGraph.defaultPolicy())
+                        .intersect(node.policy());
 
         Map<String, Object> resumePayloads =
                 parentTrigger instanceof RunTrigger.ResumeInterruptTrigger resume
                         ? resume.resumePayloads()
                         : Map.of();
-        NodeContext resolverCtx = new NodeContext(
-                ctx.threadId(),
-                ctx.runId(),
-                parentNs,
-                targetCheckpointId,
-                task.taskId(),
-                superstep,
-                resumePayloads,
-                () -> ctx.cancellationToken().isCancelled(),
-                effectivePolicy,
-                store,
-                ctx.storeAccessContext(),
-                ctx.artifactStore(),
-                ctx.telemetryCollector(),
-                ctx.streamSink(),
-                ctx.nodeExtensions());
+        NodeTaskAddress taskAddress =
+                new NodeTaskAddress(
+                        ctx.identity().threadId(),
+                        ctx.identity().runId(),
+                        parentNs,
+                        targetCheckpointId,
+                        task.taskId(),
+                        superstep);
+        NodeContext resolverCtx =
+                NodeContext.fromRuntime(ctx, taskAddress, resumePayloads, effectivePolicy);
 
         ResolvedSubgraph resolved = node.resolver().resolve(parentState, resolverCtx);
         if (resolved == null || resolved.graph() == null) {
             Map<String, Object> fallbackOutput =
-                    node.outputMapper().apply(parentState, Map.of("error_code", "subagent_not_found"));
+                    node.outputMapper()
+                            .apply(parentState, Map.of("error_code", "subagent_not_found"));
             return new TaskExecutionOutput(
                     task,
                     true,
@@ -104,34 +105,48 @@ final class SubgraphExecutor {
 
         CapabilityPolicy childPolicy = effectivePolicy.intersect(resolved.policy());
         long startedAt = System.currentTimeMillis();
-        ctx.streamSink().emit(
-                StreamMode.TRACE,
-                "subgraph_entered",
-                parentNs,
-                superstep,
-                node.id(),
-                Map.of(
-                        "child_checkpoint_ns", childNs,
-                        "child_graph_version_id", resolved.graph().graphVersionId(),
-                        "status", "RUNNING"));
-        TaskExecutionOutput output = executeResolvedSubgraph(
-                new RuntimeDeps(runner, checkpointer, store),
-                new ParentContext(task, parentState, parentTrigger),
-                new ChildTarget(resolved.graph(), childNs, resolved.input(), childPolicy, node.outputMapper()),
-                ctx,
-                resolved.nodeExtensions());
+        ctx.observability()
+                .streamSink()
+                .emit(
+                        StreamMode.TRACE,
+                        "subgraph_entered",
+                        parentNs,
+                        superstep,
+                        node.id(),
+                        Map.of(
+                                "child_checkpoint_ns",
+                                childNs,
+                                "child_graph_version_id",
+                                resolved.graph().graphVersionId(),
+                                "status",
+                                "RUNNING"));
+        TaskExecutionOutput output =
+                executeResolvedSubgraph(
+                        new RuntimeDeps(runner, checkpointer),
+                        new ParentContext(task, parentState, parentTrigger),
+                        new ChildTarget(
+                                resolved.graph(), childNs, resolved.input(), node.outputMapper()),
+                        ctx,
+                        childPolicy,
+                        resolved.nodeExtensions());
         long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
-        ctx.streamSink().emit(
-                StreamMode.TRACE,
-                "subgraph_exited",
-                parentNs,
-                superstep,
-                node.id(),
-                Map.of(
-                        "child_checkpoint_ns", childNs,
-                        "child_graph_version_id", resolved.graph().graphVersionId(),
-                        "status", output.interrupts().isEmpty() ? "COMPLETED" : "INTERRUPTED",
-                        "duration_ms", durationMs));
+        ctx.observability()
+                .streamSink()
+                .emit(
+                        StreamMode.TRACE,
+                        "subgraph_exited",
+                        parentNs,
+                        superstep,
+                        node.id(),
+                        Map.of(
+                                "child_checkpoint_ns",
+                                childNs,
+                                "child_graph_version_id",
+                                resolved.graph().graphVersionId(),
+                                "status",
+                                output.interrupts().isEmpty() ? "COMPLETED" : "INTERRUPTED",
+                                "duration_ms",
+                                durationMs));
         return output;
     }
 
@@ -140,28 +155,29 @@ final class SubgraphExecutor {
             ParentContext parent,
             ChildTarget target,
             ExecutionRuntimeContext ctx,
+            CapabilityPolicy childPolicy,
             Map<Class<?>, Object> childExtensions) {
-        if (childExtensions == null || childExtensions.isEmpty()) {
-            return runChildGraph(runtime, parent, target);
+        ExecutionRuntimeContext childCtx = ctx.withRootPolicy(childPolicy);
+        if (childExtensions != null && !childExtensions.isEmpty()) {
+            Map<Class<?>, Object> merged = new LinkedHashMap<>(childCtx.nodeExtensions());
+            merged.putAll(childExtensions);
+            childCtx = childCtx.withNodeExtensions(merged);
         }
-        Map<Class<?>, Object> merged = new LinkedHashMap<>(ctx.nodeExtensions());
-        merged.putAll(childExtensions);
         return ExecutionRuntimeScope.supplyWith(
-                ctx.withNodeExtensions(merged),
-                () -> runChildGraph(runtime, parent, target));
+                childCtx, () -> runChildGraph(runtime, parent, target));
     }
 
     private static TaskExecutionOutput runChildGraph(
             RuntimeDeps runtime, ParentContext parent, ChildTarget target) {
-        RunTrigger childTrigger = buildChildTrigger(target.namespace(), parent.trigger(), target.input());
+        RunTrigger childTrigger =
+                buildChildTrigger(target.namespace(), parent.trigger(), target.input());
         RunExecutionResult childResult =
-                runtime.runner().executeInNamespace(
-                        target.graph(),
-                        target.namespace(),
-                        childTrigger,
-                        runtime.checkpointer(),
-                        runtime.store(),
-                        target.policy());
+                runtime.runner()
+                        .executeInNamespace(
+                                target.graph(),
+                                target.namespace(),
+                                childTrigger,
+                                runtime.checkpointer());
 
         if (childResult.parentCommand() != null) {
             Command parentCmd = childResult.parentCommand();
@@ -171,7 +187,9 @@ final class SubgraphExecutor {
                         true,
                         parentCmd.update(),
                         List.of(),
-                        parentCmd.gotoTarget() == null ? List.of() : List.of(parentCmd.gotoTarget()),
+                        parentCmd.gotoTarget() == null
+                                ? List.of()
+                                : List.of(parentCmd.gotoTarget()),
                         List.of(),
                         null,
                         false);
@@ -197,7 +215,7 @@ final class SubgraphExecutor {
                 false);
     }
 
-    private record RuntimeDeps(PregelRunner runner, Checkpointer checkpointer, GraphStore store) {}
+    private record RuntimeDeps(PregelRunner runner, Checkpointer checkpointer) {}
 
     private record ParentContext(ScheduledTask task, NodeStateView state, RunTrigger trigger) {}
 
@@ -205,7 +223,6 @@ final class SubgraphExecutor {
             CompiledGraph graph,
             String namespace,
             Map<String, Object> input,
-            CapabilityPolicy policy,
             BiFunction<NodeStateView, Map<String, Object>, Map<String, Object>> outputMapper) {}
 
     private static RunTrigger buildChildTrigger(

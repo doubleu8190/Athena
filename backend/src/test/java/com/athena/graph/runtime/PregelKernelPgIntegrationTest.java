@@ -192,7 +192,7 @@ class PregelKernelPgIntegrationTest {
                             GraphRecursionLimitException.class,
                             () -> {
                                 ExecutionRuntimeContext rt =
-                                        new ExecutionRuntimeContext(
+                                        ExecutionRuntimeContexts.minimal(
                                                 claimed2.getId(),
                                                 claimed2.getThreadId(),
                                                 claimed2.getBranchId(),
@@ -317,7 +317,7 @@ class PregelKernelPgIntegrationTest {
                             InvalidConcurrentUpdateException.class,
                             () -> {
                                 ExecutionRuntimeContext rt =
-                                        new ExecutionRuntimeContext(
+                                        ExecutionRuntimeContexts.minimal(
                                                 claimed2.getId(),
                                                 claimed2.getThreadId(),
                                                 claimed2.getBranchId(),
@@ -550,7 +550,7 @@ class PregelKernelPgIntegrationTest {
                             ctx.graphRunMapper().selectById(run.getId()).getStatus());
 
                     ExecutionRuntimeContext staleCtx =
-                            new ExecutionRuntimeContext(
+                            ExecutionRuntimeContexts.minimal(
                                     run.getId(), seed.threadId(), seed.branchId(), "wrk_old", 1L, null, null, null);
                     assertThrows(
                             GraphLeaseLostException.class,

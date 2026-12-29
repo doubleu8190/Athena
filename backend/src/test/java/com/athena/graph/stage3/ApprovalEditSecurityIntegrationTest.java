@@ -21,6 +21,7 @@ import com.athena.common.policy.ModelPolicy;
 import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeContexts;
 import com.athena.approval.ApprovalModels.ApprovalDecisionRequest;
 import com.athena.tool.pipeline.BoundArguments;
 import com.athena.tool.pipeline.ToolPostEditValidator;
@@ -155,7 +156,7 @@ class ApprovalEditSecurityIntegrationTest {
                 new ModelPolicy(Set.of("*"), null),
                 DataBoundary.unrestricted());
 
-        NodeContext empCtx = new NodeContext(
+        NodeContext empCtx = NodeContexts.of(
                 "thr_1", "run_1", "", "ckpt_1", "task_1", 1,
                 Map.of(), () -> false, policy, null,
                 StoreAccessContext.user("u_emp", "", Set.of(), Set.of()),
@@ -191,7 +192,7 @@ class ApprovalEditSecurityIntegrationTest {
         assertEquals("post_edit_risk_escalation", esc.interruptSpec().payload().get("reason"));
         assertTrue(esc.interruptSpec().interruptId().startsWith("tkt_esc_"));
 
-        NodeContext revokedCtx = new NodeContext(
+        NodeContext revokedCtx = NodeContexts.of(
                 "thr_1", "run_1", "", "ckpt_1", "task_2", 1,
                 Map.of(), () -> false, policy, null,
                 StoreAccessContext.user("u_revoked", "", Set.of(), Set.of()),

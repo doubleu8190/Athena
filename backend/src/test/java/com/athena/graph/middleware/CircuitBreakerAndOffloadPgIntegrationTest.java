@@ -12,6 +12,7 @@ import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeContexts;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.tool.pipeline.CircuitBreakerChannel;
@@ -70,7 +71,7 @@ class CircuitBreakerAndOffloadPgIntegrationTest {
                     GraphRunEntity run = ctx.enqueueRun(
                             seed.threadId(), seed.branchId(), "gv_cb_test",
                             GraphRunTriggerType.USER_MESSAGE, null, Map.of(), 3);
-                    NodeContext nodeCtx = new NodeContext(
+                    NodeContext nodeCtx = NodeContexts.minimal(
                             seed.threadId(), run.getId(), "", "ckpt_1", "task_1", 0, Map.of(), () -> false);
                     ToolInvocation writeInv = new ToolInvocation(
                             "pay_tool", "pay_tool", "tc_pay", "mcp", 0, "srv_1", Set.of(), "write",

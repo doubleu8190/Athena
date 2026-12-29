@@ -5,16 +5,16 @@ import com.athena.graph.checkpoint.CheckpointCommitListener;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.graph.middleware.ToolAuditRecord;
-import com.athena.graph.runtime.ExecutionRuntimeContext;
-import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
+import com.athena.graph.runtime.ExecutionIdentity;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/**
- * 监听检查点提交事件，将工具调用审计记录写入持久化审计表。
- */
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+
+/** 监听检查点提交事件，将工具调用审计记录写入持久化审计表。 */
 @Component
 public class ToolAuditProjector implements CheckpointCommitListener {
 
@@ -22,25 +22,34 @@ public class ToolAuditProjector implements CheckpointCommitListener {
 
     @Autowired
     public ToolAuditProjector(ToolCallAuditMapper toolCallAuditMapper) {
-        this.toolCallAuditMapper = Objects.requireNonNull(toolCallAuditMapper, "toolCallAuditMapper");
+        this.toolCallAuditMapper =
+                Objects.requireNonNull(toolCallAuditMapper, "toolCallAuditMapper");
     }
 
     @Override
-    public void onSuperstepCommitted(ExecutionRuntimeContext ctx, SuperstepCommitRequest request) {
+    public void onSuperstepCommitted(ExecutionIdentity identity, SuperstepCommitRequest request) {
         insertToolAudits(
-                ctx, request.threadId(), request.branchId(), request.checkpointId(),
-                request.toolAudits(), Instant.now());
+                identity,
+                request.threadId(),
+                request.branchId(),
+                request.checkpointId(),
+                request.toolAudits(),
+                Instant.now());
     }
 
     @Override
-    public void onInterruptCommitted(ExecutionRuntimeContext ctx, InterruptCommitRequest request) {
+    public void onInterruptCommitted(ExecutionIdentity identity, InterruptCommitRequest request) {
         insertToolAudits(
-                ctx, request.threadId(), request.branchId(), request.checkpointId(),
-                request.toolAudits(), Instant.now());
+                identity,
+                request.threadId(),
+                request.branchId(),
+                request.checkpointId(),
+                request.toolAudits(),
+                Instant.now());
     }
 
     void insertToolAudits(
-            ExecutionRuntimeContext ctx,
+            ExecutionIdentity identity,
             String threadId,
             String branchId,
             String checkpointId,
@@ -51,18 +60,20 @@ public class ToolAuditProjector implements CheckpointCommitListener {
         }
         for (ToolAuditRecord audit : audits) {
             ToolCallAuditEntity entity = new ToolCallAuditEntity();
-            entity.setId(audit.auditId() != null && !audit.auditId().isBlank()
-                    ? audit.auditId()
-                    : Ids.newId("tca"));
+            entity.setId(
+                    audit.auditId() != null && !audit.auditId().isBlank()
+                            ? audit.auditId()
+                            : Ids.newId("tca"));
             entity.setThreadId(threadId);
             entity.setBranchId(branchId);
-            entity.setRunId(ctx.runId());
-            entity.setSessionId(ctx.sessionId());
+            entity.setRunId(identity.runId());
+            entity.setSessionId(identity.sessionId());
             entity.setCheckpointNs(audit.checkpointNs());
             entity.setCheckpointId(checkpointId);
             entity.setToolId(audit.toolId());
             entity.setProtocolToolCallId(audit.protocolToolCallId());
-            entity.setFunctionName(audit.functionName() != null ? audit.functionName() : audit.toolId());
+            entity.setFunctionName(
+                    audit.functionName() != null ? audit.functionName() : audit.toolId());
             entity.setToolKind(audit.toolKind() != null ? audit.toolKind() : "builtin");
             entity.setOrdinal(audit.ordinal());
             entity.setProposedArguments(audit.proposedArguments());

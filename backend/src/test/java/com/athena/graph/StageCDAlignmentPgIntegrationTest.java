@@ -46,6 +46,7 @@ import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.JacksonJsonStateCodec;
 import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeContexts;
 import com.athena.graph.core.StateCodecRegistry;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.BuiltInReducers;
@@ -63,6 +64,7 @@ import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.RunExecutionResult;
@@ -132,7 +134,7 @@ class StageCDAlignmentPgIntegrationTest {
                     pg.graphRunMapper().claimNextQueuedRun("worker-1", 60, 300);
 
                     ExecutionRuntimeContext ctx =
-                            new ExecutionRuntimeContext(
+                            ExecutionRuntimeContexts.minimal(
                                     run.getId(),
                                     seed.threadId(),
                                     seed.branchId(),
@@ -141,10 +143,10 @@ class StageCDAlignmentPgIntegrationTest {
                                     new CancellationToken(run.getId(), "worker-1", 1L),
                                     GraphStreamSink.NOOP,
                                     Instant.now().plusSeconds(60));
-                    assertNotNull(ctx.idempotencyScope());
+                    assertNotNull(ctx.resources().idempotencyScope());
                     assertNotEquals(
-                            ctx.idempotencyScope().deriveKey("op1"),
-                            ctx.idempotencyScope().deriveKey("op2"));
+                            ctx.resources().idempotencyScope().deriveKey("op1"),
+                            ctx.resources().idempotencyScope().deriveKey("op2"));
 
                     RunExecutionResult interrupted =
                             ExecutionRuntimeScope.callWith(
@@ -343,7 +345,7 @@ class StageCDAlignmentPgIntegrationTest {
                                     "");
 
                     NodeContext ctx =
-                            new NodeContext(
+                            NodeContexts.of(
                                     seed.threadId(),
                                     "run_cmp",
                                     GraphConstants.ROOT_NAMESPACE,
@@ -357,7 +359,8 @@ class StageCDAlignmentPgIntegrationTest {
                                     null,
                                     artifactStore,
                                     null,
-                                    GraphStreamSink.NOOP);
+                                    GraphStreamSink.NOOP,
+                                    Map.of());
                     var outcome =
                             node.execute(
                                     new DefaultNodeStateView(
@@ -555,7 +558,7 @@ class StageCDAlignmentPgIntegrationTest {
                                     pg.runStepMetricMapper(),
                                     pg.threadBranchMapper());
                     ExecutionRuntimeContext ctx =
-                            new ExecutionRuntimeContext(
+                            ExecutionRuntimeContexts.of(
                                     run.getId(),
                                     seed.threadId(),
                                     seed.branchId(),
@@ -568,6 +571,7 @@ class StageCDAlignmentPgIntegrationTest {
                                     null,
                                     null,
                                     CapabilityPolicy.defaults(),
+                                    null,
                                     null,
                                     null);
                     var interrupt =
@@ -582,7 +586,7 @@ class StageCDAlignmentPgIntegrationTest {
                                             Map.of(),
                                             Map.of("mode", "SESSION_OWNER")));
                     projector.projectInterrupt(
-                            ctx,
+                            ctx.identity(),
                             new InterruptCommitRequest(
                                     seed.threadId(),
                                     seed.branchId(),

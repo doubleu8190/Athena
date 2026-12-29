@@ -5,8 +5,7 @@ import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.CheckpointWriteEntity;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
-import com.athena.graph.checkpoint.model.EscalationPolicy;
-import com.athena.graph.checkpoint.model.InterruptRoutingPolicy;
+import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.enums.CheckpointStatus;
 import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
@@ -14,16 +13,16 @@ import com.athena.graph.checkpoint.mapper.CheckpointMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointWriteMapper;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
-import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
-import com.athena.graph.checkpoint.model.ResolvedInterruptRoute;
-import com.athena.graph.runtime.StreamMode;
 import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
+import com.athena.graph.checkpoint.model.EscalationPolicy;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
+import com.athena.graph.checkpoint.model.InterruptRoutingPolicy;
 import com.athena.graph.checkpoint.model.LoadedCheckpoint;
 import com.athena.graph.checkpoint.model.NextFrontier;
+import com.athena.graph.checkpoint.model.ResolvedInterruptRoute;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.graph.checkpoint.model.TaskWriteRecord;
 import com.athena.graph.core.Channel;
@@ -32,8 +31,17 @@ import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.GraphLeaseLostException;
 import com.athena.graph.core.StateCodecRegistry;
 import com.athena.graph.projection.CqrsProjectionHook;
+import com.athena.graph.runtime.ExecutionIdentity;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
+import com.athena.graph.runtime.StreamMode;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -41,11 +49,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 public class LeasedCheckpointStore implements Checkpointer {
@@ -118,17 +121,20 @@ public class LeasedCheckpointStore implements Checkpointer {
         if (hook == null) {
             return List.of();
         }
-        return List.of(new CheckpointCommitListener() {
-            @Override
-            public void onSuperstepCommitted(ExecutionRuntimeContext ctx, SuperstepCommitRequest request) {
-                hook.projectSuperstep(ctx, request);
-            }
+        return List.of(
+                new CheckpointCommitListener() {
+                    @Override
+                    public void onSuperstepCommitted(
+                            ExecutionIdentity identity, SuperstepCommitRequest request) {
+                        hook.projectSuperstep(identity, request);
+                    }
 
-            @Override
-            public void onInterruptCommitted(ExecutionRuntimeContext ctx, InterruptCommitRequest request) {
-                hook.projectInterrupt(ctx, request);
-            }
-        });
+                    @Override
+                    public void onInterruptCommitted(
+                            ExecutionIdentity identity, InterruptCommitRequest request) {
+                        hook.projectInterrupt(identity, request);
+                    }
+                });
     }
 
     @Override
@@ -137,36 +143,35 @@ public class LeasedCheckpointStore implements Checkpointer {
             return;
         }
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.requireCurrent();
-        transactionTemplate.executeWithoutResult(
-                status -> {
-                    verifyLeaseOwnerOrThrow(ctx);
-                    Instant now = Instant.now();
-                    for (TaskWriteRecord record : writes) {
-                        CheckpointWriteEntity entity = new CheckpointWriteEntity();
-                        entity.setThreadId(record.threadId());
-                        entity.setCheckpointNs(record.checkpointNs());
-                        entity.setCheckpointId(record.targetCheckpointId());
-                        entity.setRunId(record.runId());
-                        entity.setSuperstep(record.superstep());
-                        entity.setTaskId(record.taskId());
-                        entity.setWriteIdx(record.writeIdx());
-                        entity.setWriteKind(record.writeKind());
-                        entity.setChannelName(record.channelName());
-                        entity.setValue(record.value() == null ? Map.of() : record.value());
-                        entity.setTaskPath(record.taskPath() == null ? "" : record.taskPath());
-                        entity.setCreatedAt(now);
-                        checkpointWriteMapper.insertIgnoreConflict(entity);
-                    }
-                });
+        transactionTemplate.executeWithoutResult(status -> {
+            verifyLeaseOwnerOrThrow(ctx);
+            Instant now = Instant.now();
+            for (TaskWriteRecord record : writes) {
+                CheckpointWriteEntity entity = new CheckpointWriteEntity();
+                entity.setThreadId(record.threadId());
+                entity.setCheckpointNs(record.checkpointNs());
+                entity.setCheckpointId(record.targetCheckpointId());
+                entity.setRunId(record.runId());
+                entity.setSuperstep(record.superstep());
+                entity.setTaskId(record.taskId());
+                entity.setWriteIdx(record.writeIdx());
+                entity.setWriteKind(record.writeKind());
+                entity.setChannelName(record.channelName());
+                entity.setValue(record.value() == null ? Map.of() : record.value());
+                entity.setTaskPath(record.taskPath() == null ? "" : record.taskPath());
+                entity.setCreatedAt(now);
+                checkpointWriteMapper.insertIgnoreConflict(entity);
+            }
+        });
     }
 
     @Override
     public void commitSuperstep(CompiledGraph graph, SuperstepCommitRequest request) {
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.requireCurrent();
-        transactionTemplate.executeWithoutResult(
-                status -> {
-                    verifyLeaseOwnerOrThrow(ctx);
-                    Map<String, Long> effectiveVersions = persistChangedBlobs(
+        transactionTemplate.executeWithoutResult(status -> {
+            verifyLeaseOwnerOrThrow(ctx);
+            Map<String, Long> effectiveVersions =
+                    persistChangedBlobs(
                             graph,
                             request.threadId(),
                             request.checkpointNs(),
@@ -174,31 +179,32 @@ public class LeasedCheckpointStore implements Checkpointer {
                             request.changedChannels(),
                             request.channelVersions());
 
-                    insertCheckpointRow(
-                            CheckpointRowSpec.forSuperstep(request, ctx.runId(), effectiveVersions));
-                    for (CheckpointCommitListener listener : commitListeners) {
-                        listener.onSuperstepCommitted(ctx, request);
-                    }
+            insertCheckpointRow(
+                    CheckpointRowSpec.forSuperstep(
+                            request, ctx.identity().runId(), effectiveVersions));
+            for (CheckpointCommitListener listener : commitListeners) {
+                listener.onSuperstepCommitted(ctx.identity(), request);
+            }
 
-                    if (GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
-                        graphRunMapper.updateHeadCheckpointFenced(
-                                ctx.runId(),
-                                ctx.workerId(),
-                                ctx.executionEpoch(),
-                                request.checkpointId());
-                        threadBranchMapper.updateHeadCheckpoint(
-                                request.threadId(), request.branchId(), request.checkpointId());
-                    }
-                });
+            if (GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
+                graphRunMapper.updateHeadCheckpointFenced(
+                        ctx.identity().runId(),
+                        ctx.identity().workerId(),
+                        ctx.identity().executionEpoch(),
+                        request.checkpointId());
+                threadBranchMapper.updateHeadCheckpoint(
+                        request.threadId(), request.branchId(), request.checkpointId());
+            }
+        });
     }
 
     @Override
     public void commitInterrupt(CompiledGraph graph, InterruptCommitRequest request) {
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.requireCurrent();
-        transactionTemplate.executeWithoutResult(
-                status -> {
-                    verifyLeaseOwnerOrThrow(ctx);
-                    Map<String, Long> effectiveVersions = persistChangedBlobs(
+        transactionTemplate.executeWithoutResult(status -> {
+            verifyLeaseOwnerOrThrow(ctx);
+            Map<String, Long> effectiveVersions =
+                    persistChangedBlobs(
                             graph,
                             request.threadId(),
                             request.checkpointNs(),
@@ -206,28 +212,29 @@ public class LeasedCheckpointStore implements Checkpointer {
                             request.changedChannels(),
                             request.channelVersions());
 
-                    insertCheckpointRow(
-                            CheckpointRowSpec.forInterrupt(request, ctx.runId(), effectiveVersions));
-                    for (CheckpointCommitListener listener : commitListeners) {
-                        listener.onInterruptCommitted(ctx, request);
-                    }
+            insertCheckpointRow(
+                    CheckpointRowSpec.forInterrupt(
+                            request, ctx.identity().runId(), effectiveVersions));
+            for (CheckpointCommitListener listener : commitListeners) {
+                listener.onInterruptCommitted(ctx.identity(), request);
+            }
 
-                    if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
-                        return;
-                    }
+            if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
+                return;
+            }
 
-                    Instant now = Instant.now();
-                    for (BubbledInterrupt interrupt : request.interrupts()) {
-                        insertInterruptTicket(request.threadId(), ctx.runId(), interrupt, now);
-                    }
-                    graphRunMapper.markWaitingFenced(
-                            ctx.runId(),
-                            ctx.workerId(),
-                            ctx.executionEpoch(),
-                            request.checkpointId());
-                    threadBranchMapper.updateHeadCheckpoint(
-                            request.threadId(), request.branchId(), request.checkpointId());
-                });
+            Instant now = Instant.now();
+            for (BubbledInterrupt interrupt : request.interrupts()) {
+                insertInterruptTicket(request.threadId(), ctx.identity().runId(), interrupt, now);
+            }
+            graphRunMapper.markWaitingFenced(
+                    ctx.identity().runId(),
+                    ctx.identity().workerId(),
+                    ctx.identity().executionEpoch(),
+                    request.checkpointId());
+            threadBranchMapper.updateHeadCheckpoint(
+                    request.threadId(), request.branchId(), request.checkpointId());
+        });
     }
 
     @Override
@@ -236,39 +243,47 @@ public class LeasedCheckpointStore implements Checkpointer {
         if (checkpointId == null || checkpointId.isBlank()) {
             return Optional.empty();
         }
-        CheckpointEntity entity = checkpointMapper.selectByKey(threadId, checkpointNs, checkpointId);
+        CheckpointEntity entity =
+                checkpointMapper.selectByKey(threadId, checkpointNs, checkpointId);
         return entity == null ? Optional.empty() : Optional.of(hydrateCheckpoint(graph, entity));
     }
 
     @Override
     public Optional<LoadedCheckpoint> loadLatestCheckpoint(
             CompiledGraph graph, String threadId, String checkpointNs) {
-        CheckpointEntity entity = checkpointMapper.selectLatestByThreadAndNs(threadId, checkpointNs);
+        CheckpointEntity entity =
+                checkpointMapper.selectLatestByThreadAndNs(threadId, checkpointNs);
         return entity == null ? Optional.empty() : Optional.of(hydrateCheckpoint(graph, entity));
     }
 
     @Override
     public List<CheckpointWriteEntity> loadWrites(
             String threadId, String checkpointNs, String targetCheckpointId) {
-        List<CheckpointWriteEntity> rows = checkpointWriteMapper.selectByTargetCheckpoint(
-                threadId, checkpointNs, targetCheckpointId);
+        List<CheckpointWriteEntity> rows =
+                checkpointWriteMapper.selectByTargetCheckpoint(
+                        threadId, checkpointNs, targetCheckpointId);
         return rows == null ? List.of() : rows;
     }
 
     @Override
     public List<CheckpointWriteEntity> loadWritesByRunAndSuperstep(
             String runId, String checkpointNs, int superstep) {
-        List<CheckpointWriteEntity> rows = checkpointWriteMapper.selectByRunNsAndSuperstep(runId, checkpointNs,
-                superstep);
+        List<CheckpointWriteEntity> rows =
+                checkpointWriteMapper.selectByRunNsAndSuperstep(runId, checkpointNs, superstep);
         return rows == null ? List.of() : rows;
     }
 
     private void verifyLeaseOwnerOrThrow(ExecutionRuntimeContext ctx) {
-        String locked = graphRunMapper.lockActiveLeaseOwner(
-                ctx.runId(), ctx.workerId(), ctx.executionEpoch());
+        String locked =
+                graphRunMapper.lockActiveLeaseOwner(
+                        ctx.identity().runId(),
+                        ctx.identity().workerId(),
+                        ctx.identity().executionEpoch());
         if (locked == null) {
             throw new GraphLeaseLostException(
-                    ctx.runId(), ctx.workerId(), ctx.executionEpoch());
+                    ctx.identity().runId(),
+                    ctx.identity().workerId(),
+                    ctx.identity().executionEpoch());
         }
     }
 
@@ -286,7 +301,8 @@ public class LeasedCheckpointStore implements Checkpointer {
         }
         Instant now = Instant.now();
         for (String channelName : changedChannels) {
-            Channel<Object, Object> channel = (Channel<Object, Object>) graph.channels().get(channelName);
+            Channel<Object, Object> channel =
+                    (Channel<Object, Object>) graph.channels().get(channelName);
             if (channel == null || channel.isEphemeral()) {
                 continue;
             }
@@ -323,7 +339,8 @@ public class LeasedCheckpointStore implements Checkpointer {
         row.setStatus(spec.status());
         row.setChannelVersions(spec.channelVersions());
         row.setVersionsSeen(spec.versionsSeen() == null ? Map.of() : spec.versionsSeen());
-        row.setNextFrontier(spec.nextFrontier() == null ? NextFrontier.empty() : spec.nextFrontier());
+        row.setNextFrontier(
+                spec.nextFrontier() == null ? NextFrontier.empty() : spec.nextFrontier());
         row.setMetadata(spec.metadata() == null ? Map.of() : spec.metadata());
         row.setCreatedAt(Instant.now());
         checkpointMapper.insert(row);
@@ -409,26 +426,32 @@ public class LeasedCheckpointStore implements Checkpointer {
         interruptTicketMapper.insert(ticket);
 
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.currentOptional().orElse(null);
-        if (ctx != null && ctx.streamSink() != null) {
+        if (ctx != null) {
             Map<String, Object> framePayload = new LinkedHashMap<>();
             framePayload.put("ticket_id", ticket.getId());
             framePayload.put("interrupt_type", ticket.getInterruptType().value());
-            framePayload.put("summary_for_initiator",
+            framePayload.put(
+                    "summary_for_initiator",
                     ticket.getSummaryForInitiator() == null ? "" : ticket.getSummaryForInitiator());
-            framePayload.put("editable_schema",
+            framePayload.put(
+                    "editable_schema",
                     ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema());
             framePayload.put("assigned_actor_ids", ticket.getAssignedActorIds());
             framePayload.put("assigned_role_ids", ticket.getAssignedRoleIds());
             if (ticket.getExpiresAt() != null) {
                 framePayload.put("expires_at", ticket.getExpiresAt().toString());
             }
-            Runnable emitAction = () -> ctx.streamSink().emit(
-                    StreamMode.UPDATES,
-                    "interrupt_created",
-                    interrupt.checkpointNs(),
-                    0,
-                    "interrupt",
-                    framePayload);
+            Runnable emitAction =
+                    () ->
+                            ctx.observability()
+                                    .streamSink()
+                                    .emit(
+                                            StreamMode.UPDATES,
+                                            "interrupt_created",
+                                            interrupt.checkpointNs(),
+                                            0,
+                                            "interrupt",
+                                            framePayload);
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(
                         new TransactionSynchronization() {
@@ -449,11 +472,13 @@ public class LeasedCheckpointStore implements Checkpointer {
             return thread.getOwnerId();
         }
         ExecutionRuntimeContext ctx = ExecutionRuntimeScope.currentOptional().orElse(null);
-        if (ctx != null && ctx.storeAccessContext() != null && ctx.storeAccessContext().actorId() != null) {
-            return ctx.storeAccessContext().actorId();
+        if (ctx != null
+                && ctx.security().storeAccessContext() != null
+                && ctx.security().storeAccessContext().actorId() != null) {
+            return ctx.security().storeAccessContext().actorId();
         }
-        if (ctx != null && ctx.runId() != null) {
-            var run = graphRunMapper.selectById(ctx.runId());
+        if (ctx != null && ctx.identity().runId() != null) {
+            var run = graphRunMapper.selectById(ctx.identity().runId());
             if (run != null && run.getOwnerId() != null && !run.getOwnerId().isBlank()) {
                 return run.getOwnerId();
             }
@@ -463,7 +488,8 @@ public class LeasedCheckpointStore implements Checkpointer {
 
     @SuppressWarnings("unchecked")
     private LoadedCheckpoint hydrateCheckpoint(CompiledGraph graph, CheckpointEntity entity) {
-        Map<String, Long> versions = entity.getChannelVersions() == null ? Map.of() : entity.getChannelVersions();
+        Map<String, Long> versions =
+                entity.getChannelVersions() == null ? Map.of() : entity.getChannelVersions();
         List<BlobKey> keys = new ArrayList<>();
         for (Map.Entry<String, Long> entry : versions.entrySet()) {
             Channel<?, ?> channel = graph.channels().get(entry.getKey());
@@ -478,23 +504,27 @@ public class LeasedCheckpointStore implements Checkpointer {
         }
 
         if (!keys.isEmpty()) {
-            List<CheckpointBlobEntity> blobs = checkpointBlobMapper.selectByKeys(
-                    entity.getThreadId(), entity.getCheckpointNs(), keys);
+            List<CheckpointBlobEntity> blobs =
+                    checkpointBlobMapper.selectByKeys(
+                            entity.getThreadId(), entity.getCheckpointNs(), keys);
             for (CheckpointBlobEntity blob : blobs) {
-                Channel<Object, Object> channel = (Channel<Object, Object>) graph.channels().get(blob.getChannelName());
+                Channel<Object, Object> channel =
+                        (Channel<Object, Object>) graph.channels().get(blob.getChannelName());
                 if (channel == null) {
                     continue;
                 }
-                Object decoded = codecRegistry.decode(
-                        blob.getCodec(),
-                        blob.getSchemaVersion(),
-                        blob.getPayloadBytes(),
-                        channel);
+                Object decoded =
+                        codecRegistry.decode(
+                                blob.getCodec(),
+                                blob.getSchemaVersion(),
+                                blob.getPayloadBytes(),
+                                channel);
                 values.put(blob.getChannelName(), decoded);
             }
         }
 
-        NextFrontier frontier = entity.getNextFrontier() == null ? NextFrontier.empty() : entity.getNextFrontier();
+        NextFrontier frontier =
+                entity.getNextFrontier() == null ? NextFrontier.empty() : entity.getNextFrontier();
         for (Map.Entry<String, Object> entry : frontier.ephemeralValues().entrySet()) {
             values.put(entry.getKey(), entry.getValue());
         }

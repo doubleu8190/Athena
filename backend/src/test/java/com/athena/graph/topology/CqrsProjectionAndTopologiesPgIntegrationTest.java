@@ -32,7 +32,9 @@ import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.CqrsProjectionHook;
 import com.athena.graph.projection.RunStepMetricEntity;
+import com.athena.graph.runtime.ExecutionIdentity;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnResponse;
 import com.athena.llm.client.LlmToolCall;
@@ -124,12 +126,14 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                     GraphRunEntity claimedRollback = ctx.graphRunMapper().claimRunById(rollbackRun.getId(), "wrk_rb", 30, 60);
                     CqrsProjectionHook failingHook = new CqrsProjectionHook() {
                         @Override
-                        public void projectSuperstep(ExecutionRuntimeContext rt, SuperstepCommitRequest req) {
+                        public void projectSuperstep(
+                                ExecutionIdentity rt, SuperstepCommitRequest req) {
                             throw new IllegalStateException("simulated projection failure");
                         }
 
                         @Override
-                        public void projectInterrupt(ExecutionRuntimeContext rt, InterruptCommitRequest req) {
+                        public void projectInterrupt(
+                                ExecutionIdentity rt, InterruptCommitRequest req) {
                             throw new IllegalStateException("simulated projection failure");
                         }
                     };
@@ -143,7 +147,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                             ctx.tx(),
                             ctx.codecRegistry(),
                             failingHook, null, null);
-                    ExecutionRuntimeContext rbCtx = new ExecutionRuntimeContext(
+                    ExecutionRuntimeContext rbCtx = ExecutionRuntimeContexts.minimal(
                             claimedRollback.getId(),
                             rollbackSeed.threadId(),
                             rollbackSeed.branchId(),

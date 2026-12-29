@@ -20,6 +20,7 @@ import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.RunExecutionResult;
@@ -223,7 +224,7 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                             };
 
                     ExecutionRuntimeContext ctx =
-                            new ExecutionRuntimeContext(
+                            ExecutionRuntimeContexts.of(
                                     runId,
                                     threadId,
                                     branchId,
@@ -254,8 +255,7 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                                                             branchId,
                                                             null,
                                                             Map.of("risk_level", "LOW")),
-                                                    db.checkpointer(),
-                                                    db.graphStore()));
+                                                    db.checkpointer()));
 
                     assertEquals(GraphRunStatus.COMPLETED, result.status());
                     assertTrue(traceEvents.contains("superstep_started"));

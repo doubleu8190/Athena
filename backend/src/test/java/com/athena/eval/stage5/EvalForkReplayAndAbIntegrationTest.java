@@ -84,12 +84,14 @@ import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.timetravel.TimeTravelService;
+import com.athena.run.scheduler.RunDispatchOptions;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
@@ -361,9 +363,9 @@ class EvalForkReplayAndAbIntegrationTest {
                         @Override
                         public void executeClaimedRun(
                                 GraphRunEntity claimed,
-                                Map<String, Object> runtimeOptions) {
+                                RunDispatchOptions dispatchOptions) {
                             CompiledGraph g = resolver.resolve(claimed.getGraphVersionId()).orElseThrow();
-                            ExecutionRuntimeContext rtCtx = new ExecutionRuntimeContext(
+                            ExecutionRuntimeContext rtCtx = ExecutionRuntimeContexts.minimal(
                                     claimed.getId(),
                                     claimed.getThreadId(),
                                     claimed.getBranchId(),
@@ -384,8 +386,7 @@ class EvalForkReplayAndAbIntegrationTest {
                                                         claimed.getBranchId(),
                                                         claimed.getStartCheckpointId(),
                                                         Map.of()),
-                                                checkpointer,
-                                                null));
+                                                checkpointer));
                             } catch (Exception e) {
                                 throw new RuntimeException(e);
                             }
@@ -419,7 +420,7 @@ class EvalForkReplayAndAbIntegrationTest {
                 for (EvalTrialEntity trial : trials) {
                     EvalVersionCaseEntity vc = ctx.mapper(EvalVersionCaseMapper.class).selectById(trial.getVersionCaseId());
                     EvalForkReplayExecutor.ForkReplayOutcome out = forkExecutor.executeForkReplay(
-                            trial, vc, userId, run.getExecutionOverrides(), Map.of(), 60, Instant.now().plusSeconds(60));
+                            trial, vc, userId, run.getExecutionOverrides(), RunDispatchOptions.DEFAULT, 60, Instant.now().plusSeconds(60));
                     trial.setThreadId(out.threadId());
                     trial.setBranchId(out.branchId());
                     trial.setBaseCheckpointId(out.baseCheckpointId());

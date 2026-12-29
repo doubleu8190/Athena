@@ -1,16 +1,15 @@
 package com.athena.conversation.projection;
 
+import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
+import com.athena.graph.checkpoint.model.InterruptCommitRequest;
+import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.CqrsProjectionHook;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.StepMetricProjector;
 import com.athena.graph.projection.ToolAuditProjector;
 import com.athena.graph.projection.ToolCallAuditMapper;
-
-import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
-import com.athena.graph.checkpoint.model.InterruptCommitRequest;
-import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
-import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionIdentity;
 
 public class PostgresCqrsProjector implements CqrsProjectionHook {
 
@@ -30,16 +29,16 @@ public class PostgresCqrsProjector implements CqrsProjectionHook {
     }
 
     @Override
-    public void projectSuperstep(ExecutionRuntimeContext ctx, SuperstepCommitRequest request) {
-        stepMetricProjector.onSuperstepCommitted(ctx, request);
-        toolAuditProjector.onSuperstepCommitted(ctx, request);
-        conversationMessageProjector.onSuperstepCommitted(ctx, request);
+    public void projectSuperstep(ExecutionIdentity identity, SuperstepCommitRequest request) {
+        stepMetricProjector.onSuperstepCommitted(identity, request);
+        toolAuditProjector.onSuperstepCommitted(identity, request);
+        conversationMessageProjector.onSuperstepCommitted(identity, request);
     }
 
     @Override
-    public void projectInterrupt(ExecutionRuntimeContext ctx, InterruptCommitRequest request) {
-        stepMetricProjector.onInterruptCommitted(ctx, request);
-        toolAuditProjector.onInterruptCommitted(ctx, request);
-        conversationMessageProjector.onInterruptCommitted(ctx, request);
+    public void projectInterrupt(ExecutionIdentity identity, InterruptCommitRequest request) {
+        stepMetricProjector.onInterruptCommitted(identity, request);
+        toolAuditProjector.onInterruptCommitted(identity, request);
+        conversationMessageProjector.onInterruptCommitted(identity, request);
     }
 }

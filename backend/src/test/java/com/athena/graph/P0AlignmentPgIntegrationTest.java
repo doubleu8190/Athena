@@ -32,6 +32,7 @@ import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeContexts;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.tool.pipeline.BoundArguments;
@@ -49,6 +50,7 @@ import com.athena.tool.pipeline.ToolResumeSupport.TerminalDecision;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.RunExecutionResult;
@@ -157,7 +159,7 @@ class P0AlignmentPgIntegrationTest {
 
                     ToolEffectLedgerSupport ledger = new ToolEffectLedgerSupport(
                             ctx.toolEffectLedgerMapper(), ctx.artifactStore());
-                    NodeContext nodeCtx = new NodeContext(
+                    NodeContext nodeCtx = NodeContexts.minimal(
                             seed.threadId(), run.getId(), "", "ckpt_1", "task_1", 0, Map.of(), () -> false);
                     ToolInvocation writeInv = new ToolInvocation(
                             "pay_tool", "pay_tool", "tc_1", "mcp", 0, "srv_1", Set.of(), "write",
@@ -188,7 +190,7 @@ class P0AlignmentPgIntegrationTest {
                     assertEquals("receipt-42", replayed.outputText());
                     assertEquals(1, invocations.get());
 
-                    NodeContext crashCtx = new NodeContext(
+                    NodeContext crashCtx = NodeContexts.minimal(
                             seed.threadId(), run.getId(), "", "ckpt_2", "task_2", 0, Map.of(), () -> false);
                     String crashKey = ToolEffectLedgerSupport.idempotencyKey(crashCtx, 0);
                     ctx.jdbc().update(
@@ -206,7 +208,7 @@ class P0AlignmentPgIntegrationTest {
                     assertEquals(InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM, unkEx.interruptSpec().type());
                     String unkTicketId = unkEx.interruptSpec().interruptId();
 
-                    NodeContext resumedCtx = new NodeContext(
+                    NodeContext resumedCtx = NodeContexts.minimal(
                             seed.threadId(),
                             run.getId(),
                             "",
@@ -232,8 +234,8 @@ class P0AlignmentPgIntegrationTest {
 
     @Test
     void escalationInterruptIdScopedToThreadAndConsumedOnResume() {
-        NodeContext ctxA = new NodeContext("thr_a", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
-        NodeContext ctxB = new NodeContext("thr_b", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
+        NodeContext ctxA = NodeContexts.minimal("thr_a", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
+        NodeContext ctxB = NodeContexts.minimal("thr_b", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         String idA = ToolPostEditValidator.escalationInterruptIdFor(
                 ctxA, 0, "transfer");
         String idB = ToolPostEditValidator.escalationInterruptIdFor(
@@ -254,7 +256,7 @@ class P0AlignmentPgIntegrationTest {
                 new ModelPolicy(Set.of("*"), null),
                 DataBoundary.unrestricted());
 
-        NodeContext resumedCtx = new NodeContext(
+        NodeContext resumedCtx = NodeContexts.minimal(
                 "thr_a",
                 "run_1",
                 "",
@@ -354,7 +356,7 @@ class P0AlignmentPgIntegrationTest {
                             desc.stream().map(ConversationMessageViewEntity::getId).toList());
 
                     GraphRunEntity claimedRoot = ctx.graphRunMapper().claimNextQueuedRun("wrk_1", 60, 300);
-                    ExecutionRuntimeContext rtCtx = new ExecutionRuntimeContext(
+                    ExecutionRuntimeContext rtCtx = ExecutionRuntimeContexts.minimal(
                             claimedRoot.getId(),
                             seed.threadId(),
                             seed.branchId(),
@@ -382,7 +384,7 @@ class P0AlignmentPgIntegrationTest {
                             Map.of("checkpoint_ns", "sub:child_1", "state_patch", Map.of("val", "patched")),
                             3);
                     GraphRunEntity claimedFork = ctx.graphRunMapper().claimRunById(forkRun.getId(), "wrk_1", 60, 300);
-                    ExecutionRuntimeContext forkRtCtx = new ExecutionRuntimeContext(
+                    ExecutionRuntimeContext forkRtCtx = ExecutionRuntimeContexts.minimal(
                             claimedFork.getId(),
                             seed.threadId(),
                             "br_fork_1",
@@ -423,7 +425,7 @@ class P0AlignmentPgIntegrationTest {
                 new ModelPolicy(Set.of("*"), null),
                 DataBoundary.unrestricted());
 
-        NodeContext baseCtx = new NodeContext("thr_esc", "run_esc", "", "ck_1", "task_1", 0, Map.of(), () -> false);
+        NodeContext baseCtx = NodeContexts.minimal("thr_esc", "run_esc", "", "ck_1", "task_1", 0, Map.of(), () -> false);
         String primaryId = ToolApprovalGate.interruptIdFor(baseCtx, 0, "transfer");
 
         ToolInvocation baseInv = new ToolInvocation(
@@ -431,7 +433,7 @@ class P0AlignmentPgIntegrationTest {
                 true, false, Map.of(), Map.of("tier", "normal"), Map.of("tier", "normal"), Map.of(),
                 Set.of(), false, false, null, null, policy, baseCtx, 0, CircuitBreakerState.empty());
 
-        NodeContext afterPrimaryEditCtx = new NodeContext(
+        NodeContext afterPrimaryEditCtx = NodeContexts.minimal(
                 "thr_esc",
                 "run_esc",
                 "",
@@ -463,7 +465,7 @@ class P0AlignmentPgIntegrationTest {
         String escId = escOutcome.interruptSpec().interruptId();
         assertTrue(escId.startsWith("tkt_esc_"));
 
-        NodeContext afterEscSecondEditCtx = new NodeContext(
+        NodeContext afterEscSecondEditCtx = NodeContexts.minimal(
                 "thr_esc",
                 "run_esc",
                 "",
@@ -499,7 +501,7 @@ class P0AlignmentPgIntegrationTest {
                 AthenaToolPolicies.mainAgentDefault());
         AthenaResourceAccessPort port = new AthenaResourceAccessPort(
                 null, runView, ToolOptions.DEFAULT, null, null, null);
-        NodeContext ctx = new NodeContext("thr_owned", "run_sec", "", "ck_1", "task_1", 0, Map.of(), () -> false);
+        NodeContext ctx = NodeContexts.minimal("thr_owned", "run_sec", "", "ck_1", "task_1", 0, Map.of(), () -> false);
 
         ToolInvocation safeInv = buildSimpleInvocation(ctx, Map.of("query", "hello"));
         assertTrue(port.canAccess("u_owner", safeInv));

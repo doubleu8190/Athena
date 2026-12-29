@@ -36,7 +36,13 @@ import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditMapper;
+import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
+import com.athena.llm.mapper.LlmModelProfileVersionMapper;
+import com.athena.llm.mapper.LlmProviderMapper;
+import com.athena.run.mapper.RunRequestMapper;
 import com.athena.session.mapper.SessionMapper;
+import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
+import com.athena.tool.pipeline.ToolEffectLedgerMapper;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -175,6 +181,12 @@ record Context(
         registry.register(ToolMockRuleListTypeHandler.class);
 
         configuration.addMapper(SessionMapper.class);
+        configuration.addMapper(SystemPromptSettingMapper.class);
+        configuration.addMapper(RunRequestMapper.class);
+        configuration.addMapper(LlmProviderMapper.class);
+        configuration.addMapper(LlmModelProfileVersionMapper.class);
+        configuration.addMapper(LlmDefaultModelProfileMapper.class);
+        configuration.addMapper(ToolEffectLedgerMapper.class);
         configuration.addMapper(GraphDefinitionMapper.class);
         configuration.addMapper(GraphVersionMapper.class);
         configuration.addMapper(ThreadMapper.class);

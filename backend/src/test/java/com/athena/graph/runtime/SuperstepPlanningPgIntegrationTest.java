@@ -407,7 +407,7 @@ class SuperstepPlanningPgIntegrationTest {
             GraphRunEntity claimed,
             CompiledGraph graph,
             RunTrigger trigger) throws Exception {
-        ExecutionRuntimeContext rtCtx = new ExecutionRuntimeContext(
+        ExecutionRuntimeContext rtCtx = ExecutionRuntimeContexts.minimal(
                 claimed.getId(),
                 claimed.getThreadId(),
                 claimed.getBranchId(),

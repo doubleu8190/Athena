@@ -7,10 +7,10 @@ import com.athena.graph.core.InterruptSignal;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeOutcome;
 import com.athena.graph.middleware.StepTelemetryCollector.LlmUsageSnapshot;
-import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.StreamMode;
+
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -22,14 +22,21 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
         String nodeId = invocation.node().id();
         GraphStreamSink sink = resolveSink(ctx);
         long startNs = System.nanoTime();
-        sink.emit(StreamMode.TRACE, "node_started", ctx.checkpointNs(), ctx.superstep(), nodeId, Map.of());
+        sink.emit(
+                StreamMode.TRACE,
+                "node_started",
+                ctx.checkpointNs(),
+                ctx.superstep(),
+                nodeId,
+                Map.of());
 
         try {
             NodeOutcome outcome = next.proceed(invocation);
             long durationMs = elapsedMs(startNs);
             String status = outcome instanceof InterruptSignal ? "INTERRUPTED" : "SUCCEEDED";
             recordMetric(ctx, nodeId, durationMs, status, null);
-            String event = outcome instanceof InterruptSignal ? "node_interrupted" : "node_completed";
+            String event =
+                    outcome instanceof InterruptSignal ? "node_interrupted" : "node_completed";
             sink.emit(
                     StreamMode.TRACE,
                     event,
@@ -51,11 +58,18 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
                     ctx.checkpointNs(),
                     ctx.superstep(),
                     nodeId,
-                    Map.of("duration_ms", durationMs, "status", "CANCELLED", "error_code", "run_cancelled"));
+                    Map.of(
+                            "duration_ms",
+                            durationMs,
+                            "status",
+                            "CANCELLED",
+                            "error_code",
+                            "run_cancelled"));
             throw e;
         } catch (RuntimeException e) {
             long durationMs = elapsedMs(startNs);
-            String errorCode = e instanceof GraphExecutionException gee ? gee.errorCode() : "node_failed";
+            String errorCode =
+                    e instanceof GraphExecutionException gee ? gee.errorCode() : "node_failed";
             recordMetric(ctx, nodeId, durationMs, "FAILED", errorCode);
             sink.emit(
                     StreamMode.TRACE,
@@ -95,7 +109,7 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
             return ctx.streamSink();
         }
         return ExecutionRuntimeScope.currentOptional()
-                .map(ExecutionRuntimeContext::streamSink)
+                .map(runtime -> runtime.observability().streamSink())
                 .orElse(GraphStreamSink.NOOP);
     }
 

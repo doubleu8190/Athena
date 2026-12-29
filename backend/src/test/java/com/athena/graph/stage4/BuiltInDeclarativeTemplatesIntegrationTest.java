@@ -29,6 +29,7 @@ import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.IdempotencyScope;
@@ -530,7 +531,7 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                 llmClient,
                 new StubModelProfileService(),
                 null);
-        ExecutionRuntimeContext ctx = new ExecutionRuntimeContext(
+        ExecutionRuntimeContext ctx = ExecutionRuntimeContexts.of(
                 bundle.runId(),
                 bundle.threadId(),
                 bundle.branchId(),
@@ -545,9 +546,8 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                 bundle.compiled().defaultPolicy(),
                 null,
                 null,
-                bundle.versionId(),
-                IdempotencyScope.root(bundle.threadId(), bundle.runId()),
-                Map.of(LlmNodeRuntime.class, llmRuntime));
+                bundle.versionId())
+                .withNodeExtensions(Map.of(LlmNodeRuntime.class, llmRuntime));
         DefaultPregelRunner runner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
         try {
             return ExecutionRuntimeScope.callWith(

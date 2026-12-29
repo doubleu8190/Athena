@@ -35,6 +35,7 @@ import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
 import com.athena.run.scheduler.ResolvedExecution;
+import com.athena.run.scheduler.RunDispatchOptions;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.security.enums.UserRole;
 import com.athena.subagent.service.SubagentService;
@@ -65,8 +66,6 @@ public class AthenaGraphRunRuntimeFactory {
 
     public static final String CONVERSATION_GRAPH_VERSION_ID =
             BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID;
-    public static final String OPT_EXECUTION_OPTIONS = "execution_options";
-    public static final String OPT_SUPPRESS_REALTIME = "suppress_realtime";
 
     private final ModelProfileService modelProfileService;
     private final LlmClient llmClient;
@@ -125,16 +124,12 @@ public class AthenaGraphRunRuntimeFactory {
         this.graphDefinitionMapper = graphDefinitionMapper;
     }
 
-    public ResolvedExecution resolve(GraphRunEntity run, Map<String, Object> runtimeOptions) {
-        RunExecutionOptions execOptions =
-                runtimeOptions != null
-                                && runtimeOptions.get(OPT_EXECUTION_OPTIONS)
-                                        instanceof RunExecutionOptions opt
-                        ? opt
-                        : RunExecutionOptions.DEFAULT;
-        boolean suppressRealtime =
-                runtimeOptions != null
-                        && Boolean.TRUE.equals(runtimeOptions.get(OPT_SUPPRESS_REALTIME));
+    public ResolvedExecution resolve(
+            GraphRunEntity run, @Nullable RunDispatchOptions dispatchOptions) {
+        RunDispatchOptions effectiveOptions =
+                dispatchOptions != null ? dispatchOptions : RunDispatchOptions.DEFAULT;
+        RunExecutionOptions execOptions = effectiveOptions.executionOptions();
+        boolean suppressRealtime = effectiveOptions.suppressRealtime();
 
         long epoch = run.getExecutionEpoch() == null ? 1L : run.getExecutionEpoch();
         GraphStreamSink streamSink =
@@ -142,17 +137,13 @@ public class AthenaGraphRunRuntimeFactory {
                         run.getId(), run.getBranchId(), epoch, redisTemplate, suppressRealtime);
 
         if (isBuiltInConversationGraph(run.getGraphVersionId())) {
-            return resolveBuiltInConversationGraphExecution(
-                    run, execOptions, streamSink, suppressRealtime);
+            return resolveBuiltInConversationGraphExecution(run, execOptions, streamSink);
         }
-        return resolveDeclarativeGraphExecution(run, execOptions, streamSink, suppressRealtime);
+        return resolveDeclarativeGraphExecution(run, execOptions, streamSink);
     }
 
     private ResolvedExecution resolveBuiltInConversationGraphExecution(
-            GraphRunEntity run,
-            RunExecutionOptions execOptions,
-            GraphStreamSink streamSink,
-            boolean suppressRealtime) {
+            GraphRunEntity run, RunExecutionOptions execOptions, GraphStreamSink streamSink) {
         RuntimeModelProfile modelProfile =
                 modelProfileService.resolveRuntimeCredentials(run.getModelProfileId());
         LoadedPromptContext promptCtx = contextLoader.loadMainContext(run, execOptions.prompts());
@@ -243,8 +234,6 @@ public class AthenaGraphRunRuntimeFactory {
                 streamSink,
                 mainPolicy,
                 accessContext,
-                run.getSessionId(),
-                suppressRealtime,
                 Map.of(ConversationGraphFactory.Config.class, graphConfig));
     }
 
@@ -320,10 +309,7 @@ public class AthenaGraphRunRuntimeFactory {
     }
 
     private ResolvedExecution resolveDeclarativeGraphExecution(
-            GraphRunEntity run,
-            RunExecutionOptions execOptions,
-            GraphStreamSink streamSink,
-            boolean suppressRealtime) {
+            GraphRunEntity run, RunExecutionOptions execOptions, GraphStreamSink streamSink) {
         CompiledGraph target =
                 graphVersionResolver
                         .resolveByVersionId(run.getGraphVersionId())
@@ -364,13 +350,7 @@ public class AthenaGraphRunRuntimeFactory {
                         ToolNodeRuntime.class, toolRuntime,
                         LlmNodeRuntime.class, llmRuntime);
         return new ResolvedExecution(
-                target,
-                streamSink,
-                effectiveRootPolicy,
-                access,
-                run.getSessionId(),
-                suppressRealtime,
-                nodeExtensions);
+                target, streamSink, effectiveRootPolicy, access, nodeExtensions);
     }
 
     private AthenaResourceAccessPort createResourceAccessPort(

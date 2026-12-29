@@ -13,7 +13,12 @@ import com.athena.graph.core.GraphConstants;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.projection.MessagePart;
-import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionIdentity;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Component;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -23,13 +28,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
-import org.springframework.stereotype.Component;
 
-/**
- * 监听图引擎检查点提交事件，将根命名空间中的规范历史消息与中断卡片投影至会话消息视图表。
- */
+/** 监听图引擎检查点提交事件，将根命名空间中的规范历史消息与中断卡片投影至会话消息视图表。 */
 @Component
 public class ConversationMessageProjector implements CheckpointCommitListener {
 
@@ -55,28 +55,40 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
     }
 
     @Override
-    public void onSuperstepCommitted(ExecutionRuntimeContext ctx, SuperstepCommitRequest request) {
+    public void onSuperstepCommitted(ExecutionIdentity identity, SuperstepCommitRequest request) {
         if (!GraphConstants.ROOT_NAMESPACE.equals(request.checkpointNs())) {
             return;
         }
         List<CanonicalHistoryEntry> messages = filterHistoryEntries(request.projectedMessages());
         if (messages.isEmpty()) {
-            messages = extractNewProjectedMessages(
-                    request.previousChannelValues(), request.channelValues());
+            messages =
+                    extractNewProjectedMessages(
+                            request.previousChannelValues(), request.channelValues());
         }
-        ProjectionTarget target = new ProjectionTarget(
-                ctx, request.threadId(), request.branchId(), request.checkpointId(), Instant.now());
+        ProjectionTarget target =
+                new ProjectionTarget(
+                        identity,
+                        request.threadId(),
+                        request.branchId(),
+                        request.checkpointId(),
+                        Instant.now());
         insertMessages(target, messages);
     }
 
     @Override
-    public void onInterruptCommitted(ExecutionRuntimeContext ctx, InterruptCommitRequest request) {
-        ProjectionTarget target = new ProjectionTarget(
-                ctx, request.threadId(), request.branchId(), request.checkpointId(), Instant.now());
+    public void onInterruptCommitted(ExecutionIdentity identity, InterruptCommitRequest request) {
+        ProjectionTarget target =
+                new ProjectionTarget(
+                        identity,
+                        request.threadId(),
+                        request.branchId(),
+                        request.checkpointId(),
+                        Instant.now());
         insertInterruptCards(target, request.interrupts());
     }
 
-    void insertInterruptCards(ProjectionTarget target, @Nullable List<BubbledInterrupt> interrupts) {
+    void insertInterruptCards(
+            ProjectionTarget target, @Nullable List<BubbledInterrupt> interrupts) {
         if (interrupts == null || interrupts.isEmpty()) {
             return;
         }
@@ -103,8 +115,8 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
             view.setId(Ids.newId(MESSAGE_VIEW_ID_PREFIX));
             view.setThreadId(target.threadId());
             view.setBranchId(target.branchId());
-            view.setRunId(target.ctx().runId());
-            view.setSessionId(target.ctx().sessionId());
+            view.setRunId(target.identity().runId());
+            view.setSessionId(target.identity().sessionId());
             view.setCheckpointId(target.checkpointId());
             view.setSequence(nextSeq++);
             view.setRole(ROLE_INTERACTION);
@@ -131,8 +143,8 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
             view.setId(Ids.newId(MESSAGE_VIEW_ID_PREFIX));
             view.setThreadId(target.threadId());
             view.setBranchId(target.branchId());
-            view.setRunId(target.ctx().runId());
-            view.setSessionId(target.ctx().sessionId());
+            view.setRunId(target.identity().runId());
+            view.setSessionId(target.identity().sessionId());
             view.setCheckpointId(target.checkpointId());
             view.setSequence(nextSeq++);
             view.setRole(mappedRole);
@@ -203,9 +215,12 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
                 && !rawParts.isEmpty()) {
             return (List<Map<String, Object>>) rawParts;
         }
-        return List.of(Map.of(
-                "type", PART_TYPE_TEXT,
-                PART_TYPE_TEXT, entry.content() == null ? "" : entry.content()));
+        return List.of(
+                Map.of(
+                        "type",
+                        PART_TYPE_TEXT,
+                        PART_TYPE_TEXT,
+                        entry.content() == null ? "" : entry.content()));
     }
 
     @Nullable
@@ -225,10 +240,9 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
     }
 
     record ProjectionTarget(
-            ExecutionRuntimeContext ctx,
+            ExecutionIdentity identity,
             String threadId,
             String branchId,
             String checkpointId,
-            Instant now) {
-    }
+            Instant now) {}
 }

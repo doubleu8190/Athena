@@ -1,80 +1,141 @@
 package com.athena.graph.core;
 
 import com.athena.common.policy.CapabilityPolicy;
-
-import com.athena.graph.artifact.GraphArtifactStore;
-import com.athena.graph.middleware.StepTelemetryCollector;
-import com.athena.graph.runtime.ExecutionRuntimeContext;
-import com.athena.graph.runtime.ExecutionRuntimeScope;
-import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
+import com.athena.graph.artifact.GraphArtifactStore;
+import com.athena.graph.middleware.StepTelemetryCollector;
+import com.athena.graph.runtime.ExecutionObservability;
+import com.athena.graph.runtime.ExecutionResources;
+import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeScope;
+import com.athena.graph.runtime.ExecutionSecurity;
+import com.athena.graph.runtime.GraphStreamSink;
+import com.athena.graph.runtime.IdempotencyScope;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
+/**
+ * 节点执行期只读上下文，组合任务地址、恢复载荷、取消探测、安全边界、外部资源、观测能力与扩展表。
+ *
+ * @param taskAddress 当前节点任务的逻辑地址与超步坐标
+ * @param resumePayloads 中断恢复载荷映射
+ * @param cancelProbe 取消状态探测谓词
+ * @param security 生效的能力策略与存储访问上下文
+ * @param resources 外部存储与幂等作用域端口
+ * @param observability 事件流输出汇与遥测收集器
+ * @param extensions 注入到执行作用域的节点扩展对象映射
+ */
 public record NodeContext(
-        String threadId,
-        String runId,
-        String checkpointNs,
-        String checkpointId,
-        String taskId,
-        int superstep,
+        NodeTaskAddress taskAddress,
         Map<String, Object> resumePayloads,
         BooleanSupplier cancelProbe,
-        CapabilityPolicy effectivePolicy,
-        GraphStore store,
-        StoreAccessContext storeAccessContext,
-        GraphArtifactStore artifactStore,
-        StepTelemetryCollector telemetryCollector,
-        GraphStreamSink streamSink,
+        ExecutionSecurity security,
+        ExecutionResources resources,
+        ExecutionObservability observability,
         Map<Class<?>, Object> extensions) {
 
+    /** 校验任务地址非空并规范化各子对象与不可变映射视图。 */
     public NodeContext {
-        resumePayloads = resumePayloads == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(resumePayloads));
+        Objects.requireNonNull(taskAddress, "taskAddress");
+        resumePayloads =
+                resumePayloads == null
+                        ? Map.of()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(resumePayloads));
         cancelProbe = cancelProbe == null ? () -> false : cancelProbe;
-        effectivePolicy = effectivePolicy == null ? CapabilityPolicy.defaults() : effectivePolicy;
-        streamSink = streamSink == null ? GraphStreamSink.NOOP : streamSink;
-        extensions = extensions == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(extensions));
+        security = security == null ? ExecutionSecurity.DEFAULT : security;
+        resources =
+                resources == null
+                        ? new ExecutionResources(
+                                null,
+                                null,
+                                IdempotencyScope.root(taskAddress.threadId(), taskAddress.runId()))
+                        : resources;
+        observability = observability == null ? ExecutionObservability.noop() : observability;
+        extensions =
+                extensions == null
+                        ? Map.of()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(extensions));
     }
 
-    public NodeContext(
-            String threadId,
-            String runId,
-            String checkpointNs,
-            String checkpointId,
-            String taskId,
-            int superstep,
+    /**
+     * 基于运行时上下文派生节点执行上下文。
+     *
+     * @param runtime 当前作用域绑定的运行时上下文
+     * @param taskAddress 节点任务地址
+     * @param resumePayloads 中断恢复载荷映射
+     * @param effectivePolicy 当前节点生效的能力策略
+     * @return 组装完成的节点执行上下文
+     */
+    public static NodeContext fromRuntime(
+            ExecutionRuntimeContext runtime,
+            NodeTaskAddress taskAddress,
             Map<String, Object> resumePayloads,
-            BooleanSupplier cancelProbe,
-            CapabilityPolicy effectivePolicy,
-            GraphStore store,
-            StoreAccessContext storeAccessContext,
-            GraphArtifactStore artifactStore,
-            StepTelemetryCollector telemetryCollector,
-            GraphStreamSink streamSink) {
-        this(
-                threadId,
-                runId,
-                checkpointNs,
-                checkpointId,
-                taskId,
-                superstep,
+            CapabilityPolicy effectivePolicy) {
+        Objects.requireNonNull(runtime, "runtime");
+        ExecutionSecurity nodeSecurity =
+                new ExecutionSecurity(effectivePolicy, runtime.security().storeAccessContext());
+        return new NodeContext(
+                taskAddress,
                 resumePayloads,
-                cancelProbe,
-                effectivePolicy,
-                store,
-                storeAccessContext,
-                artifactStore,
-                telemetryCollector,
-                streamSink,
-                Map.of());
+                () -> runtime.lifecycle().cancellationToken().isCancelled(),
+                nodeSecurity,
+                runtime.resources(),
+                runtime.observability(),
+                runtime.nodeExtensions());
+    }
+
+    public String threadId() {
+        return taskAddress.threadId();
+    }
+
+    public String runId() {
+        return taskAddress.runId();
+    }
+
+    public String checkpointNs() {
+        return taskAddress.checkpointNs();
+    }
+
+    public String checkpointId() {
+        return taskAddress.checkpointId();
+    }
+
+    public String taskId() {
+        return taskAddress.taskId();
+    }
+
+    public int superstep() {
+        return taskAddress.superstep();
+    }
+
+    public CapabilityPolicy effectivePolicy() {
+        return security.rootPolicy();
+    }
+
+    public GraphStore store() {
+        return resources.graphStore();
+    }
+
+    public StoreAccessContext storeAccessContext() {
+        return security.storeAccessContext();
+    }
+
+    public GraphArtifactStore artifactStore() {
+        return resources.artifactStore();
+    }
+
+    public StepTelemetryCollector telemetryCollector() {
+        return observability.telemetryCollector();
+    }
+
+    public GraphStreamSink streamSink() {
+        return observability.streamSink();
     }
 
     @SuppressWarnings("unchecked")
@@ -86,82 +147,28 @@ public record NodeContext(
         return type.isInstance(val) ? Optional.of((T) val) : Optional.empty();
     }
 
-    public NodeContext(
-            String threadId,
-            String runId,
-            String checkpointNs,
-            String checkpointId,
-            String taskId,
-            int superstep,
-            Map<String, Object> resumePayloads,
-            BooleanSupplier cancelProbe,
-            CapabilityPolicy effectivePolicy,
-            GraphStore store,
-            StoreAccessContext storeAccessContext,
-            GraphArtifactStore artifactStore,
-            StepTelemetryCollector telemetryCollector) {
-        this(
-                threadId,
-                runId,
-                checkpointNs,
-                checkpointId,
-                taskId,
-                superstep,
-                resumePayloads,
-                cancelProbe,
-                effectivePolicy,
-                store,
-                storeAccessContext,
-                artifactStore,
-                telemetryCollector,
-                GraphStreamSink.NOOP);
-    }
-
-    public NodeContext(
-            String threadId,
-            String runId,
-            String checkpointNs,
-            String checkpointId,
-            String taskId,
-            int superstep,
-            Map<String, Object> resumePayloads,
-            BooleanSupplier cancelProbe) {
-        this(
-                threadId,
-                runId,
-                checkpointNs,
-                checkpointId,
-                taskId,
-                superstep,
-                resumePayloads,
-                cancelProbe,
-                null,
-                null,
-                null,
-                null,
-                null,
-                GraphStreamSink.NOOP);
-    }
-
     public boolean isCancelled() {
         return cancelProbe.getAsBoolean();
     }
 
     public void checkCancelled() {
         ExecutionRuntimeContext runtime = ExecutionRuntimeScope.currentOptional().orElse(null);
-        if (runtime != null && runtime.cancellationToken() != null) {
-            runtime.cancellationToken().throwIfCancelled();
+        if (runtime != null && runtime.lifecycle().cancellationToken() != null) {
+            runtime.lifecycle().cancellationToken().throwIfCancelled();
         }
         if (isCancelled()) {
-            throw new GraphCancelledException("Execution cancelled at task " + taskId);
+            throw new GraphCancelledException("Execution cancelled at task " + taskId());
         }
     }
 
     public Object resumePayloadFor(String interruptId) {
+        if (interruptId == null) {
+            return null;
+        }
         return resumePayloads.get(interruptId);
     }
 
     public String telemetryTaskKey() {
-        return checkpointNs + "|" + taskId;
+        return taskAddress.telemetryTaskKey();
     }
 }

@@ -20,12 +20,19 @@ import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.graph.projection.ToolCallAuditMapper;
-import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
 import com.athena.graph.timetravel.TimeTravelModels.ForkResult;
 import com.athena.graph.timetravel.TimeTravelService;
+import com.athena.run.scheduler.GraphRunScheduler;
+import com.athena.run.scheduler.RunDispatchOptions;
 import com.athena.web.DomainException;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Component;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -34,9 +41,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
 
 @Component
 public class EvalForkReplayExecutor {
@@ -56,8 +60,7 @@ public class EvalForkReplayExecutor {
             int outputTokens,
             TrajectorySummary trajectorySummary,
             String errorCode,
-            boolean timedOut) {
-    }
+            boolean timedOut) {}
 
     private final EvalCheckpointSnapshotMapper snapshotMapper;
     private final EvalSnapshotMaterializer materializer;
@@ -102,42 +105,54 @@ public class EvalForkReplayExecutor {
             EvalVersionCaseEntity versionCase,
             String ownerId,
             ExecutionOverrides overrides,
-            Map<String, Object> runtimeOptions,
+            @Nullable RunDispatchOptions dispatchOptions,
             int timeoutSeconds,
             Instant deadline) {
-        EvalCasePayload payload = versionCase.getPayload() != null ? versionCase.getPayload() : EvalCasePayload.EMPTY;
+        EvalCasePayload payload =
+                versionCase.getPayload() != null ? versionCase.getPayload() : EvalCasePayload.EMPTY;
         ExecutionOverrides safeOverrides = overrides == null ? ExecutionOverrides.EMPTY : overrides;
-        EvalCheckpointSnapshotEntity snapshot = resolveAndValidateSnapshot(versionCase, payload, safeOverrides);
+        EvalCheckpointSnapshotEntity snapshot =
+                resolveAndValidateSnapshot(versionCase, payload, safeOverrides);
 
-        MaterializedCheckpoint materialized = materializer.materialize(
-                snapshot.getId(), ownerId, trial.getId(), safeOverrides.targetNodeOverride());
+        MaterializedCheckpoint materialized =
+                materializer.materialize(
+                        snapshot.getId(),
+                        ownerId,
+                        trial.getId(),
+                        safeOverrides.targetNodeOverride());
         ForkRequest forkReq = buildForkRequest(trial, snapshot, materialized, safeOverrides);
         ForkResult forkResult = timeTravelService.forkAndResume(ownerId, true, forkReq);
 
-        Map<String, Object> effectiveRuntimeOptions = new LinkedHashMap<>(
-                runtimeOptions == null ? Map.of() : runtimeOptions);
-        effectiveRuntimeOptions.putAll(EvalExecutionOverrides.resolveRuntimeRouting(safeOverrides));
+        RunDispatchOptions baseOptions =
+                dispatchOptions != null ? dispatchOptions : RunDispatchOptions.DEFAULT;
+        RunDispatchOptions effectiveDispatchOptions =
+                baseOptions.withRoutingOverrides(
+                        EvalExecutionOverrides.resolveRuntimeRouting(safeOverrides));
 
         List<InterruptDecision> decisions = new ArrayList<>();
-        ApprovalPolicy approvalPolicy = payload.approvalPolicy() != null ? payload.approvalPolicy() : ApprovalPolicy.EMPTY;
-        GraphRunEntity finished = driveRunToTerminal(
-                forkResult.runId(),
-                approvalPolicy,
-                new ArrayList<>(approvalPolicy.inputAnswers()),
-                decisions,
-                effectiveRuntimeOptions,
-                timeoutSeconds,
-                deadline);
+        ApprovalPolicy approvalPolicy =
+                payload.approvalPolicy() != null ? payload.approvalPolicy() : ApprovalPolicy.EMPTY;
+        GraphRunEntity finished =
+                driveRunToTerminal(
+                        forkResult.runId(),
+                        approvalPolicy,
+                        new ArrayList<>(approvalPolicy.inputAnswers()),
+                        decisions,
+                        effectiveDispatchOptions,
+                        timeoutSeconds,
+                        deadline);
 
         boolean timedOut = isTimedOut(finished, deadline);
         String errorCode = resolveErrorCode(finished, timedOut);
         StepStats stats = collectStepStats(forkResult.runId(), snapshot.getSuperstep());
-        List<ToolCallAuditEntity> audits = forkResult.runId() == null
-                ? List.of()
-                : toolCallAuditMapper.listByRunId(forkResult.runId());
+        List<ToolCallAuditEntity> audits =
+                forkResult.runId() == null
+                        ? List.of()
+                        : toolCallAuditMapper.listByRunId(forkResult.runId());
         List<String> observedTools = extractObservedTools(audits);
         String headCkptId = resolveHeadCheckpointId(finished, forkResult);
-        String effectiveGraphVersion = resolveEffectiveGraphVersion(finished, safeOverrides, snapshot);
+        String effectiveGraphVersion =
+                resolveEffectiveGraphVersion(finished, safeOverrides, snapshot);
 
         return new ForkReplayOutcome(
                 materialized.sessionId(),
@@ -157,23 +172,29 @@ public class EvalForkReplayExecutor {
                 timedOut);
     }
 
-    private record StepStats(int deltaSupersteps, List<String> visitedNodes, List<String> visitedSubgraphs) {
-    }
+    private record StepStats(
+            int deltaSupersteps, List<String> visitedNodes, List<String> visitedSubgraphs) {}
 
     private EvalCheckpointSnapshotEntity resolveAndValidateSnapshot(
-            EvalVersionCaseEntity versionCase, EvalCasePayload payload, ExecutionOverrides overrides) {
-        String snapshotId = versionCase.getCheckpointSnapshotId() != null
-                ? versionCase.getCheckpointSnapshotId()
-                : payload.checkpointSnapshotId();
+            EvalVersionCaseEntity versionCase,
+            EvalCasePayload payload,
+            ExecutionOverrides overrides) {
+        String snapshotId =
+                versionCase.getCheckpointSnapshotId() != null
+                        ? versionCase.getCheckpointSnapshotId()
+                        : payload.checkpointSnapshotId();
         if (snapshotId == null || snapshotId.isBlank()) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_snapshot_id_required");
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_checkpoint_snapshot_id_required");
         }
         EvalCheckpointSnapshotEntity snapshot = snapshotMapper.selectById(snapshotId.trim());
         if (snapshot == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "eval_checkpoint_snapshot_not_found");
         }
-        if (overrides.graphVersionId() != null && !Boolean.TRUE.equals(overrides.crossVersionCompatibleConfirmed())) {
-            compatibilityValidator.validateOrThrow(snapshot, overrides.graphVersionId(), overrides.targetNodeOverride());
+        if (overrides.graphVersionId() != null
+                && !Boolean.TRUE.equals(overrides.crossVersionCompatibleConfirmed())) {
+            compatibilityValidator.validateOrThrow(
+                    snapshot, overrides.graphVersionId(), overrides.targetNodeOverride());
         }
         return snapshot;
     }
@@ -218,13 +239,16 @@ public class EvalForkReplayExecutor {
             return "eval_run_missing";
         }
         if (finished.getStatus() != GraphRunStatus.COMPLETED) {
-            return finished.getErrorCode() != null ? finished.getErrorCode() : finished.getStatus().value();
+            return finished.getErrorCode() != null
+                    ? finished.getErrorCode()
+                    : finished.getStatus().value();
         }
         return null;
     }
 
     private StepStats collectStepStats(String runId, Integer baseSuperstepRaw) {
-        List<RunStepMetricEntity> metrics = runId == null ? List.of() : stepMetricMapper.listByRunId(runId);
+        List<RunStepMetricEntity> metrics =
+                runId == null ? List.of() : stepMetricMapper.listByRunId(runId);
         Set<String> visitedNodes = new LinkedHashSet<>();
         Set<String> visitedSubgraphs = new LinkedHashSet<>();
         int maxStep = 0;
@@ -241,7 +265,8 @@ public class EvalForkReplayExecutor {
         }
         int baseSuperstep = baseSuperstepRaw == null ? 0 : baseSuperstepRaw;
         int deltaSupersteps = metrics.isEmpty() ? 0 : Math.max(1, maxStep - baseSuperstep + 1);
-        return new StepStats(deltaSupersteps, new ArrayList<>(visitedNodes), new ArrayList<>(visitedSubgraphs));
+        return new StepStats(
+                deltaSupersteps, new ArrayList<>(visitedNodes), new ArrayList<>(visitedSubgraphs));
     }
 
     private static List<String> extractObservedTools(List<ToolCallAuditEntity> audits) {
@@ -260,22 +285,27 @@ public class EvalForkReplayExecutor {
     }
 
     private static String resolveEffectiveGraphVersion(
-            GraphRunEntity finished, ExecutionOverrides overrides, EvalCheckpointSnapshotEntity snapshot) {
+            GraphRunEntity finished,
+            ExecutionOverrides overrides,
+            EvalCheckpointSnapshotEntity snapshot) {
         if (finished != null && finished.getGraphVersionId() != null) {
             return finished.getGraphVersionId();
         }
-        return overrides.graphVersionId() != null ? overrides.graphVersionId() : snapshot.getSourceGraphVersionId();
+        return overrides.graphVersionId() != null
+                ? overrides.graphVersionId()
+                : snapshot.getSourceGraphVersionId();
     }
 
     private static int usageToken(GraphRunEntity finished, String key) {
         if (finished == null || finished.getUsage() == null) {
             return 0;
         }
-        Integer val = switch (key) {
-            case "input_tokens" -> finished.getUsage().inputTokens();
-            case "output_tokens" -> finished.getUsage().outputTokens();
-            default -> null;
-        };
+        Integer val =
+                switch (key) {
+                    case "input_tokens" -> finished.getUsage().inputTokens();
+                    case "output_tokens" -> finished.getUsage().outputTokens();
+                    default -> null;
+                };
         return val == null ? 0 : val;
     }
 
@@ -284,7 +314,7 @@ public class EvalForkReplayExecutor {
             ApprovalPolicy approvalPolicy,
             List<String> inputAnswers,
             List<InterruptDecision> decisions,
-            Map<String, Object> runtimeOptions,
+            RunDispatchOptions dispatchOptions,
             int timeoutSeconds,
             Instant deadline) {
         if (runId == null) {
@@ -295,11 +325,16 @@ public class EvalForkReplayExecutor {
             if (clock.instant().isAfter(deadline)) {
                 return workflowQueryFacade.findRun(runId).orElse(null);
             }
-            GraphRunEntity claimed = workflowCommandFacade.claimRunById(
-                    runId, "eval-fork-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds))
-                    .orElse(null);
+            GraphRunEntity claimed =
+                    workflowCommandFacade
+                            .claimRunById(
+                                    runId,
+                                    "eval-fork-" + runId,
+                                    Math.max(30, timeoutSeconds),
+                                    Math.max(30, timeoutSeconds))
+                            .orElse(null);
             if (claimed != null && graphRunScheduler != null) {
-                graphRunScheduler.executeClaimedRun(claimed, runtimeOptions);
+                graphRunScheduler.executeClaimedRun(claimed, dispatchOptions);
             }
             GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {

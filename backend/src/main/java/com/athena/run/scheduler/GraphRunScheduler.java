@@ -16,10 +16,15 @@ import com.athena.graph.core.GraphLeaseLostException;
 import com.athena.graph.core.GraphRecursionLimitException;
 import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.middleware.StepTelemetryCollector;
-import com.athena.graph.runtime.CancellationToken;
+import com.athena.graph.runtime.ExecutionIdentity;
+import com.athena.graph.runtime.ExecutionLifecycle;
+import com.athena.graph.runtime.ExecutionObservability;
+import com.athena.graph.runtime.ExecutionResources;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
+import com.athena.graph.runtime.ExecutionSecurity;
 import com.athena.graph.runtime.GraphStreamSink;
+import com.athena.graph.runtime.IdempotencyScope;
 import com.athena.graph.runtime.PregelRunner;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
@@ -33,6 +38,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -180,117 +186,110 @@ public class GraphRunScheduler {
     }
 
     public void executeClaimedRun(GraphRunEntity run) {
-        executeClaimedRun(run, Map.of());
+        executeClaimedRun(run, RunDispatchOptions.DEFAULT);
     }
 
-    public void executeClaimedRun(GraphRunEntity run, Map<String, Object> runtimeOptions) {
-        long epoch = run.getExecutionEpoch() == null ? 1L : run.getExecutionEpoch();
-        String assignedWorker = run.getWorkerId() != null ? run.getWorkerId() : workerId;
-        CancellationToken token = new CancellationToken(run.getId(), assignedWorker, epoch);
-        controlRegistry.register(run.getId(), token);
+    public void executeClaimedRun(
+            GraphRunEntity run, @Nullable RunDispatchOptions dispatchOptions) {
+        RunLease lease = RunLease.fromClaimedRun(run, workerId);
+        controlRegistry.register(lease.runId(), lease.cancellationToken());
         AtomicBoolean active = new AtomicBoolean(true);
 
         Thread heartbeat =
                 Thread.ofVirtual()
                         .name("athena-graph-hb-", 0)
-                        .start(() ->
-                                runHeartbeatLoop(
-                                        run.getId(), assignedWorker, epoch, token, active));
+                        .start(() -> runHeartbeatLoop(lease, active));
 
         GraphStreamSink streamSink = GraphStreamSink.NOOP;
+        RunDispatchOptions effectiveOptions =
+                dispatchOptions != null ? dispatchOptions : RunDispatchOptions.DEFAULT;
         try {
-            ResolvedExecution resolved =
-                    runtimeFactory.resolve(run, runtimeOptions == null ? Map.of() : runtimeOptions);
-            CompiledGraph graph = resolved.graph();
+            ResolvedExecution resolved = runtimeFactory.resolve(run, effectiveOptions);
             streamSink = resolved.streamSink();
-            ExecutionRuntimeContext ctx =
-                    buildExecutionContext(run, assignedWorker, epoch, token, streamSink, resolved);
+            ExecutionRuntimeContext ctx = buildExecutionContext(run, lease, resolved);
             RunTrigger trigger = toTrigger(run);
-            emitLeaseSwitchedIfRetry(streamSink, assignedWorker, epoch);
-            RunExecutionResult result = invokeRunner(resolved, ctx, graph, trigger);
-            handleRunOutcome(run, assignedWorker, epoch, result, streamSink);
+            emitLeaseSwitchedIfRetry(streamSink, lease);
+            RunExecutionResult result = invokeRunner(resolved.graph(), trigger, ctx);
+            handleRunOutcome(lease, result, streamSink);
         } catch (GraphLeaseLostException e) {
             log.warn(
                     "graph_run_lease_lost run_id={} worker_id={} epoch={}",
-                    run.getId(),
-                    assignedWorker,
-                    epoch);
+                    lease.runId(),
+                    lease.workerId(),
+                    lease.executionEpoch());
         } catch (GraphShutdownException e) {
-            releaseOnShutdown(run.getId(), assignedWorker, epoch);
+            releaseOnShutdown(lease);
         } catch (GraphCancelledException e) {
-            handleCancelledRun(run.getId(), assignedWorker, epoch, token, streamSink);
+            handleCancelledRun(lease, streamSink);
         } catch (GraphRecursionLimitException e) {
-            failRun(streamSink, run.getId(), assignedWorker, epoch, "recursion_limit_exceeded");
+            failRun(streamSink, lease, "recursion_limit_exceeded");
         } catch (GraphExecutionException e) {
-            failRun(streamSink, run.getId(), assignedWorker, epoch, e.errorCode());
+            failRun(streamSink, lease, e.errorCode());
         } catch (Exception e) {
-            log.error("graph_run_failed run_id={} err={}", run.getId(), e.getMessage(), e);
-            failRun(streamSink, run.getId(), assignedWorker, epoch, "graph_execution_error");
+            log.error("graph_run_failed run_id={} err={}", lease.runId(), e.getMessage(), e);
+            failRun(streamSink, lease, "graph_execution_error");
         } finally {
             active.set(false);
             heartbeat.interrupt();
-            controlRegistry.unregister(run.getId(), token);
+            controlRegistry.unregister(lease.runId(), lease.cancellationToken());
             Thread.interrupted();
         }
     }
 
     private ExecutionRuntimeContext buildExecutionContext(
-            GraphRunEntity run,
-            String assignedWorker,
-            long epoch,
-            CancellationToken token,
-            GraphStreamSink streamSink,
-            ResolvedExecution resolved) {
+            GraphRunEntity run, RunLease lease, ResolvedExecution resolved) {
+        ExecutionIdentity identity =
+                new ExecutionIdentity(
+                        lease.runId(),
+                        run.getThreadId(),
+                        run.getBranchId(),
+                        lease.workerId(),
+                        lease.executionEpoch(),
+                        run.getSessionId(),
+                        run.getGraphVersionId());
+        ExecutionLifecycle lifecycle =
+                new ExecutionLifecycle(lease.cancellationToken(), run.getExecutionDeadlineAt());
+        ExecutionSecurity security =
+                new ExecutionSecurity(resolved.rootPolicy(), resolved.storeAccessContext());
+        ExecutionResources resources =
+                new ExecutionResources(
+                        graphStore,
+                        artifactStore,
+                        IdempotencyScope.root(run.getThreadId(), lease.runId()));
+        ExecutionObservability observability =
+                new ExecutionObservability(resolved.streamSink(), new StepTelemetryCollector());
         return new ExecutionRuntimeContext(
-                run.getId(),
-                run.getThreadId(),
-                run.getBranchId(),
-                assignedWorker,
-                epoch,
-                token,
-                streamSink,
-                run.getExecutionDeadlineAt(),
-                graphStore,
-                resolved.storeAccessContext(),
-                artifactStore,
-                resolved.rootPolicy(),
-                new StepTelemetryCollector(),
-                resolved.sessionId(),
-                run.getGraphVersionId());
+                identity, lifecycle, security, resources, observability, resolved.nodeExtensions());
     }
 
-    private void releaseOnShutdown(String runId, String assignedWorker, long epoch) {
+    private void releaseOnShutdown(RunLease lease) {
         // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
         Thread.interrupted();
-        int released = graphRunMapper.releaseLeaseForRequeueFenced(runId, assignedWorker, epoch);
+        int released =
+                graphRunMapper.releaseLeaseForRequeueFenced(
+                        lease.runId(), lease.workerId(), lease.executionEpoch());
         log.info(
                 "graph_run_released_on_shutdown run_id={} worker_id={} epoch={} released={}",
-                runId,
-                assignedWorker,
-                epoch,
+                lease.runId(),
+                lease.workerId(),
+                lease.executionEpoch(),
                 released);
     }
 
-    private void handleCancelledRun(
-            String runId,
-            String assignedWorker,
-            long epoch,
-            CancellationToken token,
-            GraphStreamSink streamSink) {
+    private void handleCancelledRun(RunLease lease, GraphStreamSink streamSink) {
         // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
         Thread.interrupted();
-        if (token.stopReason() == ExecutionStopReason.SHUTDOWN) {
-            releaseOnShutdown(runId, assignedWorker, epoch);
+        if (lease.cancellationToken().stopReason() == ExecutionStopReason.SHUTDOWN) {
+            releaseOnShutdown(lease);
             return;
         }
-        graphRunMapper.markCancelledFenced(runId, assignedWorker, epoch);
+        graphRunMapper.markCancelledFenced(lease.runId(), lease.workerId(), lease.executionEpoch());
         emitTerminalUpdate(
-                streamSink, "run_cancelled", runId, GraphRunStatus.CANCELLED.value(), null);
+                streamSink, "run_cancelled", lease.runId(), GraphRunStatus.CANCELLED.value(), null);
     }
 
-    private void emitLeaseSwitchedIfRetry(
-            GraphStreamSink streamSink, String assignedWorker, long epoch) {
-        if (epoch <= 1) {
+    private void emitLeaseSwitchedIfRetry(GraphStreamSink streamSink, RunLease lease) {
+        if (!lease.isRetryAttempt()) {
             return;
         }
         streamSink.emit(
@@ -300,34 +299,26 @@ public class GraphRunScheduler {
                 0,
                 null,
                 Map.of(
-                        "previous_epoch", epoch - 1,
-                        "execution_epoch", epoch,
-                        "worker_id", assignedWorker));
+                        "previous_epoch", lease.executionEpoch() - 1,
+                        "execution_epoch", lease.executionEpoch(),
+                        "worker_id", lease.workerId()));
     }
 
     private RunExecutionResult invokeRunner(
-            ResolvedExecution resolved,
-            ExecutionRuntimeContext ctx,
-            CompiledGraph graph,
-            RunTrigger trigger)
-            throws Exception {
-        ExecutionRuntimeContext effectiveCtx =
-                resolved.nodeExtensions().isEmpty()
-                        ? ctx
-                        : ctx.withNodeExtensions(resolved.nodeExtensions());
+            CompiledGraph graph, RunTrigger trigger, ExecutionRuntimeContext ctx) throws Exception {
         return ExecutionRuntimeScope.callWith(
-                effectiveCtx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore));
+                ctx, () -> pregelRunner.execute(graph, trigger, checkpointer));
     }
 
     private void handleRunOutcome(
-            GraphRunEntity run,
-            String assignedWorker,
-            long epoch,
-            RunExecutionResult result,
-            GraphStreamSink streamSink) {
+            RunLease lease, RunExecutionResult result, GraphStreamSink streamSink) {
         if (result.status() == GraphRunStatus.COMPLETED) {
             graphRunMapper.markCompletedWithUsageFenced(
-                    run.getId(), assignedWorker, epoch, result.headCheckpointId(), result.usage());
+                    lease.runId(),
+                    lease.workerId(),
+                    lease.executionEpoch(),
+                    result.headCheckpointId(),
+                    result.usage());
             streamSink.emit(
                     StreamMode.UPDATES,
                     "run_completed",
@@ -335,7 +326,7 @@ public class GraphRunScheduler {
                     result.superstepsExecuted(),
                     null,
                     Map.of(
-                            "run_id", run.getId(),
+                            "run_id", lease.runId(),
                             "status", GraphRunStatus.COMPLETED.value(),
                             "checkpoint_id",
                                     result.headCheckpointId() == null
@@ -351,22 +342,18 @@ public class GraphRunScheduler {
                     result.superstepsExecuted(),
                     null,
                     Map.of(
-                            "run_id", run.getId(),
+                            "run_id", lease.runId(),
                             "status", GraphRunStatus.WAITING_FOR_INTERACTION.value(),
                             "interrupt_count", result.interrupts().size()));
         }
     }
 
-    private void failRun(
-            GraphStreamSink streamSink,
-            String runId,
-            String assignedWorker,
-            long epoch,
-            String errorCode) {
+    private void failRun(GraphStreamSink streamSink, RunLease lease, String errorCode) {
         // 虚拟线程携带中断标志执行 JDBC 建连会触发 SocketException: Closed by interrupt。
         Thread.interrupted();
-        graphRunMapper.markFailedFenced(runId, assignedWorker, epoch, errorCode);
-        emitTerminalUpdate(streamSink, "run_failed", runId, null, errorCode);
+        graphRunMapper.markFailedFenced(
+                lease.runId(), lease.workerId(), lease.executionEpoch(), errorCode);
+        emitTerminalUpdate(streamSink, "run_failed", lease.runId(), null, errorCode);
     }
 
     private void emitTerminalUpdate(
@@ -400,12 +387,7 @@ public class GraphRunScheduler {
         }
     }
 
-    private void runHeartbeatLoop(
-            String runId,
-            String assignedWorker,
-            long epoch,
-            CancellationToken token,
-            AtomicBoolean active) {
+    private void runHeartbeatLoop(RunLease lease, AtomicBoolean active) {
         long intervalMs = Math.max(1000L, props.heartbeatSeconds() * 1000L);
         while (active.get()) {
             try {
@@ -415,18 +397,24 @@ public class GraphRunScheduler {
                 }
                 GraphRunStatus status =
                         graphRunMapper.renewLeaseAndGetStatus(
-                                runId, assignedWorker, epoch, props.leaseSeconds());
+                                lease.runId(),
+                                lease.workerId(),
+                                lease.executionEpoch(),
+                                props.leaseSeconds());
                 if (status == GraphRunStatus.CANCELLING) {
-                    token.trigger(ExecutionStopReason.USER_CANCELLED);
+                    lease.cancellationToken().trigger(ExecutionStopReason.USER_CANCELLED);
                 } else if (status == null && active.get()) {
-                    token.trigger(ExecutionStopReason.LEASE_LOST);
+                    lease.cancellationToken().trigger(ExecutionStopReason.LEASE_LOST);
                     return;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception e) {
-                log.debug("graph_run_heartbeat_error run_id={} err={}", runId, e.getMessage());
+                log.debug(
+                        "graph_run_heartbeat_error run_id={} err={}",
+                        lease.runId(),
+                        e.getMessage());
             }
         }
     }

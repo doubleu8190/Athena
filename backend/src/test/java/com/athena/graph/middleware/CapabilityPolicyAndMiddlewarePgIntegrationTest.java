@@ -21,6 +21,7 @@ import com.athena.graph.core.GraphExecutionException;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeContexts;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
@@ -34,6 +35,7 @@ import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
+import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.RunTrigger;
 import java.time.Duration;
@@ -87,7 +89,7 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             Map.of(),
                             3);
                     GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30, 60);
-                    ExecutionRuntimeContext rt = new ExecutionRuntimeContext(
+                    ExecutionRuntimeContext rt = ExecutionRuntimeContexts.minimal(
                             claimed.getId(),
                             claimed.getThreadId(),
                             claimed.getBranchId(),
@@ -133,7 +135,7 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             3);
 
                     StepTelemetryCollector collector = new StepTelemetryCollector();
-                    NodeContext nodeCtx = new NodeContext(
+                    NodeContext nodeCtx = NodeContexts.of(
                             seed.threadId(),
                             run.getId(),
                             "",

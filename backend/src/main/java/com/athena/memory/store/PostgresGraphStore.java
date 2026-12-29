@@ -17,6 +17,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -29,9 +30,9 @@ public class PostgresGraphStore implements GraphStore {
 
     @Autowired
     public PostgresGraphStore(
-            GraphStoreItemMapper mapper, GraphStoreVectorIndex vectorIndex) {
+            GraphStoreItemMapper mapper, @Nullable GraphStoreVectorIndex vectorIndex) {
         this.mapper = mapper;
-        this.vectorIndex = vectorIndex;
+        this.vectorIndex = vectorIndex != null ? vectorIndex : GraphStoreVectorIndex.NOOP;
     }
 
     @Override

@@ -1,12 +1,14 @@
 package com.athena.graph.timetravel;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.Ids;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.graph.GraphPostgresTestSupport;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.GraphDefinitionEntity;
@@ -24,6 +26,7 @@ import com.athena.graph.checkpoint.enums.ThreadBranchStatus;
 import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.model.InterruptRoutingPolicy;
 import com.athena.graph.checkpoint.model.NextFrontier;
+import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.declarative.CelExpressionEngine;
@@ -370,11 +373,45 @@ class GraphVersionBindingAndUpgradeIntegrationTest {
             GraphDefinitionEntity defBefore = db.graphDefinitionMapper().selectBySlug(
                     BuiltInCodeGraphBootstrap.CONVERSATION_GRAPH_SLUG);
             assertNotNull(defBefore);
+            assertEquals(BuiltInGraphIds.CONVERSATION_GRAPH_ID, defBefore.getId());
+            Integer legacySlugCount = db.jdbc().queryForObject(
+                    "SELECT COUNT(*) FROM graph_definitions WHERE slug = 'athena-conversation'",
+                    Integer.class);
+            assertEquals(0, legacySlugCount);
             String initialActiveId = defBefore.getActiveVersionId();
             GraphVersionEntity v1 = db.graphVersionMapper().selectById(initialActiveId);
             assertNotNull(v1);
             String originalHash = v1.getIrSha256();
             assertEquals(GraphVersionStatus.PUBLISHED, v1.getStatus());
+            assertNotNull(v1.getSpec());
+            assertTrue(v1.getSpec().channels().containsKey(BuiltInGraphIds.CONVERSATION_PLAN_CHANNEL));
+            assertFalse(v1.getSpec().channels().containsKey("plan"));
+            assertEquals(
+                    BuiltInGraphIds.computeConversationRecursionLimit(
+                            RunWorkerProperties.defaults().subagentDefaultMaxLlmRequests()),
+                    v1.getSpec().recursionLimit());
+
+            java.util.List<String> demoSlugs = java.util.List.of(
+                    "builtin_supervisor_map_reduce",
+                    "builtin_swarm_handoff",
+                    "builtin_plan_and_execute",
+                    "builtin_actor_critic");
+            for (String slug : demoSlugs) {
+                GraphDefinitionEntity demoDef = db.graphDefinitionMapper().selectBySlug(slug);
+                assertNotNull(demoDef);
+                assertTrue(demoDef.getName().endsWith("演示拓扑"));
+                assertTrue(demoDef.getDescription().contains("占位实现"));
+            }
+
+            // 验证既有定义名称与描述在再次引导时自动同步
+            db.jdbc().update(
+                    "UPDATE graph_definitions SET name = '旧名称', description = '旧描述' WHERE slug = ?",
+                    BuiltInCodeGraphBootstrap.CONVERSATION_GRAPH_SLUG);
+            bootstrap.syncBuiltInCodeGraphs();
+            GraphDefinitionEntity syncedDef = db.graphDefinitionMapper().selectBySlug(
+                    BuiltInCodeGraphBootstrap.CONVERSATION_GRAPH_SLUG);
+            assertEquals("Athena 主对话图", syncedDef.getName());
+            assertEquals("内置代码编排主对话图（只读快照）", syncedDef.getDescription());
 
             // 模拟代码变更后主对话图快照结构发生变化，产生新的内容指纹
             BuiltInCodeGraphBootstrap updatedBootstrap = new BuiltInCodeGraphBootstrap(

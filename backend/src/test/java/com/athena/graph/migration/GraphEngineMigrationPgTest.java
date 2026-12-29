@@ -6,16 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
-import java.util.Properties;
-import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -28,6 +18,17 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.UUID;
 
 class GraphEngineMigrationPgTest {
 
@@ -100,71 +101,87 @@ class GraphEngineMigrationPgTest {
     private void verifyTablesAndSequence(JdbcTemplate jdbc, String schema) {
         List<String> actualTables =
                 jdbc.queryForList(
-                        "SELECT table_name FROM information_schema.tables "
-                                + "WHERE table_schema = ? AND table_name IN ("
-                                + "'checkpoint_blobs','checkpoint_writes','checkpoints',"
-                                + "'conversation_messages_view','graph_artifacts','graph_definitions',"
-                                + "'graph_runs','graph_store_items','graph_versions','interrupt_tickets',"
-                                + "'run_step_metrics','thread_branches','threads','tool_call_audit',"
-                                + "'tool_effect_ledger') "
-                                + "ORDER BY table_name",
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = ?"
+                            + " AND table_name IN ("
+                            + "'checkpoint_blobs','checkpoint_writes','checkpoints',"
+                            + "'conversation_messages_view','graph_artifacts','graph_definitions',"
+                            + "'graph_runs','graph_store_items','graph_versions','interrupt_tickets',"
+                            + "'run_step_metrics','thread_branches','threads','tool_call_audit','tool_effect_ledger')"
+                            + " ORDER BY table_name",
                         String.class,
                         schema);
         assertEquals(EXPECTED_TABLES, actualTables);
 
-        Long seq1 = jdbc.queryForObject("SELECT nextval('seq_checkpoint_blob_version')", Long.class);
-        Long seq2 = jdbc.queryForObject("SELECT nextval('seq_checkpoint_blob_version')", Long.class);
+        Long seq1 =
+                jdbc.queryForObject("SELECT nextval('seq_checkpoint_blob_version')", Long.class);
+        Long seq2 =
+                jdbc.queryForObject("SELECT nextval('seq_checkpoint_blob_version')", Long.class);
         assertNotNull(seq1);
         assertNotNull(seq2);
         assertTrue(seq1 >= 1L && seq2 > seq1);
     }
 
     private void verifyV25CutoverState(JdbcTemplate jdbc, String schema) {
-        List<String> legacyTables = jdbc.queryForList(
-                "SELECT table_name FROM information_schema.tables "
-                        + "WHERE table_schema = ? AND table_name IN ("
-                        + "'run_input_requests','run_tool_calls','run_events','run_reasoning_rounds',"
-                        + "'run_snapshots','session_context_episodes','session_context_ledgers',"
-                        + "'session_context_summaries','execution_messages','conversation_messages','runs')",
-                String.class,
-                schema);
+        List<String> legacyTables =
+                jdbc.queryForList(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = ?"
+                            + " AND table_name IN ("
+                            + "'run_input_requests','run_tool_calls','run_events','run_reasoning_rounds',"
+                            + "'run_snapshots','session_context_episodes','session_context_ledgers',"
+                            + "'session_context_summaries','execution_messages','conversation_messages','runs')",
+                        String.class,
+                        schema);
         assertEquals(List.of(), legacyTables);
 
-        Integer seededVersion = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM graph_versions WHERE id = 'gv_athena_conversation_v1' AND status = 'PUBLISHED'",
-                Integer.class);
+        Integer seededVersion =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM graph_versions WHERE id = 'gv_athena_conversation_v1'"
+                            + " AND status = 'PUBLISHED' AND graph_id = 'grd_athena_conversation'",
+                        Integer.class);
         assertEquals(1, seededVersion);
+
+        Integer legacySlugCount =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM graph_definitions WHERE slug = 'athena-conversation'",
+                        Integer.class);
+        assertEquals(0, legacySlugCount);
+
+        Integer unifiedDefCount =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM graph_definitions WHERE id ="
+                            + " 'grd_athena_conversation' AND slug = 'athena_conversation' AND name"
+                            + " = 'Athena 主对话图'",
+                        Integer.class);
+        assertEquals(1, unifiedDefCount);
     }
 
     private void seedBaseFixtures(JdbcTemplate jdbc, TransactionTemplate tx) {
         Timestamp ts = Timestamp.from(NOW);
-        tx.executeWithoutResult(
-                status -> {
-                    jdbc.update(
-                            "INSERT INTO users (id, status, auth_provider, created_at, updated_at)"
-                                    + " VALUES ('user_1', 'active', 'mock', ?, ?)",
-                            ts,
-                            ts);
-                    jdbc.update(
-                            "INSERT INTO sessions (id, owner_id, created_at, updated_at)"
-                                    + " VALUES ('sess_1', 'user_1', ?, ?)",
-                            ts,
-                            ts);
-                    jdbc.update(
-                            "INSERT INTO graph_definitions (id, slug, name, kind, created_by)"
-                                    + " VALUES ('g_1', 'main_graph', 'Main Graph', 'CODE', 'user_1'),"
-                                    + " ('g_2', 'other_graph', 'Other Graph', 'DECLARATIVE', 'user_1')");
-                    jdbc.update(
-                            "INSERT INTO graph_versions (id, graph_id, version_no, spec, ir_sha256,"
-                                    + " status, created_by, published_at)"
-                                    + " VALUES ('gv_1', 'g_1', 1, '{}'::jsonb, ?, 'PUBLISHED', 'user_1', ?),"
-                                    + " ('gv_2', 'g_2', 1, '{}'::jsonb, ?, 'DRAFT', 'user_1', NULL)",
-                            "a".repeat(64),
-                            ts,
-                            "b".repeat(64));
-                    jdbc.update(
-                            "UPDATE graph_definitions SET active_version_id = 'gv_1' WHERE id = 'g_1'");
-                });
+        tx.executeWithoutResult(status -> {
+            jdbc.update(
+                    "INSERT INTO users (id, status, auth_provider, created_at, updated_at)"
+                            + " VALUES ('user_1', 'active', 'mock', ?, ?)",
+                    ts,
+                    ts);
+            jdbc.update(
+                    "INSERT INTO sessions (id, owner_id, created_at, updated_at)"
+                            + " VALUES ('sess_1', 'user_1', ?, ?)",
+                    ts,
+                    ts);
+            jdbc.update(
+                    "INSERT INTO graph_definitions (id, slug, name, kind, created_by)"
+                            + " VALUES ('g_1', 'main_graph', 'Main Graph', 'CODE', 'user_1'),"
+                            + " ('g_2', 'other_graph', 'Other Graph', 'DECLARATIVE', 'user_1')");
+            jdbc.update(
+                    "INSERT INTO graph_versions (id, graph_id, version_no, spec, ir_sha256, status,"
+                        + " created_by, published_at) VALUES ('gv_1', 'g_1', 1, '{}'::jsonb, ?,"
+                        + " 'PUBLISHED', 'user_1', ?), ('gv_2', 'g_2', 1, '{}'::jsonb, ?, 'DRAFT',"
+                        + " 'user_1', NULL)",
+                    "a".repeat(64),
+                    ts,
+                    "b".repeat(64));
+            jdbc.update("UPDATE graph_definitions SET active_version_id = 'gv_1' WHERE id = 'g_1'");
+        });
     }
 
     private void verifyGraphVersionConstraints(JdbcTemplate jdbc) {
@@ -172,36 +189,35 @@ class GraphEngineMigrationPgTest {
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "UPDATE graph_definitions SET active_version_id = 'gv_2' WHERE id = 'g_1'"));
+                                "UPDATE graph_definitions SET active_version_id = 'gv_2' WHERE id ="
+                                    + " 'g_1'"));
 
         assertThrows(
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "INSERT INTO graph_versions (id, graph_id, version_no, spec, ir_sha256,"
-                                        + " status, published_at)"
-                                        + " VALUES ('gv_bad', 'g_1', 2, '{}'::jsonb, ?, 'PUBLISHED', NULL)",
+                                "INSERT INTO graph_versions (id, graph_id, version_no, spec,"
+                                    + " ir_sha256, status, published_at) VALUES ('gv_bad', 'g_1',"
+                                    + " 2, '{}'::jsonb, ?, 'PUBLISHED', NULL)",
                                 "c".repeat(64)));
     }
 
     private void verifyThreadAndBranchConstraints(JdbcTemplate jdbc, TransactionTemplate tx) {
-        tx.executeWithoutResult(
-                status -> {
-                    jdbc.update(
-                            "INSERT INTO threads (id, session_id, owner_id, default_graph_version_id)"
-                                    + " VALUES ('th_1', 'sess_1', 'user_1', 'gv_1'),"
-                                    + " ('th_standalone', NULL, 'user_1', 'gv_1'),"
-                                    + " ('th_standalone_2', NULL, 'user_1', 'gv_1')");
-                    jdbc.update(
-                            "INSERT INTO thread_branches (id, thread_id, name, status)"
-                                    + " VALUES ('br_main', 'th_1', 'main', 'ACTIVE'),"
-                                    + " ('br_other', 'th_standalone', 'main', 'ACTIVE')");
-                    jdbc.update(
-                            "INSERT INTO thread_branches (id, thread_id, name, created_from_branch_id, status)"
-                                    + " VALUES ('br_fork', 'th_1', 'fork', 'br_main', 'EVAL')");
-                    jdbc.update(
-                            "UPDATE threads SET active_branch_id = 'br_main' WHERE id = 'th_1'");
-                });
+        tx.executeWithoutResult(status -> {
+            jdbc.update(
+                    "INSERT INTO threads (id, session_id, owner_id, default_graph_version_id)"
+                            + " VALUES ('th_1', 'sess_1', 'user_1', 'gv_1'),"
+                            + " ('th_standalone', NULL, 'user_1', 'gv_1'),"
+                            + " ('th_standalone_2', NULL, 'user_1', 'gv_1')");
+            jdbc.update(
+                    "INSERT INTO thread_branches (id, thread_id, name, status)"
+                            + " VALUES ('br_main', 'th_1', 'main', 'ACTIVE'),"
+                            + " ('br_other', 'th_standalone', 'main', 'ACTIVE')");
+            jdbc.update(
+                    "INSERT INTO thread_branches (id, thread_id, name, created_from_branch_id,"
+                        + " status) VALUES ('br_fork', 'th_1', 'fork', 'br_main', 'EVAL')");
+            jdbc.update("UPDATE threads SET active_branch_id = 'br_main' WHERE id = 'th_1'");
+        });
 
         assertThrows(
                 DataIntegrityViolationException.class,
@@ -214,32 +230,35 @@ class GraphEngineMigrationPgTest {
                 assertThrows(
                         TransactionSystemException.class,
                         () ->
-                                tx.executeWithoutResult(
-                                        status ->
-                                                jdbc.update(
-                                                        "UPDATE threads SET active_branch_id = 'br_other' WHERE id = 'th_1'")));
+                                tx.executeWithoutResult(status ->
+                                        jdbc.update(
+                                                "UPDATE threads SET active_branch_id = 'br_other'"
+                                                    + " WHERE id = 'th_1'")));
         assertTrue(
-                activeBranchViolation.getMostSpecificCause().getMessage()
+                activeBranchViolation
+                        .getMostSpecificCause()
+                        .getMessage()
                         .contains("fk_threads_active_branch"));
     }
 
     private void verifyGraphRunConcurrencyIndexes(JdbcTemplate jdbc) {
         jdbc.update(
-                "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id,"
-                        + " trigger_type, status)"
-                        + " VALUES ('gr_main_1', 'th_1', 'br_main', 'gv_1', 'USER_MESSAGE', 'RUNNING')");
+                "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id, trigger_type,"
+                    + " status) VALUES ('gr_main_1', 'th_1', 'br_main', 'gv_1', 'USER_MESSAGE',"
+                    + " 'RUNNING')");
         jdbc.update(
-                "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id,"
-                        + " trigger_type, status)"
-                        + " VALUES ('gr_fork_1', 'th_1', 'br_fork', 'gv_1', 'EVAL_REPLAY', 'RUNNING')");
+                "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id, trigger_type,"
+                    + " status) VALUES ('gr_fork_1', 'th_1', 'br_fork', 'gv_1', 'EVAL_REPLAY',"
+                    + " 'RUNNING')");
 
         assertThrows(
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id,"
-                                        + " trigger_type, status)"
-                                        + " VALUES ('gr_main_2', 'th_1', 'br_main', 'gv_1', 'USER_MESSAGE', 'QUEUED')"));
+                                "INSERT INTO graph_runs (id, thread_id, branch_id,"
+                                    + " graph_version_id, trigger_type, status) VALUES"
+                                    + " ('gr_main_2', 'th_1', 'br_main', 'gv_1', 'USER_MESSAGE',"
+                                    + " 'QUEUED')"));
     }
 
     private void verifyCheckpointWritesBeforeCheckpointAndCheckpointTree(
@@ -256,10 +275,11 @@ class GraphEngineMigrationPgTest {
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "INSERT INTO checkpoint_writes (thread_id, checkpoint_ns, checkpoint_id, run_id,"
-                                        + " superstep, task_id, write_idx, write_kind, channel_name, value)"
-                                        + " VALUES ('th_1', '', 'ckpt_1', 'gr_main_1', 1, 'task_2', 0,"
-                                        + " 'INVALID_KIND', 'messages', '{}'::jsonb)"));
+                                "INSERT INTO checkpoint_writes (thread_id, checkpoint_ns,"
+                                    + " checkpoint_id, run_id, superstep, task_id, write_idx,"
+                                    + " write_kind, channel_name, value) VALUES ('th_1', '',"
+                                    + " 'ckpt_1', 'gr_main_1', 1, 'task_2', 0, 'INVALID_KIND',"
+                                    + " 'messages', '{}'::jsonb)"));
 
         jdbc.update(
                 "INSERT INTO checkpoint_blobs (thread_id, checkpoint_ns, channel_name, version,"
@@ -269,33 +289,35 @@ class GraphEngineMigrationPgTest {
                 "{}".getBytes(StandardCharsets.UTF_8));
 
         jdbc.update(
-                "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,"
-                        + " graph_version_id, run_id, superstep, status, channel_versions,"
-                        + " versions_seen, next_frontier, metadata)"
-                        + " VALUES ('th_1', '', 'ckpt_0', NULL, 'gv_1', 'gr_main_1', 0, 'COMMITTED',"
-                        + " '{\"messages\":1}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb)");
+                "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id,"
+                    + " parent_checkpoint_id, graph_version_id, run_id, superstep, status,"
+                    + " channel_versions, versions_seen, next_frontier, metadata) VALUES ('th_1',"
+                    + " '', 'ckpt_0', NULL, 'gv_1', 'gr_main_1', 0, 'COMMITTED',"
+                    + " '{\"messages\":1}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb)");
         jdbc.update(
-                "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,"
-                        + " graph_version_id, run_id, superstep, status, channel_versions,"
-                        + " versions_seen, next_frontier, metadata)"
-                        + " VALUES ('th_1', '', 'ckpt_1', 'ckpt_0', 'gv_1', 'gr_main_1', 1, 'INTERRUPTED',"
-                        + " '{\"messages\":1}'::jsonb, '{\"node_a\":{\"messages\":1}}'::jsonb,"
-                        + " '{\"sends\":[],\"gotos\":[]}'::jsonb, '{}'::jsonb)");
+                "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id,"
+                    + " parent_checkpoint_id, graph_version_id, run_id, superstep, status,"
+                    + " channel_versions, versions_seen, next_frontier, metadata) VALUES ('th_1',"
+                    + " '', 'ckpt_1', 'ckpt_0', 'gv_1', 'gr_main_1', 1, 'INTERRUPTED',"
+                    + " '{\"messages\":1}'::jsonb, '{\"node_a\":{\"messages\":1}}'::jsonb,"
+                    + " '{\"sends\":[],\"gotos\":[]}'::jsonb, '{}'::jsonb)");
 
         TransactionSystemException parentViolation =
                 assertThrows(
                         TransactionSystemException.class,
                         () ->
-                                tx.executeWithoutResult(
-                                        status ->
-                                                jdbc.update(
-                                                        "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id,"
-                                                                + " parent_checkpoint_id, graph_version_id, run_id, superstep,"
-                                                                + " channel_versions)"
-                                                                + " VALUES ('th_1', '', 'ckpt_orphan', 'missing_parent',"
-                                                                + " 'gv_1', 'gr_main_1', 2, '{}'::jsonb)")));
+                                tx.executeWithoutResult(status ->
+                                        jdbc.update(
+                                                "INSERT INTO checkpoints (thread_id, checkpoint_ns,"
+                                                    + " checkpoint_id, parent_checkpoint_id,"
+                                                    + " graph_version_id, run_id, superstep,"
+                                                    + " channel_versions) VALUES ('th_1', '',"
+                                                    + " 'ckpt_orphan', 'missing_parent', 'gv_1',"
+                                                    + " 'gr_main_1', 2, '{}'::jsonb)")));
         assertTrue(
-                parentViolation.getMostSpecificCause().getMessage()
+                parentViolation
+                        .getMostSpecificCause()
+                        .getMessage()
                         .contains("fk_checkpoints_parent"));
     }
 
@@ -310,18 +332,18 @@ class GraphEngineMigrationPgTest {
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "INSERT INTO graph_artifacts (id, thread_id, content_sha256, mime_type,"
-                                        + " byte_size, inline_text, object_key)"
-                                        + " VALUES ('art_none', 'th_1', ?, 'text/plain', 0, NULL, NULL)",
+                                "INSERT INTO graph_artifacts (id, thread_id, content_sha256,"
+                                    + " mime_type, byte_size, inline_text, object_key) VALUES"
+                                    + " ('art_none', 'th_1', ?, 'text/plain', 0, NULL, NULL)",
                                 "1".repeat(64)));
 
         assertThrows(
                 DataIntegrityViolationException.class,
                 () ->
                         jdbc.update(
-                                "INSERT INTO graph_artifacts (id, thread_id, content_sha256, mime_type,"
-                                        + " byte_size, inline_text, object_key)"
-                                        + " VALUES ('art_both', 'th_1', ?, 'text/plain', 5, 'hello', 'obj/1')",
+                                "INSERT INTO graph_artifacts (id, thread_id, content_sha256,"
+                                    + " mime_type, byte_size, inline_text, object_key) VALUES"
+                                    + " ('art_both', 'th_1', ?, 'text/plain', 5, 'hello', 'obj/1')",
                                 "2".repeat(64)));
 
         jdbc.update(
@@ -331,17 +353,17 @@ class GraphEngineMigrationPgTest {
                 "f".repeat(64));
 
         jdbc.update(
-                "INSERT INTO interrupt_tickets (id, thread_id, run_id, checkpoint_ns, checkpoint_id,"
-                        + " task_id, interrupt_type, routing_policy, assigned_actor_ids,"
-                        + " assigned_role_ids, payload, status)"
-                        + " VALUES ('tkt_1', 'th_1', 'gr_main_1', '', 'ckpt_1', 'task_1',"
-                        + " 'TOOL_APPROVAL', '{\"mode\":\"ROLE_GROUP\"}'::jsonb,"
-                        + " ARRAY['user_1'], ARRAY['dept_admin'], '{}'::jsonb, 'PENDING')");
+                "INSERT INTO interrupt_tickets (id, thread_id, run_id, checkpoint_ns,"
+                    + " checkpoint_id, task_id, interrupt_type, routing_policy, assigned_actor_ids,"
+                    + " assigned_role_ids, initiator_id, payload, status) VALUES ('tkt_1', 'th_1',"
+                    + " 'gr_main_1', '', 'ckpt_1', 'task_1', 'TOOL_APPROVAL',"
+                    + " '{\"mode\":\"ROLE_GROUP\"}'::jsonb, ARRAY['user_1'], ARRAY['dept_admin'],"
+                    + " 'user_1', '{}'::jsonb, 'PENDING')");
 
         List<String> matched =
                 jdbc.queryForList(
-                        "SELECT id FROM interrupt_tickets "
-                                + "WHERE status = 'PENDING' AND assigned_actor_ids @> ARRAY['user_1']",
+                        "SELECT id FROM interrupt_tickets WHERE status = 'PENDING' AND"
+                            + " assigned_actor_ids @> ARRAY['user_1']",
                         String.class);
         assertEquals(List.of("tkt_1"), matched);
     }

@@ -12,6 +12,7 @@ import com.athena.conversation.context.ContextProjector;
 import com.athena.conversation.context.EpisodeSummarizer;
 import com.athena.conversation.context.WorkingContextView;
 import com.athena.graph.core.ActionNodeDefinition;
+import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.GraphConstants;
@@ -31,6 +32,11 @@ import com.athena.graph.core.SubgraphResolver;
 import com.athena.graph.dsl.StateGraphBuilder;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.middleware.ToolAuditRecord;
+import com.athena.graph.runtime.StreamMode;
+import com.athena.llm.client.LlmMessage;
+import com.athena.llm.client.LlmToolCall;
+import com.athena.llm.client.LlmUsage;
+import com.athena.llm.client.TokenCounter;
 import com.athena.tool.pipeline.CircuitBreakerChannel;
 import com.athena.tool.pipeline.CircuitBreakerDelta;
 import com.athena.tool.pipeline.CircuitBreakerState;
@@ -44,13 +50,13 @@ import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.tool.pipeline.ToolResumeSupport;
 import com.athena.tool.pipeline.ToolResumeSupport.ResolvedToolResume;
 import com.athena.tool.pipeline.ToolResumeSupport.TerminalDecision;
-import com.athena.graph.runtime.StreamMode;
-import com.athena.llm.client.LlmMessage;
-import com.athena.llm.client.LlmToolCall;
-import com.athena.llm.client.LlmUsage;
-import com.athena.llm.client.TokenCounter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.lang.Nullable;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,16 +66,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.lang.Nullable;
 
 public final class ConversationGraphFactory {
 
     private static final Logger log = LoggerFactory.getLogger(ConversationGraphFactory.class);
 
-    public static final String FINAL_ANSWER_CHANNEL = "final_answer";
-    public static final String PLAN_CHANNEL = "execution_plan";
+    public static final String FINAL_ANSWER_CHANNEL =
+            BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL;
+    public static final String PLAN_CHANNEL = BuiltInGraphIds.CONVERSATION_PLAN_CHANNEL;
     public static final String REQUEST_USER_INPUT_TOOL = "request_user_input";
     public static final String PROPOSE_PLAN_TOOL = "propose_execution_plan";
     public static final String DISPATCH_SUBAGENTS_TOOL = "dispatch_subagents";
@@ -109,13 +113,18 @@ public final class ConversationGraphFactory {
     private static final CompiledGraph STATIC_GRAPH_WITHOUT_SUBAGENT = compileStaticTemplate(false);
     private static final String EMPTY_JSON_OBJECT = "{}";
     private static final String EMPTY_JSON_ARRAY = "[]";
-    private static final Map<String, Object> SESSION_OWNER_ROUTING = Map.of("mode", "SESSION_OWNER");
-    private static final Map<String, Object> PLAN_REVIEW_EDITABLE_SCHEMA = Map.of(
-            "type", "object",
-            "properties", Map.of(
-                    "plan", Map.of(
-                            "type", "array",
-                            "description", "可增删改与排序的执行步骤列表")));
+    private static final Map<String, Object> SESSION_OWNER_ROUTING =
+            Map.of("mode", "SESSION_OWNER");
+    private static final Map<String, Object> PLAN_REVIEW_EDITABLE_SCHEMA =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "plan",
+                            Map.of(
+                                    "type", "array",
+                                    "description", "可增删改与排序的执行步骤列表")));
 
     public record LlmTurnResponse(
             String content,
@@ -125,10 +134,7 @@ public final class ConversationGraphFactory {
             Long ttftMs) {
 
         public LlmTurnResponse(
-                String content,
-                List<LlmToolCall> toolCalls,
-                LlmUsage usage,
-                Long ttftMs) {
+                String content, List<LlmToolCall> toolCalls, LlmUsage usage, Long ttftMs) {
             this(content, null, toolCalls, usage, ttftMs);
         }
 
@@ -192,7 +198,8 @@ public final class ConversationGraphFactory {
         public Config {
             Objects.requireNonNull(graphVersionId, "graphVersionId");
             Objects.requireNonNull(llmPort, "llmPort");
-            compactionPolicy = compactionPolicy == null ? CompactionPolicy.defaults() : compactionPolicy;
+            compactionPolicy =
+                    compactionPolicy == null ? CompactionPolicy.defaults() : compactionPolicy;
             summarizer = summarizer == null ? EpisodeSummarizer.DETERMINISTIC : summarizer;
             policy = policy == null ? CapabilityPolicy.defaults() : policy;
             recursionLimit = Math.max(MIN_RECURSION_LIMIT, recursionLimit);
@@ -202,40 +209,43 @@ public final class ConversationGraphFactory {
     }
 
     // 统一封装单个工具/交互节点所需的调用上下文，消除各节点重复解包
-    private record ToolCallTask(LlmToolCall call, int seq, long resultSeq) {
-    }
+    private record ToolCallTask(LlmToolCall call, int seq, long resultSeq) {}
 
-    private ConversationGraphFactory() {
-    }
+    private ConversationGraphFactory() {}
 
     /**
      * 获取包含动态子代理派发节点的静态会话图实例。
      *
      * @param graphVersionId 图版本标识
-     * @param policy         根级能力策略
+     * @param policy 根级能力策略
      * @param recursionLimit 最大递归步数上限
      * @return 绑定指定版本、策略与递归限制的编译图
      */
     public static CompiledGraph staticGraphWithSubagent(
             String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
-        return instantiateStaticGraph(STATIC_GRAPH_WITH_SUBAGENT, graphVersionId, policy, recursionLimit);
+        return instantiateStaticGraph(
+                STATIC_GRAPH_WITH_SUBAGENT, graphVersionId, policy, recursionLimit);
     }
 
     /**
      * 获取不含动态子代理派发节点的静态会话图实例。
      *
      * @param graphVersionId 图版本标识
-     * @param policy         根级能力策略
+     * @param policy 根级能力策略
      * @param recursionLimit 最大递归步数上限
      * @return 绑定指定版本、策略与递归限制的编译图
      */
     public static CompiledGraph staticGraphWithoutSubagent(
             String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
-        return instantiateStaticGraph(STATIC_GRAPH_WITHOUT_SUBAGENT, graphVersionId, policy, recursionLimit);
+        return instantiateStaticGraph(
+                STATIC_GRAPH_WITHOUT_SUBAGENT, graphVersionId, policy, recursionLimit);
     }
 
     private static CompiledGraph instantiateStaticGraph(
-            CompiledGraph template, String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
+            CompiledGraph template,
+            String graphVersionId,
+            CapabilityPolicy policy,
+            int recursionLimit) {
         return new CompiledGraph(
                 graphVersionId,
                 template.entryNode(),
@@ -251,7 +261,8 @@ public final class ConversationGraphFactory {
 
     public static CompiledGraph build(Config config) {
         boolean hasSubagent = config.subagentResolver() != null;
-        CompiledGraph template = hasSubagent ? STATIC_GRAPH_WITH_SUBAGENT : STATIC_GRAPH_WITHOUT_SUBAGENT;
+        CompiledGraph template =
+                hasSubagent ? STATIC_GRAPH_WITH_SUBAGENT : STATIC_GRAPH_WITHOUT_SUBAGENT;
         Map<String, NodeDefinition> nodes = new LinkedHashMap<>(template.nodes());
         nodes.put(
                 NODE_COMPACT_CONTEXT,
@@ -264,7 +275,8 @@ public final class ConversationGraphFactory {
                 NODE_LLM,
                 new ActionNodeDefinition(
                         NODE_LLM,
-                        (state, ctx) -> runLlmNode(resolveConfig(ctx, config), PROJECTOR, state, ctx),
+                        (state, ctx) ->
+                                runLlmNode(resolveConfig(ctx, config), PROJECTOR, state, ctx),
                         Set.of(),
                         CapabilityPolicy.defaults()));
         nodes.put(
@@ -279,7 +291,8 @@ public final class ConversationGraphFactory {
                     NODE_DISPATCH_SUBAGENT,
                     new DynamicSubgraphNodeDefinition(
                             NODE_DISPATCH_SUBAGENT,
-                            (parentState, ctx) -> resolveSubagent(resolveConfig(ctx, config), parentState, ctx),
+                            (parentState, ctx) ->
+                                    resolveSubagent(resolveConfig(ctx, config), parentState, ctx),
                             ConversationGraphFactory::mapDynamicSubagentOutput,
                             Set.of(),
                             config.policy()));
@@ -298,36 +311,46 @@ public final class ConversationGraphFactory {
     }
 
     private static CompiledGraph compileStaticTemplate(boolean withSubagent) {
-        StateGraphBuilder builder = new StateGraphBuilder()
-                .channel(CanonicalHistoryChannel.create())
-                .channel(LastValueChannel.of(
-                        ContextCompactionNode.WORKING_CONTEXT_CHANNEL,
-                        WorkingContextView.class,
-                        WorkingContextView.empty()))
-                .channel(CircuitBreakerChannel.create())
-                .channel(LastValueChannel.of(FINAL_ANSWER_CHANNEL, String.class, ""))
-                .channel(LastValueChannel.of(PLAN_CHANNEL, List.class, List.of()))
-                .defaultPolicy(CapabilityPolicy.defaults())
-                .recursionLimit(MIN_RECURSION_LIMIT)
-                .addNode(NODE_INGEST_INPUT, ConversationGraphFactory::runIngestInput)
-                .addNode(
-                        NODE_COMPACT_CONTEXT,
-                        (state, ctx) -> runCompactContext(resolveConfig(ctx, null), state, ctx))
-                .addNode(NODE_LLM, (state, ctx) -> runLlmNode(resolveConfig(ctx, null), PROJECTOR, state, ctx))
-                .addNode(NODE_TOOL_EXEC, (state, ctx) -> runSingleToolExec(resolveConfig(ctx, null), state, ctx))
-                .addNode(NODE_HUMAN_INPUT, ConversationGraphFactory::runHumanInputNode)
-                .addNode(NODE_PLAN_REVIEW, ConversationGraphFactory::runPlanReviewNode)
-                .addEdge(NODE_INGEST_INPUT, NODE_COMPACT_CONTEXT)
-                .addEdge(NODE_COMPACT_CONTEXT, NODE_LLM)
-                .addEdge(NODE_TOOL_EXEC, NODE_COMPACT_CONTEXT)
-                .addEdge(NODE_HUMAN_INPUT, NODE_COMPACT_CONTEXT)
-                .addEdge(NODE_PLAN_REVIEW, NODE_COMPACT_CONTEXT)
-                .entryPoint(NODE_INGEST_INPUT);
+        StateGraphBuilder builder =
+                new StateGraphBuilder()
+                        .channel(CanonicalHistoryChannel.create())
+                        .channel(
+                                LastValueChannel.of(
+                                        ContextCompactionNode.WORKING_CONTEXT_CHANNEL,
+                                        WorkingContextView.class,
+                                        WorkingContextView.empty()))
+                        .channel(CircuitBreakerChannel.create())
+                        .channel(LastValueChannel.of(FINAL_ANSWER_CHANNEL, String.class, ""))
+                        .channel(LastValueChannel.of(PLAN_CHANNEL, List.class, List.of()))
+                        .defaultPolicy(CapabilityPolicy.defaults())
+                        .recursionLimit(MIN_RECURSION_LIMIT)
+                        .addNode(NODE_INGEST_INPUT, ConversationGraphFactory::runIngestInput)
+                        .addNode(
+                                NODE_COMPACT_CONTEXT,
+                                (state, ctx) ->
+                                        runCompactContext(resolveConfig(ctx, null), state, ctx))
+                        .addNode(
+                                NODE_LLM,
+                                (state, ctx) ->
+                                        runLlmNode(resolveConfig(ctx, null), PROJECTOR, state, ctx))
+                        .addNode(
+                                NODE_TOOL_EXEC,
+                                (state, ctx) ->
+                                        runSingleToolExec(resolveConfig(ctx, null), state, ctx))
+                        .addNode(NODE_HUMAN_INPUT, ConversationGraphFactory::runHumanInputNode)
+                        .addNode(NODE_PLAN_REVIEW, ConversationGraphFactory::runPlanReviewNode)
+                        .addEdge(NODE_INGEST_INPUT, NODE_COMPACT_CONTEXT)
+                        .addEdge(NODE_COMPACT_CONTEXT, NODE_LLM)
+                        .addEdge(NODE_TOOL_EXEC, NODE_COMPACT_CONTEXT)
+                        .addEdge(NODE_HUMAN_INPUT, NODE_COMPACT_CONTEXT)
+                        .addEdge(NODE_PLAN_REVIEW, NODE_COMPACT_CONTEXT)
+                        .entryPoint(NODE_INGEST_INPUT);
 
         if (withSubagent) {
             builder.addDynamicSubgraphNode(
                     NODE_DISPATCH_SUBAGENT,
-                    (parentState, ctx) -> resolveSubagent(resolveConfig(ctx, null), parentState, ctx),
+                    (parentState, ctx) ->
+                            resolveSubagent(resolveConfig(ctx, null), parentState, ctx),
                     ConversationGraphFactory::mapDynamicSubagentOutput,
                     Set.of(),
                     CapabilityPolicy.defaults());
@@ -361,19 +384,21 @@ public final class ConversationGraphFactory {
         throw new IllegalStateException("ConversationGraphFactory.Config 未注入到 nodeExtensions");
     }
 
-    private static NodeOutcome runCompactContext(Config config, NodeStateView state, NodeContext ctx) {
+    private static NodeOutcome runCompactContext(
+            Config config, NodeStateView state, NodeContext ctx) {
         return new ContextCompactionNode(
-                config.compactionPolicy(),
-                TOKEN_COUNTER,
-                PROJECTOR,
-                ctx.artifactStore(),
-                config.summarizer(),
-                config.systemPrompt(),
-                config.frozenReference())
+                        config.compactionPolicy(),
+                        TOKEN_COUNTER,
+                        PROJECTOR,
+                        ctx.artifactStore(),
+                        config.summarizer(),
+                        config.systemPrompt(),
+                        config.frozenReference())
                 .execute(state, ctx);
     }
 
-    private static ResolvedSubgraph resolveSubagent(Config config, NodeStateView parentState, NodeContext ctx) {
+    private static ResolvedSubgraph resolveSubagent(
+            Config config, NodeStateView parentState, NodeContext ctx) {
         SubgraphResolver resolver = config.subagentResolver();
         if (resolver == null) {
             return ResolvedSubgraph.notFound();
@@ -403,8 +428,8 @@ public final class ConversationGraphFactory {
         }
 
         long nextSeq = nextSeq(readHistory(state));
-        CanonicalHistoryEntry userEntry = new CanonicalHistoryEntry(
-                nextSeq, ROLE_USER, userText, null, null, null, metadata);
+        CanonicalHistoryEntry userEntry =
+                new CanonicalHistoryEntry(nextSeq, ROLE_USER, userText, null, null, null, metadata);
         updates.put(CanonicalHistoryChannel.DEFAULT_NAME, List.of(userEntry));
         return StateUpdate.of(updates);
     }
@@ -412,12 +437,14 @@ public final class ConversationGraphFactory {
     private static NodeOutcome runLlmNode(
             Config config, ContextProjector projector, NodeStateView state, NodeContext ctx) {
         List<CanonicalHistoryEntry> history = readHistory(state);
-        WorkingContextView workingContext = state
-                .get(ContextCompactionNode.WORKING_CONTEXT_CHANNEL) instanceof WorkingContextView existing
+        WorkingContextView workingContext =
+                state.get(ContextCompactionNode.WORKING_CONTEXT_CHANNEL)
+                                instanceof WorkingContextView existing
                         ? existing
                         : WorkingContextView.empty();
-        List<LlmMessage> messages = projector.project(
-                config.systemPrompt(), config.frozenReference(), workingContext, history);
+        List<LlmMessage> messages =
+                projector.project(
+                        config.systemPrompt(), config.frozenReference(), workingContext, history);
 
         LlmTurnResponse response = invokeLlmWithEmptyRetry(config, messages, ctx);
         recordLlmUsage(ctx, response);
@@ -476,7 +503,9 @@ public final class ConversationGraphFactory {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put(KEY_CALL_ID, Objects.requireNonNullElse(call.id(), ""));
             payload.put(KEY_NAME, Objects.requireNonNullElse(call.name(), ""));
-            payload.put(KEY_ARGUMENTS_JSON, Objects.requireNonNullElse(call.argumentsJson(), EMPTY_JSON_OBJECT));
+            payload.put(
+                    KEY_ARGUMENTS_JSON,
+                    Objects.requireNonNullElse(call.argumentsJson(), EMPTY_JSON_OBJECT));
             payload.put(KEY_TOOL_CALL_SEQ, index);
             payload.put(KEY_RESULT_SEQ, resultSeq);
 
@@ -491,9 +520,8 @@ public final class ConversationGraphFactory {
         return switch (toolName) {
             case REQUEST_USER_INPUT_TOOL -> NODE_HUMAN_INPUT;
             case PROPOSE_PLAN_TOOL -> NODE_PLAN_REVIEW;
-            case DISPATCH_SUBAGENTS_TOOL -> config.subagentResolver() != null
-                    ? NODE_DISPATCH_SUBAGENT
-                    : NODE_TOOL_EXEC;
+            case DISPATCH_SUBAGENTS_TOOL ->
+                    config.subagentResolver() != null ? NODE_DISPATCH_SUBAGENT : NODE_TOOL_EXEC;
             case null, default -> NODE_TOOL_EXEC;
         };
     }
@@ -501,43 +529,53 @@ public final class ConversationGraphFactory {
     private static NodeOutcome runSingleToolExec(
             Config config, NodeStateView state, NodeContext ctx) {
         Optional<ToolCallTask> taskOpt = parseToolCallTask(state);
-        if (taskOpt.isEmpty() || config.toolInvocationResolver() == null || config.toolExecutionPipeline() == null) {
+        if (taskOpt.isEmpty()
+                || config.toolInvocationResolver() == null
+                || config.toolExecutionPipeline() == null) {
             return StateUpdate.empty();
         }
         ToolCallTask task = taskOpt.get();
         LlmToolCall call = task.call();
 
-        CircuitBreakerState circuitBreakerState = state
-                .get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState existing
+        CircuitBreakerState circuitBreakerState =
+                state.get(CircuitBreakerChannel.DEFAULT_NAME)
+                                instanceof CircuitBreakerState existing
                         ? existing
                         : CircuitBreakerState.empty();
 
-        ToolInvocation resolved = config.toolInvocationResolver().resolve(
-                new ToolNodeRuntime.ToolCallInput(call.id(), call.name(), call.argumentsJson(), task.seq()),
-                ctx);
-        ResolvedToolResume resume = ToolResumeSupport.resolve(resolved, ctx, task.seq(), call.name(), call.id());
+        ToolInvocation resolved =
+                config.toolInvocationResolver()
+                        .resolve(
+                                new ToolNodeRuntime.ToolCallInput(
+                                        call.id(), call.name(), call.argumentsJson(), task.seq()),
+                                ctx);
+        ResolvedToolResume resume =
+                ToolResumeSupport.resolve(resolved, ctx, task.seq(), call.name(), call.id());
         if (resume.terminalDecision() != TerminalDecision.NONE) {
             return handleTerminalToolDecision(ctx, task, resume.terminalDecision());
         }
 
-        ToolInvocation invocation = resume.invocation().withCircuitBreakerState(circuitBreakerState);
+        ToolInvocation invocation =
+                resume.invocation().withCircuitBreakerState(circuitBreakerState);
         ToolExecutionOutcome outcome = config.toolExecutionPipeline().execute(invocation);
         return switch (outcome) {
             case ToolExecutionOutcome.Interrupted interrupted ->
-                new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
+                    new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
             case ToolExecutionOutcome.Completed completed -> {
                 ToolInvocationResult result = completed.result();
-                recordResolvedApprovalAuditIfApplicable(ctx, invocation, resume.effectiveResumeRaw(), result);
+                recordResolvedApprovalAuditIfApplicable(
+                        ctx, invocation, resume.effectiveResumeRaw(), result);
                 emitToolCompleted(ctx, call, result);
 
-                CanonicalHistoryEntry toolEntry = new CanonicalHistoryEntry(
-                        task.resultSeq(),
-                        ROLE_TOOL,
-                        result.outputText(),
-                        call.id(),
-                        call.name(),
-                        result.artifactRef(),
-                        Map.of("success", result.success()));
+                CanonicalHistoryEntry toolEntry =
+                        new CanonicalHistoryEntry(
+                                task.resultSeq(),
+                                ROLE_TOOL,
+                                result.outputText(),
+                                call.id(),
+                                call.name(),
+                                result.artifactRef(),
+                                Map.of("success", result.success()));
 
                 Map<String, Object> writes = new LinkedHashMap<>();
                 writes.put(CanonicalHistoryChannel.DEFAULT_NAME, List.of(toolEntry));
@@ -555,14 +593,16 @@ public final class ConversationGraphFactory {
         // 保持既有审计行为：拒绝与过期均写入审批拒绝审计记录
         recordRejectedAudit(ctx, call, task.seq());
         return switch (decision) {
-            case REJECTED -> buildToolHistoryUpdate(
-                    task,
-                    "工具调用已被审批拒绝: " + call.name(),
-                    Map.of("success", false, "rejected", true));
-            case EXPIRED -> buildToolHistoryUpdate(
-                    task,
-                    "工具调用审批已超时过期: " + call.name(),
-                    Map.of("success", false, "expired", true));
+            case REJECTED ->
+                    buildToolHistoryUpdate(
+                            task,
+                            "工具调用已被审批拒绝: " + call.name(),
+                            Map.of("success", false, "rejected", true));
+            case EXPIRED ->
+                    buildToolHistoryUpdate(
+                            task,
+                            "工具调用审批已超时过期: " + call.name(),
+                            Map.of("success", false, "expired", true));
             case NONE -> StateUpdate.empty();
         };
     }
@@ -573,8 +613,13 @@ public final class ConversationGraphFactory {
             return StateUpdate.empty();
         }
         ToolCallTask task = taskOpt.get();
-        String interruptId = buildInterruptId(
-                ctx, USER_INPUT_INTERRUPT_PREFIX, USER_INPUT_INTERRUPT_HASH_LENGTH, task.seq(), task.call().id());
+        String interruptId =
+                buildInterruptId(
+                        ctx,
+                        USER_INPUT_INTERRUPT_PREFIX,
+                        USER_INPUT_INTERRUPT_HASH_LENGTH,
+                        task.seq(),
+                        task.call().id());
 
         Object resumeRaw = findResumePayload(ctx, interruptId, task.call().id());
         if (resumeRaw == null) {
@@ -588,9 +633,7 @@ public final class ConversationGraphFactory {
         }
 
         return buildToolHistoryUpdate(
-                task,
-                extractAnswerText(resumeRaw),
-                Map.of("success", true, "interaction", true));
+                task, extractAnswerText(resumeRaw), Map.of("success", true, "interaction", true));
     }
 
     private static InterruptSignal buildHumanInputInterrupt(String interruptId, ToolCallTask task) {
@@ -603,12 +646,13 @@ public final class ConversationGraphFactory {
         payload.put(KEY_PROTOCOL_TOOL_CALL_ID, call.id());
         payload.put("tool_kind", "builtin");
         payload.put("ordinal", task.seq());
-        InterruptSpec spec = new InterruptSpec(
-                interruptId,
-                InterruptType.USER_INPUT,
-                payload,
-                Map.of(),
-                SESSION_OWNER_ROUTING);
+        InterruptSpec spec =
+                new InterruptSpec(
+                        interruptId,
+                        InterruptType.USER_INPUT,
+                        payload,
+                        Map.of(),
+                        SESSION_OWNER_ROUTING);
         return new InterruptSignal(List.of(spec), Map.of());
     }
 
@@ -618,8 +662,13 @@ public final class ConversationGraphFactory {
             return StateUpdate.empty();
         }
         ToolCallTask task = taskOpt.get();
-        String interruptId = buildInterruptId(
-                ctx, PLAN_INTERRUPT_PREFIX, PLAN_INTERRUPT_HASH_LENGTH, task.seq(), task.call().id());
+        String interruptId =
+                buildInterruptId(
+                        ctx,
+                        PLAN_INTERRUPT_PREFIX,
+                        PLAN_INTERRUPT_HASH_LENGTH,
+                        task.seq(),
+                        task.call().id());
 
         Object resumeRaw = findResumePayload(ctx, interruptId, task.call().id());
         if (resumeRaw == null) {
@@ -639,19 +688,24 @@ public final class ConversationGraphFactory {
                     Map.of("success", false, "rejected", true, "plan_review", true));
         }
 
-        List<?> revisedPlan = extractRevisedPlan(resumeRaw, parseJsonObject(task.call().argumentsJson()));
+        List<?> revisedPlan =
+                extractRevisedPlan(resumeRaw, parseJsonObject(task.call().argumentsJson()));
         String planJson = serializePlanJson(revisedPlan);
-        CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
-                task.resultSeq(),
-                ROLE_TOOL,
-                "执行计划已确认: " + planJson,
-                task.call().id(),
-                task.call().name(),
-                null,
-                Map.of("success", true, "plan_review", true));
-        return StateUpdate.of(Map.of(
-                CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry),
-                PLAN_CHANNEL, revisedPlan));
+        CanonicalHistoryEntry entry =
+                new CanonicalHistoryEntry(
+                        task.resultSeq(),
+                        ROLE_TOOL,
+                        "执行计划已确认: " + planJson,
+                        task.call().id(),
+                        task.call().name(),
+                        null,
+                        Map.of("success", true, "plan_review", true));
+        return StateUpdate.of(
+                Map.of(
+                        CanonicalHistoryChannel.DEFAULT_NAME,
+                        List.of(entry),
+                        PLAN_CHANNEL,
+                        revisedPlan));
     }
 
     private static InterruptSignal buildPlanReviewInterrupt(String interruptId, ToolCallTask task) {
@@ -663,19 +717,21 @@ public final class ConversationGraphFactory {
         payload.put("plan", steps);
         payload.put(KEY_PROTOCOL_TOOL_CALL_ID, call.id());
         payload.put("ordinal", task.seq());
-        InterruptSpec spec = new InterruptSpec(
-                interruptId,
-                InterruptType.PLAN_REVIEW,
-                payload,
-                PLAN_REVIEW_EDITABLE_SCHEMA,
-                SESSION_OWNER_ROUTING);
+        InterruptSpec spec =
+                new InterruptSpec(
+                        interruptId,
+                        InterruptType.PLAN_REVIEW,
+                        payload,
+                        PLAN_REVIEW_EDITABLE_SCHEMA,
+                        SESSION_OWNER_ROUTING);
         return new InterruptSignal(List.of(spec), Map.of());
     }
 
     private static String formatPlanRejectionMessage(Object resumeRaw) {
-        String comment = resumeRaw instanceof Map<?, ?> map && map.get("comment") instanceof String text
-                ? text
-                : "";
+        String comment =
+                resumeRaw instanceof Map<?, ?> map && map.get("comment") instanceof String text
+                        ? text
+                        : "";
         return comment.isBlank() ? "执行计划已被驳回，请重新规划。" : "执行计划已被驳回: " + comment;
     }
 
@@ -698,7 +754,8 @@ public final class ConversationGraphFactory {
                 return plan;
             }
         }
-        Object fallback = fallbackArgs.getOrDefault("plan", fallbackArgs.getOrDefault("steps", List.of()));
+        Object fallback =
+                fallbackArgs.getOrDefault("plan", fallbackArgs.getOrDefault("steps", List.of()));
         return fallback instanceof List<?> list ? list : List.of();
     }
 
@@ -712,28 +769,31 @@ public final class ConversationGraphFactory {
 
     private static String buildInterruptId(
             NodeContext ctx, String prefix, int hashLength, int seq, String callId) {
-        String contextSeed = ctx == null
-                ? ""
-                : ctx.threadId() + "|" + ctx.checkpointNs() + "|" + ctx.taskId();
+        String contextSeed =
+                ctx == null ? "" : ctx.threadId() + "|" + ctx.checkpointNs() + "|" + ctx.taskId();
         String seed = contextSeed + "|" + seq + "|" + Objects.requireNonNullElse(callId, "");
         return prefix + Hashes.sha256Hex(seed).substring(0, hashLength);
     }
 
     private static StateUpdate buildToolHistoryUpdate(
             ToolCallTask task, String content, Map<String, Object> metadata) {
-        CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
-                task.resultSeq(),
-                ROLE_TOOL,
-                content,
-                task.call().id(),
-                task.call().name(),
-                null,
-                metadata);
+        CanonicalHistoryEntry entry =
+                new CanonicalHistoryEntry(
+                        task.resultSeq(),
+                        ROLE_TOOL,
+                        content,
+                        task.call().id(),
+                        task.call().name(),
+                        null,
+                        metadata);
         return StateUpdate.of(Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry)));
     }
 
     private static void recordResolvedApprovalAuditIfApplicable(
-            NodeContext ctx, ToolInvocation invocation, Object resumeRaw, ToolInvocationResult result) {
+            NodeContext ctx,
+            ToolInvocation invocation,
+            Object resumeRaw,
+            ToolInvocationResult result) {
         // ToolAuditRecorder 已在身份参数重绑定完成后写入包含 ticket_id 与真实 approved_arguments 的审计记录，
         // 避免此处用重绑定前的 invocation.arguments() 覆盖审计表。
         if (ctx == null || !(resumeRaw instanceof Map<?, ?> map)) {
@@ -754,7 +814,9 @@ public final class ConversationGraphFactory {
                 new ToolAuditRecord(
                         Ids.newId("aud"),
                         ctx.checkpointNs(),
-                        invocation.toolId() == null ? invocation.functionName() : invocation.toolId(),
+                        invocation.toolId() == null
+                                ? invocation.functionName()
+                                : invocation.toolId(),
                         invocation.protocolToolCallId(),
                         invocation.functionName(),
                         invocation.toolKind(),
@@ -775,24 +837,29 @@ public final class ConversationGraphFactory {
     private static Map<String, Object> mapDynamicSubagentOutput(
             NodeStateView parentState, Map<String, Object> childState) {
         LlmToolCall call = parseSingleCall(parentState.inputPayload());
-        long resultSeq = longValue(
-                parentState.inputPayload(), KEY_RESULT_SEQ, nextSeq(readHistory(parentState)));
+        long resultSeq =
+                longValue(
+                        parentState.inputPayload(),
+                        KEY_RESULT_SEQ,
+                        nextSeq(readHistory(parentState)));
         String callId = call == null ? "" : call.id();
         String callName = call == null ? DISPATCH_SUBAGENTS_TOOL : call.name();
 
         String errorCode = childState.get("error_code") instanceof String value ? value : null;
-        String finalAnswer = childState.get(FINAL_ANSWER_CHANNEL) instanceof String value ? value : "";
+        String finalAnswer =
+                childState.get(FINAL_ANSWER_CHANNEL) instanceof String value ? value : "";
         boolean success = errorCode == null || errorCode.isBlank();
         String content = success ? finalAnswer : "子智能体执行失败: " + errorCode;
 
-        CanonicalHistoryEntry entry = new CanonicalHistoryEntry(
-                resultSeq,
-                ROLE_TOOL,
-                content,
-                callId,
-                callName,
-                null,
-                Map.of("success", success, "subagent", true));
+        CanonicalHistoryEntry entry =
+                new CanonicalHistoryEntry(
+                        resultSeq,
+                        ROLE_TOOL,
+                        content,
+                        callId,
+                        callName,
+                        null,
+                        Map.of("success", success, "subagent", true));
         return Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry));
     }
 
@@ -833,16 +900,20 @@ public final class ConversationGraphFactory {
 
     private static void emitToolCompleted(
             NodeContext ctx, LlmToolCall call, ToolInvocationResult result) {
-        ctx.streamSink().emit(
-                StreamMode.UPDATES,
-                "tool_completed",
-                ctx.checkpointNs(),
-                ctx.superstep(),
-                NODE_TOOL_EXEC,
-                Map.of(
-                        KEY_CALL_ID, Objects.requireNonNullElse(call.id(), ""),
-                        "tool_name", Objects.requireNonNullElse(call.name(), ""),
-                        "success", result.success()));
+        ctx.streamSink()
+                .emit(
+                        StreamMode.UPDATES,
+                        "tool_completed",
+                        ctx.checkpointNs(),
+                        ctx.superstep(),
+                        NODE_TOOL_EXEC,
+                        Map.of(
+                                KEY_CALL_ID,
+                                Objects.requireNonNullElse(call.id(), ""),
+                                "tool_name",
+                                Objects.requireNonNullElse(call.name(), ""),
+                                "success",
+                                result.success()));
     }
 
     private static void recordLlmUsage(NodeContext ctx, LlmTurnResponse response) {
@@ -882,7 +953,8 @@ public final class ConversationGraphFactory {
         }
         String id = payload.get(KEY_CALL_ID) instanceof String value ? value : "";
         String name = payload.get(KEY_NAME) instanceof String value ? value : "";
-        String args = payload.get(KEY_ARGUMENTS_JSON) instanceof String value ? value : EMPTY_JSON_OBJECT;
+        String args =
+                payload.get(KEY_ARGUMENTS_JSON) instanceof String value ? value : EMPTY_JSON_OBJECT;
         if (name.isBlank()) {
             return null;
         }
@@ -894,8 +966,7 @@ public final class ConversationGraphFactory {
             return Map.of();
         }
         try {
-            return JacksonConfig.sharedJsonMapper().readValue(json, new TypeReference<>() {
-            });
+            return JacksonConfig.sharedJsonMapper().readValue(json, new TypeReference<>() {});
         } catch (JsonProcessingException ex) {
             log.warn("工具参数 JSON 解析失败，降级为空对象", ex);
             return Map.of();
@@ -926,12 +997,19 @@ public final class ConversationGraphFactory {
     // 与 buildToolSends 保持一致的空值兜底，避免 Map.of 在字段为 null 时抛出 NPE
     private static List<Map<String, Object>> encodeToolCalls(List<LlmToolCall> toolCalls) {
         return toolCalls.stream()
-                .map(toolCall -> Map.<String, Object>of(
-                        "id", Objects.requireNonNullElse(toolCall.id(), ""),
-                        "type", "function",
-                        "function", Map.of(
-                                "name", Objects.requireNonNullElse(toolCall.name(), ""),
-                                "arguments", Objects.requireNonNullElse(toolCall.argumentsJson(), EMPTY_JSON_OBJECT))))
+                .map(toolCall ->
+                        Map.<String, Object>of(
+                                "id", Objects.requireNonNullElse(toolCall.id(), ""),
+                                "type", "function",
+                                "function",
+                                        Map.of(
+                                                "name",
+                                                        Objects.requireNonNullElse(
+                                                                toolCall.name(), ""),
+                                                "arguments",
+                                                        Objects.requireNonNullElse(
+                                                                toolCall.argumentsJson(),
+                                                                EMPTY_JSON_OBJECT))))
                 .toList();
     }
 

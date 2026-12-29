@@ -46,6 +46,7 @@ import com.athena.run.scheduler.GraphExecutionControlRegistry;
 import com.athena.graph.runtime.GraphRegistry;
 import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.memory.store.GraphStoreItemMapper;
+import com.athena.memory.store.GraphStoreVectorIndex;
 import com.athena.memory.store.PostgresGraphStore;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -285,7 +286,8 @@ public record GraphTestContext(
                     sqlSession.getMapper(RunStepMetricMapper.class);
 
             GraphArtifactStore artifactStore = new GraphArtifactStore(graphArtifactMapper, null);
-            PostgresGraphStore graphStore = new PostgresGraphStore(graphStoreItemMapper, null);
+            PostgresGraphStore graphStore =
+                    new PostgresGraphStore(graphStoreItemMapper, GraphStoreVectorIndex.NOOP);
             PostgresCqrsProjector cqrsProjector =
                     new PostgresCqrsProjector(
                             conversationMessageViewMapper,

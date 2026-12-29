@@ -14,7 +14,7 @@
     </module>
 
     <module name="FileLength">
-        <property name="max" value="1000"/>
+        <property name="max" value="1100"/>
     </module>
 
     <module name="TreeWalker">

@@ -354,7 +354,6 @@ class EvalForkReplayAndAbIntegrationTest {
                             null,
                             null,
                             null,
-                            null,
                             GraphWorkerProperties.defaults(),
                             null,
                             null,

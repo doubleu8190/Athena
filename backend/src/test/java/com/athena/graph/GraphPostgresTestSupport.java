@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.common.Ids;
 import com.athena.config.properties.GraphWorkerProperties;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
@@ -36,12 +37,17 @@ import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.StateCodecRegistry;
+import com.athena.graph.declarative.CelExpressionEngine;
+import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.approval.InterruptRoutingResolver;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.DefaultPregelRunner;
+import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
+import com.athena.run.graph.AthenaToolPipelineFactory;
 import com.athena.run.scheduler.GraphExecutionControlRegistry;
 import com.athena.graph.runtime.GraphRegistry;
 import com.athena.run.scheduler.GraphRunScheduler;
@@ -61,6 +67,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -104,6 +111,7 @@ public record GraphTestContext(
             LeasedCheckpointStore checkpointer,
             DefaultPregelRunner runner,
             GraphRegistry graphRegistry,
+            GraphVersionResolver graphVersionResolver,
             GraphExecutionControlRegistry controlRegistry,
             GraphRunScheduler scheduler,
             GraphStoreItemMapper graphStoreItemMapper,
@@ -154,6 +162,7 @@ public record GraphTestContext(
                     ver.getId(),
                     graphId);
             graphRegistry.register(graph);
+            graphVersionResolver.registerCodeGraph(graph);
         }
 
         public record ThreadSeed(String threadId, String branchId) {}
@@ -310,17 +319,41 @@ public record GraphTestContext(
                             new InterruptRoutingResolver(null, null, null));
             DefaultPregelRunner runner = new DefaultPregelRunner(workerProps);
             GraphRegistry registry = new GraphRegistry();
+            GraphVersionResolver graphVersionResolver = new GraphVersionResolver(
+                    graphVersionMapper,
+                    new CelExpressionEngine(),
+                    new DeclarativeNodeActionRegistry(List.of()));
+            AthenaToolPipelineFactory pipelineFactory =
+                    new AthenaToolPipelineFactory(null, null, null, artifactStore);
+            AthenaGraphRunRuntimeFactory runtimeFactory = new AthenaGraphRunRuntimeFactory(
+                    null,
+                    null,
+                    null,
+                    pipelineFactory,
+                    artifactStore,
+                    toolEffectLedgerMapper,
+                    null,
+                    RunWorkerProperties.defaults(),
+                    null,
+                    graphVersionResolver,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    graphVersionMapper,
+                    graphDefinitionMapper);
             GraphExecutionControlRegistry controlRegistry = new GraphExecutionControlRegistry();
             GraphRunScheduler scheduler =
                     new GraphRunScheduler(
                             graphRunMapper,
                             checkpointer,
                             runner,
-                            registry,
                             controlRegistry,
                             workerProps,
                             graphStore,
-                            artifactStore, null);
+                            artifactStore,
+                            runtimeFactory);
 
             action.accept(
                     new GraphTestContext(
@@ -341,6 +374,7 @@ public record GraphTestContext(
                             checkpointer,
                             runner,
                             registry,
+                            graphVersionResolver,
                             controlRegistry,
                             scheduler,
                             graphStoreItemMapper,

@@ -43,7 +43,6 @@ import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.run.scheduler.GraphExecutionControlRegistry;
-import com.athena.graph.runtime.GraphRegistry;
 import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.memory.store.GraphStoreItemMapper;
 import com.athena.memory.store.PostgresGraphStore;
@@ -461,7 +460,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 graphRunMapper,
                 checkpointer,
                 new DefaultPregelRunner(GraphWorkerProperties.defaults()),
-                new GraphRegistry(),
                 new GraphExecutionControlRegistry(),
                 GraphWorkerProperties.defaults(),
                 graphStore,

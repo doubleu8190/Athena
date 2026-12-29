@@ -30,7 +30,6 @@ import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
-import com.athena.graph.runtime.GraphRegistry;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.IdempotencyScope;
 import com.athena.graph.runtime.RunExecutionResult;
@@ -227,7 +226,6 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                     db.graphRunMapper(),
                     db.checkpointer(),
                     new DefaultPregelRunner(GraphWorkerProperties.defaults()),
-                    new GraphRegistry(),
                     new GraphExecutionControlRegistry(),
                     GraphWorkerProperties.defaults(),
                     db.graphStore(),

@@ -2,6 +2,7 @@ package com.athena.run.scheduler;
 
 import com.athena.common.Ids;
 import com.athena.common.execution.ExecutionStopReason;
+import com.athena.common.store.GraphStore;
 import com.athena.config.properties.GraphWorkerProperties;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.Checkpointer;
@@ -16,7 +17,6 @@ import com.athena.graph.core.GraphRecursionLimitException;
 import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.runtime.CancellationToken;
-import com.athena.graph.runtime.GraphRegistry;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
@@ -25,9 +25,16 @@ import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
-import com.athena.common.store.GraphStore;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -35,14 +42,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(prefix = "athena.workers.graph", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(
+        prefix = "athena.workers.graph",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true)
 public class GraphRunScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(GraphRunScheduler.class);
@@ -50,7 +56,6 @@ public class GraphRunScheduler {
     private final GraphRunMapper graphRunMapper;
     private final Checkpointer checkpointer;
     private final PregelRunner pregelRunner;
-    private final GraphRegistry graphRegistry;
     private final GraphExecutionControlRegistry controlRegistry;
     private final GraphStore graphStore;
     private final GraphArtifactStore artifactStore;
@@ -66,7 +71,6 @@ public class GraphRunScheduler {
             GraphRunMapper graphRunMapper,
             Checkpointer checkpointer,
             PregelRunner pregelRunner,
-            GraphRegistry graphRegistry,
             GraphExecutionControlRegistry controlRegistry,
             GraphWorkerProperties properties,
             GraphStore graphStore,
@@ -75,7 +79,6 @@ public class GraphRunScheduler {
         this.graphRunMapper = graphRunMapper;
         this.checkpointer = checkpointer;
         this.pregelRunner = pregelRunner;
-        this.graphRegistry = graphRegistry;
         this.controlRegistry = controlRegistry;
         this.graphStore = graphStore;
         this.artifactStore = artifactStore;
@@ -89,16 +92,12 @@ public class GraphRunScheduler {
         return workerId;
     }
 
-    /**
-     * 返回调度器当前是否处于运行状态。
-     */
+    /** 返回调度器当前是否处于运行状态。 */
     public boolean isRunning() {
         return running.get();
     }
 
-    /**
-     * 返回调度器使用的工作线程配置快照。
-     */
+    /** 返回调度器使用的工作线程配置快照。 */
     public GraphWorkerProperties getConfig() {
         return props;
     }
@@ -111,9 +110,14 @@ public class GraphRunScheduler {
         scheduler = Executors.newScheduledThreadPool(2);
         long pollMs = Math.max(50L, props.queuePollMillis());
         long reclaimMs = Math.max(1000L, props.reclaimSeconds() * 1000L);
-        scheduler.scheduleWithFixedDelay(this::pollAndDispatchOnce, pollMs, pollMs, TimeUnit.MILLISECONDS);
-        scheduler.scheduleWithFixedDelay(this::reclaimExpiredLeases, reclaimMs, reclaimMs, TimeUnit.MILLISECONDS);
-        log.info("graph_run_worker_started worker_id={} concurrency={}", workerId, props.workerConcurrency());
+        scheduler.scheduleWithFixedDelay(
+                this::pollAndDispatchOnce, pollMs, pollMs, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(
+                this::reclaimExpiredLeases, reclaimMs, reclaimMs, TimeUnit.MILLISECONDS);
+        log.info(
+                "graph_run_worker_started worker_id={} concurrency={}",
+                workerId,
+                props.workerConcurrency());
     }
 
     @PreDestroy
@@ -151,21 +155,21 @@ public class GraphRunScheduler {
         }
         boolean dispatched = false;
         try {
-            GraphRunEntity claimed = graphRunMapper.claimNextQueuedRun(
-                    workerId, props.leaseSeconds(), props.executionSeconds());
+            GraphRunEntity claimed =
+                    graphRunMapper.claimNextQueuedRun(
+                            workerId, props.leaseSeconds(), props.executionSeconds());
             if (claimed == null) {
                 return false;
             }
             Thread.ofVirtual()
                     .name("athena-graph-run-", 0)
-                    .start(
-                            () -> {
-                                try {
-                                    executeClaimedRun(claimed);
-                                } finally {
-                                    concurrencyLimiter.release();
-                                }
-                            });
+                    .start(() -> {
+                        try {
+                            executeClaimedRun(claimed);
+                        } finally {
+                            concurrencyLimiter.release();
+                        }
+                    });
             dispatched = true;
             return true;
         } finally {
@@ -186,27 +190,31 @@ public class GraphRunScheduler {
         controlRegistry.register(run.getId(), token);
         AtomicBoolean active = new AtomicBoolean(true);
 
-        Thread heartbeat = Thread.ofVirtual()
-                .name("athena-graph-hb-", 0)
-                .start(() -> runHeartbeatLoop(run.getId(), assignedWorker, epoch, token, active));
+        Thread heartbeat =
+                Thread.ofVirtual()
+                        .name("athena-graph-hb-", 0)
+                        .start(() ->
+                                runHeartbeatLoop(
+                                        run.getId(), assignedWorker, epoch, token, active));
 
         GraphStreamSink streamSink = GraphStreamSink.NOOP;
         try {
-            ResolvedExecution resolved = runtimeFactory != null
-                    ? runtimeFactory.resolve(run, runtimeOptions == null ? Map.of() : runtimeOptions)
-                    : null;
-            CompiledGraph graph = resolved != null
-                    ? resolved.graph()
-                    : graphRegistry.require(run.getGraphVersionId());
-            streamSink = resolved != null ? resolved.streamSink() : GraphStreamSink.NOOP;
-            ExecutionRuntimeContext ctx = buildExecutionContext(run, assignedWorker, epoch, token, streamSink,
-                    resolved);
+            ResolvedExecution resolved =
+                    runtimeFactory.resolve(run, runtimeOptions == null ? Map.of() : runtimeOptions);
+            CompiledGraph graph = resolved.graph();
+            streamSink = resolved.streamSink();
+            ExecutionRuntimeContext ctx =
+                    buildExecutionContext(run, assignedWorker, epoch, token, streamSink, resolved);
             RunTrigger trigger = toTrigger(run);
             emitLeaseSwitchedIfRetry(streamSink, assignedWorker, epoch);
             RunExecutionResult result = invokeRunner(resolved, ctx, graph, trigger);
             handleRunOutcome(run, assignedWorker, epoch, result, streamSink);
         } catch (GraphLeaseLostException e) {
-            log.warn("graph_run_lease_lost run_id={} worker_id={} epoch={}", run.getId(), assignedWorker, epoch);
+            log.warn(
+                    "graph_run_lease_lost run_id={} worker_id={} epoch={}",
+                    run.getId(),
+                    assignedWorker,
+                    epoch);
         } catch (GraphShutdownException e) {
             releaseOnShutdown(run.getId(), assignedWorker, epoch);
         } catch (GraphCancelledException e) {
@@ -233,7 +241,6 @@ public class GraphRunScheduler {
             CancellationToken token,
             GraphStreamSink streamSink,
             ResolvedExecution resolved) {
-        String sessionId = resolved != null ? resolved.sessionId() : run.getSessionId();
         return new ExecutionRuntimeContext(
                 run.getId(),
                 run.getThreadId(),
@@ -244,11 +251,11 @@ public class GraphRunScheduler {
                 streamSink,
                 run.getExecutionDeadlineAt(),
                 graphStore,
-                resolved != null ? resolved.storeAccessContext() : null,
+                resolved.storeAccessContext(),
                 artifactStore,
-                resolved != null ? resolved.rootPolicy() : null,
+                resolved.rootPolicy(),
                 new StepTelemetryCollector(),
-                sessionId,
+                resolved.sessionId(),
                 run.getGraphVersionId());
     }
 
@@ -277,10 +284,12 @@ public class GraphRunScheduler {
             return;
         }
         graphRunMapper.markCancelledFenced(runId, assignedWorker, epoch);
-        emitTerminalUpdate(streamSink, "run_cancelled", runId, GraphRunStatus.CANCELLED.value(), null);
+        emitTerminalUpdate(
+                streamSink, "run_cancelled", runId, GraphRunStatus.CANCELLED.value(), null);
     }
 
-    private void emitLeaseSwitchedIfRetry(GraphStreamSink streamSink, String assignedWorker, long epoch) {
+    private void emitLeaseSwitchedIfRetry(
+            GraphStreamSink streamSink, String assignedWorker, long epoch) {
         if (epoch <= 1) {
             return;
         }
@@ -300,10 +309,12 @@ public class GraphRunScheduler {
             ResolvedExecution resolved,
             ExecutionRuntimeContext ctx,
             CompiledGraph graph,
-            RunTrigger trigger) throws Exception {
-        ExecutionRuntimeContext effectiveCtx = resolved != null && !resolved.nodeExtensions().isEmpty()
-                ? ctx.withNodeExtensions(resolved.nodeExtensions())
-                : ctx;
+            RunTrigger trigger)
+            throws Exception {
+        ExecutionRuntimeContext effectiveCtx =
+                resolved.nodeExtensions().isEmpty()
+                        ? ctx
+                        : ctx.withNodeExtensions(resolved.nodeExtensions());
         return ExecutionRuntimeScope.callWith(
                 effectiveCtx, () -> pregelRunner.execute(graph, trigger, checkpointer, graphStore));
     }
@@ -326,7 +337,10 @@ public class GraphRunScheduler {
                     Map.of(
                             "run_id", run.getId(),
                             "status", GraphRunStatus.COMPLETED.value(),
-                            "checkpoint_id", result.headCheckpointId() == null ? "" : result.headCheckpointId()));
+                            "checkpoint_id",
+                                    result.headCheckpointId() == null
+                                            ? ""
+                                            : result.headCheckpointId()));
             return;
         }
         if (result.status() == GraphRunStatus.WAITING_FOR_INTERACTION) {
@@ -356,10 +370,15 @@ public class GraphRunScheduler {
     }
 
     private void emitTerminalUpdate(
-            GraphStreamSink streamSink, String event, String runId, String status, String errorCode) {
-        Map<String, Object> payload = status != null
-                ? Map.of("run_id", runId, "status", status)
-                : Map.of("run_id", runId, "error_code", errorCode == null ? "" : errorCode);
+            GraphStreamSink streamSink,
+            String event,
+            String runId,
+            String status,
+            String errorCode) {
+        Map<String, Object> payload =
+                status != null
+                        ? Map.of("run_id", runId, "status", status)
+                        : Map.of("run_id", runId, "error_code", errorCode == null ? "" : errorCode);
         streamSink.emit(StreamMode.UPDATES, event, "", 0, null, payload);
     }
 
@@ -394,8 +413,9 @@ public class GraphRunScheduler {
                 if (!active.get()) {
                     return;
                 }
-                GraphRunStatus status = graphRunMapper.renewLeaseAndGetStatus(
-                        runId, assignedWorker, epoch, props.leaseSeconds());
+                GraphRunStatus status =
+                        graphRunMapper.renewLeaseAndGetStatus(
+                                runId, assignedWorker, epoch, props.leaseSeconds());
                 if (status == GraphRunStatus.CANCELLING) {
                     token.trigger(ExecutionStopReason.USER_CANCELLED);
                 } else if (status == null && active.get()) {
@@ -413,15 +433,18 @@ public class GraphRunScheduler {
 
     @SuppressWarnings("unchecked")
     private RunTrigger toTrigger(GraphRunEntity run) {
-        Map<String, Object> payload = run.getTriggerPayload() == null ? Map.of() : run.getTriggerPayload();
+        Map<String, Object> payload =
+                run.getTriggerPayload() == null ? Map.of() : run.getTriggerPayload();
         return switch (run.getTriggerType()) {
             case RESUME_INTERRUPT -> {
-                Map<String, Object> resumePayloads = payload.get("resume_payloads") instanceof Map<?, ?> map
-                        ? (Map<String, Object>) map
-                        : Map.of();
-                Map<String, String> namespaces = payload.get("interrupt_namespaces") instanceof Map<?, ?> map
-                        ? (Map<String, String>) map
-                        : Map.of();
+                Map<String, Object> resumePayloads =
+                        payload.get("resume_payloads") instanceof Map<?, ?> map
+                                ? (Map<String, Object>) map
+                                : Map.of();
+                Map<String, String> namespaces =
+                        payload.get("interrupt_namespaces") instanceof Map<?, ?> map
+                                ? (Map<String, String>) map
+                                : Map.of();
                 yield new RunTrigger.ResumeInterruptTrigger(
                         run.getThreadId(),
                         run.getBranchId(),
@@ -430,9 +453,10 @@ public class GraphRunScheduler {
                         namespaces);
             }
             case FORK_RETRY, EVAL_REPLAY -> {
-                Map<String, Object> patch = payload.get("state_patch") instanceof Map<?, ?> map
-                        ? (Map<String, Object>) map
-                        : Map.of();
+                Map<String, Object> patch =
+                        payload.get("state_patch") instanceof Map<?, ?> map
+                                ? (Map<String, Object>) map
+                                : Map.of();
                 String checkpointNs = payload.get("checkpoint_ns") instanceof String s ? s : "";
                 yield new RunTrigger.ForkReplayTrigger(
                         run.getThreadId(),
@@ -441,11 +465,12 @@ public class GraphRunScheduler {
                         patch,
                         checkpointNs);
             }
-            case USER_MESSAGE -> new RunTrigger.InitialInputTrigger(
-                    run.getThreadId(),
-                    run.getBranchId(),
-                    run.getStartCheckpointId(),
-                    payload);
+            case USER_MESSAGE ->
+                    new RunTrigger.InitialInputTrigger(
+                            run.getThreadId(),
+                            run.getBranchId(),
+                            run.getStartCheckpointId(),
+                            payload);
         };
     }
 }

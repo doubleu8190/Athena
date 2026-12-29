@@ -12,14 +12,19 @@ import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.CelExpressionEngine;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
+
+import org.springframework.lang.Nullable;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class HumanTaskNodeExecutor {
 
-    private HumanTaskNodeExecutor() {
-    }
+    private static final String CFG_EDITED_CHANNEL_MAPPING = "edited_channel_mapping";
+    private static final String KEY_EDITED_ARGUMENTS = "edited_arguments";
+
+    private HumanTaskNodeExecutor() {}
 
     public static NodeAction create(NodeSpec spec) {
         return create(spec, new CelExpressionEngine());
@@ -32,9 +37,10 @@ public final class HumanTaskNodeExecutor {
         String onRejectTarget = str(cfg.get("on_reject_target"));
         String interruptTypeRaw = str(cfg.get("interrupt_type"));
         InterruptType type = parseInterruptType(interruptTypeRaw);
-        Map<String, Object> routingPolicy = cfg.get("routing_policy") instanceof Map<?, ?> m
-                ? new LinkedHashMap<>((Map<String, Object>) m)
-                : new LinkedHashMap<>(Map.of("mode", "SESSION_OWNER"));
+        Map<String, Object> routingPolicy =
+                cfg.get("routing_policy") instanceof Map<?, ?> m
+                        ? new LinkedHashMap<>((Map<String, Object>) m)
+                        : new LinkedHashMap<>(Map.of("mode", "SESSION_OWNER"));
         if (cfg.get("timeout_seconds") instanceof Number n && n.intValue() > 0) {
             routingPolicy.put("timeout_seconds", n.intValue());
         }
@@ -42,71 +48,123 @@ public final class HumanTaskNodeExecutor {
         if (!timeoutAction.isEmpty()) {
             routingPolicy.put("timeout_action", timeoutAction.toUpperCase());
         }
-        Map<String, Object> editableSchema = cfg.get("editable_schema") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m
-                : Map.of();
+        Map<String, Object> editableSchema =
+                cfg.get("editable_schema") instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : Map.of();
+        Map<String, String> editedChannelMapping =
+                extractStringMap(cfg.get(CFG_EDITED_CHANNEL_MAPPING));
         String titleExpr = str(cfg.get("title_expr"));
+        HumanTaskConfig config =
+                new HumanTaskConfig(
+                        spec.id(),
+                        type,
+                        titleExpr,
+                        routingPolicy,
+                        editableSchema,
+                        editedChannelMapping,
+                        onRejectTarget,
+                        outputChannel);
         CelExpressionEngine engine = celEngine == null ? new CelExpressionEngine() : celEngine;
-        return (state, ctx) -> execute(
-                spec.id(),
-                type,
-                titleExpr,
-                routingPolicy,
-                editableSchema,
-                onRejectTarget,
-                outputChannel,
-                state,
-                ctx,
-                engine);
+        return (state, ctx) -> execute(config, state, ctx, engine);
     }
 
     @SuppressWarnings("unchecked")
     private static NodeOutcome execute(
-            String nodeId,
-            InterruptType type,
-            String titleExpr,
-            Map<String, Object> routingPolicy,
-            Map<String, Object> editableSchema,
-            String onRejectTarget,
-            String outputChannel,
+            HumanTaskConfig config,
             NodeStateView state,
             NodeContext ctx,
             CelExpressionEngine celEngine) {
-        String interruptId = nodeId + ":" + ctx.taskId();
+        String interruptId = config.nodeId() + ":" + ctx.taskId();
         Object resumeObj = ctx.resumePayloadFor(interruptId);
         if (resumeObj == null && !ctx.resumePayloads().isEmpty()) {
             resumeObj = ctx.resumePayloads().values().iterator().next();
         }
         if (resumeObj == null) {
-            String resolvedTitle = resolveTitle(nodeId, titleExpr, state, celEngine);
+            String resolvedTitle =
+                    resolveTitle(config.nodeId(), config.titleExpr(), state, celEngine);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("title", resolvedTitle);
-            payload.put("node_id", nodeId);
+            payload.put("node_id", config.nodeId());
             payload.put("state_snapshot", state.snapshot());
-            if (routingPolicy.containsKey("timeout_seconds")) {
-                payload.put("timeout_seconds", routingPolicy.get("timeout_seconds"));
+            if (config.routingPolicy().containsKey("timeout_seconds")) {
+                payload.put("timeout_seconds", config.routingPolicy().get("timeout_seconds"));
             }
-            if (routingPolicy.containsKey("timeout_action")) {
-                payload.put("timeout_action", routingPolicy.get("timeout_action"));
+            if (config.routingPolicy().containsKey("timeout_action")) {
+                payload.put("timeout_action", config.routingPolicy().get("timeout_action"));
             }
             if (!state.inputPayload().isEmpty()) {
                 payload.put("input", state.inputPayload());
             }
-            InterruptSpec interruptSpec = new InterruptSpec(interruptId, type, payload, editableSchema, routingPolicy);
+            InterruptSpec interruptSpec =
+                    new InterruptSpec(
+                            interruptId,
+                            config.type(),
+                            payload,
+                            config.editableSchema(),
+                            config.routingPolicy());
             return new InterruptSignal(List.of(interruptSpec), Map.of());
         }
-        Map<String, Object> decision = resumeObj instanceof Map<?, ?> map
-                ? new LinkedHashMap<>((Map<String, Object>) map)
-                : Map.of("value", resumeObj);
+        Map<String, Object> decision =
+                resumeObj instanceof Map<?, ?> map
+                        ? new LinkedHashMap<>((Map<String, Object>) map)
+                        : Map.of("value", resumeObj);
         String action = str(decision.get("action")).toUpperCase();
         Map<String, Object> writes = new LinkedHashMap<>();
-        if (!outputChannel.isEmpty()) {
-            writes.put(outputChannel, decision);
+        if (!config.outputChannel().isEmpty()) {
+            writes.put(config.outputChannel(), decision);
         }
-        if (("REJECT".equals(action) || "REJECTED".equals(action)) && !onRejectTarget.isEmpty()) {
-            return new Command(writes, onRejectTarget, GraphScope.CURRENT);
+        if (("REJECT".equals(action) || "REJECTED".equals(action))
+                && !config.onRejectTarget().isEmpty()) {
+            return new Command(writes, config.onRejectTarget(), GraphScope.CURRENT);
         }
+        applyEditedChannelMappings(decision, config.editedChannelMapping(), writes);
         return new StateUpdate(writes);
+    }
+
+    private static void applyEditedChannelMappings(
+            Map<String, Object> decision, Map<String, String> mapping, Map<String, Object> writes) {
+        if (mapping.isEmpty()) {
+            return;
+        }
+        Map<?, ?> editedArgs =
+                decision.get(KEY_EDITED_ARGUMENTS) instanceof Map<?, ?> map ? map : Map.of();
+        mapping.forEach((sourceField, targetChannel) -> {
+            Object value =
+                    editedArgs.containsKey(sourceField)
+                            ? editedArgs.get(sourceField)
+                            : decision.get(sourceField);
+            if (isPresentValue(value)) {
+                writes.put(targetChannel, value);
+            }
+        });
+    }
+
+    private static boolean isPresentValue(@Nullable Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof String s) {
+            return !s.isBlank();
+        }
+        return true;
+    }
+
+    private static Map<String, String> extractStringMap(@Nullable Object raw) {
+        if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        map.forEach((key, value) -> {
+            if (key == null || !(value instanceof String s) || s.isBlank()) {
+                return;
+            }
+            String trimmedKey = String.valueOf(key).trim();
+            if (!trimmedKey.isEmpty()) {
+                result.put(trimmedKey, s.trim());
+            }
+        });
+        return result;
     }
 
     private static String resolveTitle(
@@ -116,8 +174,12 @@ public final class HumanTaskNodeExecutor {
         }
         try {
             if (celEngine.validateAny(titleExpr).valid()) {
-                Object evaluated = celEngine.evalAny(
-                        titleExpr, state.snapshot(), state.inputPayload(), Map.of("node_id", nodeId));
+                Object evaluated =
+                        celEngine.evalAny(
+                                titleExpr,
+                                state.snapshot(),
+                                state.inputPayload(),
+                                Map.of("node_id", nodeId));
                 if (evaluated != null && !String.valueOf(evaluated).isBlank()) {
                     return String.valueOf(evaluated);
                 }
@@ -142,4 +204,14 @@ public final class HumanTaskNodeExecutor {
     private static String str(Object value) {
         return value instanceof String s ? s.trim() : "";
     }
+
+    private record HumanTaskConfig(
+            String nodeId,
+            InterruptType type,
+            String titleExpr,
+            Map<String, Object> routingPolicy,
+            Map<String, Object> editableSchema,
+            Map<String, String> editedChannelMapping,
+            String onRejectTarget,
+            String outputChannel) {}
 }

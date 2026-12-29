@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.common.Ids;
 import com.athena.common.execution.ExecutionControl;
 import com.athena.config.properties.GraphWorkerProperties;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.conversation.nodes.ContextCompactNodeHandlerProvider;
 import com.athena.conversation.nodes.LlmNodeHandlerProvider;
@@ -29,6 +30,7 @@ import com.athena.graph.runtime.CancellationToken;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
+import com.athena.graph.runtime.GraphRegistry;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.IdempotencyScope;
 import com.athena.graph.runtime.RunExecutionResult;
@@ -46,12 +48,20 @@ import com.athena.llm.client.LlmRequest;
 import com.athena.llm.client.LlmRole;
 import com.athena.llm.client.LlmStreamListener;
 import com.athena.llm.client.LlmStreamResult;
+import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.client.LlmUsage;
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
+import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
+import com.athena.run.graph.AthenaToolPipelineFactory;
 import com.athena.run.graph.SpringGraphReferenceLookup;
+import com.athena.run.scheduler.GraphExecutionControlRegistry;
+import com.athena.run.scheduler.GraphRunScheduler;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolOptions;
+import com.athena.tool.runtime.ToolRunView;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -145,6 +155,92 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
             verifySwarmHandoff(db, studio, resolver, userId);
             verifyPlanAndExecute(db, studio, resolver, userId);
             verifyActorCritic(db, studio, resolver, userId);
+            verifyActorCriticSuperstepCap(db, studio, resolver, userId);
+        });
+    }
+
+    @Test
+    void declarativeTemplateExecutesViaRuntimeFactoryAndScheduler() throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema("builtin_tpl_sched", db -> {
+            String userId = "tpl_sched_" + Ids.newId("u");
+            db.seedUser(userId);
+
+            CelExpressionEngine celEngine = new CelExpressionEngine();
+            DeclarativeNodeActionRegistry nodeRegistry = new DeclarativeNodeActionRegistry(
+                    List.of(new LlmNodeHandlerProvider(), new ContextCompactNodeHandlerProvider()));
+            SpringGraphReferenceLookup lookup = new SpringGraphReferenceLookup(
+                    db.graphVersionMapper(), null, null, new SecurityProperties(null, null, null), null, null);
+            GraphVersionResolver resolver = new GraphVersionResolver(
+                    db.graphVersionMapper(), celEngine, nodeRegistry);
+            StudioGraphService studio = new StudioGraphService(
+                    db.graphDefinitionMapper(),
+                    db.graphVersionMapper(),
+                    db.threadMapper(),
+                    db.threadBranchMapper(),
+                    db.graphRunMapper(),
+                    celEngine,
+                    nodeRegistry,
+                    lookup,
+                    resolver,
+                    StudioResourceCatalogPort.EMPTY);
+
+            RunBundle bundle = publishAndCreateRun(
+                    db, studio, resolver, userId, "supervisor_map_reduce", Map.of("user_text", "调度链路评估"));
+
+            LlmClient llmClient = new ScriptedLlmClient(req -> {
+                String sys = firstSystemMessage(req);
+                String user = firstUserMessage(req);
+                if (sys.contains("协调器")) {
+                    assertTrue(user.contains("调度链路评估"), "协调器应收到初始用户输入: " + user);
+                    return "已拆解调度链路任务";
+                }
+                if (sys.contains("方案分析专家") || sys.contains("风险与边界检查专家")) {
+                    assertTrue(user.contains("已拆解调度链路任务"), "专家应收到协调器输出: " + user);
+                    return sys.contains("方案分析专家") ? "方案分析完成" : "风险评估完成";
+                }
+                assertTrue(user.contains("方案分析完成") && user.contains("风险评估完成"), "汇聚器应收到专家输出: " + user);
+                return "调度链路最终汇总";
+            });
+
+            ToolExecutionBridge stubBridge = new StubToolExecutionBridge();
+            AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
+                    stubBridge, null, null, db.artifactStore());
+            AthenaGraphRunRuntimeFactory runtimeFactory = new AthenaGraphRunRuntimeFactory(
+                    new StubModelProfileService(),
+                    llmClient,
+                    stubBridge,
+                    pipelineFactory,
+                    db.artifactStore(),
+                    db.toolEffectLedgerMapper(),
+                    null,
+                    RunWorkerProperties.defaults(),
+                    null,
+                    resolver,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    db.graphVersionMapper(),
+                    db.graphDefinitionMapper());
+            GraphRunScheduler scheduler = new GraphRunScheduler(
+                    db.graphRunMapper(),
+                    db.checkpointer(),
+                    new DefaultPregelRunner(GraphWorkerProperties.defaults()),
+                    new GraphRegistry(),
+                    new GraphExecutionControlRegistry(),
+                    GraphWorkerProperties.defaults(),
+                    db.graphStore(),
+                    db.artifactStore(),
+                    runtimeFactory);
+
+            var claimed = db.graphRunMapper().selectById(bundle.runId());
+            assertNotNull(claimed);
+            scheduler.executeClaimedRun(claimed);
+
+            var finished = db.graphRunMapper().selectById(bundle.runId());
+            assertNotNull(finished);
+            assertEquals(GraphRunStatus.COMPLETED, finished.getStatus());
         });
     }
 
@@ -157,15 +253,22 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                 db, studio, resolver, userId, "supervisor_map_reduce", Map.of("user_text", "评估新架构方案"));
         LlmClient llmClient = new ScriptedLlmClient(req -> {
             String sys = firstSystemMessage(req);
+            String user = firstUserMessage(req);
             if (sys.contains("协调器")) {
+                assertTrue(user.contains("评估新架构方案"), "协调器应收到初始用户输入: " + user);
                 return "拆解为方案分析与风险评估两个子维度";
             }
             if (sys.contains("方案分析专家")) {
+                assertTrue(user.contains("拆解为方案分析与风险评估两个子维度"), "方案分析专家应收到协调器输出: " + user);
                 return "方案分析结论：采用声明式模板";
             }
             if (sys.contains("风险与边界检查专家")) {
+                assertTrue(user.contains("拆解为方案分析与风险评估两个子维度"), "风险专家应收到协调器输出: " + user);
                 return "风险结论：需校验 CEL 表达式";
             }
+            assertTrue(
+                    user.contains("方案分析结论：采用声明式模板") && user.contains("风险结论：需校验 CEL 表达式"),
+                    "汇聚器应收到两位专家的输出: " + user);
             return "最终汇总结论";
         });
 
@@ -190,12 +293,16 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                 db, studio, resolver, userId, "swarm_handoff", Map.of("user_text", "处理复杂合规问题"));
         LlmClient llmClient = new ScriptedLlmClient(req -> {
             String sys = firstSystemMessage(req);
+            String user = firstUserMessage(req);
             if (sys.contains("分诊节点")) {
+                assertTrue(user.contains("处理复杂合规问题"), "分诊节点应收到初始用户输入: " + user);
                 return "HANDOFF:SPECIALIST 请领域专家核查";
             }
             if (sys.contains("领域专家节点")) {
+                assertTrue(user.contains("HANDOFF:SPECIALIST"), "领域专家应收到分诊输出: " + user);
                 return "HANDOFF:REVIEWER 请复核专家最终确认";
             }
+            assertTrue(user.contains("HANDOFF:REVIEWER"), "复核专家应收到领域专家输出: " + user);
             return "复核完成：合规通过";
         });
 
@@ -217,17 +324,28 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
         RunBundle bundle = publishAndCreateRun(
                 db, studio, resolver, userId, "plan_and_execute", Map.of("user_text", "上线发布流程"));
         AtomicInteger plannerCalls = new AtomicInteger();
+        AtomicInteger executorCalls = new AtomicInteger();
+        AtomicInteger replanCalls = new AtomicInteger();
         LlmClient llmClient = new ScriptedLlmClient(req -> {
             String sys = firstSystemMessage(req);
+            String user = firstUserMessage(req);
             if (sys.contains("执行规划器")) {
-                return "plan-v" + plannerCalls.incrementAndGet();
+                int round = plannerCalls.incrementAndGet();
+                if (round == 1) {
+                    assertTrue(user.contains("上线发布流程"), "规划器首轮应收到初始用户输入: " + user);
+                }
+                return "plan-v" + round;
             }
             if (sys.contains("执行器")) {
-                return "executed";
+                assertEquals("人工修订后的发布计划", user, "执行器应读取审批修订后的计划");
+                return "executed-round-" + executorCalls.incrementAndGet();
             }
             if (sys.contains("重规划评估节点")) {
-                return "DONE 全部步骤完成";
+                int round = replanCalls.incrementAndGet();
+                assertTrue(user.contains("executed-round-" + round), "重规划节点应收到执行结果: " + user);
+                return round == 1 ? "CONTINUE 执行第二步" : "DONE 全部步骤完成";
             }
+            assertTrue(user.contains("DONE 全部步骤完成"), "整理节点应收到评估结论: " + user);
             return "最终答复：发布完成";
         });
 
@@ -260,7 +378,9 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
 
         String secondInterruptId = afterReject.interrupts().getFirst().spec().interruptId();
         String secondNs = afterReject.interrupts().getFirst().checkpointNs();
-        Map<String, Object> approvePayload = Map.of("action", "APPROVE");
+        Map<String, Object> approvePayload = Map.of(
+                "action", "APPROVE",
+                "edited_arguments", Map.of("plan", "人工修订后的发布计划"));
         RunBundle approveBundle = resumeAndReclaim(db, rejectBundle, secondInterruptId, secondNs, approvePayload);
         RunExecutionResult finalRes = executeRun(
                 db,
@@ -273,6 +393,9 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                         Map.of(secondInterruptId, approvePayload),
                         Map.of(secondInterruptId, secondNs)));
         assertEquals(GraphRunStatus.COMPLETED, finalRes.status());
+        assertEquals(2, executorCalls.get());
+        assertEquals(2, replanCalls.get());
+        assertEquals("人工修订后的发布计划", finalRes.finalState().get("plan"));
         assertEquals("最终答复：发布完成", finalRes.finalState().get("final_answer"));
     }
 
@@ -310,10 +433,18 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
         AtomicInteger criticCalls = new AtomicInteger();
         LlmClient llmClient = new ScriptedLlmClient(req -> {
             String sys = firstSystemMessage(req);
+            String user = firstUserMessage(req);
             if (sys.contains("生成器")) {
-                return "draft-v" + actorCalls.incrementAndGet();
+                int round = actorCalls.incrementAndGet();
+                if (round == 1) {
+                    assertTrue(user.contains("起草发布说明"), "生成器首轮应收到初始用户输入: " + user);
+                } else {
+                    assertTrue(user.contains("VERDICT:REVISE 补充变更影响范围"), "生成器修订轮应收到评审意见: " + user);
+                }
+                return "draft-v" + round;
             }
             int round = criticCalls.incrementAndGet();
+            assertTrue(user.contains("draft-v" + round), "评审器应收到本轮草稿: " + user);
             return round == 1 ? "VERDICT:REVISE 补充变更影响范围" : "VERDICT:PASS 质量达标";
         });
 
@@ -328,6 +459,33 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
         assertEquals(2, criticCalls.get());
         assertEquals("draft-v2", result.finalState().get("draft"));
         assertTrue(String.valueOf(result.finalState().get("critique")).contains("VERDICT:PASS"));
+    }
+
+    private static void verifyActorCriticSuperstepCap(
+            GraphPostgresTestSupport.GraphTestContext db,
+            StudioGraphService studio,
+            GraphVersionResolver resolver,
+            String userId) {
+        RunBundle bundle = publishAndCreateRun(
+                db, studio, resolver, userId, "actor_critic", Map.of("user_text", "持续修订测试"));
+        AtomicInteger actorCalls = new AtomicInteger();
+        LlmClient alwaysReviseClient = new ScriptedLlmClient(req -> {
+            String sys = firstSystemMessage(req);
+            if (sys.contains("生成器")) {
+                return "draft-" + actorCalls.incrementAndGet();
+            }
+            return "VERDICT:REVISE 仍需继续改进";
+        });
+
+        RunExecutionResult result = executeRun(
+                db,
+                bundle,
+                alwaysReviseClient,
+                new RunTrigger.InitialInputTrigger(
+                        bundle.threadId(), bundle.branchId(), null, Map.of("user_text", "持续修订测试")));
+        assertEquals(GraphRunStatus.COMPLETED, result.status());
+        assertTrue(actorCalls.get() >= 2, "达到步数上限前应至少执行两轮生成");
+        assertTrue(result.superstepsExecuted() <= 10, "应在 meta.superstep >= 8 时收敛结束");
     }
 
     private static RunBundle publishAndCreateRun(
@@ -403,8 +561,16 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
     }
 
     private static String firstSystemMessage(LlmRequest request) {
+        return firstMessageByRole(request, LlmRole.SYSTEM);
+    }
+
+    private static String firstUserMessage(LlmRequest request) {
+        return firstMessageByRole(request, LlmRole.USER);
+    }
+
+    private static String firstMessageByRole(LlmRequest request, LlmRole role) {
         for (LlmMessage message : request.messages()) {
-            if (message.role() != LlmRole.SYSTEM) {
+            if (message.role() != role) {
                 continue;
             }
             for (LlmContentPart part : message.parts()) {
@@ -414,6 +580,34 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
             }
         }
         return "";
+    }
+
+    private static final class StubToolExecutionBridge implements ToolExecutionBridge {
+
+        @Override
+        public List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options) {
+            return List.of();
+        }
+
+        @Override
+        public PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context) {
+            return PreparedToolCall.failed(
+                    context.toolName(),
+                    "builtin",
+                    false,
+                    ToolExecutionResult.error("tool_not_found", "unknown"));
+        }
+
+        @Override
+        public ToolExecutionResult executePreparedToolCall(
+                PreparedToolCall prepared, ToolExecutionContext executionContext) {
+            return ToolExecutionResult.error("tool_not_found", "unknown");
+        }
+
+        @Override
+        public ToolExecutionResult executeToolCall(ToolRunView run, ToolExecutionContext context) {
+            return ToolExecutionResult.error("tool_not_found", "unknown");
+        }
     }
 
     private record RunBundle(

@@ -4,9 +4,14 @@ import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
 import com.athena.common.store.StoreItem;
 import com.athena.common.store.StoreSearchHit;
-
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.JsonProcessingException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -14,11 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.lang.Nullable;
-import org.springframework.stereotype.Component;
 
 @Component
 public class PostgresGraphStore implements GraphStore {
@@ -29,8 +29,7 @@ public class PostgresGraphStore implements GraphStore {
     private final GraphStoreVectorIndex vectorIndex;
 
     @Autowired
-    public PostgresGraphStore(
-            GraphStoreItemMapper mapper, @Nullable GraphStoreVectorIndex vectorIndex) {
+    public PostgresGraphStore(GraphStoreItemMapper mapper, GraphStoreVectorIndex vectorIndex) {
         this.mapper = mapper;
         this.vectorIndex = vectorIndex != null ? vectorIndex : GraphStoreVectorIndex.NOOP;
     }
@@ -62,7 +61,11 @@ public class PostgresGraphStore implements GraphStore {
         try {
             entity.setEmbeddingRef(vectorIndex.upsert(nsPath, key, entity.getSearchText()));
         } catch (Exception e) {
-            log.warn("graph_store_vector_upsert_failed ns={} key={} err={}", nsPath, key, e.getMessage());
+            log.warn(
+                    "graph_store_vector_upsert_failed ns={} key={} err={}",
+                    nsPath,
+                    key,
+                    e.getMessage());
         }
         mapper.upsertItem(entity);
         return toItem(mapper.selectByKey(nsPath, key));
@@ -81,8 +84,8 @@ public class PostgresGraphStore implements GraphStore {
             throw new SecurityException("GraphStore write requires StoreAccessContext");
         }
         String nsPath = String.join("/", normalized);
-        Map<String, Object> effectiveAcl = validateAndNormalizeWriteAcl(
-                normalized, nsPath, key, acl, accessContext);
+        Map<String, Object> effectiveAcl =
+                validateAndNormalizeWriteAcl(normalized, nsPath, key, acl, accessContext);
         return put(normalized, key, value, metadata, effectiveAcl);
     }
 
@@ -92,13 +95,15 @@ public class PostgresGraphStore implements GraphStore {
             String key,
             Map<String, Object> acl,
             StoreAccessContext ctx) {
-        Map<String, Object> nextAcl = acl == null ? new LinkedHashMap<>() : new LinkedHashMap<>(acl);
+        Map<String, Object> nextAcl =
+                acl == null ? new LinkedHashMap<>() : new LinkedHashMap<>(acl);
         if (ctx.superAdmin()) {
             return nextAcl;
         }
         GraphStoreItemEntity existing = mapper.selectByKey(nsPath, key);
         if (existing != null && !isAccessible(existing.getAcl(), ctx)) {
-            throw new SecurityException("Access denied updating GraphStore item: " + nsPath + "/" + key);
+            throw new SecurityException(
+                    "Access denied updating GraphStore item: " + nsPath + "/" + key);
         }
         int usersIdx = normalized.indexOf("users");
         if (usersIdx >= 0 && usersIdx + 1 < normalized.size()) {
@@ -141,7 +146,11 @@ public class PostgresGraphStore implements GraphStore {
             try {
                 vectorIndex.delete(nsPath, key);
             } catch (Exception e) {
-                log.warn("graph_store_vector_delete_failed ns={} key={} err={}", nsPath, key, e.getMessage());
+                log.warn(
+                        "graph_store_vector_delete_failed ns={} key={} err={}",
+                        nsPath,
+                        key,
+                        e.getMessage());
             }
         }
         return deleted;
@@ -155,14 +164,15 @@ public class PostgresGraphStore implements GraphStore {
         }
         String prefix = String.join("/", normalizeNamespace(namespacePrefix));
         int effectiveLimit = Math.max(1, limit);
-        List<GraphStoreItemEntity> rows = mapper.selectAccessibleByNamespacePrefix(
-                prefix,
-                prefix + "/%",
-                accessContext.superAdmin(),
-                accessContext.actorId(),
-                List.copyOf(accessContext.departmentIds()),
-                List.copyOf(accessContext.roles()),
-                effectiveLimit);
+        List<GraphStoreItemEntity> rows =
+                mapper.selectAccessibleByNamespacePrefix(
+                        prefix,
+                        prefix + "/%",
+                        accessContext.superAdmin(),
+                        accessContext.actorId(),
+                        List.copyOf(accessContext.departmentIds()),
+                        List.copyOf(accessContext.roles()),
+                        effectiveLimit);
         return rows.stream().map(this::toItem).toList();
     }
 
@@ -183,11 +193,25 @@ public class PostgresGraphStore implements GraphStore {
         List<String> deptIds = List.copyOf(accessContext.departmentIds());
         List<String> roles = List.copyOf(accessContext.roles());
         int fetchLimit = filter == null || filter.isEmpty() ? limit * 2 : limit * 4;
-        List<GraphStoreItemEntity> kwRows = q.isEmpty()
-                ? mapper.selectAccessibleByNamespacePrefix(
-                        prefix, prefix + "/%", accessContext.superAdmin(), accessContext.actorId(), deptIds, roles, fetchLimit)
-                : mapper.searchAccessibleByPrefixAndQuery(
-                        prefix, prefix + "/%", "%" + q + "%", accessContext.superAdmin(), accessContext.actorId(), deptIds, roles, fetchLimit);
+        List<GraphStoreItemEntity> kwRows =
+                q.isEmpty()
+                        ? mapper.selectAccessibleByNamespacePrefix(
+                                prefix,
+                                prefix + "/%",
+                                accessContext.superAdmin(),
+                                accessContext.actorId(),
+                                deptIds,
+                                roles,
+                                fetchLimit)
+                        : mapper.searchAccessibleByPrefixAndQuery(
+                                prefix,
+                                prefix + "/%",
+                                "%" + q + "%",
+                                accessContext.superAdmin(),
+                                accessContext.actorId(),
+                                deptIds,
+                                roles,
+                                fetchLimit);
 
         Map<String, Double> rrfScores = new LinkedHashMap<>();
         Map<String, GraphStoreItemEntity> byId = new LinkedHashMap<>();
@@ -221,7 +245,8 @@ public class PostgresGraphStore implements GraphStore {
             StoreAccessContext accessContext,
             Map<String, GraphStoreItemEntity> byId,
             Map<String, Double> rrfScores) {
-        List<GraphStoreVectorIndex.ScoredRef> refs = vectorIndex.search(prefix, query, candidateLimit);
+        List<GraphStoreVectorIndex.ScoredRef> refs =
+                vectorIndex.search(prefix, query, candidateLimit);
         int rank = 1;
         for (GraphStoreVectorIndex.ScoredRef ref : refs) {
             String id = ref.namespacePath() + "|" + ref.itemKey();
@@ -279,7 +304,8 @@ public class PostgresGraphStore implements GraphStore {
         if (raw == null || raw.isEmpty()) {
             return StoreItemAcl.EMPTY;
         }
-        String visibility = raw.get("visibility") == null ? null : String.valueOf(raw.get("visibility"));
+        String visibility =
+                raw.get("visibility") == null ? null : String.valueOf(raw.get("visibility"));
         String ownerId = raw.get("owner_id") == null ? null : String.valueOf(raw.get("owner_id"));
         List<String> departmentIds = toStringList(raw.get("department_ids"));
         List<String> roleIds = toStringList(raw.get("role_ids"));

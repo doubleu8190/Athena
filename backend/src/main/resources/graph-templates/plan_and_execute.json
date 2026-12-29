@@ -46,6 +46,9 @@
         "interrupt_type": "PLAN_REVIEW",
         "title_expr": "'执行计划审阅'",
         "output_channel": "review_decision",
+        "edited_channel_mapping": {
+          "plan": "plan"
+        },
         "on_reject_target": "planner",
         "routing_policy": {
           "mode": "SESSION_OWNER"

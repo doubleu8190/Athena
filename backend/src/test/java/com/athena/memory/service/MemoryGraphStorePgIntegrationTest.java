@@ -104,11 +104,11 @@ class MemoryGraphStorePgIntegrationTest {
                             "u_owner", "评测隔离记忆", "personal", null, "fact", false,
                             UserMemorySource.MANUAL, null, "trial_1");
 
-                    List<String> personalNs = List.of("user", "u_owner", "memories");
-                    List<String> projectNs = List.of("user", "u_owner", "project", "p_1", "memories");
-                    StoreAccessContext ownerAccess = StoreAccessContext.user("u_owner", "", Set.of(), Set.of());
-                    StoreAccessContext otherAccess = StoreAccessContext.user("u_other", "", Set.of(), Set.of());
-                    StoreAccessContext adminAccess = StoreAccessContext.superAdmin("u_admin", "");
+                    List<String> personalNs = List.of("org", "default", "users", "u_owner", "memories");
+                    List<String> projectNs = List.of("org", "default", "users", "u_owner", "projects", "p_1", "memories");
+                    StoreAccessContext ownerAccess = StoreAccessContext.user("u_owner", "default", Set.of(), Set.of());
+                    StoreAccessContext otherAccess = StoreAccessContext.user("u_other", "default", Set.of(), Set.of());
+                    StoreAccessContext adminAccess = StoreAccessContext.superAdmin("u_admin", "default");
 
                     assertTrue(graphStore.get(personalNs, personal.memory().id(), ownerAccess).isPresent());
                     assertTrue(graphStore.get(personalNs, personal.memory().id(), adminAccess).isPresent());

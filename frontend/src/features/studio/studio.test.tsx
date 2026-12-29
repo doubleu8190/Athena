@@ -1,6 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { StudioListPage } from "./StudioListPage";
+import { createStudioGraph } from "./api";
 import { DiagnosticsDrawer } from "./editor/DiagnosticsDrawer";
 import { JsonSpecEditor } from "./editor/JsonSpecEditor";
 import { NodeInspector } from "./editor/NodeInspector";
@@ -8,6 +12,60 @@ import { applyTraceEventToStatus } from "./hooks";
 import { BranchCompareSplitView } from "./timetravel/BranchCompareSplitView";
 import { StateDiffViewer } from "./timetravel/StateDiffViewer";
 import type { GraphSpec, StudioCheckpointDiffResponse } from "./types";
+
+const TEMPLATE_SPEC: GraphSpec = {
+  schema_version: 1,
+  slug: "actor_critic",
+  name: "Actor-Critic 模板",
+  entry_node: "actor",
+  recursion_limit: 16,
+  channels: {
+    draft: { type: "last_value", schema_version: 1 },
+    critique: { type: "last_value", schema_version: 1 },
+  },
+  nodes: [
+    {
+      id: "actor",
+      type: "llm_node",
+      label: "生成器",
+      config: { input_channel: "critique", output_channel: "draft" },
+    },
+  ],
+  edges: [{ id: "e1", from: "actor", to: "__END__", kind: "STATIC" }],
+};
+
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  return {
+    ...actual,
+    createStudioGraph: vi.fn().mockResolvedValue({ id: "grd_created_1" }),
+  };
+});
+
+vi.mock("./hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./hooks")>();
+  return {
+    ...actual,
+    useStudioGraphs: () => ({ data: { items: [], total: 0, limit: 20, offset: 0 }, isLoading: false }),
+    useStudioCatalog: () => ({
+      data: {
+        nodes: [],
+        reducers: [],
+        channel_types: [],
+        published_graphs: [],
+        templates: [
+          {
+            id: "tpl_actor_critic",
+            slug: "actor_critic",
+            name: "Actor-Critic 模板",
+            description: "生成器与评审器闭环迭代",
+            spec: TEMPLATE_SPEC,
+          },
+        ],
+      },
+    }),
+  };
+});
 
 const SAMPLE_SPEC: GraphSpec = {
   schema_version: 1,
@@ -177,5 +235,44 @@ describe("Graph Studio components", () => {
     expect(screen.getByText("基线分支")).toBeInTheDocument();
     expect(screen.getByText("对照分支")).toBeInTheDocument();
     expect(screen.getByText("S1 · approval")).toBeInTheDocument();
+  });
+
+  it("StudioListPage creates workflow from selected built-in template", async () => {
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <StudioListPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "新建工作流" }));
+    const templateSelect = screen.getByLabelText("模板");
+    fireEvent.change(templateSelect, { target: { value: "tpl_actor_critic" } });
+
+    const descInput = screen.getByLabelText("描述") as HTMLInputElement;
+    expect(descInput.value).toBe("生成器与评审器闭环迭代");
+
+    fireEvent.change(screen.getByLabelText("Slug"), {
+      target: { value: "my_actor_critic" },
+    });
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "我的生成评审流" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建" }));
+
+    await waitFor(() => {
+      expect(createStudioGraph).toHaveBeenCalledWith({
+        slug: "my_actor_critic",
+        name: "我的生成评审流",
+        description: "生成器与评审器闭环迭代",
+        spec: {
+          ...TEMPLATE_SPEC,
+          slug: "my_actor_critic",
+          name: "我的生成评审流",
+        },
+      });
+    });
   });
 });

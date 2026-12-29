@@ -22,7 +22,6 @@ import com.athena.config.properties.SecurityProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.config.properties.ToolProperties;
-import com.athena.config.properties.WorkersProperties;
 import com.athena.sandbox.DelegatingSandboxExecutionClient;
 import com.athena.storage.ObjectStorageService;
 import org.junit.jupiter.api.Test;
@@ -77,7 +76,6 @@ class AthenaPropertiesConfigTest {
                             assertThat(context.getBean(QdrantProperties.class)).isNotNull();
                             assertThat(context.getBean(RerankProperties.class)).isNotNull();
                             assertThat(context.getBean(OcrProperties.class)).isNotNull();
-                            assertThat(context.getBean(WorkersProperties.class)).isNotNull();
                             assertThat(context.getBean(RunWorkerProperties.class)).isNotNull();
                             assertThat(context.getBean(KnowledgeWorkerProperties.class)).isNotNull();
                             assertThat(context.getBean(MaintenanceWorkerProperties.class)).isNotNull();

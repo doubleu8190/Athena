@@ -9,7 +9,6 @@ import java.math.BigDecimal;
 
 @ConfigurationProperties(prefix = "athena.eval")
 public record EvalProperties(
-        @DefaultValue("true") boolean enabled,
         @DefaultValue("4") int maxConcurrency,
         @DefaultValue("4") int gradingMaxConcurrency,
         @DefaultValue("1500") long pollIntervalMs,
@@ -36,7 +35,6 @@ public record EvalProperties(
 
     public static EvalProperties defaults() {
         return new EvalProperties(
-                true,
                 4,
                 4,
                 1500L,

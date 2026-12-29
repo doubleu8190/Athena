@@ -14,16 +14,14 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
 
-        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
-                        + "UPDATE graph_runs SET "
+        @Select("UPDATE graph_runs SET "
                         + "status = 'RUNNING', "
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
-                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
-                        + "execution_deadline_at = COALESCE(execution_deadline_at, db_now.ts + make_interval(secs => #{executionSeconds})), "
-                        + "started_at = COALESCE(started_at, db_now.ts), "
-                        + "updated_at = db_now.ts "
-                        + "FROM db_now "
+                        + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
+                        + "execution_deadline_at = COALESCE(execution_deadline_at, statement_timestamp() + make_interval(secs => #{executionSeconds})), "
+                        + "started_at = COALESCE(started_at, statement_timestamp()), "
+                        + "updated_at = statement_timestamp() "
                         + "WHERE graph_runs.id = ("
                         + "    SELECT id FROM graph_runs "
                         + "    WHERE status = 'QUEUED' AND origin = 'user' "
@@ -38,16 +36,14 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("leaseSeconds") int leaseSeconds,
                         @Param("executionSeconds") int executionSeconds);
 
-        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
-                        + "UPDATE graph_runs SET "
+        @Select("UPDATE graph_runs SET "
                         + "status = 'RUNNING', "
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
-                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
-                        + "execution_deadline_at = COALESCE(execution_deadline_at, db_now.ts + make_interval(secs => #{executionSeconds})), "
-                        + "started_at = COALESCE(started_at, db_now.ts), "
-                        + "updated_at = db_now.ts "
-                        + "FROM db_now "
+                        + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
+                        + "execution_deadline_at = COALESCE(execution_deadline_at, statement_timestamp() + make_interval(secs => #{executionSeconds})), "
+                        + "started_at = COALESCE(started_at, statement_timestamp()), "
+                        + "updated_at = statement_timestamp() "
                         + "WHERE graph_runs.id = #{runId} AND graph_runs.status = 'QUEUED' "
                         + "RETURNING graph_runs.*")
         @ResultMap("mybatis-plus_GraphRunEntity")
@@ -57,11 +53,9 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         @Param("leaseSeconds") int leaseSeconds,
                         @Param("executionSeconds") int executionSeconds);
 
-        @Select("WITH db_now AS (SELECT clock_timestamp() AS ts) "
-                        + "UPDATE graph_runs SET "
-                        + "lease_expires_at = db_now.ts + make_interval(secs => #{leaseSeconds}), "
-                        + "updated_at = db_now.ts "
-                        + "FROM db_now "
+        @Select("UPDATE graph_runs SET "
+                        + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
+                        + "updated_at = statement_timestamp() "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} AND execution_epoch = #{epoch} "
                         + "AND status IN ('RUNNING', 'CANCELLING') "
                         + "RETURNING status")

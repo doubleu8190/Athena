@@ -1,13 +1,11 @@
 package com.athena.config.properties;
 
-import java.time.Duration;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
 
 @ConfigurationProperties(prefix = "athena.llm")
 public record LlmProperties(
@@ -19,46 +17,16 @@ public record LlmProperties(
         @DefaultValue("0.08") double defaultSummaryRatio,
         @DefaultValue("4000") long defaultSummaryTokenCap,
         @DefaultValue("1000") long cancelPollIntervalMillis,
-        @DefaultValue("16000") int compressionChunkMaxInputTokens,
-        @DefaultValue("4") int episodeFoldBatchSize,
-        @DefaultValue("16000") int maxToolResultContextChars,
-        @DefaultValue("true") boolean piiMaskingEnabled,
         @DefaultValue("16") int maxConcurrentPerModel,
         @DefaultValue("4") int maxConcurrentBackground,
         @DefaultValue("15000") long rateLimitAcquireTimeoutMillis,
         @DefaultValue("0") int maxRpmPerModel,
         @DefaultValue("30000") long rateLimitLeaseMillis,
         @DefaultValue("10000") long rateLimitRenewIntervalMillis,
-        @DefaultValue("false") boolean promptCacheKeyEnabled,
         @DefaultValue("false") boolean allowPrivateEndpoints,
-        List<String> allowedPrivateHosts,
-        List<String> toolClearingExcludeTools) {
+        List<String> allowedPrivateHosts) {
 
     public static final long MIN_RATE_LIMIT_LEASE_MILLIS = 300L;
-    public static final List<String> DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS = List.of(
-            "builtin_memory_search",
-            "memory_search",
-            "builtin_memory_save",
-            "memory_save",
-            "builtin_memory_update",
-            "memory_update",
-            "builtin_session_history_search",
-            "search_session_history",
-            "builtin_tool_call_result_get",
-            "get_tool_call_result");
-    private static final Map<String, String> BUILTIN_TOOL_DUAL_NAMES = Map.ofEntries(
-            Map.entry("builtin_memory_search", "memory_search"),
-            Map.entry("memory_search", "builtin_memory_search"),
-            Map.entry("builtin_memory_save", "memory_save"),
-            Map.entry("memory_save", "builtin_memory_save"),
-            Map.entry("builtin_memory_update", "memory_update"),
-            Map.entry("memory_update", "builtin_memory_update"),
-            Map.entry("builtin_memory_delete", "memory_delete"),
-            Map.entry("memory_delete", "builtin_memory_delete"),
-            Map.entry("builtin_session_history_search", "search_session_history"),
-            Map.entry("search_session_history", "builtin_session_history_search"),
-            Map.entry("builtin_tool_call_result_get", "get_tool_call_result"),
-            Map.entry("get_tool_call_result", "builtin_tool_call_result_get"));
 
     public LlmProperties {
         defaultTriggerTokens = positiveOrDefault(defaultTriggerTokens, 48_000L);
@@ -69,18 +37,15 @@ public record LlmProperties(
         defaultSummaryRatio = normalizeRatio(defaultSummaryRatio, 0.08);
         defaultSummaryTokenCap = positiveOrDefault(defaultSummaryTokenCap, 4_000L);
         cancelPollIntervalMillis = atLeastOrDefault(cancelPollIntervalMillis, 20L, 1_000L);
-        compressionChunkMaxInputTokens = positiveOrDefault(compressionChunkMaxInputTokens, 16_000);
-        episodeFoldBatchSize = atLeastOrDefault(episodeFoldBatchSize, 2, 4);
-        maxToolResultContextChars = atLeastOrDefault(maxToolResultContextChars, 500, 16_000);
         maxConcurrentPerModel = positiveOrDefault(maxConcurrentPerModel, 16);
         maxConcurrentBackground = positiveOrDefault(maxConcurrentBackground, 4);
         rateLimitAcquireTimeoutMillis = positiveOrDefault(rateLimitAcquireTimeoutMillis, 15_000L);
         maxRpmPerModel = Math.max(0, maxRpmPerModel);
         rateLimitLeaseMillis = normalizeRateLimitLeaseMillis(rateLimitLeaseMillis);
         rateLimitRenewIntervalMillis =
-                normalizeRateLimitRenewIntervalMillis(rateLimitRenewIntervalMillis, rateLimitLeaseMillis);
+                normalizeRateLimitRenewIntervalMillis(
+                        rateLimitRenewIntervalMillis, rateLimitLeaseMillis);
         allowedPrivateHosts = normalizeHosts(allowedPrivateHosts);
-        toolClearingExcludeTools = normalizeToolClearingExcludeTools(toolClearingExcludeTools);
     }
 
     private static List<String> normalizeHosts(List<String> rawHosts) {
@@ -94,20 +59,6 @@ public record LlmProperties(
                 .toList();
     }
 
-    private static List<String> normalizeToolClearingExcludeTools(List<String> rawTools) {
-        if (rawTools == null) {
-            return DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS;
-        }
-        if (rawTools.isEmpty()) {
-            return List.of();
-        }
-        return rawTools.stream()
-                .filter(tool -> tool != null && !tool.isBlank())
-                .map(tool -> tool.trim().toLowerCase(Locale.ROOT))
-                .distinct()
-                .toList();
-    }
-
     private static long positiveOrDefault(long value, long fallback) {
         return value > 0L ? value : fallback;
     }
@@ -117,10 +68,6 @@ public record LlmProperties(
     }
 
     private static long atLeastOrDefault(long value, long minInclusive, long fallback) {
-        return value >= minInclusive ? value : fallback;
-    }
-
-    private static int atLeastOrDefault(int value, int minInclusive, int fallback) {
         return value >= minInclusive ? value : fallback;
     }
 
@@ -144,30 +91,9 @@ public record LlmProperties(
         return Duration.ofMillis(Math.max(20L, cancelPollIntervalMillis));
     }
 
-    /** 返回展开双名（工具 ID 与函数名）后的 Tool Clearing 排除集合（小写）。 */
-    public Set<String> expandedToolClearingExcludeTools() {
-        if (toolClearingExcludeTools == null || toolClearingExcludeTools.isEmpty()) {
-            return Set.of();
-        }
-        Set<String> expanded = new HashSet<>();
-        for (String tool : toolClearingExcludeTools) {
-            if (tool == null || tool.isBlank()) {
-                continue;
-            }
-            String normalized = tool.trim().toLowerCase(Locale.ROOT);
-            expanded.add(normalized);
-            String dual = BUILTIN_TOOL_DUAL_NAMES.get(normalized);
-            if (dual != null) {
-                expanded.add(dual);
-            }
-        }
-        return Set.copyOf(expanded);
-    }
-
     public static LlmProperties defaults() {
         return new LlmProperties(
-                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 16_000, true,
-                16, 4, 15_000L, 0, 30_000L, 10_000L, false, false, List.of(),
-                DEFAULT_TOOL_CLEARING_EXCLUDE_TOOLS);
+                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16, 4, 15_000L, 0,
+                30_000L, 10_000L, false, List.of());
     }
 }

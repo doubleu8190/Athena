@@ -5,7 +5,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties(prefix = "athena.workers.maintenance")
 public record MaintenanceWorkerProperties(
-        @DefaultValue("true") boolean enabled,
         @DefaultValue("60") long initialDelaySeconds,
         @DefaultValue("3600") long intervalSeconds,
         @DefaultValue("50") int batchSize,
@@ -30,6 +29,6 @@ public record MaintenanceWorkerProperties(
     }
 
     public static MaintenanceWorkerProperties defaults() {
-        return new MaintenanceWorkerProperties(true, 60L, 3600L, 50, 30, 7, 30, 24, true, 200, 50);
+        return new MaintenanceWorkerProperties(60L, 3600L, 50, 30, 7, 30, 24, true, 200, 50);
     }
 }

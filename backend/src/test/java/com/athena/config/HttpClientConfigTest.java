@@ -1,6 +1,6 @@
 package com.athena.config;
 
-import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.SecurityProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,7 +14,6 @@ import com.athena.config.properties.RerankProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
-import com.athena.config.properties.WorkersProperties;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import okhttp3.OkHttpClient;
@@ -94,9 +93,9 @@ class HttpClientConfigTest {
         assertThat(skill.tempRoot()).isEqualTo("/tmp");
         assertThat(security.identityBoundParams()).containsKey("operator_no");
 
-        RunWorkerProperties fastPoll = TestProperties.runWorker().cancelPollSeconds(0.01).build();
+        LlmProperties fastPoll = TestProperties.llm().cancelPollIntervalMillis(50L).build();
         assertThat(fastPoll.resolveCancelPollInterval().toMillis()).isEqualTo(50L);
-        RunWorkerProperties invalidPoll = TestProperties.runWorker().cancelPollSeconds(-1.0).build();
+        LlmProperties invalidPoll = TestProperties.llm().cancelPollIntervalMillis(-1L).build();
         assertThat(invalidPoll.resolveCancelPollInterval().toMillis()).isEqualTo(1000L);
     }
 }

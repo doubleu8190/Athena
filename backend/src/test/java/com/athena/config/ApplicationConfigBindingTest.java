@@ -91,7 +91,7 @@ class ApplicationConfigBindingTest {
         assertEquals("http://127.0.0.1:8095", ocr.baseUrl());
         assertTrue(ocr.apiKey() != null && !ocr.apiKey().isBlank());
         assertEquals(120.0, ocr.timeoutSeconds());
-        assertEquals(4, runWorker.workerConcurrency());
+        assertEquals(50, runWorker.subagentDefaultMaxLlmRequests());
         assertEquals(0.35, knowledgeWorker.semanticMinScore());
         assertTrue(guardrails.enabled());
         assertEquals(128, httpClient.maxRequests());
@@ -133,16 +133,7 @@ class ApplicationConfigBindingTest {
                                 Map.entry("ATHENA_STORAGE_SECRET_KEY", "sk"),
                                 Map.entry("ATHENA_STORAGE_BUCKET", "athena-private"),
                                 Map.entry("ATHENA_STORAGE_SECURE", "false"),
-                                Map.entry("ATHENA_RUN_WORKER_CONCURRENCY", "8"),
-                                Map.entry("ATHENA_RUN_LEASE_SECONDS", "45"),
-                                Map.entry("ATHENA_RUN_HEARTBEAT_SECONDS", "10"),
-                                Map.entry("ATHENA_RUN_EXECUTION_SECONDS", "600"),
-                                Map.entry("ATHENA_RUN_CANCEL_POLL_SECONDS", "0.5"),
-                                Map.entry("ATHENA_RUN_QUEUE_POLL_SECONDS", "1.5"),
-                                Map.entry("ATHENA_RUN_RECLAIM_SECONDS", "6.0"),
-                                Map.entry("ATHENA_RUN_TOOL_TIMEOUT_SECONDS", "60.0"),
-                                Map.entry("ATHENA_RUN_TOOL_CONCURRENCY", "6"),
-                                Map.entry("ATHENA_RUN_SHUTDOWN_DRAIN_SECONDS", "45.0"),
+                                Map.entry("ATHENA_RUN_SUBAGENT_DEFAULT_MAX_LLM_REQUESTS", "12"),
                                 Map.entry("ATHENA_MCP_STDIO_BASE_ENV_NAMES", "PATH,HOME"),
                                 Map.entry("ATHENA_SKILL_PYTHON_EXECUTABLE", "/usr/bin/python3"),
                                 Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"),
@@ -194,11 +185,7 @@ class ApplicationConfigBindingTest {
         assertEquals("minio.internal:9000", storage.endpoint());
         assertEquals("athena-private", storage.bucket());
         assertFalse(storage.secure());
-        assertEquals(8, runWorker.workerConcurrency());
-        assertEquals(45, runWorker.leaseSeconds());
-        assertEquals(60.0, runWorker.toolTimeoutSeconds());
-        assertEquals(6, runWorker.toolConcurrency());
-        assertEquals(45.0, runWorker.shutdownDrainSeconds());
+        assertEquals(12, runWorker.subagentDefaultMaxLlmRequests());
         assertEquals("PATH,HOME", mcp.stdioBaseEnvNames());
         assertEquals("/usr/bin/python3", skill.pythonExecutable());
         assertEquals("/tmp/athena-skills", skill.tempRoot());

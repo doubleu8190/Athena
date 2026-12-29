@@ -9,6 +9,9 @@ FROM maven:3.9-eclipse-temurin-25 AS builder
 
 WORKDIR /build
 
+# 限制构建期 JVM 内存上限，避免在 Docker Desktop 低内存虚拟机中触发内核 OOM 终止
+ENV MAVEN_OPTS="-Xmx512m -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=96m"
+
 # 优先拷贝 pom.xml 并预拉取 Maven 依赖，充分利用 Docker 层缓存
 COPY pom.xml ./pom.xml
 RUN --mount=type=cache,target=/root/.m2 \

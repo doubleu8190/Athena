@@ -8,7 +8,6 @@ public record KnowledgeWorkerProperties(
         @DefaultValue("true") boolean enabled,
         @DefaultValue("0.35") double semanticMinScore,
         @DefaultValue("4000") int defaultContextBudget,
-        String ocrCacheRoot,
         @DefaultValue("2") int ownerConcurrency,
         @DefaultValue("2") int workerConcurrency) {
 
@@ -16,7 +15,8 @@ public record KnowledgeWorkerProperties(
     public static final int MAX_CONTEXT_BUDGET = 20_000;
 
     public KnowledgeWorkerProperties {
-        if (defaultContextBudget < MIN_CONTEXT_BUDGET || defaultContextBudget > MAX_CONTEXT_BUDGET) {
+        if (defaultContextBudget < MIN_CONTEXT_BUDGET
+                || defaultContextBudget > MAX_CONTEXT_BUDGET) {
             throw new IllegalArgumentException(
                     "defaultContextBudget must be between "
                             + MIN_CONTEXT_BUDGET
@@ -28,6 +28,6 @@ public record KnowledgeWorkerProperties(
     }
 
     public static KnowledgeWorkerProperties defaults() {
-        return new KnowledgeWorkerProperties(true, 0.35, 4000, null, 2, 2);
+        return new KnowledgeWorkerProperties(true, 0.35, 4000, 2, 2);
     }
 }

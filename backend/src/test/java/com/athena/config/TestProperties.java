@@ -16,14 +16,11 @@ import com.athena.config.properties.QdrantProperties;
 import com.athena.config.properties.RedisProperties;
 import com.athena.config.properties.RerankProperties;
 import com.athena.config.properties.RetryProperties;
-import com.athena.config.properties.RunStreamProperties;
-import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.config.properties.ToolProperties;
-import com.athena.config.properties.WorkersProperties;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
@@ -141,22 +138,6 @@ public final class TestProperties {
         return new RetryBuilder(base != null ? base : RetryProperties.defaults());
     }
 
-    public static RunStreamBuilder runStream() {
-        return new RunStreamBuilder(RunStreamProperties.defaults());
-    }
-
-    public static RunStreamBuilder runStream(RunStreamProperties base) {
-        return new RunStreamBuilder(base != null ? base : RunStreamProperties.defaults());
-    }
-
-    public static RunWorkerBuilder runWorker() {
-        return new RunWorkerBuilder(RunWorkerProperties.defaults());
-    }
-
-    public static RunWorkerBuilder runWorker(RunWorkerProperties base) {
-        return new RunWorkerBuilder(base != null ? base : RunWorkerProperties.defaults());
-    }
-
     public static SandboxBuilder sandbox() {
         return new SandboxBuilder(SandboxProperties.defaults());
     }
@@ -195,14 +176,6 @@ public final class TestProperties {
 
     public static ToolBuilder tool(ToolProperties base) {
         return new ToolBuilder(base != null ? base : ToolProperties.defaults());
-    }
-
-    public static WorkersBuilder workers() {
-        return new WorkersBuilder(WorkersProperties.defaults());
-    }
-
-    public static WorkersBuilder workers(WorkersProperties base) {
-        return new WorkersBuilder(base != null ? base : WorkersProperties.defaults());
     }
 
     public static final class EmbeddingBuilder {
@@ -266,7 +239,6 @@ public final class TestProperties {
     }
 
     public static final class EvalBuilder {
-        private boolean enabled;
         private int maxConcurrency;
         private int gradingMaxConcurrency;
         private long pollIntervalMs;
@@ -280,7 +252,6 @@ public final class TestProperties {
         private long leaseRenewIntervalMs;
 
         private EvalBuilder(EvalProperties base) {
-            this.enabled = base.enabled();
             this.maxConcurrency = base.maxConcurrency();
             this.gradingMaxConcurrency = base.gradingMaxConcurrency();
             this.pollIntervalMs = base.pollIntervalMs();
@@ -292,11 +263,6 @@ public final class TestProperties {
             this.defaultToolExecutionMode = base.defaultToolExecutionMode();
             this.trialLeaseSeconds = base.trialLeaseSeconds();
             this.leaseRenewIntervalMs = base.leaseRenewIntervalMs();
-        }
-
-        public EvalBuilder enabled(boolean enabled) {
-            this.enabled = enabled;
-            return this;
         }
 
         public EvalBuilder maxConcurrency(int maxConcurrency) {
@@ -357,7 +323,6 @@ public final class TestProperties {
 
         public EvalProperties build() {
             return new EvalProperties(
-                    enabled,
                     maxConcurrency,
                     gradingMaxConcurrency,
                     pollIntervalMs,
@@ -467,7 +432,6 @@ public final class TestProperties {
         private boolean enabled;
         private double semanticMinScore;
         private int defaultContextBudget;
-        private String ocrCacheRoot;
         private int ownerConcurrency;
         private int workerConcurrency;
 
@@ -475,7 +439,6 @@ public final class TestProperties {
             this.enabled = base.enabled();
             this.semanticMinScore = base.semanticMinScore();
             this.defaultContextBudget = base.defaultContextBudget();
-            this.ocrCacheRoot = base.ocrCacheRoot();
             this.ownerConcurrency = base.ownerConcurrency();
             this.workerConcurrency = base.workerConcurrency();
         }
@@ -495,11 +458,6 @@ public final class TestProperties {
             return this;
         }
 
-        public KnowledgeWorkerBuilder ocrCacheRoot(String ocrCacheRoot) {
-            this.ocrCacheRoot = ocrCacheRoot;
-            return this;
-        }
-
         public KnowledgeWorkerBuilder ownerConcurrency(int ownerConcurrency) {
             this.ownerConcurrency = ownerConcurrency;
             return this;
@@ -515,7 +473,6 @@ public final class TestProperties {
                     enabled,
                     semanticMinScore,
                     defaultContextBudget,
-                    ocrCacheRoot,
                     ownerConcurrency,
                     workerConcurrency);
         }
@@ -530,20 +487,14 @@ public final class TestProperties {
         private double defaultSummaryRatio;
         private long defaultSummaryTokenCap;
         private long cancelPollIntervalMillis;
-        private int compressionChunkMaxInputTokens;
-        private int episodeFoldBatchSize;
-        private int maxToolResultContextChars;
-        private boolean piiMaskingEnabled;
         private int maxConcurrentPerModel;
         private int maxConcurrentBackground;
         private long rateLimitAcquireTimeoutMillis;
         private int maxRpmPerModel;
         private long rateLimitLeaseMillis;
         private long rateLimitRenewIntervalMillis;
-        private boolean promptCacheKeyEnabled;
         private boolean allowPrivateEndpoints;
         private List<String> allowedPrivateHosts;
-        private List<String> toolClearingExcludeTools;
 
         private LlmBuilder(LlmProperties base) {
             this.defaultTriggerTokens = base.defaultTriggerTokens();
@@ -554,20 +505,14 @@ public final class TestProperties {
             this.defaultSummaryRatio = base.defaultSummaryRatio();
             this.defaultSummaryTokenCap = base.defaultSummaryTokenCap();
             this.cancelPollIntervalMillis = base.cancelPollIntervalMillis();
-            this.compressionChunkMaxInputTokens = base.compressionChunkMaxInputTokens();
-            this.episodeFoldBatchSize = base.episodeFoldBatchSize();
-            this.maxToolResultContextChars = base.maxToolResultContextChars();
-            this.piiMaskingEnabled = base.piiMaskingEnabled();
             this.maxConcurrentPerModel = base.maxConcurrentPerModel();
             this.maxConcurrentBackground = base.maxConcurrentBackground();
             this.rateLimitAcquireTimeoutMillis = base.rateLimitAcquireTimeoutMillis();
             this.maxRpmPerModel = base.maxRpmPerModel();
             this.rateLimitLeaseMillis = base.rateLimitLeaseMillis();
             this.rateLimitRenewIntervalMillis = base.rateLimitRenewIntervalMillis();
-            this.promptCacheKeyEnabled = base.promptCacheKeyEnabled();
             this.allowPrivateEndpoints = base.allowPrivateEndpoints();
             this.allowedPrivateHosts = base.allowedPrivateHosts();
-            this.toolClearingExcludeTools = base.toolClearingExcludeTools();
         }
 
         public LlmBuilder defaultTriggerTokens(long defaultTriggerTokens) {
@@ -610,26 +555,6 @@ public final class TestProperties {
             return this;
         }
 
-        public LlmBuilder compressionChunkMaxInputTokens(int compressionChunkMaxInputTokens) {
-            this.compressionChunkMaxInputTokens = compressionChunkMaxInputTokens;
-            return this;
-        }
-
-        public LlmBuilder episodeFoldBatchSize(int episodeFoldBatchSize) {
-            this.episodeFoldBatchSize = episodeFoldBatchSize;
-            return this;
-        }
-
-        public LlmBuilder maxToolResultContextChars(int maxToolResultContextChars) {
-            this.maxToolResultContextChars = maxToolResultContextChars;
-            return this;
-        }
-
-        public LlmBuilder piiMaskingEnabled(boolean piiMaskingEnabled) {
-            this.piiMaskingEnabled = piiMaskingEnabled;
-            return this;
-        }
-
         public LlmBuilder maxConcurrentPerModel(int maxConcurrentPerModel) {
             this.maxConcurrentPerModel = maxConcurrentPerModel;
             return this;
@@ -660,11 +585,6 @@ public final class TestProperties {
             return this;
         }
 
-        public LlmBuilder promptCacheKeyEnabled(boolean promptCacheKeyEnabled) {
-            this.promptCacheKeyEnabled = promptCacheKeyEnabled;
-            return this;
-        }
-
         public LlmBuilder allowPrivateEndpoints(boolean allowPrivateEndpoints) {
             this.allowPrivateEndpoints = allowPrivateEndpoints;
             return this;
@@ -672,11 +592,6 @@ public final class TestProperties {
 
         public LlmBuilder allowedPrivateHosts(List<String> allowedPrivateHosts) {
             this.allowedPrivateHosts = allowedPrivateHosts;
-            return this;
-        }
-
-        public LlmBuilder toolClearingExcludeTools(List<String> toolClearingExcludeTools) {
-            this.toolClearingExcludeTools = toolClearingExcludeTools;
             return this;
         }
 
@@ -690,25 +605,18 @@ public final class TestProperties {
                     defaultSummaryRatio,
                     defaultSummaryTokenCap,
                     cancelPollIntervalMillis,
-                    compressionChunkMaxInputTokens,
-                    episodeFoldBatchSize,
-                    maxToolResultContextChars,
-                    piiMaskingEnabled,
                     maxConcurrentPerModel,
                     maxConcurrentBackground,
                     rateLimitAcquireTimeoutMillis,
                     maxRpmPerModel,
                     rateLimitLeaseMillis,
                     rateLimitRenewIntervalMillis,
-                    promptCacheKeyEnabled,
                     allowPrivateEndpoints,
-                    allowedPrivateHosts,
-                    toolClearingExcludeTools);
+                    allowedPrivateHosts);
         }
     }
 
     public static final class MaintenanceWorkerBuilder {
-        private boolean enabled;
         private long initialDelaySeconds;
         private long intervalSeconds;
         private int batchSize;
@@ -721,7 +629,6 @@ public final class TestProperties {
         private int memoryReconcileMaxPages;
 
         private MaintenanceWorkerBuilder(MaintenanceWorkerProperties base) {
-            this.enabled = base.enabled();
             this.initialDelaySeconds = base.initialDelaySeconds();
             this.intervalSeconds = base.intervalSeconds();
             this.batchSize = base.batchSize();
@@ -732,11 +639,6 @@ public final class TestProperties {
             this.memoryReconcileEnabled = base.memoryReconcileEnabled();
             this.memoryReconcilePageSize = base.memoryReconcilePageSize();
             this.memoryReconcileMaxPages = base.memoryReconcileMaxPages();
-        }
-
-        public MaintenanceWorkerBuilder enabled(boolean enabled) {
-            this.enabled = enabled;
-            return this;
         }
 
         public MaintenanceWorkerBuilder initialDelaySeconds(long initialDelaySeconds) {
@@ -793,7 +695,6 @@ public final class TestProperties {
 
         public MaintenanceWorkerProperties build() {
             return new MaintenanceWorkerProperties(
-                    enabled,
                     initialDelaySeconds,
                     intervalSeconds,
                     batchSize,
@@ -1096,242 +997,6 @@ public final class TestProperties {
         }
     }
 
-    public static final class RunStreamBuilder {
-        private int terminalRetentionHours;
-        private long reconcileIntervalMs;
-        private long heartbeatIntervalMs;
-        private long readBlockMs;
-        private int readCount;
-        private long maxPayloadBytesPerRun;
-        private long maxBatchBytes;
-        private long maxConnectionDurationMs;
-        private int maxConnections;
-        private int maxConnectionsPerUser;
-
-        private RunStreamBuilder(RunStreamProperties base) {
-            this.terminalRetentionHours = base.terminalRetentionHours();
-            this.reconcileIntervalMs = base.reconcileIntervalMs();
-            this.heartbeatIntervalMs = base.heartbeatIntervalMs();
-            this.readBlockMs = base.readBlockMs();
-            this.readCount = base.readCount();
-            this.maxPayloadBytesPerRun = base.maxPayloadBytesPerRun();
-            this.maxBatchBytes = base.maxBatchBytes();
-            this.maxConnectionDurationMs = base.maxConnectionDurationMs();
-            this.maxConnections = base.maxConnections();
-            this.maxConnectionsPerUser = base.maxConnectionsPerUser();
-        }
-
-        public RunStreamBuilder terminalRetentionHours(int terminalRetentionHours) {
-            this.terminalRetentionHours = terminalRetentionHours;
-            return this;
-        }
-
-        public RunStreamBuilder reconcileIntervalMs(long reconcileIntervalMs) {
-            this.reconcileIntervalMs = reconcileIntervalMs;
-            return this;
-        }
-
-        public RunStreamBuilder heartbeatIntervalMs(long heartbeatIntervalMs) {
-            this.heartbeatIntervalMs = heartbeatIntervalMs;
-            return this;
-        }
-
-        public RunStreamBuilder readBlockMs(long readBlockMs) {
-            this.readBlockMs = readBlockMs;
-            return this;
-        }
-
-        public RunStreamBuilder readCount(int readCount) {
-            this.readCount = readCount;
-            return this;
-        }
-
-        public RunStreamBuilder maxPayloadBytesPerRun(long maxPayloadBytesPerRun) {
-            this.maxPayloadBytesPerRun = maxPayloadBytesPerRun;
-            return this;
-        }
-
-        public RunStreamBuilder maxBatchBytes(long maxBatchBytes) {
-            this.maxBatchBytes = maxBatchBytes;
-            return this;
-        }
-
-        public RunStreamBuilder maxConnectionDurationMs(long maxConnectionDurationMs) {
-            this.maxConnectionDurationMs = maxConnectionDurationMs;
-            return this;
-        }
-
-        public RunStreamBuilder maxConnections(int maxConnections) {
-            this.maxConnections = maxConnections;
-            return this;
-        }
-
-        public RunStreamBuilder maxConnectionsPerUser(int maxConnectionsPerUser) {
-            this.maxConnectionsPerUser = maxConnectionsPerUser;
-            return this;
-        }
-
-        public RunStreamProperties build() {
-            return new RunStreamProperties(
-                    terminalRetentionHours,
-                    reconcileIntervalMs,
-                    heartbeatIntervalMs,
-                    readBlockMs,
-                    readCount,
-                    maxPayloadBytesPerRun,
-                    maxBatchBytes,
-                    maxConnectionDurationMs,
-                    maxConnections,
-                    maxConnectionsPerUser);
-        }
-    }
-
-    public static final class RunWorkerBuilder {
-        private boolean enabled;
-        private int workerConcurrency;
-        private int leaseSeconds;
-        private int heartbeatSeconds;
-        private int executionSeconds;
-        private double cancelPollSeconds;
-        private double queuePollSeconds;
-        private double reclaimSeconds;
-        private double toolTimeoutSeconds;
-        private int toolConcurrency;
-        private double shutdownDrainSeconds;
-        private boolean contextCacheEnabled;
-        private int contextCacheTtlSeconds;
-        private int contextCacheMaxBytes;
-        private int subagentDefaultMaxLlmRequests;
-        private int subagentDefaultTimeoutSeconds;
-        private int cancelGraceSeconds;
-
-        private RunWorkerBuilder(RunWorkerProperties base) {
-            this.enabled = base.enabled();
-            this.workerConcurrency = base.workerConcurrency();
-            this.leaseSeconds = base.leaseSeconds();
-            this.heartbeatSeconds = base.heartbeatSeconds();
-            this.executionSeconds = base.executionSeconds();
-            this.cancelPollSeconds = base.cancelPollSeconds();
-            this.queuePollSeconds = base.queuePollSeconds();
-            this.reclaimSeconds = base.reclaimSeconds();
-            this.toolTimeoutSeconds = base.toolTimeoutSeconds();
-            this.toolConcurrency = base.toolConcurrency();
-            this.shutdownDrainSeconds = base.shutdownDrainSeconds();
-            this.contextCacheEnabled = base.contextCacheEnabled();
-            this.contextCacheTtlSeconds = base.contextCacheTtlSeconds();
-            this.contextCacheMaxBytes = base.contextCacheMaxBytes();
-            this.subagentDefaultMaxLlmRequests = base.subagentDefaultMaxLlmRequests();
-            this.subagentDefaultTimeoutSeconds = base.subagentDefaultTimeoutSeconds();
-            this.cancelGraceSeconds = base.cancelGraceSeconds();
-        }
-
-        public RunWorkerBuilder enabled(boolean enabled) {
-            this.enabled = enabled;
-            return this;
-        }
-
-        public RunWorkerBuilder workerConcurrency(int workerConcurrency) {
-            this.workerConcurrency = workerConcurrency;
-            return this;
-        }
-
-        public RunWorkerBuilder leaseSeconds(int leaseSeconds) {
-            this.leaseSeconds = leaseSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder heartbeatSeconds(int heartbeatSeconds) {
-            this.heartbeatSeconds = heartbeatSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder executionSeconds(int executionSeconds) {
-            this.executionSeconds = executionSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder cancelPollSeconds(double cancelPollSeconds) {
-            this.cancelPollSeconds = cancelPollSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder queuePollSeconds(double queuePollSeconds) {
-            this.queuePollSeconds = queuePollSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder reclaimSeconds(double reclaimSeconds) {
-            this.reclaimSeconds = reclaimSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder toolTimeoutSeconds(double toolTimeoutSeconds) {
-            this.toolTimeoutSeconds = toolTimeoutSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder toolConcurrency(int toolConcurrency) {
-            this.toolConcurrency = toolConcurrency;
-            return this;
-        }
-
-        public RunWorkerBuilder shutdownDrainSeconds(double shutdownDrainSeconds) {
-            this.shutdownDrainSeconds = shutdownDrainSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder contextCacheEnabled(boolean contextCacheEnabled) {
-            this.contextCacheEnabled = contextCacheEnabled;
-            return this;
-        }
-
-        public RunWorkerBuilder contextCacheTtlSeconds(int contextCacheTtlSeconds) {
-            this.contextCacheTtlSeconds = contextCacheTtlSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder contextCacheMaxBytes(int contextCacheMaxBytes) {
-            this.contextCacheMaxBytes = contextCacheMaxBytes;
-            return this;
-        }
-
-        public RunWorkerBuilder subagentDefaultMaxLlmRequests(int subagentDefaultMaxLlmRequests) {
-            this.subagentDefaultMaxLlmRequests = subagentDefaultMaxLlmRequests;
-            return this;
-        }
-
-        public RunWorkerBuilder subagentDefaultTimeoutSeconds(int subagentDefaultTimeoutSeconds) {
-            this.subagentDefaultTimeoutSeconds = subagentDefaultTimeoutSeconds;
-            return this;
-        }
-
-        public RunWorkerBuilder cancelGraceSeconds(int cancelGraceSeconds) {
-            this.cancelGraceSeconds = cancelGraceSeconds;
-            return this;
-        }
-
-        public RunWorkerProperties build() {
-            return new RunWorkerProperties(
-                    enabled,
-                    workerConcurrency,
-                    leaseSeconds,
-                    heartbeatSeconds,
-                    executionSeconds,
-                    cancelPollSeconds,
-                    queuePollSeconds,
-                    reclaimSeconds,
-                    toolTimeoutSeconds,
-                    toolConcurrency,
-                    shutdownDrainSeconds,
-                    contextCacheEnabled,
-                    contextCacheTtlSeconds,
-                    contextCacheMaxBytes,
-                    subagentDefaultMaxLlmRequests,
-                    subagentDefaultTimeoutSeconds,
-                    cancelGraceSeconds);
-        }
-    }
-
     public static final class SandboxBuilder {
         private SandboxMode mode;
         private String endpoint;
@@ -1597,34 +1262,4 @@ public final class TestProperties {
         }
     }
 
-    public static final class WorkersBuilder {
-        private RunWorkerProperties run;
-        private KnowledgeWorkerProperties knowledge;
-        private MaintenanceWorkerProperties maintenance;
-
-        private WorkersBuilder(WorkersProperties base) {
-            this.run = base.run();
-            this.knowledge = base.knowledge();
-            this.maintenance = base.maintenance();
-        }
-
-        public WorkersBuilder run(RunWorkerProperties run) {
-            this.run = run;
-            return this;
-        }
-
-        public WorkersBuilder knowledge(KnowledgeWorkerProperties knowledge) {
-            this.knowledge = knowledge;
-            return this;
-        }
-
-        public WorkersBuilder maintenance(MaintenanceWorkerProperties maintenance) {
-            this.maintenance = maintenance;
-            return this;
-        }
-
-        public WorkersProperties build() {
-            return new WorkersProperties(run, knowledge, maintenance);
-        }
-    }
 }

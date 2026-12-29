@@ -89,21 +89,25 @@ public class RemoteRerankClient {
             throw new RerankException("rerank_base_url_missing", false);
         }
 
-        HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
-                resolveEndpoint(config.baseUrl()), "rerank_base_url_invalid", RerankException::new);
+        try {
+            HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
+                    resolveEndpoint(config.baseUrl()), "rerank_base_url_invalid");
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        if (config.model() != null && !config.model().isBlank()) {
-            body.put("model", config.model().trim());
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (config.model() != null && !config.model().isBlank()) {
+                body.put("model", config.model().trim());
+            }
+            body.put("query", query != null ? query : "");
+            body.put("documents", documents);
+            body.put("top_n", Math.max(1, Math.min(topN, documents.size())));
+            body.put("return_documents", false);
+
+            RequestBody reqBody = KnowledgeHttpSupport.jsonBody(
+                    body, "rerank_request_serialize_failed");
+            return executeWithRetries(parsedUrl, reqBody, documents.size());
+        } catch (KnowledgeHttpSupport.RemoteClientException e) {
+            throw asRerankException(e);
         }
-        body.put("query", query != null ? query : "");
-        body.put("documents", documents);
-        body.put("top_n", Math.max(1, Math.min(topN, documents.size())));
-        body.put("return_documents", false);
-
-        RequestBody reqBody = KnowledgeHttpSupport.jsonBody(
-                body, "rerank_request_serialize_failed", RerankException::new);
-        return executeWithRetries(parsedUrl, reqBody, documents.size());
     }
 
     private List<RerankItem> executeWithRetries(
@@ -160,9 +164,13 @@ public class RemoteRerankClient {
                 .post(reqBody);
         KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
         // 按剩余总预算派生单次调用超时，复用底层连接池与调度器
-        return KnowledgeHttpSupport.executeRequest(
-                httpClient, reqBuilder.build(), Math.min(5_000L, remainingMs), remainingMs,
-                "rerank", false, RerankException::new);
+        try {
+            return KnowledgeHttpSupport.executeRequest(
+                    httpClient, reqBuilder.build(), Math.min(5_000L, remainingMs), remainingMs,
+                    "rerank", false);
+        } catch (KnowledgeHttpSupport.RemoteClientException e) {
+            throw asRerankException(e);
+        }
     }
 
     @SuppressWarnings("null")
@@ -181,8 +189,12 @@ public class RemoteRerankClient {
     }
 
     private static JsonNode extractResultsArray(String rawBody) {
-        JsonNode root = KnowledgeHttpSupport.readTree(
-                rawBody, "rerank_response_invalid_json", RerankException::new);
+        JsonNode root;
+        try {
+            root = KnowledgeHttpSupport.readTree(rawBody, "rerank_response_invalid_json");
+        } catch (KnowledgeHttpSupport.RemoteClientException e) {
+            throw asRerankException(e);
+        }
         if (root != null
                 && root.isObject()
                 && root.has("results")
@@ -193,6 +205,13 @@ public class RemoteRerankClient {
             return root;
         }
         throw new RerankException("rerank_response_invalid", false);
+    }
+
+    private static RerankException asRerankException(KnowledgeHttpSupport.RemoteClientException e) {
+        if (e instanceof RerankException re) {
+            return re;
+        }
+        return new RerankException(e.getCode(), e.isRetryable());
     }
 
     private static RerankItem parseRerankItem(JsonNode item, int docCount, boolean[] seen) {

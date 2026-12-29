@@ -12,6 +12,7 @@ import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphNodeDefinition;
 import com.athena.common.store.GraphStore;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -83,7 +84,8 @@ final class SubgraphExecutor {
                 ctx.storeAccessContext(),
                 ctx.artifactStore(),
                 ctx.telemetryCollector(),
-                ctx.streamSink());
+                ctx.streamSink(),
+                ctx.nodeExtensions());
 
         ResolvedSubgraph resolved = node.resolver().resolve(parentState, resolverCtx);
         if (resolved == null || resolved.graph() == null) {
@@ -112,10 +114,12 @@ final class SubgraphExecutor {
                         "child_checkpoint_ns", childNs,
                         "child_graph_version_id", resolved.graph().graphVersionId(),
                         "status", "RUNNING"));
-        TaskExecutionOutput output = runChildGraph(
+        TaskExecutionOutput output = executeResolvedSubgraph(
                 new RuntimeDeps(runner, checkpointer, store),
                 new ParentContext(task, parentState, parentTrigger),
-                new ChildTarget(resolved.graph(), childNs, resolved.input(), childPolicy, node.outputMapper()));
+                new ChildTarget(resolved.graph(), childNs, resolved.input(), childPolicy, node.outputMapper()),
+                ctx,
+                resolved.nodeExtensions());
         long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
         ctx.streamSink().emit(
                 StreamMode.TRACE,
@@ -129,6 +133,22 @@ final class SubgraphExecutor {
                         "status", output.interrupts().isEmpty() ? "COMPLETED" : "INTERRUPTED",
                         "duration_ms", durationMs));
         return output;
+    }
+
+    private static TaskExecutionOutput executeResolvedSubgraph(
+            RuntimeDeps runtime,
+            ParentContext parent,
+            ChildTarget target,
+            ExecutionRuntimeContext ctx,
+            Map<Class<?>, Object> childExtensions) {
+        if (childExtensions == null || childExtensions.isEmpty()) {
+            return runChildGraph(runtime, parent, target);
+        }
+        Map<Class<?>, Object> merged = new LinkedHashMap<>(ctx.nodeExtensions());
+        merged.putAll(childExtensions);
+        return ExecutionRuntimeScope.supplyWith(
+                ctx.withNodeExtensions(merged),
+                () -> runChildGraph(runtime, parent, target));
     }
 
     private static TaskExecutionOutput runChildGraph(

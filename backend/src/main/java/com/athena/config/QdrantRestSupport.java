@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -38,7 +37,6 @@ public final class QdrantRestSupport {
     private final int dimensions;
     private final OkHttpClient http;
     private final String errorPrefix;
-    private final BiFunction<String, Throwable, RuntimeException> errorFactory;
 
     public QdrantRestSupport(
             String url,
@@ -47,8 +45,7 @@ public final class QdrantRestSupport {
             int dimensions,
             int timeoutSeconds,
             OkHttpClient http,
-            String errorPrefix,
-            BiFunction<String, Throwable, RuntimeException> errorFactory) {
+            String errorPrefix) {
         if (url == null
                 || url.isBlank()
                 || collection == null
@@ -66,7 +63,6 @@ public final class QdrantRestSupport {
                 .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .build();
         this.errorPrefix = errorPrefix;
-        this.errorFactory = errorFactory;
     }
 
     public static String pointId(String namespace, String rawId) {
@@ -83,7 +79,7 @@ public final class QdrantRestSupport {
         }
         JsonNode dense = exists.path("result").path("config").path("params").path("vectors").path("dense");
         if (dense.path("size").asInt() != dimensions || !"Cosine".equals(dense.path("distance").asText())) {
-            throw errorFactory.apply(errorPrefix + "_vector_configuration_mismatch", null);
+            throw new QdrantRestException(errorPrefix + "_vector_configuration_mismatch");
         }
     }
 
@@ -106,11 +102,11 @@ public final class QdrantRestSupport {
 
     public void validateVector(float[] values) {
         if (values.length != dimensions) {
-            throw errorFactory.apply(errorPrefix + "_vector_dimensions_invalid", null);
+            throw new QdrantRestException(errorPrefix + "_vector_dimensions_invalid");
         }
         for (float value : values) {
             if (!Float.isFinite(value)) {
-                throw errorFactory.apply(errorPrefix + "_vector_invalid", null);
+                throw new QdrantRestException(errorPrefix + "_vector_invalid");
             }
         }
     }
@@ -133,14 +129,14 @@ public final class QdrantRestSupport {
 
         JsonNode rows = request("POST", "/points/query", body, false, timeoutMs).path("result").path("points");
         if (!rows.isArray()) {
-            throw errorFactory.apply(errorPrefix + "_response_invalid", null);
+            throw new QdrantRestException(errorPrefix + "_response_invalid");
         }
         List<ScoredPoint> results = new ArrayList<>();
         for (JsonNode row : rows) {
             String id = row.path("payload").path(idPayloadKey).asText();
             double score = row.path("score").asDouble(Double.NaN);
             if (id.isBlank() || !Double.isFinite(score)) {
-                throw errorFactory.apply(errorPrefix + "_response_invalid", null);
+                throw new QdrantRestException(errorPrefix + "_response_invalid");
             }
             results.add(new ScoredPoint(id, score));
         }
@@ -149,7 +145,7 @@ public final class QdrantRestSupport {
 
     public void completed(JsonNode response) {
         if (!"completed".equals(response.path("result").path("status").asText())) {
-            throw errorFactory.apply(errorPrefix + "_write_incomplete", null);
+            throw new QdrantRestException(errorPrefix + "_write_incomplete");
         }
     }
 
@@ -168,21 +164,21 @@ public final class QdrantRestSupport {
                     return null;
                 }
                 if (!response.isSuccessful()) {
-                    throw errorFactory.apply(errorPrefix + "_http_" + response.code(), null);
+                    throw new QdrantRestException(errorPrefix + "_http_" + response.code());
                 }
                 if (response.body() == null) {
-                    throw errorFactory.apply(errorPrefix + "_response_invalid", null);
+                    throw new QdrantRestException(errorPrefix + "_response_invalid");
                 }
                 JsonNode result = JSON.readTree(response.body().byteStream());
                 if (result == null || !"ok".equals(result.path("status").asText())) {
-                    throw errorFactory.apply(errorPrefix + "_response_invalid", null);
+                    throw new QdrantRestException(errorPrefix + "_response_invalid");
                 }
                 return result;
             }
         } catch (QdrantRestException e) {
             throw e;
         } catch (Exception e) {
-            throw errorFactory.apply(errorPrefix + "_request_failed", e);
+            throw new QdrantRestException(errorPrefix + "_request_failed", e);
         }
     }
 }

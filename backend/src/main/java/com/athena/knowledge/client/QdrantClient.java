@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -39,8 +40,7 @@ public class QdrantClient {
                 dimensions,
                 config.timeoutSeconds(),
                 http,
-                "qdrant",
-                (code, cause) -> cause == null ? new QdrantException(code) : new QdrantException(code, cause));
+                "qdrant");
     }
 
     public boolean isInitialized() {
@@ -80,11 +80,13 @@ public class QdrantClient {
         if (initialized) {
             return;
         }
-        rest.ensureCollectionExists(0);
-        for (String field : List.of("chunk_id", "base_id", "document_id", "version_id", "profile_id")) {
-            rest.createPayloadIndex(field, "keyword", 0);
-        }
-        rest.createBm25TextIndex(4096, 0);
+        runRest(() -> {
+            rest.ensureCollectionExists(0);
+            for (String field : List.of("chunk_id", "base_id", "document_id", "version_id", "profile_id")) {
+                rest.createPayloadIndex(field, "keyword", 0);
+            }
+            rest.createBm25TextIndex(4096, 0);
+        });
         initialized = true;
     }
 
@@ -99,14 +101,14 @@ public class QdrantClient {
             for (IndexPoint point : slice) {
                 batch.add(toPointPayload(point));
             }
-            rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", batch), false, 0));
+            runRest(() -> rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", batch), false, 0)));
         }
     }
 
     private Map<String, Object> toPointPayload(IndexPoint point) {
         Map<String, Object> vector = new LinkedHashMap<>();
         if (point.vector() != null) {
-            rest.validateVector(point.vector());
+            runRest(() -> rest.validateVector(point.vector()));
             vector.put("dense", point.vector());
         }
         return Map.of(
@@ -154,8 +156,8 @@ public class QdrantClient {
             }
             branches.add(semantic);
         }
-        List<ScoredPoint> rows = rest.queryPoints(
-                branches, branchLimit * Math.max(1, branches.size()), "chunk_id", 0);
+        List<ScoredPoint> rows = callRest(() -> rest.queryPoints(
+                branches, branchLimit * Math.max(1, branches.size()), "chunk_id", 0));
         return rows.stream().map(r -> new RankedPoint(r.id(), r.score())).toList();
     }
 
@@ -163,13 +165,15 @@ public class QdrantClient {
         if (!List.of("version_id", "document_id", "base_id").contains(field)) {
             throw new IllegalArgumentException("qdrant_delete_field_invalid");
         }
-        JsonNode result = rest.request(
-                "POST", "/points/delete?wait=true",
-                Map.of("filter", Map.of("must", List.of(Map.of("key", field, "match", Map.of("value", value))))),
-                true, 0);
-        if (result != null) {
-            rest.completed(result);
-        }
+        runRest(() -> {
+            JsonNode result = rest.request(
+                    "POST", "/points/delete?wait=true",
+                    Map.of("filter", Map.of("must", List.of(Map.of("key", field, "match", Map.of("value", value))))),
+                    true, 0);
+            if (result != null) {
+                rest.completed(result);
+            }
+        });
     }
 
     /**
@@ -177,10 +181,10 @@ public class QdrantClient {
      * fields.
      */
     public void updateIndexText(String chunkId, String text) {
-        rest.completed(rest.request(
+        runRest(() -> rest.completed(rest.request(
                 "POST", "/points/payload?wait=true",
                 Map.of("points", List.of(pointId(chunkId)), "payload", Map.of("index_text", text)),
-                false, 0));
+                false, 0)));
     }
 
     /**
@@ -200,8 +204,8 @@ public class QdrantClient {
                         "points", List.of(pointId(entry.getKey())),
                         "payload", Map.of("index_text", entry.getValue()))));
             }
-            JsonNode results = rest.request("POST", "/points/batch?wait=true",
-                    Map.of("operations", operations), false, 0).path("result");
+            JsonNode results = callRest(() -> rest.request("POST", "/points/batch?wait=true",
+                    Map.of("operations", operations), false, 0)).path("result");
             if (!results.isArray() || results.size() != slice.size()) {
                 throw new QdrantException("qdrant_write_incomplete");
             }
@@ -216,10 +220,10 @@ public class QdrantClient {
     public void verifyChunkIds(List<String> chunkIds) {
         for (int start = 0; start < chunkIds.size(); start += 128) {
             List<String> batch = chunkIds.subList(start, Math.min(start + 128, chunkIds.size()));
-            JsonNode rows = rest.request("POST", "/points", Map.of(
+            JsonNode rows = callRest(() -> rest.request("POST", "/points", Map.of(
                     "ids", batch.stream().map(QdrantClient::pointId).toList(),
                     "with_payload", List.of("chunk_id"),
-                    "with_vector", false), false, 0).path("result");
+                    "with_vector", false), false, 0)).path("result");
             if (!rows.isArray()) {
                 throw new QdrantException("qdrant_response_invalid");
             }
@@ -232,7 +236,27 @@ public class QdrantClient {
     }
 
     public long count() {
-        return rest.request("POST", "/points/count", Map.of("exact", true), false, 0)
+        return callRest(() -> rest.request("POST", "/points/count", Map.of("exact", true), false, 0))
                 .path("result").path("count").asLong();
+    }
+
+    private <T> T callRest(Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (QdrantRestSupport.QdrantRestException e) {
+            if (e instanceof QdrantException qe) {
+                throw qe;
+            }
+            throw e.getCause() == null
+                    ? new QdrantException(e.getMessage())
+                    : new QdrantException(e.getMessage(), e.getCause());
+        }
+    }
+
+    private void runRest(Runnable action) {
+        callRest(() -> {
+            action.run();
+            return null;
+        });
     }
 }

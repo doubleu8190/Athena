@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -39,10 +40,7 @@ public class MemoryQdrantClient {
                 embeddingProperties.dimensions(),
                 config.timeoutSeconds(),
                 http,
-                "qdrant_memory",
-                (code, cause) -> cause == null
-                        ? new MemoryQdrantException(code)
-                        : new MemoryQdrantException(code, cause));
+                "qdrant_memory");
     }
 
     public record MemoryPoint(
@@ -92,8 +90,10 @@ public class MemoryQdrantClient {
             if (initialized) {
                 return;
             }
-            rest.ensureCollectionExists(stepTimeoutMs(deadlineNanos));
-            ensurePayloadIndexes(deadlineNanos);
+            runRest(() -> {
+                rest.ensureCollectionExists(stepTimeoutMs(deadlineNanos));
+                ensurePayloadIndexes(deadlineNanos);
+            });
             initialized = true;
         } finally {
             initLock.unlock();
@@ -151,7 +151,7 @@ public class MemoryQdrantClient {
         initialize();
         Map<String, Object> vector = new LinkedHashMap<>();
         if (point.vector() != null) {
-            rest.validateVector(point.vector());
+            runRest(() -> rest.validateVector(point.vector()));
             vector.put("dense", point.vector());
         }
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -166,7 +166,8 @@ public class MemoryQdrantClient {
         payload.put("index_text", point.indexText() != null ? point.indexText() : "");
 
         Map<String, Object> row = Map.of("id", pointId(point.memoryId()), "vector", vector, "payload", payload);
-        rest.completed(rest.request("PUT", "/points?wait=true", Map.of("points", List.of(row)), false, 0));
+        runRest(() -> rest.completed(
+                rest.request("PUT", "/points?wait=true", Map.of("points", List.of(row)), false, 0)));
     }
 
     public void deleteByMemoryId(String memoryId) {
@@ -202,7 +203,7 @@ public class MemoryQdrantClient {
         if (offset != null && !offset.isBlank()) {
             body.put("offset", offset);
         }
-        JsonNode result = rest.request("POST", "/points/scroll", body, true, 0);
+        JsonNode result = callRest(() -> rest.request("POST", "/points/scroll", body, true, 0));
         if (result == null) {
             return new ScrollPage(List.of(), null);
         }
@@ -234,10 +235,12 @@ public class MemoryQdrantClient {
     }
 
     private void deletePoints(Map<String, Object> body) {
-        JsonNode result = rest.request("POST", "/points/delete?wait=true", body, true, 0);
-        if (result != null) {
-            rest.completed(result);
-        }
+        runRest(() -> {
+            JsonNode result = rest.request("POST", "/points/delete?wait=true", body, true, 0);
+            if (result != null) {
+                rest.completed(result);
+            }
+        });
     }
 
     /**
@@ -263,8 +266,29 @@ public class MemoryQdrantClient {
         if (vector != null) {
             branches.add(Map.of("query", vector, "using", "dense", "filter", filter, "limit", branchLimit));
         }
-        List<ScoredPoint> rows = rest.queryPoints(branches, limit, "memory_id", stepTimeoutMs(deadlineNanos));
+        List<ScoredPoint> rows = callRest(
+                () -> rest.queryPoints(branches, limit, "memory_id", stepTimeoutMs(deadlineNanos)));
         return rows.stream().map(r -> new RankedMemoryPoint(r.id(), r.score())).toList();
+    }
+
+    private <T> T callRest(Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (QdrantRestSupport.QdrantRestException e) {
+            if (e instanceof MemoryQdrantException mqe) {
+                throw mqe;
+            }
+            throw e.getCause() == null
+                    ? new MemoryQdrantException(e.getMessage())
+                    : new MemoryQdrantException(e.getMessage(), e.getCause());
+        }
+    }
+
+    private void runRest(Runnable action) {
+        callRest(() -> {
+            action.run();
+            return null;
+        });
     }
 
     static Map<String, Object> buildScopeFilter(

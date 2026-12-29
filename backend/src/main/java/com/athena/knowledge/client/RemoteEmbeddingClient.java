@@ -115,37 +115,44 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
     }
 
     private List<float[]> embedBatch(List<String> batch, long budgetMs) {
-        String endpoint = config.baseUrl().trim().replaceAll("/+$", "") + "/embeddings";
-        HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
-                endpoint, "embedding_base_url_invalid", EmbeddingException::new);
+        try {
+            String endpoint = config.baseUrl().trim().replaceAll("/+$", "") + "/embeddings";
+            HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
+                    endpoint, "embedding_base_url_invalid");
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", config.model());
-        body.put("input", batch);
-        body.put("encoding_format", "float");
-        if (config.sendDimensions()) {
-            body.put("dimensions", getDimensions());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", config.model());
+            body.put("input", batch);
+            body.put("encoding_format", "float");
+            if (config.sendDimensions()) {
+                body.put("dimensions", getDimensions());
+            }
+
+            double timeoutSec = Math.max(0.1, Math.min(300.0, config.timeoutSeconds()));
+            long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
+            if (budgetMs > 0L) {
+                totalTimeoutMs = Math.min(totalTimeoutMs, budgetMs);
+            }
+            long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
+
+            Request.Builder reqBuilder = new Request.Builder()
+                    .url(parsedUrl)
+                    .header("Content-Type", "application/json")
+                    .post(KnowledgeHttpSupport.jsonBody(
+                            body, "embedding_request_serialize_failed"));
+            KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
+
+            // 派生单批调用超时，复用底层连接池与调度器
+            String rawBody = KnowledgeHttpSupport.executeRequest(
+                    httpClient, reqBuilder.build(), connectTimeoutMs, totalTimeoutMs,
+                    "embedding", true);
+            return parseResponse(rawBody, batch.size());
+        } catch (KnowledgeHttpSupport.RemoteClientException e) {
+            if (e instanceof EmbeddingException ee) {
+                throw ee;
+            }
+            throw new EmbeddingException(e.getCode(), e.isRetryable());
         }
-
-        double timeoutSec = Math.max(0.1, Math.min(300.0, config.timeoutSeconds()));
-        long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
-        if (budgetMs > 0L) {
-            totalTimeoutMs = Math.min(totalTimeoutMs, budgetMs);
-        }
-        long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
-
-        Request.Builder reqBuilder = new Request.Builder()
-                .url(parsedUrl)
-                .header("Content-Type", "application/json")
-                .post(KnowledgeHttpSupport.jsonBody(
-                        body, "embedding_request_serialize_failed", EmbeddingException::new));
-        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
-
-        // 派生单批调用超时，复用底层连接池与调度器
-        String rawBody = KnowledgeHttpSupport.executeRequest(
-                httpClient, reqBuilder.build(), connectTimeoutMs, totalTimeoutMs,
-                "embedding", true, EmbeddingException::new);
-        return parseResponse(rawBody, batch.size());
     }
 
     private List<float[]> parseResponse(String rawBody, int expectedCount) {
@@ -167,7 +174,7 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
 
     private static JsonNode extractDataArray(String rawBody, int expectedCount) {
         JsonNode root = KnowledgeHttpSupport.readTree(
-                rawBody, "embedding_response_invalid_json", EmbeddingException::new);
+                rawBody, "embedding_response_invalid_json");
         if (root == null || !root.isObject()) {
             throw new EmbeddingException("embedding_response_invalid", false);
         }

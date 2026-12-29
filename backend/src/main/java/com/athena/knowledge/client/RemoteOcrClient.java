@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -108,11 +107,13 @@ public class RemoteOcrClient implements OcrEngine {
         KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
 
         long timeoutMs = Math.max(1000L, Math.round(config.timeoutSeconds() * 1000.0));
-        BiFunction<String, Boolean, RuntimeException> errorFactory = (code, retryable) -> new DomainException(
-                HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
-        String bodyText = KnowledgeHttpSupport.executeRequest(
-                httpClient, reqBuilder.build(), timeoutMs, timeoutMs, "knowledge_ocr", false, errorFactory);
-        return KnowledgeHttpSupport.readTree(bodyText, "knowledge_ocr_upstream_error", errorFactory);
+        try {
+            String bodyText = KnowledgeHttpSupport.executeRequest(
+                    httpClient, reqBuilder.build(), timeoutMs, timeoutMs, "knowledge_ocr", false);
+            return KnowledgeHttpSupport.readTree(bodyText, "knowledge_ocr_upstream_error");
+        } catch (KnowledgeHttpSupport.RemoteClientException e) {
+            throw new DomainException(HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
+        }
     }
 
     private static String extensionForMediaType(String mediaType) {

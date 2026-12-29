@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.function.BiFunction;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -49,22 +48,20 @@ public final class KnowledgeHttpSupport {
         return base.newBuilder().followRedirects(false).followSslRedirects(false).build();
     }
 
-    static HttpUrl parseEndpoint(String url, String invalidCode,
-            BiFunction<String, Boolean, RuntimeException> errorFactory) {
+    static HttpUrl parseEndpoint(String url, String invalidCode) {
         HttpUrl parsed = HttpUrl.parse(url);
         if (parsed == null) {
-            throw errorFactory.apply(invalidCode, false);
+            throw new RemoteClientException(invalidCode, false);
         }
         return parsed;
     }
 
-    static RequestBody jsonBody(Object payload, String serializeErrorCode,
-            BiFunction<String, Boolean, RuntimeException> errorFactory) {
+    static RequestBody jsonBody(Object payload, String serializeErrorCode) {
         try {
             byte[] bytes = JSON_MAPPER.writeValueAsString(payload).getBytes(StandardCharsets.UTF_8);
             return RequestBody.create(bytes, HttpClientConfig.JSON_MEDIA_TYPE);
         } catch (IOException e) {
-            throw errorFactory.apply(serializeErrorCode, false);
+            throw new RemoteClientException(serializeErrorCode, false);
         }
     }
 
@@ -80,10 +77,9 @@ public final class KnowledgeHttpSupport {
             long connectTimeoutMs,
             long readCallTimeoutMs,
             String errorPrefix,
-            boolean interruptedRetryable,
-            BiFunction<String, Boolean, RuntimeException> errorFactory) {
+            boolean interruptedRetryable) {
         if (Thread.currentThread().isInterrupted()) {
-            throw errorFactory.apply(errorPrefix + "_request_interrupted", interruptedRetryable);
+            throw new RemoteClientException(errorPrefix + "_request_interrupted", interruptedRetryable);
         }
         OkHttpClient callClient = baseClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(connectTimeoutMs))
@@ -105,12 +101,12 @@ public final class KnowledgeHttpSupport {
                     int status = closeable.code();
                     if (status == 429 || status >= 500) {
                         future.completeExceptionally(
-                                errorFactory.apply(errorPrefix + "_upstream_error", true));
+                                new RemoteClientException(errorPrefix + "_upstream_error", true));
                         return;
                     }
                     if (status < 200 || status >= 300) {
                         future.completeExceptionally(
-                                errorFactory.apply(errorPrefix + "_upstream_rejected", false));
+                                new RemoteClientException(errorPrefix + "_upstream_rejected", false));
                         return;
                     }
                     ResponseBody responseBody = closeable.body();
@@ -125,7 +121,7 @@ public final class KnowledgeHttpSupport {
         } catch (InterruptedException e) {
             call.cancel();
             Thread.currentThread().interrupt();
-            throw errorFactory.apply(errorPrefix + "_request_interrupted", interruptedRetryable);
+            throw new RemoteClientException(errorPrefix + "_request_interrupted", interruptedRetryable);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof RuntimeException runtime) {
@@ -133,23 +129,22 @@ public final class KnowledgeHttpSupport {
             }
             if (cause instanceof IOException) {
                 if (Thread.currentThread().isInterrupted()) {
-                    throw errorFactory.apply(errorPrefix + "_request_interrupted", interruptedRetryable);
+                    throw new RemoteClientException(errorPrefix + "_request_interrupted", interruptedRetryable);
                 }
-                throw errorFactory.apply(errorPrefix + "_upstream_unavailable", true);
+                throw new RemoteClientException(errorPrefix + "_upstream_unavailable", true);
             }
             if (cause instanceof Error error) {
                 throw error;
             }
-            throw errorFactory.apply(errorPrefix + "_upstream_unavailable", true);
+            throw new RemoteClientException(errorPrefix + "_upstream_unavailable", true);
         }
     }
 
-    static JsonNode readTree(String rawBody, String invalidJsonCode,
-            BiFunction<String, Boolean, RuntimeException> errorFactory) {
+    static JsonNode readTree(String rawBody, String invalidJsonCode) {
         try {
             return JSON_MAPPER.readTree(rawBody);
         } catch (IOException e) {
-            throw errorFactory.apply(invalidJsonCode, false);
+            throw new RemoteClientException(invalidJsonCode, false);
         }
     }
 }

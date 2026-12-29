@@ -23,10 +23,12 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -38,6 +40,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import javax.net.ssl.SSLContext;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import reactor.core.publisher.Mono;
 
 final class DefaultMcpClientConnector implements McpClientConnector {
@@ -45,17 +48,13 @@ final class DefaultMcpClientConnector implements McpClientConnector {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final JacksonMcpJsonMapper MCP_JSON_MAPPER = new JacksonMcpJsonMapper(JSON_MAPPER);
     private static final Duration CLOSE_TIMEOUT = Duration.ofMillis(500);
-
-    private static final List<McpTransportFactory> FINGERPRINT_FACTORIES = List.of(
-            new StreamableHttpFingerprintFactory(),
-            new StdioFingerprintFactory());
+    private static final Duration MAX_HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
     private final Set<String> allowedStdioBaseEnvNames;
     private final Map<String, String> stdioBaseEnvironment;
     private final SSLContext customSslContext;
     private final String globalIdentitySigningSecret;
     private final int maxResponseBytes;
-    private final List<McpTransportFactory> transportFactories;
 
     DefaultMcpClientConnector(
             Set<String> allowedStdioBaseEnvNames,
@@ -68,9 +67,6 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         this.customSslContext = customSslContext;
         this.globalIdentitySigningSecret = globalIdentitySigningSecret;
         this.maxResponseBytes = maxResponseBytes;
-        this.transportFactories = List.of(
-                new StreamableHttpTransportFactory(maxResponseBytes, customSslContext, globalIdentitySigningSecret),
-                new StdioTransportFactory(this::buildStdioEnvironment));
     }
 
     int getMaxResponseBytes() {
@@ -142,8 +138,7 @@ final class DefaultMcpClientConnector implements McpClientConnector {
             throw new IllegalStateException(e);
         }
         digestField(digest, "transport", config.transport().name());
-        McpTransportFactory factory = findFactory(FINGERPRINT_FACTORIES, config);
-        factory.digestConfig(digest, config);
+        digestConfig(digest, config);
         digestSecrets(digest, secrets != null ? secrets : Map.of());
         return HexFormat.of().formatHex(digest.digest());
     }
@@ -152,8 +147,7 @@ final class DefaultMcpClientConnector implements McpClientConnector {
             McpServerConfig config, Map<String, String> secrets, Duration timeout) {
         McpClientTransport transport = null;
         try {
-            McpTransportFactory factory = findFactory(transportFactories, config);
-            transport = factory.create(config, secrets, timeout);
+            transport = createTransport(config, secrets, timeout);
             McpAsyncClient client = McpClient.async(transport)
                     .requestTimeout(timeout)
                     .initializationTimeout(timeout)
@@ -170,14 +164,134 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
     }
 
-    private static McpTransportFactory findFactory(
-            List<McpTransportFactory> factories, McpServerConfig config) {
-        for (McpTransportFactory factory : factories) {
-            if (factory.supports(config)) {
-                return factory;
-            }
+    private static void digestConfig(MessageDigest digest, McpServerConfig config) {
+        switch (config) {
+            case StreamableHttpConfig httpConfig -> digestField(digest, "url", httpConfig.url());
+            case StdioConfig stdioConfig -> digestStdioConfig(digest, stdioConfig);
         }
-        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+    }
+
+    private McpClientTransport createTransport(
+            McpServerConfig config, Map<String, String> secrets, Duration timeout) {
+        if (config == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        }
+        return switch (config) {
+            case StreamableHttpConfig httpConfig -> createStreamableHttpTransport(httpConfig, secrets, timeout);
+            case StdioConfig stdioConfig -> createStdioTransport(stdioConfig, secrets);
+        };
+    }
+
+    private McpClientTransport createStreamableHttpTransport(
+            StreamableHttpConfig httpConfig, Map<String, String> secrets, Duration timeout) {
+        URI uri = URI.create(httpConfig.url());
+        String origin = uri.getScheme() + "://" + uri.getRawAuthority();
+        String endpoint = (uri.getRawPath() == null || uri.getRawPath().isEmpty())
+                ? "/"
+                : uri.getRawPath();
+        if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) {
+            endpoint = endpoint + "?" + uri.getRawQuery();
+        }
+        Duration connectTimeout = timeout.compareTo(MAX_HTTP_CONNECT_TIMEOUT) < 0
+                ? timeout
+                : MAX_HTTP_CONNECT_TIMEOUT;
+        HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(origin)
+                .endpoint(endpoint)
+                .jsonMapper(MCP_JSON_MAPPER)
+                .openConnectionOnStartup(false)
+                .resumableStreams(false)
+                .maxResponseSize(maxResponseBytes)
+                .connectTimeout(connectTimeout)
+                .customizeClient(
+                        b -> {
+                            // 强制禁用 HTTP/HTTPS 重定向，避免 3xx 跳转到内网/元数据端点绕过 SSRF 校验
+                            b.followRedirects(HttpClient.Redirect.NEVER);
+                            if (customSslContext != null) {
+                                b.sslContext(customSslContext);
+                            }
+                        });
+        String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
+        builder.addHttpRequestCustomizer(
+                (req, method, endpointUri, body, ctx) -> {
+                    secrets.forEach((k, v) -> {
+                        if (!McpIdentitySigner.isInternalSecretHeader(k)) {
+                            req.setHeader(k, v);
+                        }
+                    });
+                    applyClassicIdentityHeaders(req, method, endpointUri, signingSecret, ctx);
+                });
+        return builder.build();
+    }
+
+    private static void applyClassicIdentityHeaders(
+            HttpRequest.Builder req,
+            String method,
+            URI endpointUri,
+            @Nullable String signingSecret,
+            @Nullable McpTransportContext ctx) {
+        Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
+        String opId = (ctxOp instanceof String s && !s.isBlank())
+                ? s.trim()
+                : McpIdentitySigner.currentOperatorId();
+        if (opId != null && signingSecret != null) {
+            String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
+            McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
+                    signingSecret, opId, method, routePath, Instant.now());
+            req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
+            req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
+            req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
+        }
+        Object ctxIdem = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY) : null;
+        String idemKey = (ctxIdem instanceof String s && !s.isBlank())
+                ? s.trim()
+                : McpIdentitySigner.currentIdempotencyKey();
+        if (idemKey != null && !idemKey.isBlank()) {
+            req.setHeader(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
+        }
+    }
+
+    private McpClientTransport createStdioTransport(StdioConfig stdioConfig, Map<String, String> secrets) {
+        Map<String, String> stdioEnv = buildStdioEnvironment(secrets);
+        ServerParameters params = ServerParameters.builder(stdioConfig.command())
+                .args(stdioConfig.args() != null ? stdioConfig.args() : List.of())
+                .env(stdioEnv)
+                .build();
+        // ServerParameters 默认会注入 HOME/PATH/USER 等宿主环境变量，这里一并清空后仅保留白名单与密钥
+        params.getEnv().clear();
+        params.getEnv().putAll(stdioEnv);
+        String cwd = stdioConfig.cwd();
+        return new StdioClientTransport(params, MCP_JSON_MAPPER) {
+            private final Object outboundSendLock = new Object();
+
+            @Override
+            public Mono<Void> sendMessage(McpSchema.JSONRPCMessage message) {
+                // StdioClientTransport 底层 outboundSink 为 unicast Sinks.Many，并发 tryEmitNext 会返回
+                // FAIL_NON_SERIALIZED
+                synchronized (outboundSendLock) {
+                    return super.sendMessage(message);
+                }
+            }
+
+            @Override
+            public List<String> protocolVersions() {
+                return List.of(
+                        ProtocolVersions.MCP_2024_11_05,
+                        ProtocolVersions.MCP_2025_03_26,
+                        ProtocolVersions.MCP_2025_06_18,
+                        ProtocolVersions.MCP_2025_11_25);
+            }
+
+            @Override
+            protected ProcessBuilder getProcessBuilder() {
+                ProcessBuilder pb = super.getProcessBuilder();
+                pb.environment().clear();
+                pb.environment().putAll(stdioEnv);
+                if (cwd != null && !cwd.isBlank()) {
+                    pb.directory(new File(cwd));
+                }
+                return pb;
+            }
+        };
     }
 
     static Set<String> parseAllowedEnvNames(String rawNames) {
@@ -328,199 +442,6 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         digest.update((byte) (bytes.length >>> 8));
         digest.update((byte) bytes.length);
         digest.update(bytes);
-    }
-
-    private static final class StreamableHttpFingerprintFactory implements McpTransportFactory {
-        @Override
-        public boolean supports(McpServerConfig config) {
-            return config instanceof StreamableHttpConfig;
-        }
-
-        @Override
-        public McpClientTransport create(McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-            throw new UnsupportedOperationException("fingerprint only");
-        }
-
-        @Override
-        public void digestConfig(MessageDigest digest, McpServerConfig config) {
-            digestField(digest, "url", ((StreamableHttpConfig) config).url());
-        }
-    }
-
-    private static final class StdioFingerprintFactory implements McpTransportFactory {
-        @Override
-        public boolean supports(McpServerConfig config) {
-            return config instanceof StdioConfig;
-        }
-
-        @Override
-        public McpClientTransport create(McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-            throw new UnsupportedOperationException("fingerprint only");
-        }
-
-        @Override
-        public void digestConfig(MessageDigest digest, McpServerConfig config) {
-            digestStdioConfig(digest, (StdioConfig) config);
-        }
-    }
-
-    private static final class StreamableHttpTransportFactory implements McpTransportFactory {
-        private final int maxResponseBytes;
-        private final SSLContext customSslContext;
-        private final String globalIdentitySigningSecret;
-
-        StreamableHttpTransportFactory(
-                int maxResponseBytes, SSLContext customSslContext, String globalIdentitySigningSecret) {
-            this.maxResponseBytes = maxResponseBytes;
-            this.customSslContext = customSslContext;
-            this.globalIdentitySigningSecret = globalIdentitySigningSecret;
-        }
-
-        @Override
-        public boolean supports(McpServerConfig config) {
-            return config instanceof StreamableHttpConfig;
-        }
-
-        @Override
-        public McpClientTransport create(
-                McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-            StreamableHttpConfig httpConfig = (StreamableHttpConfig) config;
-            URI uri = URI.create(httpConfig.url());
-            String origin = uri.getScheme() + "://" + uri.getRawAuthority();
-            String endpoint = (uri.getRawPath() == null || uri.getRawPath().isEmpty())
-                    ? "/"
-                    : uri.getRawPath();
-            if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) {
-                endpoint = endpoint + "?" + uri.getRawQuery();
-            }
-            Duration connectTimeout = timeout.compareTo(Duration.ofSeconds(10)) < 0
-                    ? timeout
-                    : Duration.ofSeconds(10);
-            HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(origin)
-                    .endpoint(endpoint)
-                    .jsonMapper(MCP_JSON_MAPPER)
-                    .openConnectionOnStartup(false)
-                    .resumableStreams(false)
-                    .maxResponseSize(maxResponseBytes)
-                    .connectTimeout(connectTimeout)
-                    .customizeClient(
-                            b -> {
-                                // 强制禁用 HTTP/HTTPS 重定向，避免 3xx 跳转到内网/元数据端点绕过 SSRF 校验
-                                b.followRedirects(HttpClient.Redirect.NEVER);
-                                if (customSslContext != null) {
-                                    b.sslContext(customSslContext);
-                                }
-                            });
-            String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
-            builder.addHttpRequestCustomizer(
-                    (req, method, endpointUri, body, ctx) -> {
-                        secrets.forEach((k, v) -> {
-                            if (!McpIdentitySigner.isInternalSecretHeader(k)) {
-                                req.setHeader(k, v);
-                            }
-                        });
-                        applyClassicIdentityHeaders(req, method, endpointUri, signingSecret, ctx);
-                    });
-            return builder.build();
-        }
-
-        @Override
-        public void digestConfig(MessageDigest digest, McpServerConfig config) {
-            digestField(digest, "url", ((StreamableHttpConfig) config).url());
-        }
-
-        private static void applyClassicIdentityHeaders(
-                java.net.http.HttpRequest.Builder req,
-                String method,
-                URI endpointUri,
-                String signingSecret,
-                McpTransportContext ctx) {
-            Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
-            String opId = (ctxOp instanceof String s && !s.isBlank())
-                    ? s.trim()
-                    : McpIdentitySigner.currentOperatorId();
-            if (opId != null && signingSecret != null) {
-                String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
-                McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
-                        signingSecret, opId, method, routePath, java.time.Instant.now());
-                req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
-                req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
-                req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
-            }
-            Object ctxIdem = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY) : null;
-            String idemKey = (ctxIdem instanceof String s && !s.isBlank())
-                    ? s.trim()
-                    : McpIdentitySigner.currentIdempotencyKey();
-            if (idemKey != null && !idemKey.isBlank()) {
-                req.setHeader(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
-            }
-        }
-    }
-
-    private static final class StdioTransportFactory implements McpTransportFactory {
-        private final java.util.function.Function<Map<String, String>, Map<String, String>> envBuilder;
-
-        StdioTransportFactory(
-                java.util.function.Function<Map<String, String>, Map<String, String>> envBuilder) {
-            this.envBuilder = envBuilder;
-        }
-
-        @Override
-        public boolean supports(McpServerConfig config) {
-            return config instanceof StdioConfig;
-        }
-
-        @Override
-        public McpClientTransport create(
-                McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-            StdioConfig stdioConfig = (StdioConfig) config;
-            Map<String, String> stdioEnv = envBuilder.apply(secrets);
-            ServerParameters params = ServerParameters.builder(stdioConfig.command())
-                    .args(stdioConfig.args() != null ? stdioConfig.args() : List.of())
-                    .env(stdioEnv)
-                    .build();
-            // ServerParameters 默认会注入 HOME/PATH/USER 等宿主环境变量，这里一并清空后仅保留白名单与密钥
-            params.getEnv().clear();
-            params.getEnv().putAll(stdioEnv);
-            String cwd = stdioConfig.cwd();
-            return new StdioClientTransport(params, MCP_JSON_MAPPER) {
-                private final Object outboundSendLock = new Object();
-
-                @Override
-                public Mono<Void> sendMessage(McpSchema.JSONRPCMessage message) {
-                    // StdioClientTransport 底层 outboundSink 为 unicast Sinks.Many，并发 tryEmitNext 会返回
-                    // FAIL_NON_SERIALIZED
-                    synchronized (outboundSendLock) {
-                        return super.sendMessage(message);
-                    }
-                }
-
-                @Override
-                public List<String> protocolVersions() {
-                    return List.of(
-                            ProtocolVersions.MCP_2024_11_05,
-                            ProtocolVersions.MCP_2025_03_26,
-                            ProtocolVersions.MCP_2025_06_18,
-                            ProtocolVersions.MCP_2025_11_25);
-                }
-
-                @Override
-                protected ProcessBuilder getProcessBuilder() {
-                    ProcessBuilder pb = super.getProcessBuilder();
-                    pb.environment().clear();
-                    pb.environment().putAll(stdioEnv);
-                    if (cwd != null && !cwd.isBlank()) {
-                        pb.directory(new File(cwd));
-                    }
-                    return pb;
-                }
-            };
-        }
-
-        @Override
-        public void digestConfig(MessageDigest digest, McpServerConfig config) {
-            digestStdioConfig(digest, (StdioConfig) config);
-        }
     }
 
     private static final class ClassicClientAdapter implements McpClientAdapter {

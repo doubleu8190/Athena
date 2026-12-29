@@ -3,7 +3,6 @@ package com.athena.graph.nodes;
 import com.athena.graph.core.NodeAction;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.CelExpressionEngine;
-import com.athena.graph.declarative.DeclarativeGraphCompiler.DeclarativeNodeActionFactory;
 import com.athena.graph.declarative.DeclarativeNodeHandlerProvider;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import java.util.LinkedHashMap;
@@ -13,7 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
-public class DeclarativeNodeActionRegistry implements DeclarativeNodeActionFactory {
+public class DeclarativeNodeActionRegistry {
 
     private final Map<String, DeclarativeNodeHandlerProvider> providers;
 
@@ -30,7 +29,6 @@ public class DeclarativeNodeActionRegistry implements DeclarativeNodeActionFacto
         this.providers = Map.copyOf(map);
     }
 
-    @Override
     public NodeAction create(NodeSpec spec, CelExpressionEngine celEngine) {
         DeclarativeNodeHandlerProvider provider = providers.get(spec.type());
         if (provider != null) {

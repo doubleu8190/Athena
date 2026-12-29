@@ -63,10 +63,7 @@ public class QdrantGraphStoreVectorIndex implements GraphStoreVectorIndex {
                 embeddingProperties.dimensions(),
                 qdrantProperties.timeoutSeconds(),
                 http,
-                REST_LOG_PREFIX,
-                (code, cause) -> cause == null
-                        ? new QdrantRestSupport.QdrantRestException(code)
-                        : new QdrantRestSupport.QdrantRestException(code, cause));
+                REST_LOG_PREFIX);
         this.embeddingPort = embeddingPort;
         this.tokenizer = tokenizer;
     }

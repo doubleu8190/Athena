@@ -24,7 +24,7 @@ import com.athena.graph.runtime.PregelRunner;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.runtime.StreamMode;
-import com.athena.run.scheduler.GraphRunRuntimeFactory.ResolvedExecution;
+import com.athena.run.graph.AthenaGraphRunRuntimeFactory;
 import com.athena.common.store.GraphStore;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -54,7 +54,7 @@ public class GraphRunScheduler {
     private final GraphExecutionControlRegistry controlRegistry;
     private final GraphStore graphStore;
     private final GraphArtifactStore artifactStore;
-    private final GraphRunRuntimeFactory runtimeFactory;
+    private final AthenaGraphRunRuntimeFactory runtimeFactory;
     private final GraphWorkerProperties props;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
@@ -71,7 +71,7 @@ public class GraphRunScheduler {
             GraphWorkerProperties properties,
             GraphStore graphStore,
             GraphArtifactStore artifactStore,
-            GraphRunRuntimeFactory runtimeFactory) {
+            AthenaGraphRunRuntimeFactory runtimeFactory) {
         this.graphRunMapper = graphRunMapper;
         this.checkpointer = checkpointer;
         this.pregelRunner = pregelRunner;

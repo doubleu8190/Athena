@@ -28,6 +28,7 @@ import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.graph.declarative.GraphSpecModels.PolicySpec;
 import com.athena.graph.dsl.StateGraphCompiler;
+import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.nodes.SubgraphNodeExecutor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.ArrayList;
@@ -41,19 +42,15 @@ import java.util.Set;
 
 public class DeclarativeGraphCompiler {
 
-    public interface DeclarativeNodeActionFactory {
-        NodeAction create(NodeSpec spec, CelExpressionEngine celEngine);
-    }
-
     private final CelExpressionEngine celEngine;
-    private final DeclarativeNodeActionFactory actionFactory;
+    private final DeclarativeNodeActionRegistry actionRegistry;
     private final DeclarativeGraphValidator validator;
 
     public DeclarativeGraphCompiler(
             CelExpressionEngine celEngine,
-            DeclarativeNodeActionFactory actionFactory) {
+            DeclarativeNodeActionRegistry actionRegistry) {
         this.celEngine = celEngine;
-        this.actionFactory = actionFactory;
+        this.actionRegistry = actionRegistry;
         this.validator = new DeclarativeGraphValidator(celEngine);
     }
 
@@ -262,7 +259,7 @@ public class DeclarativeGraphCompiler {
             fanOutDelegateMap.put(nodeSpec.id(), subNodeId);
             return;
         }
-        NodeAction action = actionFactory.create(nodeSpec, celEngine);
+        NodeAction action = actionRegistry.create(nodeSpec, celEngine);
         nodes.put(nodeSpec.id(), new ActionNodeDefinition(nodeSpec.id(), action, triggers, nodePolicy));
     }
 

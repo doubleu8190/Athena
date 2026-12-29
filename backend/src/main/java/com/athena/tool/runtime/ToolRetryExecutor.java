@@ -20,13 +20,7 @@ public class ToolRetryExecutor {
         ToolExecutionResult invoke(Duration remainingTimeout) throws Exception;
     }
 
-    @FunctionalInterface
-    interface Sleeper {
-        void sleep(long millis) throws InterruptedException;
-    }
-
     private volatile ToolRetryPolicy retryPolicy;
-    private volatile Sleeper sleeper = Thread::sleep;
     private volatile LongSupplier nanoTimeSource = System::nanoTime;
 
     @Autowired
@@ -40,10 +34,6 @@ public class ToolRetryExecutor {
 
     void setRetryPolicyForTest(ToolRetryPolicy retryPolicy) {
         this.retryPolicy = retryPolicy != null ? retryPolicy : ToolRetryPolicy.defaults();
-    }
-
-    void setSleeperForTest(Sleeper sleeper) {
-        this.sleeper = sleeper != null ? sleeper : Thread::sleep;
     }
 
     void setNanoTimeSourceForTest(LongSupplier nanoTimeSource) {
@@ -213,7 +203,7 @@ public class ToolRetryExecutor {
             return true;
         }
         try {
-            sleeper.sleep(millis);
+            Thread.sleep(millis);
             return true;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();

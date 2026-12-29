@@ -13,7 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.lang.Nullable;
 
 final class ApprovalEscalationHandler {
 
@@ -26,22 +25,19 @@ final class ApprovalEscalationHandler {
     private final InterruptTicketActionMapper actionMapper;
     private final InterruptRoutingResolver routingResolver;
     private final ApprovalProperties properties;
-    private final ActionRecorder actionRecorder;
-    private final ResolutionResumer resolutionResumer;
+    private final ApprovalTicketService ticketService;
 
     ApprovalEscalationHandler(
             InterruptTicketMapper ticketMapper,
             InterruptTicketActionMapper actionMapper,
             InterruptRoutingResolver routingResolver,
             ApprovalProperties properties,
-            ActionRecorder actionRecorder,
-            ResolutionResumer resolutionResumer) {
+            ApprovalTicketService ticketService) {
         this.ticketMapper = ticketMapper;
         this.actionMapper = actionMapper;
         this.routingResolver = routingResolver;
         this.properties = properties == null ? ApprovalProperties.defaults() : properties;
-        this.actionRecorder = actionRecorder;
-        this.resolutionResumer = resolutionResumer;
+        this.ticketService = ticketService;
     }
 
     void processExpired(InterruptTicketEntity ticket, Instant now) {
@@ -111,7 +107,7 @@ final class ApprovalEscalationHandler {
                 now.plusSeconds(extendSeconds),
                 "已超时升级：" + escalated.summaryForInitiator(),
                 now);
-        actionRecorder.record(new ActionRecordCommand(
+        ticketService.insertAction(new ApprovalTicketService.TicketActionInput(
                 ticket.getId(), ticket.getInitiatorId(), ACTION_ESCALATE, null, null, "审批超时自动升级", now));
     }
 
@@ -123,7 +119,7 @@ final class ApprovalEscalationHandler {
         decision.put("resolved_at", resolution.now().toString());
         ticketMapper.resolveTicket(
                 ticket.getId(), resolution.targetStatus().value(), null, decision, resolution.now());
-        actionRecorder.record(new ActionRecordCommand(
+        ticketService.insertAction(new ApprovalTicketService.TicketActionInput(
                 ticket.getId(),
                 ticket.getInitiatorId(),
                 resolution.actionType(),
@@ -131,7 +127,7 @@ final class ApprovalEscalationHandler {
                 null,
                 resolution.actionComment(),
                 resolution.now()));
-        resolutionResumer.resume(ticket, resolution.targetStatus(), null, resolution.now());
+        ticketService.maybeResumeRunAfterResolution(ticket, resolution.targetStatus(), null, resolution.now());
     }
 
     private long countEscalationActions(String ticketId) {
@@ -144,16 +140,6 @@ final class ApprovalEscalationHandler {
                 .count();
     }
 
-    record ActionRecordCommand(
-            String ticketId,
-            String actorId,
-            String actionType,
-            @Nullable Map<String, Object> editedPayload,
-            @Nullable String targetActorId,
-            @Nullable String comment,
-            Instant createdAt) {
-    }
-
     private record TimeoutResolution(
             InterruptTicketEntity ticket,
             InterruptTicketStatus targetStatus,
@@ -161,19 +147,5 @@ final class ApprovalEscalationHandler {
             String reason,
             String actionComment,
             Instant now) {
-    }
-
-    @FunctionalInterface
-    interface ActionRecorder {
-        void record(ActionRecordCommand command);
-    }
-
-    @FunctionalInterface
-    interface ResolutionResumer {
-        void resume(
-                InterruptTicketEntity resolvedTicket,
-                InterruptTicketStatus finalStatus,
-                @Nullable String resolvedBy,
-                Instant now);
     }
 }

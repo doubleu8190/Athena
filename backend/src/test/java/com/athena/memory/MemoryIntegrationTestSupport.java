@@ -1,5 +1,6 @@
 package com.athena.memory;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.common.TextEmbeddingPort;
@@ -148,17 +149,7 @@ public final class MemoryIntegrationTestSupport {
         }
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext pg) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface QdrantTestAction {
-        void run(QdrantContext qdrant) throws Exception;
-    }
-
-    public static void withIsolatedPostgres(String prefix, PgTestAction action) throws Exception {
+public static void withIsolatedPostgres(String prefix, ThrowingConsumer<PgContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -224,14 +215,14 @@ public final class MemoryIntegrationTestSupport {
                             sqlSession.getMapper(UserWorkProfileMapper.class),
                             sqlSession.getMapper(UserMapper.class),
                             sqlSession.getMapper(ProjectMapper.class));
-            action.run(ctx);
+            action.accept(ctx);
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
     }
 
     public static void withIsolatedQdrant(
-            String prefix, int dimensions, QdrantTestAction action) throws Exception {
+            String prefix, int dimensions, ThrowingConsumer<QdrantContext> action) throws Exception {
         QdrantProperties baseQdrant = loadYamlProperties("athena.qdrant", QdrantProperties.class, QdrantProperties.defaults());
         EmbeddingProperties embeddingProps = TestProperties.embedding(
                 loadYamlProperties("athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults()))
@@ -258,7 +249,7 @@ public final class MemoryIntegrationTestSupport {
             MemoryQdrantClient qdrantClient = new MemoryQdrantClient(qdrantProps, embeddingProps, http);
             qdrantClient.initialize();
             try {
-                action.run(new QdrantContext(qdrantProps, http, qdrantClient, baseUrl, collection));
+                action.accept(new QdrantContext(qdrantProps, http, qdrantClient, baseUrl, collection));
             } finally {
                 deleteQdrantCollectionQuietly(
                         http, baseUrl, collection, qdrantProps.apiKey());

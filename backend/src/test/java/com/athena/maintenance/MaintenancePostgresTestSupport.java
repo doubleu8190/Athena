@@ -1,5 +1,6 @@
 package com.athena.maintenance;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.TestProperties;
@@ -72,22 +73,7 @@ public final class MaintenancePostgresTestSupport {
             String collectionName) {
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface MinioTestAction {
-        void run(ObjectStorageService storage) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface QdrantTestAction {
-        void run(QdrantContext qdrant) throws Exception;
-    }
-
-    public static void withIsolatedSchema(String prefix, PgTestAction action) throws Exception {
+public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -140,13 +126,13 @@ public final class MaintenancePostgresTestSupport {
                     tx,
                     sqlSession.getMapper(DatabaseMaintenanceMapper.class),
                     sqlSession.getMapper(UserMemoryMapper.class));
-            action.run(ctx);
+            action.accept(ctx);
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
     }
 
-    public static void withRealMinio(MinioTestAction action) throws Exception {
+    public static void withRealMinio(ThrowingConsumer<ObjectStorageService> action) throws Exception {
         StorageProperties storageProps = loadYamlProperties("athena.storage", StorageProperties.class, StorageProperties.defaults());
         String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
@@ -187,14 +173,14 @@ public final class MaintenancePostgresTestSupport {
                 Assumptions.assumeTrue(false, "MinIO unavailable: " + e.getMessage());
                 return;
             }
-            action.run(new ObjectStorageService(storageProps));
+            action.accept(new ObjectStorageService(storageProps));
         } finally {
             probeHttp.dispatcher().executorService().shutdown();
             probeHttp.connectionPool().evictAll();
         }
     }
 
-    public static void withIsolatedQdrantCollection(String prefix, QdrantTestAction action)
+    public static void withIsolatedQdrantCollection(String prefix, ThrowingConsumer<QdrantContext> action)
             throws Exception {
         QdrantProperties baseQdrant = loadYamlProperties("athena.qdrant", QdrantProperties.class, QdrantProperties.defaults());
         EmbeddingProperties embeddingProps = loadYamlProperties("athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults());
@@ -224,7 +210,7 @@ public final class MaintenancePostgresTestSupport {
                             new RemoteEmbeddingClient(embeddingProps, http),
                             new ChineseTokenizer());
             try {
-                action.run(new QdrantContext(qdrantClient, memoryIndexService, collection));
+                action.accept(new QdrantContext(qdrantClient, memoryIndexService, collection));
             } finally {
                 memoryIndexService.shutdown();
                 deleteQdrantCollectionQuietly(http, baseUrl, collection, qdrantProps.apiKey());

@@ -1,5 +1,6 @@
 package com.athena.memory.service;
 
+import com.athena.common.ThrowingBiConsumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -182,12 +183,8 @@ class MemoryGraphStorePgIntegrationTest {
         }
     }
 
-    @FunctionalInterface
-    private interface SchemaAction {
-        void run(JdbcTemplate jdbc, SqlSessionTemplate sqlSession) throws Exception;
-    }
-
-    private static void withIsolatedSchema(String prefix, SchemaAction action) throws Exception {
+    private static void withIsolatedSchema(
+            String prefix, ThrowingBiConsumer<JdbcTemplate, SqlSessionTemplate> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -217,7 +214,7 @@ class MemoryGraphStorePgIntegrationTest {
                     .load()
                     .migrate();
             SqlSessionTemplate sqlSession = createSqlSession(ds);
-            action.run(new JdbcTemplate(ds), sqlSession);
+            action.accept(new JdbcTemplate(ds), sqlSession);
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }

@@ -1,6 +1,7 @@
 package com.athena.file;
 
 
+import com.athena.common.ThrowingConsumer;
 import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -107,12 +108,7 @@ public final class SessionFileIntegrationTestSupport {
                 }
         }
 
-        @FunctionalInterface
-        public interface PgMinioFileAction {
-                void run(PgMinioFileContext ctx) throws Exception;
-        }
-
-        @Configuration
+    @Configuration
         @EnableTransactionManagement(proxyTargetClass = true)
         static class FileTestSpringConfig {
 
@@ -143,7 +139,7 @@ public final class SessionFileIntegrationTestSupport {
                 }
         }
 
-        public static void withIsolatedPgAndMinio(String prefix, PgMinioFileAction action)
+        public static void withIsolatedPgAndMinio(String prefix, ThrowingConsumer<PgMinioFileContext> action)
                         throws Exception {
                 YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
                 yaml.setResources(new ClassPathResource("application.yml"));
@@ -226,7 +222,7 @@ public final class SessionFileIntegrationTestSupport {
                                                 appCtx.getBean(TransactionTemplate.class),
                                                 appCtx.getBean(SessionFileService.class),
                                                 extraKeys);
-                                action.run(ctx);
+                                action.accept(ctx);
                         }
                 } finally {
                         cleanupStoredObjects(jdbc, objectStorageService, extraKeys);

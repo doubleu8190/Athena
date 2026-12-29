@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,13 +49,13 @@ public class ApprovalTicketService {
 
     private static final String APPROVAL_MODE_ALL = "ALL";
 
-    private record TicketActionInput(
+    record TicketActionInput(
             String ticketId,
             String actorId,
             String actionType,
-            Map<String, Object> editedPayload,
-            String targetActorId,
-            String comment,
+            @Nullable Map<String, Object> editedPayload,
+            @Nullable String targetActorId,
+            @Nullable String comment,
             Instant createdAt) {
     }
 
@@ -138,15 +139,7 @@ public class ApprovalTicketService {
                 actionMapper,
                 routingResolver,
                 approvalProperties,
-                cmd -> insertAction(new TicketActionInput(
-                        cmd.ticketId(),
-                        cmd.actorId(),
-                        cmd.actionType(),
-                        cmd.editedPayload(),
-                        cmd.targetActorId(),
-                        cmd.comment(),
-                        cmd.createdAt())),
-                this::maybeResumeRunAfterResolution);
+                this);
     }
 
     public ApprovalInboxResponse listInbox(
@@ -354,10 +347,10 @@ public class ApprovalTicketService {
         return maybeResumeRunAfterResolution(ticket, InterruptTicketStatus.REJECTED, actorId, now);
     }
 
-    private ApprovalDecisionResponse maybeResumeRunAfterResolution(
+    ApprovalDecisionResponse maybeResumeRunAfterResolution(
             InterruptTicketEntity resolvedTicket,
             InterruptTicketStatus finalStatus,
-            String resolvedBy,
+            @Nullable String resolvedBy,
             Instant now) {
         List<InterruptTicketEntity> remaining = ticketMapper.selectPendingByRunIdForUpdate(resolvedTicket.getRunId());
         int remainingCount = remaining == null ? 0 : remaining.size();
@@ -487,7 +480,7 @@ public class ApprovalTicketService {
         }
     }
 
-    private void insertAction(TicketActionInput input) {
+    void insertAction(TicketActionInput input) {
         InterruptTicketActionEntity action = new InterruptTicketActionEntity();
         action.setId(Ids.newId(ACTION_ID_PREFIX));
         action.setTicketId(input.ticketId());

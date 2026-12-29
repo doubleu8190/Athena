@@ -5,7 +5,6 @@ import org.springframework.lang.Nullable;
 /**
  * 工具资源访问鉴权端口，用于校验发起人是否有权访问工具调用所涉及的目标资源。
  */
-@FunctionalInterface
 public interface ResourceAccessPort {
 
     /**

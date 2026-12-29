@@ -21,7 +21,9 @@ import com.athena.tool.pipeline.ToolEffectLedgerSupport;
 import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolExecutionPort;
 import com.athena.tool.pipeline.ToolInvocation;
+import com.athena.tool.pipeline.ToolInvocationResolver;
 import com.athena.tool.pipeline.ToolInvocationResult;
+import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
 import com.athena.tool.runtime.McpIdentityArgumentBinder.BindResult;
 import com.athena.tool.runtime.ToolArgumentsValidator;
@@ -38,13 +40,16 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Component;
 
 /**
  * 图运行时工具执行流水线与初始调用对象装配工厂，负责将运行视图、身份绑定、参数校验、
  * 产物存储与工具执行桥接器适配为 {@link ToolExecutionPipeline}。
  */
-public final class AthenaToolPipelineFactory {
+@Component
+public class AthenaToolPipelineFactory {
 
     private static final String TOOL_SANDBOX_EXECUTE = "sandbox_execute";
     private static final String ARG_SCRIPT = "script";
@@ -65,18 +70,19 @@ public final class AthenaToolPipelineFactory {
     private final ApprovalConditionEvaluator conditionEvaluator = new CelApprovalConditionEvaluator();
 
     /**
-     * 构造工具执行流水线工厂实例。
+     * 构造工具执行流水线工厂实例，由 Spring 容器注入必需协作者（内部方法对字段保留空保护）。
      *
-     * @param toolBridge         工具执行桥接器；可为 {@code null}
-     * @param identityBinder     MCP 身份参数绑定器；可为 {@code null}
-     * @param argumentsValidator 工具参数 Schema 校验器；可为 {@code null}
-     * @param artifactStore      图产物存储；可为 {@code null}
+     * @param toolBridge         工具执行桥接器
+     * @param identityBinder     MCP 身份参数绑定器
+     * @param argumentsValidator 工具参数 Schema 校验器
+     * @param artifactStore      图产物存储
      */
+    @Autowired
     public AthenaToolPipelineFactory(
-            @Nullable ToolExecutionBridge toolBridge,
-            @Nullable McpIdentityArgumentBinder identityBinder,
-            @Nullable ToolArgumentsValidator argumentsValidator,
-            @Nullable GraphArtifactStore artifactStore) {
+            ToolExecutionBridge toolBridge,
+            McpIdentityArgumentBinder identityBinder,
+            ToolArgumentsValidator argumentsValidator,
+            GraphArtifactStore artifactStore) {
         this.toolBridge = toolBridge;
         this.identityBinder = identityBinder;
         this.argumentsValidator = argumentsValidator;
@@ -99,13 +105,11 @@ public final class AthenaToolPipelineFactory {
             @Nullable ResourceAccessPort resourceAccessPort,
             @Nullable Set<String> lockedFields,
             @Nullable ToolEffectLedgerSupport effectLedger) {
-        IdentityBindingPort identityPort = invocation -> bindIdentity(runView, invocation, lockedFields);
-        SchemaValidationPort schemaPort = this::validateSchema;
-        ToolExecutionPort terminalPort = invocation -> executeViaBridge(runView, options, invocation);
-        return ToolExecutionPipeline.builder(terminalPort)
+        AthenaToolPipelineAdapter adapter = new AthenaToolPipelineAdapter(runView, options, lockedFields);
+        return ToolExecutionPipeline.builder(adapter)
                 .resourceAccessPort(resourceAccessPort)
-                .identityBindingPort(identityPort)
-                .schemaValidationPort(schemaPort)
+                .identityBindingPort(adapter)
+                .schemaValidationPort(adapter)
                 .circuitBreaker(new ToolCircuitBreaker(
                         CIRCUIT_BREAKER_SAME_ARGS_LIMIT, CIRCUIT_BREAKER_SAME_TOOL_LIMIT))
                 .artifactOffloader(new ToolArtifactOffloader(
@@ -113,6 +117,18 @@ public final class AthenaToolPipelineFactory {
                 .conditionEvaluator(conditionEvaluator)
                 .effectLedger(effectLedger)
                 .build();
+    }
+
+    /**
+     * 创建绑定指定运行视图与工具选项的工具调用解析器。
+     *
+     * @param runView 当前工具运行视图；可为 {@code null}
+     * @param options 工具运行选项；可为 {@code null}
+     * @return 工具调用解析器实例
+     */
+    public ToolInvocationResolver createInvocationResolver(
+            @Nullable ToolRunView runView, @Nullable ToolOptions options) {
+        return new ScopedToolInvocationResolver(runView, options);
     }
 
     /**
@@ -307,5 +323,61 @@ public final class AthenaToolPipelineFactory {
             int seq,
             CapabilityPolicy effectivePolicy,
             NodeContext context) {
+    }
+
+    private final class AthenaToolPipelineAdapter
+            implements IdentityBindingPort, SchemaValidationPort, ToolExecutionPort {
+
+        private final @Nullable ToolRunView runView;
+        private final @Nullable ToolOptions options;
+        private final @Nullable Set<String> lockedFields;
+
+        private AthenaToolPipelineAdapter(
+                @Nullable ToolRunView runView,
+                @Nullable ToolOptions options,
+                @Nullable Set<String> lockedFields) {
+            this.runView = runView;
+            this.options = options;
+            this.lockedFields = lockedFields;
+        }
+
+        @Override
+        public BoundArguments bind(ToolInvocation invocation) {
+            return bindIdentity(runView, invocation, lockedFields);
+        }
+
+        @Override
+        public @Nullable String validate(
+                Map<String, Object> arguments, @Nullable Map<String, Object> schema) {
+            return validateSchema(arguments, schema);
+        }
+
+        @Override
+        public ToolInvocationResult execute(ToolInvocation invocation) {
+            return executeViaBridge(runView, options, invocation);
+        }
+    }
+
+    private final class ScopedToolInvocationResolver implements ToolInvocationResolver {
+
+        private final @Nullable ToolRunView runView;
+        private final @Nullable ToolOptions options;
+
+        private ScopedToolInvocationResolver(
+                @Nullable ToolRunView runView, @Nullable ToolOptions options) {
+            this.runView = runView;
+            this.options = options;
+        }
+
+        @Override
+        public ToolInvocation resolve(ToolNodeRuntime.ToolCallInput input, NodeContext context) {
+            return buildInvocation(new InvocationRequest(
+                    runView,
+                    options,
+                    new LlmToolCall(input.callId(), input.toolName(), input.argumentsJson()),
+                    input.seq(),
+                    context.effectivePolicy(),
+                    context));
+        }
     }
 }

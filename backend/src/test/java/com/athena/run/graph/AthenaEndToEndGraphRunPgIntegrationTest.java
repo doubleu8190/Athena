@@ -1,5 +1,6 @@
 package com.athena.run.graph;
 
+import com.athena.common.ThrowingTriConsumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -436,21 +437,13 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 return "SUB";
             }
         };
-        LlmTurnPortFactory llmTurnPortFactory = new LlmTurnPortFactory(stubLlm);
-        SubagentGraphResolverFactory subagentResolverFactory = new SubagentGraphResolverFactory(
-                null,
-                stubProfileService,
-                stubBridge,
-                stubContextLoader,
-                stubLlm,
-                llmTurnPortFactory,
-                RunWorkerProperties.defaults());
+        AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
+                stubBridge, null, null, artifactStore);
         AthenaGraphRunRuntimeFactory runtimeFactory = new AthenaGraphRunRuntimeFactory(
                 stubProfileService,
                 stubLlm,
                 stubBridge,
-                null,
-                null,
+                pipelineFactory,
                 artifactStore,
                 ledgerMapper,
                 stubContextLoader,
@@ -460,12 +453,8 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 null,
                 null,
                 null,
-                graphStore,
                 null,
                 null,
-                null,
-                llmTurnPortFactory,
-                subagentResolverFactory,
                 sqlSession.getMapper(com.athena.graph.checkpoint.mapper.GraphVersionMapper.class),
                 sqlSession.getMapper(com.athena.graph.checkpoint.mapper.GraphDefinitionMapper.class));
         GraphRunScheduler scheduler = new GraphRunScheduler(
@@ -600,12 +589,10 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 sessionId, userId, now, now);
     }
 
-    @FunctionalInterface
-    private interface SchemaAction {
-        void run(JdbcTemplate jdbc, TransactionTemplate tx, SqlSessionTemplate sqlSession) throws Exception;
-    }
-
-    private static void withIsolatedSchema(String prefix, SchemaAction action) throws Exception {
+    private static void withIsolatedSchema(
+            String prefix,
+            ThrowingTriConsumer<JdbcTemplate, TransactionTemplate, SqlSessionTemplate> action)
+            throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -635,7 +622,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                     .load()
                     .migrate();
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
-            action.run(new JdbcTemplate(ds), tx, createSqlSession(ds));
+            action.accept(new JdbcTemplate(ds), tx, createSqlSession(ds));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }

@@ -1,5 +1,6 @@
 package com.athena.graph;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.common.Ids;
@@ -84,12 +85,7 @@ public final class GraphPostgresTestSupport {
     private GraphPostgresTestSupport() {
     }
 
-    @FunctionalInterface
-    public interface GraphContextAction {
-        void run(GraphTestContext ctx) throws Exception;
-    }
-
-    public record GraphTestContext(
+public record GraphTestContext(
             JdbcTemplate jdbc,
             TransactionTemplate tx,
             StateCodecRegistry codecRegistry,
@@ -220,13 +216,13 @@ public final class GraphPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, GraphContextAction action)
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<GraphTestContext> action)
             throws Exception {
         withIsolatedSchema(prefix, GraphWorkerProperties.defaults(), action);
     }
 
     public static void withIsolatedSchema(
-            String prefix, GraphWorkerProperties workerProps, GraphContextAction action)
+            String prefix, GraphWorkerProperties workerProps, ThrowingConsumer<GraphTestContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -324,7 +320,7 @@ public final class GraphPostgresTestSupport {
                             graphStore,
                             artifactStore, null);
 
-            action.run(
+            action.accept(
                     new GraphTestContext(
                             jdbc,
                             tx,

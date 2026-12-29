@@ -1,5 +1,6 @@
 package com.athena.knowledge;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
@@ -423,11 +424,6 @@ public final class KnowledgeIntegrationTestSupport {
         }
     }
 
-    @FunctionalInterface
-    public interface KnowledgeAction {
-        void run(KnowledgeContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class KnowledgeSpringConfig {
@@ -573,7 +569,7 @@ public final class KnowledgeIntegrationTestSupport {
         }
     }
 
-    public static void withIsolatedPg(String prefix, KnowledgeAction action) throws Exception {
+    public static void withIsolatedPg(String prefix, ThrowingConsumer<KnowledgeContext> action) throws Exception {
         withIsolatedEnvironment(prefix, false, false, false, null, action);
     }
 
@@ -581,7 +577,7 @@ public final class KnowledgeIntegrationTestSupport {
             String prefix,
             boolean enableRerank,
             Consumer<KnowledgePropsHolder> customizer,
-            KnowledgeAction action)
+            ThrowingConsumer<KnowledgeContext> action)
             throws Exception {
         withIsolatedEnvironment(prefix, false, true, enableRerank, customizer, action);
     }
@@ -590,7 +586,7 @@ public final class KnowledgeIntegrationTestSupport {
             String prefix,
             boolean enableRerank,
             Consumer<KnowledgePropsHolder> customizer,
-            KnowledgeAction action)
+            ThrowingConsumer<KnowledgeContext> action)
             throws Exception {
         withIsolatedEnvironment(prefix, true, true, enableRerank, customizer, action);
     }
@@ -601,7 +597,7 @@ public final class KnowledgeIntegrationTestSupport {
             boolean requireQdrant,
             boolean enableRerank,
             Consumer<KnowledgePropsHolder> customizer,
-            KnowledgeAction action)
+            ThrowingConsumer<KnowledgeContext> action)
             throws Exception {
         DbConnectionInfo db = loadDbConnectionInfo();
         if (!ensurePostgresReachable(db.url(), db.user(), db.password())) {
@@ -783,7 +779,7 @@ public final class KnowledgeIntegrationTestSupport {
                                 workerScheduler,
                                 mockMvc);
                 try {
-                    action.run(ctx);
+                    action.accept(ctx);
                 } finally {
                     workerScheduler.stop();
                 }

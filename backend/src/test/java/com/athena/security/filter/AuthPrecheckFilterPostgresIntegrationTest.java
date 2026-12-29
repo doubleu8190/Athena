@@ -1,5 +1,6 @@
 package com.athena.security.filter;
 
+import com.athena.common.ThrowingConsumer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -386,12 +387,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
             AuthController authController,
             AuthPrecheckFilter authPrecheckFilter) {}
 
-    @FunctionalInterface
-    private interface PgAuthAction {
-        void run(PgAuthContext ctx) throws Exception;
-    }
-
-    private static void withIsolatedSchema(String prefix, PgAuthAction action) throws Exception {
+    private static void withIsolatedSchema(String prefix, ThrowingConsumer<PgAuthContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -479,7 +475,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                                 appCtx.getBean(Argon2PasswordHasher.class),
                                 appCtx.getBean(AuthController.class),
                                 appCtx.getBean(AuthPrecheckFilter.class));
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

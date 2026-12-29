@@ -1,5 +1,7 @@
 package com.athena.sandbox;
 
+import com.athena.common.ThrowingConsumer;
+import com.athena.common.ThrowingTriConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.TestProperties;
@@ -88,12 +90,7 @@ public final class SandboxIntegrationTestSupport {
             SessionFileService sessionFileService,
             SandboxToolExecutor sandboxToolExecutor) {}
 
-    @FunctionalInterface
-    public interface PgMinioAction {
-        void run(PgMinioSandboxContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
+@FunctionalInterface
     public interface GatewayResponder {
         void handle(HttpExchange exchange, String requestBody) throws IOException;
     }
@@ -121,15 +118,6 @@ public final class SandboxIntegrationTestSupport {
         public void close() {
             server.stop(0);
         }
-    }
-
-    @FunctionalInterface
-    public interface PgMinioGatewayAction {
-        void run(
-                PgMinioSandboxContext ctx,
-                SandboxGatewayStub gateway,
-                SandboxToolExecutor executor)
-                throws Exception;
     }
 
     @Configuration
@@ -179,7 +167,7 @@ public final class SandboxIntegrationTestSupport {
     public static void withIsolatedPgAndMinio(
             String prefix,
             Consumer<TestProperties.SandboxBuilder> sandboxCustomizer,
-            PgMinioAction action)
+            ThrowingConsumer<PgMinioSandboxContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -268,7 +256,7 @@ public final class SandboxIntegrationTestSupport {
                                 appCtx.getBean(SessionFileMapper.class),
                                 appCtx.getBean(SessionFileService.class),
                                 appCtx.getBean(SandboxToolExecutor.class));
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
@@ -278,7 +266,7 @@ public final class SandboxIntegrationTestSupport {
     public static void withIsolatedPgMinioAndGateway(
             String prefix,
             Consumer<TestProperties.SandboxBuilder> sandboxCustomizer,
-            PgMinioGatewayAction action)
+            ThrowingTriConsumer<PgMinioSandboxContext, SandboxGatewayStub, SandboxToolExecutor> action)
             throws Exception {
         withIsolatedPgAndMinio(
                 prefix,
@@ -308,7 +296,7 @@ public final class SandboxIntegrationTestSupport {
                                         new com.athena.file.service.DefaultSandboxFilePort(
                                                 ctx.sessionFileMapper(), ctx.sessionFileService()),
                                         updatedCtx.objectStorageService());
-                        action.run(updatedCtx, gateway, executor);
+                        action.accept(updatedCtx, gateway, executor);
                     }
                 });
     }

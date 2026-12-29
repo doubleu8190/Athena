@@ -1,5 +1,6 @@
 package com.athena.preference;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.security.enums.AuthProvider;
@@ -65,11 +66,6 @@ public final class PreferencePostgresTestSupport {
             ProjectMapper projectMapper) {
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class PreferenceTxConfig {
@@ -89,7 +85,7 @@ public final class PreferencePostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, Instant clockInstant, PgTestAction action)
+    public static void withIsolatedSchema(String prefix, Instant clockInstant, ThrowingConsumer<PgContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -168,7 +164,7 @@ public final class PreferencePostgresTestSupport {
                         memoryMapper,
                         userMapper,
                         projectMapper);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

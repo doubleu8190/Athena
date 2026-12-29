@@ -1,5 +1,6 @@
 package com.athena.session;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.security.enums.AuthProvider;
@@ -61,11 +62,6 @@ public final class SessionPostgresTestSupport {
             SessionService sessionService) {
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class SessionTxConfig {
@@ -81,7 +77,7 @@ public final class SessionPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, Instant clockInstant, PgTestAction action)
+    public static void withIsolatedSchema(String prefix, Instant clockInstant, ThrowingConsumer<PgContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -152,7 +148,7 @@ public final class SessionPostgresTestSupport {
                         new TransactionTemplate(txManager),
                         sessionMapper,
                         sessionService);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

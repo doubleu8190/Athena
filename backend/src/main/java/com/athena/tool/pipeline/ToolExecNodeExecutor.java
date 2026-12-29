@@ -38,7 +38,7 @@ public final class ToolExecNodeExecutor {
         ToolNodeRuntime runtime = ctx.extension(ToolNodeRuntime.class).orElse(null);
         if (runtime != null
                 && runtime.toolExecutionPipeline() != null
-                && runtime.toolInvocationBuilder() != null
+                && runtime.toolInvocationResolver() != null
                 && !toolId.isEmpty()) {
             return executeWithRuntime(nodeId, outputChannel, state, ctx, runtime, toolId, callId, argsJson, seq);
         }
@@ -62,7 +62,7 @@ public final class ToolExecNodeExecutor {
         String effectiveCallId = callId.isEmpty() ? ctx.taskId() : callId;
         ToolNodeRuntime.ToolCallInput callInput =
                 new ToolNodeRuntime.ToolCallInput(effectiveCallId, toolId, argsJson, seq);
-        ToolInvocation base = runtime.toolInvocationBuilder().build(callInput, ctx);
+        ToolInvocation base = runtime.toolInvocationResolver().resolve(callInput, ctx);
         ResolvedToolResume resume = ToolResumeSupport.resolve(base, ctx, seq, toolId, effectiveCallId);
         if (resume.terminalDecision() != TerminalDecision.NONE) {
             return buildTerminalOutcome(nodeId, outputChannel, toolId, effectiveCallId, resume.terminalDecision());

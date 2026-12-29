@@ -1,5 +1,6 @@
 package com.athena.llm;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
@@ -104,11 +105,6 @@ public final class LlmPostgresTestSupport {
             LlmProviderService providerService,
             MockMvc mockMvc) {}
 
-    @FunctionalInterface
-    public interface LlmContextAction {
-        void run(LlmTestContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class LlmTestSpringConfig {
@@ -171,7 +167,7 @@ public final class LlmPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, LlmContextAction action) throws Exception {
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<LlmTestContext> action) throws Exception {
         withIsolatedSchema(prefix, null, null, action);
     }
 
@@ -179,7 +175,7 @@ public final class LlmPostgresTestSupport {
             String prefix,
             Consumer<McpProperties> mcpCustomizer,
             Consumer<LlmProperties> llmCustomizer,
-            LlmContextAction action)
+            ThrowingConsumer<LlmTestContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -301,7 +297,7 @@ public final class LlmPostgresTestSupport {
                                 service,
                                 providerService,
                                 mockMvc);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

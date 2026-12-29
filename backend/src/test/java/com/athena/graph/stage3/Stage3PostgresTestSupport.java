@@ -1,5 +1,6 @@
 package com.athena.graph.stage3;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.properties.GraphWorkerProperties;
@@ -70,12 +71,7 @@ final class Stage3PostgresTestSupport {
     private Stage3PostgresTestSupport() {
     }
 
-    @FunctionalInterface
-    interface Action {
-        void run(Context ctx) throws Exception;
-    }
-
-    record Context(
+record Context(
             JdbcTemplate jdbc,
             TransactionTemplate tx,
             ThreadMapper threadMapper,
@@ -166,7 +162,7 @@ final class Stage3PostgresTestSupport {
         }
     }
 
-    static void withIsolatedSchema(String prefix, Action action) throws Exception {
+    static void withIsolatedSchema(String prefix, ThrowingConsumer<Context> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -254,7 +250,7 @@ final class Stage3PostgresTestSupport {
                     null,
                     Clock.systemUTC());
 
-            action.run(new Context(
+            action.accept(new Context(
                     jdbc,
                     tx,
                     threadMapper,

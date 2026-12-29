@@ -177,8 +177,8 @@ public final class LlmNodeExecutor {
 
     private static String resolveSystemPrompt(
             LlmNodeRuntime runtime, String promptVersionId, String inlineFallback) {
-        if (!promptVersionId.isEmpty() && runtime.promptContentResolver() != null) {
-            return runtime.promptContentResolver().apply(promptVersionId)
+        if (!promptVersionId.isEmpty() && runtime.bindings() != null) {
+            return runtime.bindings().resolvePromptContent(promptVersionId)
                     .filter(content -> !content.isBlank())
                     .orElse(inlineFallback);
         }
@@ -186,14 +186,14 @@ public final class LlmNodeExecutor {
     }
 
     private static List<LlmToolDefinition> resolveTools(LlmNodeRuntime runtime, NodeContext ctx) {
-        if (runtime.toolDefinitionsResolver() == null) {
+        if (runtime.bindings() == null) {
             return List.of();
         }
         if (ctx.effectivePolicy().toolPolicy().allowedTools() != null
                 && ctx.effectivePolicy().toolPolicy().allowedTools().isEmpty()) {
             return List.of();
         }
-        return runtime.toolDefinitionsResolver().apply(ctx);
+        return runtime.bindings().resolveToolDefinitions(ctx);
     }
 
     private static List<LlmMessage> buildMessages(

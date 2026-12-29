@@ -6,7 +6,6 @@ import org.springframework.lang.Nullable;
 /**
  * 工具参数 Schema 校验端口，用于在人工修订参数后重新校验参数合法性。
  */
-@FunctionalInterface
 public interface SchemaValidationPort {
 
     /**

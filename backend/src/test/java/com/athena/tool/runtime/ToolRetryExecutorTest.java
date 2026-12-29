@@ -19,8 +19,7 @@ class ToolRetryExecutorTest {
     @BeforeEach
     void setUp() {
         retryExecutor = new ToolRetryExecutor(ToolProperties.defaults());
-        retryExecutor.setSleeperForTest(ms -> {});
-        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 1L, 5L, 10_000L, 2, 3));
     }
 
     @Test
@@ -85,7 +84,6 @@ class ToolRetryExecutorTest {
 
     @Test
     void doesNotInvokeAgainWhenBackoffExhaustsTotalBudgetWithRealSleep() {
-        retryExecutor.setSleeperForTest(Thread::sleep);
         retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 1500L, 2000L, 1000L, 2, 3));
 
         AtomicInteger calls = new AtomicInteger(0);
@@ -114,11 +112,10 @@ class ToolRetryExecutorTest {
 
     @Test
     void doesNotInvokeAgainWhenBudgetExpiresDuringBackoffSleep() {
-        java.util.concurrent.atomic.AtomicLong fakeNanos =
-                new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
-        retryExecutor.setNanoTimeSourceForTest(fakeNanos::get);
-        retryExecutor.setSleeperForTest(ms -> fakeNanos.addAndGet((ms + 800L) * 1_000_000L));
-        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 300L, 500L, 1000L, 2, 3));
+        AtomicInteger clockReads = new AtomicInteger(0);
+        retryExecutor.setNanoTimeSourceForTest(
+                () -> clockReads.incrementAndGet() <= 3 ? 1_000_000_000L : 2_500_000_000L);
+        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 1L, 5L, 1000L, 2, 3));
 
         AtomicInteger calls = new AtomicInteger(0);
         ToolRetryExecutor.RetryOptions options = new ToolRetryExecutor.RetryOptions(

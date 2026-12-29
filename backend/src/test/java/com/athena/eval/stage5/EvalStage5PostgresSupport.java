@@ -1,5 +1,6 @@
 package com.athena.eval.stage5;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.typehandler.JsonbListMapTypeHandler;
@@ -70,12 +71,7 @@ final class EvalStage5PostgresSupport {
     private EvalStage5PostgresSupport() {
     }
 
-    @FunctionalInterface
-    interface Action {
-        void run(Context ctx) throws Exception;
-    }
-
-    record Context(
+record Context(
             JdbcTemplate jdbc,
             TransactionTemplate tx,
             SqlSessionTemplate sqlSession) {
@@ -125,7 +121,7 @@ final class EvalStage5PostgresSupport {
         }
     }
 
-    static void withIsolatedSchema(String prefix, Action action) throws Exception {
+    static void withIsolatedSchema(String prefix, ThrowingConsumer<Context> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -156,7 +152,7 @@ final class EvalStage5PostgresSupport {
             JdbcTemplate jdbc = new JdbcTemplate(ds);
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
             SqlSessionTemplate sqlSession = createSqlSession(ds);
-            action.run(new Context(jdbc, tx, sqlSession));
+            action.accept(new Context(jdbc, tx, sqlSession));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }

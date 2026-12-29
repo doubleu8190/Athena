@@ -3,7 +3,6 @@ package com.athena.tool.pipeline;
 /**
  * 身份参数绑定端口，用于将当前运行身份约束绑定到工具调用参数并锁定不可编辑字段。
  */
-@FunctionalInterface
 public interface IdentityBindingPort {
 
     /**

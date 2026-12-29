@@ -1,6 +1,7 @@
 package com.athena.mcp;
 
 
+import com.athena.common.ThrowingConsumer;
 import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -101,12 +102,7 @@ public final class McpPostgresTestSupport {
                         McpService mcpService) {
         }
 
-        @FunctionalInterface
-        public interface PgMcpAction {
-                void run(PgMcpContext ctx) throws Exception;
-        }
-
-        @Configuration
+    @Configuration
         @EnableTransactionManagement(proxyTargetClass = true)
         static class McpTestSpringConfig {
 
@@ -161,7 +157,7 @@ public final class McpPostgresTestSupport {
                 }
         }
 
-        public static void withIsolatedSchema(String prefix, PgMcpAction action) throws Exception {
+        public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgMcpContext> action) throws Exception {
                 YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
                 yaml.setResources(new ClassPathResource("application.yml"));
                 Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -281,7 +277,7 @@ public final class McpPostgresTestSupport {
                                                 transportClient,
                                                 secretCipher,
                                                 appCtx.getBean(McpService.class));
-                                action.run(ctx);
+                                action.accept(ctx);
                         }
                 } finally {
                         okHttpClient.dispatcher().executorService().shutdown();

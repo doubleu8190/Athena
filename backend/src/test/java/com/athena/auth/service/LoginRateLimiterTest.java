@@ -1,5 +1,6 @@
 package com.athena.auth.service;
 
+import com.athena.common.ThrowingConsumer;
 import com.athena.config.properties.RedisProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,12 +154,7 @@ class LoginRateLimiterTest {
                 });
     }
 
-    @FunctionalInterface
-    private interface RedisAction {
-        void run(StringRedisTemplate redis) throws Exception;
-    }
-
-    private static void withRealRedis(RedisAction action) throws Exception {
+    private static void withRealRedis(ThrowingConsumer<StringRedisTemplate> action) throws Exception {
         String url = loadRedisProperties().url();
         RedisStandaloneConfiguration config = parseRedisUrl(url);
         LettuceClientConfiguration clientConfig =
@@ -180,7 +176,7 @@ class LoginRateLimiterTest {
                 Assumptions.assumeTrue(false, "Redis unavailable: " + e.getMessage());
                 return;
             }
-            action.run(redis);
+            action.accept(redis);
         } finally {
             factory.destroy();
         }

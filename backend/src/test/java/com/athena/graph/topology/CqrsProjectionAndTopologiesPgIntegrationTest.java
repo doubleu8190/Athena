@@ -78,11 +78,11 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                                                 new LlmUsage(20, 8, 28, 10),
                                                 8L);
                                     },
-                                    (call, seq, state, nctx) -> new ToolInvocation(
+                                    (callInput, nctx) -> new ToolInvocation(
                                             "echo", "echo", null, Set.of(), "read",
                                             false, false, Map.of(), Map.of("msg", "hi"),
                                             Map.of("msg", "hi"), Set.of(), false, false,
-                                            null, null, nctx.effectivePolicy(), nctx, seq),
+                                            null, null, nctx.effectivePolicy(), nctx, callInput.seq()),
                                     ToolExecutionPipeline.builder(
                                             inv -> ToolInvocationResult.ok("echoed:hi", Map.of("status", "ok")))
                                             .build(),

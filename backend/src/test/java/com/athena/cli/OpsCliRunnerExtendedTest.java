@@ -1,5 +1,6 @@
 package com.athena.cli;
 
+import com.athena.common.ThrowingConsumer;
 import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -80,17 +81,7 @@ class OpsCliRunnerExtendedTest {
             Clock clock) {
     }
 
-    @FunctionalInterface
-    private interface PgCliAction {
-        void run(PgCliContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
-    private interface MinioCliAction {
-        void run(ObjectStorageService storage) throws Exception;
-    }
-
-    @Test
+@Test
     void bootstrapSuperAdminAndPromoteAdmin_persistInRealPostgres() throws Exception {
         withIsolatedSchema("cli_auth", ctx -> {
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
@@ -383,7 +374,7 @@ class OpsCliRunnerExtendedTest {
         }
     }
 
-    private static void withIsolatedMinioBucket(MinioCliAction action) throws Exception {
+    private static void withIsolatedMinioBucket(ThrowingConsumer<ObjectStorageService> action) throws Exception {
         StorageProperties baseProps = loadStorageProperties();
         String endpoint = baseProps.endpoint().trim();
         String fullEndpoint =
@@ -430,7 +421,7 @@ class OpsCliRunnerExtendedTest {
                             .bucket(bucket)
                             .build();
             try {
-                action.run(new ObjectStorageService(isolatedProps));
+                action.accept(new ObjectStorageService(isolatedProps));
             } finally {
                 cleanupBucketQuietly(adminClient, bucket);
             }
@@ -470,7 +461,7 @@ class OpsCliRunnerExtendedTest {
         return Binder.get(env).bind("athena.storage", StorageProperties.class).get();
     }
 
-    private static void withIsolatedSchema(String prefix, PgCliAction action) throws Exception {
+    private static void withIsolatedSchema(String prefix, ThrowingConsumer<PgCliContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -540,7 +531,7 @@ class OpsCliRunnerExtendedTest {
                     new AthenaProperties(),
                     clock, null);
 
-            action.run(
+            action.accept(
                     new PgCliContext(
                             jdbc,
                             authService,

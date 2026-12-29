@@ -1,5 +1,6 @@
 package com.athena.subagent;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.enums.GrantTargetType;
@@ -83,11 +84,6 @@ public final class SubagentPostgresTestSupport {
             AccessPolicyService accessPolicyService,
             ResourceVisibilityGrantMapper grantMapper) {}
 
-    @FunctionalInterface
-    public interface PgSubagentAction {
-        void run(PgSubagentContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class SubagentTestSpringConfig {
@@ -128,7 +124,7 @@ public final class SubagentPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, PgSubagentAction action) throws Exception {
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgSubagentContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -220,7 +216,7 @@ public final class SubagentPostgresTestSupport {
                                 appCtx.getBean(SubagentMapper.class),
                                 appCtx.getBean(AccessPolicyService.class),
                                 appCtx.getBean(ResourceVisibilityGrantMapper.class));
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

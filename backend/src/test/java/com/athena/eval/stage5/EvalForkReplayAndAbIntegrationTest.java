@@ -49,6 +49,7 @@ import com.athena.graph.checkpoint.LeasedCheckpointStore;
 import com.athena.graph.checkpoint.entity.CheckpointBlobEntity;
 import com.athena.graph.checkpoint.entity.CheckpointEntity;
 import com.athena.graph.checkpoint.entity.GraphDefinitionEntity;
+import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.entity.GraphVersionEntity;
 import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
@@ -58,6 +59,7 @@ import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.athena.graph.checkpoint.enums.ThreadBranchStatus;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointMapper;
+import com.athena.run.scheduler.GraphRunScheduler;
 import com.athena.graph.checkpoint.mapper.CheckpointWriteMapper;
 import com.athena.graph.checkpoint.mapper.GraphArtifactMapper;
 import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
@@ -347,41 +349,55 @@ class EvalForkReplayAndAbIntegrationTest {
                     new DefaultWorkflowCommandFacade(null, null, ctx.mapper(GraphRunMapper.class)),
                     ctx.mapper(RunStepMetricMapper.class),
                     ctx.mapper(ToolCallAuditMapper.class),
-                    null,
-                    null,
-                    Clock.systemUTC())
-                    .withRunExecutor((claimed, runtimeOptions) -> {
-                        CompiledGraph g = resolver.resolve(claimed.getGraphVersionId()).orElseThrow();
-                        ExecutionRuntimeContext rtCtx = new ExecutionRuntimeContext(
-                                claimed.getId(),
-                                claimed.getThreadId(),
-                                claimed.getBranchId(),
-                                claimed.getWorkerId(),
-                                claimed.getExecutionEpoch(),
-                                new CancellationToken(claimed.getId(), claimed.getWorkerId(), claimed.getExecutionEpoch()),
-                                GraphStreamSink.NOOP,
-                                Instant.now().plusSeconds(60));
-                        RunExecutionResult res;
-                        try {
-                            res = ExecutionRuntimeScope.callWith(
-                                    rtCtx,
-                                    () -> runner.execute(
-                                            g,
-                                            new RunTrigger.ForkReplayTrigger(
-                                                    claimed.getThreadId(),
-                                                    claimed.getBranchId(),
-                                                    claimed.getStartCheckpointId(),
-                                                    Map.of()),
-                                            checkpointer,
-                                            null));
-                        } catch (Exception e) {
-                            throw new RuntimeException(e);
+                    new GraphRunScheduler(
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            GraphWorkerProperties.defaults(),
+                            null,
+                            null,
+                            null) {
+                        @Override
+                        public void executeClaimedRun(
+                                GraphRunEntity claimed,
+                                Map<String, Object> runtimeOptions) {
+                            CompiledGraph g = resolver.resolve(claimed.getGraphVersionId()).orElseThrow();
+                            ExecutionRuntimeContext rtCtx = new ExecutionRuntimeContext(
+                                    claimed.getId(),
+                                    claimed.getThreadId(),
+                                    claimed.getBranchId(),
+                                    claimed.getWorkerId(),
+                                    claimed.getExecutionEpoch(),
+                                    new CancellationToken(
+                                            claimed.getId(), claimed.getWorkerId(), claimed.getExecutionEpoch()),
+                                    GraphStreamSink.NOOP,
+                                    Instant.now().plusSeconds(60));
+                            RunExecutionResult res;
+                            try {
+                                res = ExecutionRuntimeScope.callWith(
+                                        rtCtx,
+                                        () -> runner.execute(
+                                                g,
+                                                new RunTrigger.ForkReplayTrigger(
+                                                        claimed.getThreadId(),
+                                                        claimed.getBranchId(),
+                                                        claimed.getStartCheckpointId(),
+                                                        Map.of()),
+                                                checkpointer,
+                                                null));
+                            } catch (Exception e) {
+                                throw new RuntimeException(e);
+                            }
+                            GraphRunEntity runRow = ctx.mapper(GraphRunMapper.class).selectById(claimed.getId());
+                            runRow.setStatus(res.status());
+                            runRow.setHeadCheckpointId(res.headCheckpointId());
+                            ctx.mapper(GraphRunMapper.class).updateById(runRow);
                         }
-                        var runRow = ctx.mapper(GraphRunMapper.class).selectById(claimed.getId());
-                        runRow.setStatus(res.status());
-                        runRow.setHeadCheckpointId(res.headCheckpointId());
-                        ctx.mapper(GraphRunMapper.class).updateById(runRow);
-                    });
+                    },
+                    null,
+                    Clock.systemUTC());
 
             GraphTrialEvidenceCollector collector = new GraphTrialEvidenceCollector(
                     new DefaultWorkflowQueryFacade(

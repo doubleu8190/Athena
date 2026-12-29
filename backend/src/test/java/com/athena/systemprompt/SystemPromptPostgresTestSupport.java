@@ -1,5 +1,6 @@
 package com.athena.systemprompt;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
@@ -92,11 +93,6 @@ public final class SystemPromptPostgresTestSupport {
             MutableClock clock) {
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class SystemPromptTxConfig {
@@ -121,7 +117,7 @@ public final class SystemPromptPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, Instant initialClock, PgTestAction action)
+    public static void withIsolatedSchema(String prefix, Instant initialClock, ThrowingConsumer<PgContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -196,7 +192,7 @@ public final class SystemPromptPostgresTestSupport {
                 appCtx.refresh();
 
                 SystemPromptService service = appCtx.getBean(SystemPromptService.class);
-                action.run(new PgContext(jdbc, service, clock));
+                action.accept(new PgContext(jdbc, service, clock));
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

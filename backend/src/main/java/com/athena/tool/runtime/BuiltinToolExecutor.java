@@ -62,7 +62,6 @@ public class BuiltinToolExecutor {
         return ToolExecutionResult.ok(outputText, outcome);
     }
 
-    @FunctionalInterface
     public interface KnowledgeSearchHook {
         ToolExecutionResult search(
                 BuiltinExecutionContext context, Map<String, Object> arguments);

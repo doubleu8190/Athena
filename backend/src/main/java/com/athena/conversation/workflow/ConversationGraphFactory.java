@@ -11,15 +11,19 @@ import com.athena.conversation.context.ContextCompactionNode;
 import com.athena.conversation.context.ContextProjector;
 import com.athena.conversation.context.EpisodeSummarizer;
 import com.athena.conversation.context.WorkingContextView;
+import com.athena.graph.core.ActionNodeDefinition;
 import com.athena.graph.core.CompiledGraph;
+import com.athena.graph.core.DynamicSubgraphNodeDefinition;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.InterruptSignal;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.LastValueChannel;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.core.NodeDefinition;
 import com.athena.graph.core.NodeOutcome;
 import com.athena.graph.core.NodeStateView;
+import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
@@ -34,7 +38,9 @@ import com.athena.tool.pipeline.ToolEffectLedgerSupport;
 import com.athena.tool.pipeline.ToolExecutionOutcome;
 import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocation;
+import com.athena.tool.pipeline.ToolInvocationResolver;
 import com.athena.tool.pipeline.ToolInvocationResult;
+import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.tool.pipeline.ToolResumeSupport;
 import com.athena.tool.pipeline.ToolResumeSupport.ResolvedToolResume;
 import com.athena.tool.pipeline.ToolResumeSupport.TerminalDecision;
@@ -56,6 +62,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.lang.Nullable;
 
 public final class ConversationGraphFactory {
 
@@ -94,6 +101,12 @@ public final class ConversationGraphFactory {
     private static final int USER_INPUT_INTERRUPT_HASH_LENGTH = 21;
 
     private static final int MIN_RECURSION_LIMIT = 4;
+
+    private static final String STATIC_TEMPLATE_ID = "conversation_graph_static_template";
+    private static final ContextProjector PROJECTOR = new ContextProjector();
+    private static final TokenCounter TOKEN_COUNTER = new TokenCounter();
+    private static final CompiledGraph STATIC_GRAPH_WITH_SUBAGENT = compileStaticTemplate(true);
+    private static final CompiledGraph STATIC_GRAPH_WITHOUT_SUBAGENT = compileStaticTemplate(false);
     private static final String EMPTY_JSON_OBJECT = "{}";
     private static final String EMPTY_JSON_ARRAY = "[]";
     private static final Map<String, Object> SESSION_OWNER_ROUTING = Map.of("mode", "SESSION_OWNER");
@@ -125,18 +138,8 @@ public final class ConversationGraphFactory {
         }
     }
 
-    @FunctionalInterface
     public interface LlmTurnPort {
         LlmTurnResponse invoke(List<LlmMessage> messages, NodeContext context);
-    }
-
-    @FunctionalInterface
-    public interface ToolCallResolver {
-        ToolInvocation resolve(
-                LlmToolCall call,
-                int seq,
-                NodeStateView state,
-                NodeContext context);
     }
 
     public record Config(
@@ -148,7 +151,7 @@ public final class ConversationGraphFactory {
             CapabilityPolicy policy,
             int recursionLimit,
             LlmTurnPort llmPort,
-            ToolCallResolver toolCallResolver,
+            ToolInvocationResolver toolInvocationResolver,
             ToolExecutionPipeline toolExecutionPipeline,
             Map<String, CompiledGraph> subgraphs,
             SubgraphResolver subagentResolver,
@@ -165,7 +168,7 @@ public final class ConversationGraphFactory {
                 CapabilityPolicy policy,
                 int recursionLimit,
                 LlmTurnPort llmPort,
-                ToolCallResolver toolCallResolver,
+                ToolInvocationResolver toolInvocationResolver,
                 ToolExecutionPipeline toolExecutionPipeline,
                 Map<String, CompiledGraph> subgraphs) {
             this(
@@ -177,7 +180,7 @@ public final class ConversationGraphFactory {
                     policy,
                     recursionLimit,
                     llmPort,
-                    toolCallResolver,
+                    toolInvocationResolver,
                     toolExecutionPipeline,
                     subgraphs,
                     null,
@@ -205,10 +208,96 @@ public final class ConversationGraphFactory {
     private ConversationGraphFactory() {
     }
 
-    public static CompiledGraph build(Config config) {
-        ContextProjector projector = new ContextProjector();
-        TokenCounter tokenCounter = new TokenCounter();
+    /**
+     * 获取包含动态子代理派发节点的静态会话图实例。
+     *
+     * @param graphVersionId 图版本标识
+     * @param policy         根级能力策略
+     * @param recursionLimit 最大递归步数上限
+     * @return 绑定指定版本、策略与递归限制的编译图
+     */
+    public static CompiledGraph staticGraphWithSubagent(
+            String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
+        return instantiateStaticGraph(STATIC_GRAPH_WITH_SUBAGENT, graphVersionId, policy, recursionLimit);
+    }
 
+    /**
+     * 获取不含动态子代理派发节点的静态会话图实例。
+     *
+     * @param graphVersionId 图版本标识
+     * @param policy         根级能力策略
+     * @param recursionLimit 最大递归步数上限
+     * @return 绑定指定版本、策略与递归限制的编译图
+     */
+    public static CompiledGraph staticGraphWithoutSubagent(
+            String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
+        return instantiateStaticGraph(STATIC_GRAPH_WITHOUT_SUBAGENT, graphVersionId, policy, recursionLimit);
+    }
+
+    private static CompiledGraph instantiateStaticGraph(
+            CompiledGraph template, String graphVersionId, CapabilityPolicy policy, int recursionLimit) {
+        return new CompiledGraph(
+                graphVersionId,
+                template.entryNode(),
+                template.nodes(),
+                template.channels(),
+                template.edges(),
+                policy,
+                Math.max(MIN_RECURSION_LIMIT, recursionLimit),
+                template.irSha256(),
+                template.nodeDescriptors(),
+                template.edgeDescriptors());
+    }
+
+    public static CompiledGraph build(Config config) {
+        boolean hasSubagent = config.subagentResolver() != null;
+        CompiledGraph template = hasSubagent ? STATIC_GRAPH_WITH_SUBAGENT : STATIC_GRAPH_WITHOUT_SUBAGENT;
+        Map<String, NodeDefinition> nodes = new LinkedHashMap<>(template.nodes());
+        nodes.put(
+                NODE_COMPACT_CONTEXT,
+                new ActionNodeDefinition(
+                        NODE_COMPACT_CONTEXT,
+                        (state, ctx) -> runCompactContext(resolveConfig(ctx, config), state, ctx),
+                        Set.of(),
+                        CapabilityPolicy.defaults()));
+        nodes.put(
+                NODE_LLM,
+                new ActionNodeDefinition(
+                        NODE_LLM,
+                        (state, ctx) -> runLlmNode(resolveConfig(ctx, config), PROJECTOR, state, ctx),
+                        Set.of(),
+                        CapabilityPolicy.defaults()));
+        nodes.put(
+                NODE_TOOL_EXEC,
+                new ActionNodeDefinition(
+                        NODE_TOOL_EXEC,
+                        (state, ctx) -> runSingleToolExec(resolveConfig(ctx, config), state, ctx),
+                        Set.of(),
+                        CapabilityPolicy.defaults()));
+        if (hasSubagent) {
+            nodes.put(
+                    NODE_DISPATCH_SUBAGENT,
+                    new DynamicSubgraphNodeDefinition(
+                            NODE_DISPATCH_SUBAGENT,
+                            (parentState, ctx) -> resolveSubagent(resolveConfig(ctx, config), parentState, ctx),
+                            ConversationGraphFactory::mapDynamicSubagentOutput,
+                            Set.of(),
+                            config.policy()));
+        }
+        return new CompiledGraph(
+                config.graphVersionId(),
+                template.entryNode(),
+                nodes,
+                template.channels(),
+                template.edges(),
+                config.policy(),
+                config.recursionLimit(),
+                template.irSha256(),
+                template.nodeDescriptors(),
+                template.edgeDescriptors());
+    }
+
+    private static CompiledGraph compileStaticTemplate(boolean withSubagent) {
         StateGraphBuilder builder = new StateGraphBuilder()
                 .channel(CanonicalHistoryChannel.create())
                 .channel(LastValueChannel.of(
@@ -218,22 +307,14 @@ public final class ConversationGraphFactory {
                 .channel(CircuitBreakerChannel.create())
                 .channel(LastValueChannel.of(FINAL_ANSWER_CHANNEL, String.class, ""))
                 .channel(LastValueChannel.of(PLAN_CHANNEL, List.class, List.of()))
-                .defaultPolicy(config.policy())
-                .recursionLimit(config.recursionLimit())
+                .defaultPolicy(CapabilityPolicy.defaults())
+                .recursionLimit(MIN_RECURSION_LIMIT)
                 .addNode(NODE_INGEST_INPUT, ConversationGraphFactory::runIngestInput)
                 .addNode(
                         NODE_COMPACT_CONTEXT,
-                        (state, ctx) -> new ContextCompactionNode(
-                                        config.compactionPolicy(),
-                                        tokenCounter,
-                                        projector,
-                                        ctx.artifactStore(),
-                                        config.summarizer(),
-                                        config.systemPrompt(),
-                                        config.frozenReference())
-                                .execute(state, ctx))
-                .addNode(NODE_LLM, (state, ctx) -> runLlmNode(config, projector, state, ctx))
-                .addNode(NODE_TOOL_EXEC, (state, ctx) -> runSingleToolExec(config, state, ctx))
+                        (state, ctx) -> runCompactContext(resolveConfig(ctx, null), state, ctx))
+                .addNode(NODE_LLM, (state, ctx) -> runLlmNode(resolveConfig(ctx, null), PROJECTOR, state, ctx))
+                .addNode(NODE_TOOL_EXEC, (state, ctx) -> runSingleToolExec(resolveConfig(ctx, null), state, ctx))
                 .addNode(NODE_HUMAN_INPUT, ConversationGraphFactory::runHumanInputNode)
                 .addNode(NODE_PLAN_REVIEW, ConversationGraphFactory::runPlanReviewNode)
                 .addEdge(NODE_INGEST_INPUT, NODE_COMPACT_CONTEXT)
@@ -243,14 +324,13 @@ public final class ConversationGraphFactory {
                 .addEdge(NODE_PLAN_REVIEW, NODE_COMPACT_CONTEXT)
                 .entryPoint(NODE_INGEST_INPUT);
 
-        boolean hasSubagent = config.subagentResolver() != null;
-        if (hasSubagent) {
+        if (withSubagent) {
             builder.addDynamicSubgraphNode(
                     NODE_DISPATCH_SUBAGENT,
-                    config.subagentResolver(),
+                    (parentState, ctx) -> resolveSubagent(resolveConfig(ctx, null), parentState, ctx),
                     ConversationGraphFactory::mapDynamicSubagentOutput,
                     Set.of(),
-                    config.policy());
+                    CapabilityPolicy.defaults());
             builder.addEdge(NODE_DISPATCH_SUBAGENT, NODE_COMPACT_CONTEXT);
         }
 
@@ -259,13 +339,46 @@ public final class ConversationGraphFactory {
         llmTargets.add(NODE_HUMAN_INPUT);
         llmTargets.add(NODE_PLAN_REVIEW);
         llmTargets.add(GraphConstants.END);
-        if (hasSubagent) {
+        if (withSubagent) {
             llmTargets.add(NODE_DISPATCH_SUBAGENT);
         }
         // 有工具调用时 runLlmNode 直接返回 SendBatch 派发到 llmTargets 中对应节点；
         // 无工具调用时返回 StateUpdate，由条件边路由至 END 结束当前轮次。
         builder.addConditionalEdge(NODE_LLM, state -> List.of(GraphConstants.END), llmTargets);
-        return builder.compile(config.graphVersionId());
+        return builder.compile(STATIC_TEMPLATE_ID + (withSubagent ? "_sub" : "_leaf"));
+    }
+
+    private static Config resolveConfig(@Nullable NodeContext ctx, @Nullable Config fallback) {
+        if (ctx != null) {
+            Config ext = ctx.extension(Config.class).orElse(null);
+            if (ext != null) {
+                return ext;
+            }
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        throw new IllegalStateException("ConversationGraphFactory.Config 未注入到 nodeExtensions");
+    }
+
+    private static NodeOutcome runCompactContext(Config config, NodeStateView state, NodeContext ctx) {
+        return new ContextCompactionNode(
+                config.compactionPolicy(),
+                TOKEN_COUNTER,
+                PROJECTOR,
+                ctx.artifactStore(),
+                config.summarizer(),
+                config.systemPrompt(),
+                config.frozenReference())
+                .execute(state, ctx);
+    }
+
+    private static ResolvedSubgraph resolveSubagent(Config config, NodeStateView parentState, NodeContext ctx) {
+        SubgraphResolver resolver = config.subagentResolver();
+        if (resolver == null) {
+            return ResolvedSubgraph.notFound();
+        }
+        return resolver.resolve(parentState, ctx);
     }
 
     private static NodeOutcome runIngestInput(NodeStateView state, NodeContext ctx) {
@@ -299,8 +412,8 @@ public final class ConversationGraphFactory {
     private static NodeOutcome runLlmNode(
             Config config, ContextProjector projector, NodeStateView state, NodeContext ctx) {
         List<CanonicalHistoryEntry> history = readHistory(state);
-        WorkingContextView workingContext =
-                state.get(ContextCompactionNode.WORKING_CONTEXT_CHANNEL) instanceof WorkingContextView existing
+        WorkingContextView workingContext = state
+                .get(ContextCompactionNode.WORKING_CONTEXT_CHANNEL) instanceof WorkingContextView existing
                         ? existing
                         : WorkingContextView.empty();
         List<LlmMessage> messages = projector.project(
@@ -388,18 +501,20 @@ public final class ConversationGraphFactory {
     private static NodeOutcome runSingleToolExec(
             Config config, NodeStateView state, NodeContext ctx) {
         Optional<ToolCallTask> taskOpt = parseToolCallTask(state);
-        if (taskOpt.isEmpty() || config.toolCallResolver() == null || config.toolExecutionPipeline() == null) {
+        if (taskOpt.isEmpty() || config.toolInvocationResolver() == null || config.toolExecutionPipeline() == null) {
             return StateUpdate.empty();
         }
         ToolCallTask task = taskOpt.get();
         LlmToolCall call = task.call();
 
-        CircuitBreakerState circuitBreakerState =
-                state.get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState existing
+        CircuitBreakerState circuitBreakerState = state
+                .get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState existing
                         ? existing
                         : CircuitBreakerState.empty();
 
-        ToolInvocation resolved = config.toolCallResolver().resolve(call, task.seq(), state, ctx);
+        ToolInvocation resolved = config.toolInvocationResolver().resolve(
+                new ToolNodeRuntime.ToolCallInput(call.id(), call.name(), call.argumentsJson(), task.seq()),
+                ctx);
         ResolvedToolResume resume = ToolResumeSupport.resolve(resolved, ctx, task.seq(), call.name(), call.id());
         if (resume.terminalDecision() != TerminalDecision.NONE) {
             return handleTerminalToolDecision(ctx, task, resume.terminalDecision());
@@ -409,7 +524,7 @@ public final class ConversationGraphFactory {
         ToolExecutionOutcome outcome = config.toolExecutionPipeline().execute(invocation);
         return switch (outcome) {
             case ToolExecutionOutcome.Interrupted interrupted ->
-                    new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
+                new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
             case ToolExecutionOutcome.Completed completed -> {
                 ToolInvocationResult result = completed.result();
                 recordResolvedApprovalAuditIfApplicable(ctx, invocation, resume.effectiveResumeRaw(), result);
@@ -779,7 +894,8 @@ public final class ConversationGraphFactory {
             return Map.of();
         }
         try {
-            return JacksonConfig.sharedJsonMapper().readValue(json, new TypeReference<>() {});
+            return JacksonConfig.sharedJsonMapper().readValue(json, new TypeReference<>() {
+            });
         } catch (JsonProcessingException ex) {
             log.warn("工具参数 JSON 解析失败，降级为空对象", ex);
             return Map.of();

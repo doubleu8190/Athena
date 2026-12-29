@@ -1,5 +1,6 @@
 package com.athena.access;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
@@ -93,11 +94,6 @@ public final class AccessPostgresTestSupport {
             AccessPolicyService accessPolicyService,
             ResourceVisibilityGrantMapper grantMapper) {}
 
-    @FunctionalInterface
-    public interface PgAccessAction {
-        void run(PgAccessContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class AccessTestSpringConfig {
@@ -125,7 +121,7 @@ public final class AccessPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, PgAccessAction action) throws Exception {
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgAccessContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -208,7 +204,7 @@ public final class AccessPostgresTestSupport {
                                 clock,
                                 appCtx.getBean(AccessPolicyService.class),
                                 appCtx.getBean(ResourceVisibilityGrantMapper.class));
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

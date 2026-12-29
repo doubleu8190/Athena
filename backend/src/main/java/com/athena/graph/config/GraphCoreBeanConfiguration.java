@@ -1,13 +1,13 @@
 package com.athena.graph.config;
 
 import com.athena.config.properties.GraphWorkerProperties;
-import com.athena.graph.core.AfterCommitExecutor;
 import com.athena.graph.core.StateCodecRegistry;
 import com.athena.graph.core.StateUpcaster;
 import com.athena.graph.middleware.NodeInterceptorChain;
 import com.athena.graph.runtime.DefaultPregelRunner;
 import com.athena.graph.runtime.GraphRegistry;
 import java.util.List;
+import java.util.concurrent.Executor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,7 +34,7 @@ public class GraphCoreBeanConfiguration {
 
     @Bean
     public DefaultPregelRunner defaultPregelRunner(GraphWorkerProperties properties) {
-        AfterCommitExecutor afterCommitExecutor = action -> {
+        Executor afterCommitExecutor = action -> {
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(
                         new TransactionSynchronization() {

@@ -1,5 +1,7 @@
 package com.athena.skill;
 
+import com.athena.common.ThrowingBiConsumer;
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
@@ -128,16 +130,6 @@ public final class SkillIntegrationTestSupport {
             SandboxToolExecutor sandboxToolExecutor,
             SkillScriptExecutor scriptExecutor,
             MockMvc mockMvc) {
-    }
-
-    @FunctionalInterface
-    public interface SkillContextAction {
-        void run(SkillTestContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface MinioAction {
-        void run(ObjectStorageService storage, SkillPackageService packageService) throws Exception;
     }
 
     @Configuration
@@ -278,7 +270,9 @@ public final class SkillIntegrationTestSupport {
         }
     }
 
-    public static void withMinio(Consumer<TestProperties.SkillBuilder> skillCustomizer, MinioAction action)
+    public static void withMinio(
+            Consumer<TestProperties.SkillBuilder> skillCustomizer,
+            ThrowingBiConsumer<ObjectStorageService, SkillPackageService> action)
             throws Exception {
         StorageProperties storageProps = probeMinioOrSkip();
         if (storageProps == null) {
@@ -291,11 +285,13 @@ public final class SkillIntegrationTestSupport {
         SkillProperties skillProps = skillBuilder.build();
         ObjectStorageService storage = new ObjectStorageService(storageProps);
         SkillPackageService packageService = new SkillPackageService(storage, skillProps);
-        action.run(storage, packageService);
+        action.accept(storage, packageService);
     }
 
     public static void withIsolatedPgAndMinio(
-            String prefix, Consumer<TestProperties.SkillBuilder> skillCustomizer, SkillContextAction action)
+            String prefix,
+            Consumer<TestProperties.SkillBuilder> skillCustomizer,
+            ThrowingConsumer<SkillTestContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -429,7 +425,7 @@ public final class SkillIntegrationTestSupport {
                                 appCtx.getBean(SandboxToolExecutor.class),
                                 appCtx.getBean(SkillScriptExecutor.class),
                                 mockMvc);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             cleanupUploadedObjects(jdbc, objectStorageService);

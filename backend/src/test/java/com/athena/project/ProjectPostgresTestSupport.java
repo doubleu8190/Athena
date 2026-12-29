@@ -1,5 +1,6 @@
 package com.athena.project;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.TestProperties;
@@ -130,16 +131,6 @@ public final class ProjectPostgresTestSupport {
             String collectionName) {
     }
 
-    @FunctionalInterface
-    public interface PgTestAction {
-        void run(PgContext ctx) throws Exception;
-    }
-
-    @FunctionalInterface
-    public interface PgQdrantTestAction {
-        void run(PgQdrantContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class ProjectTxConfig {
@@ -222,7 +213,7 @@ public final class ProjectPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, Instant clockInstant, PgTestAction action)
+    public static void withIsolatedSchema(String prefix, Instant clockInstant, ThrowingConsumer<PgContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -280,7 +271,7 @@ public final class ProjectPostgresTestSupport {
                         sessionMapper,
                         projectService,
                         eventRecorder);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
@@ -288,7 +279,7 @@ public final class ProjectPostgresTestSupport {
     }
 
     public static void withIsolatedSchemaAndQdrant(
-            String prefix, Instant clockInstant, PgQdrantTestAction action) throws Exception {
+            String prefix, Instant clockInstant, ThrowingConsumer<PgQdrantContext> action) throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -389,7 +380,7 @@ public final class ProjectPostgresTestSupport {
                             qdrantClient,
                             embeddingProps.dimensions(),
                             collection);
-                    action.run(ctx);
+                    action.accept(ctx);
                 }
             } finally {
                 memoryIndexService.shutdown();

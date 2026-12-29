@@ -1,6 +1,7 @@
 package com.athena.org;
 
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
@@ -99,11 +100,6 @@ public final class OrgPostgresTestSupport {
             OrgService orgService,
             StatementCounter statementCounter) {}
 
-    @FunctionalInterface
-    public interface PgOrgAction {
-        void run(PgOrgContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class OrgTestSpringConfig {
@@ -141,11 +137,11 @@ public final class OrgPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, PgOrgAction action) throws Exception {
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgOrgContext> action) throws Exception {
         withIsolatedSchema(prefix, DEFAULT_NOW, action);
     }
 
-    public static void withIsolatedSchema(String prefix, Instant now, PgOrgAction action)
+    public static void withIsolatedSchema(String prefix, Instant now, ThrowingConsumer<PgOrgContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -238,7 +234,7 @@ public final class OrgPostgresTestSupport {
                                 appCtx.getBean(AuthSessionPort.class),
                                 appCtx.getBean(OrgService.class),
                                 statementCounter);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

@@ -1,5 +1,6 @@
 package com.athena.auth;
 
+import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.controller.AuthController;
@@ -142,11 +143,6 @@ public final class AuthPostgresTestSupport {
             LoginRateLimiter rateLimiter,
             StatementCounter statementCounter) {}
 
-    @FunctionalInterface
-    public interface PgAuthAction {
-        void run(PgAuthContext ctx) throws Exception;
-    }
-
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
     static class AuthTestSpringConfig {
@@ -228,14 +224,14 @@ public final class AuthPostgresTestSupport {
         }
     }
 
-    public static void withIsolatedSchema(String prefix, PgAuthAction action) throws Exception {
+    public static void withIsolatedSchema(String prefix, ThrowingConsumer<PgAuthContext> action) throws Exception {
         withIsolatedSchema(prefix, props -> {}, action);
     }
 
     public static void withIsolatedSchema(
             String prefix,
             Consumer<AthenaProperties> propsCustomizer,
-            PgAuthAction action)
+            ThrowingConsumer<PgAuthContext> action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -337,7 +333,7 @@ public final class AuthPostgresTestSupport {
                                 appCtx.getBean(AuthPrecheckFilter.class),
                                 appCtx.getBean(LoginRateLimiter.class),
                                 statementCounter);
-                action.run(ctx);
+                action.accept(ctx);
             }
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

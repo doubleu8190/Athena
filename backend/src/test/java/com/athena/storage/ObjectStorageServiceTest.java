@@ -1,6 +1,7 @@
 package com.athena.storage;
 
 
+import com.athena.common.ThrowingBiConsumer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -35,12 +36,7 @@ class ObjectStorageServiceTest {
     private static final String REQUIRE_MINIO_PROPERTY = "athena.it.require-minio";
     private static final String REQUIRE_MINIO_ENV = "ATHENA_IT_REQUIRE_MINIO";
 
-    @FunctionalInterface
-    private interface MinioTestAction {
-        void run(StorageProperties props, ObjectStorageService service) throws Exception;
-    }
-
-    @Test
+@Test
     void validateKey_acceptsValidPrefixesAndRejectsTraversalOrInvalidChars() {
         ObjectStorageService.validateKey("session-files/u1/abc.txt");
         ObjectStorageService.validateKey("knowledge/a/b/c");
@@ -165,7 +161,8 @@ class ObjectStorageServiceTest {
         });
     }
 
-    private static void withRealMinio(MinioTestAction action) throws Exception {
+    private static void withRealMinio(
+            ThrowingBiConsumer<StorageProperties, ObjectStorageService> action) throws Exception {
         StorageProperties storageProps = loadStorageProperties();
         String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
@@ -206,7 +203,7 @@ class ObjectStorageServiceTest {
                 Assumptions.assumeTrue(false, "MinIO unavailable: " + e.getMessage());
                 return;
             }
-            action.run(storageProps, new ObjectStorageService(storageProps));
+            action.accept(storageProps, new ObjectStorageService(storageProps));
         } finally {
             probeHttp.dispatcher().executorService().shutdown();
             probeHttp.connectionPool().evictAll();

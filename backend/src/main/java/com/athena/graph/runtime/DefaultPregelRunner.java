@@ -8,7 +8,6 @@ import com.athena.graph.checkpoint.model.LoadedCheckpoint;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
 import com.athena.common.policy.CapabilityPolicy;
-import com.athena.graph.core.AfterCommitExecutor;
 import com.athena.graph.core.Channel;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
@@ -24,37 +23,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 public class DefaultPregelRunner implements PregelRunner {
 
+    private static final Executor IMMEDIATE_EXECUTOR = Runnable::run;
+
     private final SuperstepTaskExecutor taskExecutor;
-    private final AfterCommitExecutor afterCommitExecutor;
+    private final Executor afterCommitExecutor;
 
     public DefaultPregelRunner(GraphWorkerProperties properties) {
-        this(properties, NodeInterceptorChain.defaults(), AfterCommitExecutor.IMMEDIATE);
+        this(properties, NodeInterceptorChain.defaults(), IMMEDIATE_EXECUTOR);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties, List<NodeInterceptor> interceptors) {
-        this(properties, new NodeInterceptorChain(interceptors), AfterCommitExecutor.IMMEDIATE);
+        this(properties, new NodeInterceptorChain(interceptors), IMMEDIATE_EXECUTOR);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties, NodeInterceptorChain interceptorChain) {
-        this(properties, interceptorChain, AfterCommitExecutor.IMMEDIATE);
+        this(properties, interceptorChain, IMMEDIATE_EXECUTOR);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties,
             NodeInterceptorChain interceptorChain,
-            AfterCommitExecutor afterCommitExecutor) {
+            Executor afterCommitExecutor) {
         long graceMillis = properties != null
                 ? properties.interruptGraceMillis()
                 : GraphWorkerProperties.defaults().interruptGraceMillis();
         this.taskExecutor = new SuperstepTaskExecutor(this, graceMillis, interceptorChain);
         this.afterCommitExecutor = afterCommitExecutor != null
                 ? afterCommitExecutor
-                : AfterCommitExecutor.IMMEDIATE;
+                : IMMEDIATE_EXECUTOR;
     }
 
     @Override
@@ -390,7 +392,7 @@ public class DefaultPregelRunner implements PregelRunner {
             int superstep,
             String nodeId,
             Map<String, Object> payload) {
-        afterCommitExecutor.executeAfterCommit(
+        afterCommitExecutor.execute(
                 () -> ctx.streamSink().emit(mode, event, checkpointNs, superstep, nodeId, payload));
     }
 

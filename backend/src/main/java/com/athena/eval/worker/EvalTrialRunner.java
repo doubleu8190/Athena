@@ -60,11 +60,6 @@ public class EvalTrialRunner {
 
     private static final Logger log = LoggerFactory.getLogger(EvalTrialRunner.class);
 
-    @FunctionalInterface
-    interface EvalRunExecutorPort {
-        void execute(GraphRunEntity claimed, Map<String, Object> runtimeOptions);
-    }
-
     private final EvalRunMapper evalRunMapper;
     private final EvalTrialMapper evalTrialMapper;
     private final EvalVersionCaseMapper versionCaseMapper;
@@ -82,7 +77,7 @@ public class EvalTrialRunner {
     private final RunService runService;
     private final EvalForkReplayExecutor forkReplayExecutor;
     private final GraphTrialEvidenceCollector evidenceCollector;
-    private EvalRunExecutorPort runExecutor;
+    private final GraphRunScheduler graphRunScheduler;
 
     @Autowired
     public EvalTrialRunner(
@@ -113,7 +108,7 @@ public class EvalTrialRunner {
         this.runService = runService;
         this.workflowQueryFacade = workflowQueryFacade;
         this.workflowCommandFacade = workflowCommandFacade;
-        this.runExecutor = graphRunScheduler != null ? graphRunScheduler::executeClaimedRun : null;
+        this.graphRunScheduler = graphRunScheduler;
         this.messageViewMapper = messageViewMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
         this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
@@ -122,11 +117,6 @@ public class EvalTrialRunner {
         this.userLookupService = userLookupService;
         this.forkReplayExecutor = forkReplayExecutor;
         this.evidenceCollector = evidenceCollector;
-    }
-
-    EvalTrialRunner withExecutorPort(EvalRunExecutorPort port) {
-        this.runExecutor = port;
-        return this;
     }
 
     public EvalProperties getConfig() {
@@ -435,8 +425,8 @@ public class EvalTrialRunner {
             GraphRunEntity claimed = workflowCommandFacade.claimRunById(
                     runId, "eval-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds))
                     .orElse(null);
-            if (claimed != null && runExecutor != null) {
-                runExecutor.execute(claimed, runtimeOptions);
+            if (claimed != null && graphRunScheduler != null) {
+                graphRunScheduler.executeClaimedRun(claimed, runtimeOptions);
             }
             GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {

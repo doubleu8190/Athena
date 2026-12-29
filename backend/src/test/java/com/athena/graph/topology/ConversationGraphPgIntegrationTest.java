@@ -88,14 +88,14 @@ class ConversationGraphPgIntegrationTest {
                                                 new LlmUsage(30, 8, 38, 20),
                                                 9L);
                                     },
-                                    (call, seq, state, nctx) -> {
-                                        boolean requiresApproval = "write_action".equals(call.name());
+                                    (callInput, nctx) -> {
+                                        boolean requiresApproval = "write_action".equals(callInput.toolName());
                                         return new ToolInvocation(
-                                                call.name(),
-                                                call.name(),
-                                                call.id(),
+                                                callInput.toolName(),
+                                                callInput.toolName(),
+                                                callInput.callId(),
                                                 "builtin",
-                                                seq,
+                                                callInput.seq(),
                                                 null,
                                                 Set.of(),
                                                 requiresApproval ? "write" : "read",
@@ -112,7 +112,7 @@ class ConversationGraphPgIntegrationTest {
                                                 null,
                                                 nctx.effectivePolicy(),
                                                 nctx,
-                                                seq,
+                                                callInput.seq(),
                                                 null);
                                     },
                                     ToolExecutionPipeline.builder(inv -> {

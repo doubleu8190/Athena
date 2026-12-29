@@ -41,11 +41,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class EvalForkReplayExecutor {
 
-    @FunctionalInterface
-    public interface ClaimedRunExecutor {
-        void execute(GraphRunEntity claimed, Map<String, Object> runtimeOptions);
-    }
-
     public record ForkReplayOutcome(
             String sessionId,
             String threadId,
@@ -74,7 +69,7 @@ public class EvalForkReplayExecutor {
     private final ToolCallAuditMapper toolCallAuditMapper;
     private final EvalInterruptHandler interrupts;
     private final Clock clock;
-    private ClaimedRunExecutor runExecutor;
+    private final GraphRunScheduler graphRunScheduler;
 
     @Autowired
     public EvalForkReplayExecutor(
@@ -97,14 +92,9 @@ public class EvalForkReplayExecutor {
         this.workflowCommandFacade = workflowCommandFacade;
         this.stepMetricMapper = stepMetricMapper;
         this.toolCallAuditMapper = toolCallAuditMapper;
-        this.runExecutor = graphRunScheduler != null ? graphRunScheduler::executeClaimedRun : null;
+        this.graphRunScheduler = graphRunScheduler;
         this.interrupts = interrupts;
         this.clock = clock == null ? Clock.systemUTC() : clock;
-    }
-
-    public EvalForkReplayExecutor withRunExecutor(ClaimedRunExecutor executor) {
-        this.runExecutor = executor;
-        return this;
     }
 
     public ForkReplayOutcome executeForkReplay(
@@ -308,8 +298,8 @@ public class EvalForkReplayExecutor {
             GraphRunEntity claimed = workflowCommandFacade.claimRunById(
                     runId, "eval-fork-" + runId, Math.max(30, timeoutSeconds), Math.max(30, timeoutSeconds))
                     .orElse(null);
-            if (claimed != null && runExecutor != null) {
-                runExecutor.execute(claimed, runtimeOptions);
+            if (claimed != null && graphRunScheduler != null) {
+                graphRunScheduler.executeClaimedRun(claimed, runtimeOptions);
             }
             GraphRunEntity current = workflowQueryFacade.findRun(runId).orElse(null);
             if (current == null || current.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {

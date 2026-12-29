@@ -4,7 +4,6 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.policy.DataBoundary;
 import com.athena.tool.runtime.AthenaToolPolicies;
-import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.file.mapper.SessionFileMapper;
@@ -22,33 +21,31 @@ import com.athena.conversation.context.LlmEpisodeSummarizer;
 import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphExecutionException;
+import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.SubgraphLookup;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
 import com.athena.tool.pipeline.ToolExecutionPipeline;
+import com.athena.tool.pipeline.ToolInvocationResolver;
 import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.conversation.nodes.LlmNodeRuntime;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.declarative.GraphVersionResolver;
-import com.athena.run.scheduler.GraphRunRuntimeFactory;
+import com.athena.run.scheduler.ResolvedExecution;
+import com.athena.subagent.service.SubagentService;
 import com.athena.graph.studio.BuiltInCodeGraphBootstrap;
 import com.athena.conversation.workflow.ConversationGraphFactory;
 import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnPort;
-import com.athena.conversation.workflow.ConversationGraphFactory.ToolCallResolver;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.llm.client.LlmClient;
-import com.athena.llm.client.LlmToolCall;
 import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.graph.GraphContextLoader.LoadedPromptContext;
 import com.athena.run.worker.RunExecutionOptions;
-import com.athena.sandbox.SandboxExecutionClient;
 import com.athena.security.enums.UserRole;
+import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
-import com.athena.systemprompt.service.SystemPromptService;
-import com.athena.tool.runtime.McpIdentityArgumentBinder;
-import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.tool.runtime.ToolExecutionBridge;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRunView;
@@ -62,7 +59,7 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
-public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
+public class AthenaGraphRunRuntimeFactory {
 
         public static final String CONVERSATION_GRAPH_VERSION_ID = BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID;
         public static final String OPT_EXECUTION_OPTIONS = "execution_options";
@@ -71,8 +68,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private final ModelProfileService modelProfileService;
         private final LlmClient llmClient;
         private final ToolExecutionBridge toolBridge;
-        private final McpIdentityArgumentBinder identityBinder;
-        private final ToolArgumentsValidator argumentsValidator;
+        private final AthenaToolPipelineFactory pipelineFactory;
         private final GraphArtifactStore artifactStore;
         private final ToolEffectLedgerMapper effectLedgerMapper;
         private final GraphContextLoader contextLoader;
@@ -83,8 +79,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
         private final AccessPolicyService accessPolicyService;
         private final KnowledgeBaseMapper knowledgeBaseMapper;
         private final SessionFileMapper sessionFileMapper;
-        private final LlmTurnPortFactory llmTurnPortFactory;
-        private final SubagentGraphResolverFactory subagentResolverFactory;
+        private final SubagentService subagentService;
         private final GraphVersionMapper graphVersionMapper;
         private final GraphDefinitionMapper graphDefinitionMapper;
 
@@ -93,8 +88,7 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         ModelProfileService modelProfileService,
                         LlmClient llmClient,
                         ToolExecutionBridge toolBridge,
-                        McpIdentityArgumentBinder identityBinder,
-                        ToolArgumentsValidator argumentsValidator,
+                        AthenaToolPipelineFactory pipelineFactory,
                         GraphArtifactStore artifactStore,
                         ToolEffectLedgerMapper effectLedgerMapper,
                         GraphContextLoader contextLoader,
@@ -105,15 +99,13 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                         AccessPolicyService accessPolicyService,
                         KnowledgeBaseMapper knowledgeBaseMapper,
                         SessionFileMapper sessionFileMapper,
-                        LlmTurnPortFactory llmTurnPortFactory,
-                        SubagentGraphResolverFactory subagentResolverFactory,
+                        SubagentService subagentService,
                         GraphVersionMapper graphVersionMapper,
                         GraphDefinitionMapper graphDefinitionMapper) {
                 this.modelProfileService = modelProfileService;
                 this.llmClient = llmClient;
                 this.toolBridge = toolBridge;
-                this.identityBinder = identityBinder;
-                this.argumentsValidator = argumentsValidator;
+                this.pipelineFactory = pipelineFactory;
                 this.artifactStore = artifactStore;
                 this.effectLedgerMapper = effectLedgerMapper;
                 this.contextLoader = contextLoader;
@@ -124,13 +116,11 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 this.accessPolicyService = accessPolicyService;
                 this.knowledgeBaseMapper = knowledgeBaseMapper;
                 this.sessionFileMapper = sessionFileMapper;
-                this.llmTurnPortFactory = llmTurnPortFactory;
-                this.subagentResolverFactory = subagentResolverFactory;
+                this.subagentService = subagentService;
                 this.graphVersionMapper = graphVersionMapper;
                 this.graphDefinitionMapper = graphDefinitionMapper;
         }
 
-        @Override
         public ResolvedExecution resolve(GraphRunEntity run, Map<String, Object> runtimeOptions) {
                 RunExecutionOptions execOptions = runtimeOptions != null
                                 && runtimeOptions.get(OPT_EXECUTION_OPTIONS) instanceof RunExecutionOptions opt
@@ -161,52 +151,72 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 List<LlmToolDefinition> mainTools = toolBridge.listToolsForRun(mainRunView, toolOptions);
 
                 ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
-                AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
-                                toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolExecutionPipeline mainPipeline = pipelineFactory.buildPipeline(
                                 mainRunView,
                                 toolOptions,
                                 createResourceAccessPort(mainRunView, toolOptions),
                                 Set.of(),
                                 effectLedger);
-                ToolCallResolver mainResolver = (call, seq, state, ctx) -> pipelineFactory.buildInvocation(
-                                new AthenaToolPipelineFactory.InvocationRequest(
-                                                mainRunView, toolOptions, call, seq, ctx.effectivePolicy(), ctx));
+                ToolInvocationResolver mainResolver = pipelineFactory.createInvocationResolver(
+                                mainRunView, toolOptions);
 
                 String cacheKey = "athena:thread:" + run.getThreadId();
-                LlmTurnPort mainLlmPort = llmTurnPortFactory.build(
-                                run.getSessionId(), modelProfile, mainTools, execOptions, cacheKey, true);
+                LlmTurnPort mainLlmPort = AthenaLlmTurnPort.streaming(
+                                llmClient,
+                                new AthenaLlmTurnPort.TurnRequestContext(
+                                                run.getSessionId(), modelProfile, mainTools, execOptions, cacheKey));
                 EpisodeSummarizer summarizer = new LlmEpisodeSummarizer(llmClient, modelProfile);
-                SubgraphResolver subagentResolver = subagentResolverFactory.build(
-                                run, modelProfile, toolOptions, execOptions, pipelineFactory, effectLedger,
-                                this::createResourceAccessPort, 1);
+                SubgraphResolver subagentResolver = new SubagentGraphResolver(
+                                new SubagentGraphResolver.Dependencies(
+                                                subagentService,
+                                                modelProfileService,
+                                                toolBridge,
+                                                contextLoader,
+                                                llmClient,
+                                                pipelineFactory,
+                                                workerProperties),
+                                new SubagentGraphResolver.Context(
+                                                run,
+                                                modelProfile,
+                                                toolOptions,
+                                                execOptions,
+                                                effectLedger,
+                                                this::createResourceAccessPort,
+                                                1));
 
                 String effectiveVersionId = run.getGraphVersionId() != null && !run.getGraphVersionId().isBlank()
                                 ? run.getGraphVersionId()
                                 : CONVERSATION_GRAPH_VERSION_ID;
                 int maxRounds = Math.max(4, workerProperties.subagentDefaultMaxLlmRequests() * 3 + 6);
-                CompiledGraph graph = ConversationGraphFactory.build(
-                                new ConversationGraphFactory.Config(
-                                                effectiveVersionId,
-                                                effectiveSystemPrompt,
-                                                promptCtx.frozenReference(),
-                                                execOptions != null && execOptions.compactionPolicy() != null
-                                                                ? execOptions.compactionPolicy()
-                                                                : CompactionPolicy.defaults(),
-                                                summarizer,
-                                                mainPolicy,
-                                                maxRounds,
-                                                mainLlmPort,
-                                                mainResolver,
-                                                mainPipeline,
-                                                Map.of(),
-                                                subagentResolver,
-                                                effectLedger,
-                                                1,
-                                                cacheKey));
+                ConversationGraphFactory.Config graphConfig = new ConversationGraphFactory.Config(
+                                effectiveVersionId,
+                                effectiveSystemPrompt,
+                                promptCtx.frozenReference(),
+                                execOptions != null && execOptions.compactionPolicy() != null
+                                                ? execOptions.compactionPolicy()
+                                                : CompactionPolicy.defaults(),
+                                summarizer,
+                                mainPolicy,
+                                maxRounds,
+                                mainLlmPort,
+                                mainResolver,
+                                mainPipeline,
+                                Map.of(),
+                                subagentResolver,
+                                effectLedger,
+                                1,
+                                cacheKey);
+                CompiledGraph graph = ConversationGraphFactory.staticGraphWithSubagent(
+                                effectiveVersionId, mainPolicy, maxRounds);
 
                 return new ResolvedExecution(
-                                graph, streamSink, mainPolicy, accessContext, run.getSessionId(), suppressRealtime);
+                                graph,
+                                streamSink,
+                                mainPolicy,
+                                accessContext,
+                                run.getSessionId(),
+                                suppressRealtime,
+                                Map.of(ConversationGraphFactory.Config.class, graphConfig));
         }
 
         private String resolveOverrideSystemPrompt(GraphRunEntity run, String fallbackPrompt) {
@@ -294,54 +304,23 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                 CapabilityPolicy effectiveRootPolicy = buildUserRbacPolicy(run.getOwnerId(), access)
                                 .intersect(target.defaultPolicy());
                 ToolOptions toolOptions = execOptions.tools() != null ? execOptions.tools() : ToolOptions.DEFAULT;
-                ToolRunView declRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), effectiveRootPolicy);
+                ToolRunView toolRunView = GraphRunToolRunResolver.from(run, 0, Set.of(), effectiveRootPolicy);
                 ToolEffectLedgerSupport effectLedger = new ToolEffectLedgerSupport(effectLedgerMapper, artifactStore);
-                AthenaToolPipelineFactory pipelineFactory = new AthenaToolPipelineFactory(
-                                toolBridge, identityBinder, argumentsValidator, artifactStore);
                 ToolExecutionPipeline pipeline = pipelineFactory.buildPipeline(
-                                declRunView,
+                                toolRunView,
                                 toolOptions,
-                                createResourceAccessPort(declRunView, toolOptions),
+                                createResourceAccessPort(toolRunView, toolOptions),
                                 Set.of(),
                                 effectLedger);
                 ToolNodeRuntime toolRuntime = new ToolNodeRuntime(
                                 pipeline,
-                                (callInput, nodeCtx) -> pipelineFactory.buildInvocation(
-                                                new AthenaToolPipelineFactory.InvocationRequest(
-                                                                declRunView,
-                                                                toolOptions,
-                                                                new LlmToolCall(
-                                                                                callInput.callId(),
-                                                                                callInput.toolName(),
-                                                                                callInput.argumentsJson()),
-                                                                callInput.seq(),
-                                                                nodeCtx.effectivePolicy(),
-                                                                nodeCtx)));
+                                pipelineFactory.createInvocationResolver(toolRunView, toolOptions));
                 LlmNodeRuntime llmRuntime = new LlmNodeRuntime(
                                 run.getSessionId(),
                                 run.getModelProfileId(),
                                 llmClient,
                                 modelProfileService,
-                                promptId -> {
-                                        var version = systemPromptVersionMapper.selectById(promptId);
-                                        return version == null || version.getContent() == null
-                                                        || version.getContent().isBlank()
-                                                                        ? Optional.empty()
-                                                                        : Optional.of(version.getContent());
-                                },
-                                nodeCtx -> {
-                                        ToolRunView scoped = new ToolRunView(
-                                                        declRunView.ownerId(),
-                                                        declRunView.sessionId(),
-                                                        declRunView.depth(),
-                                                        declRunView.allowedToolIds(),
-                                                        declRunView.selectedSkillIds(),
-                                                        declRunView.inputFileIds(),
-                                                        declRunView.knowledgeBaseIds(),
-                                                        declRunView.evalTrialId(),
-                                                        nodeCtx.effectivePolicy());
-                                        return toolBridge.listToolsForRun(scoped, toolOptions);
-                                });
+                                new AthenaLlmRuntimeBindings(toolRunView, toolOptions));
                 Map<Class<?>, Object> nodeExtensions = Map.of(
                                 SubgraphLookup.class, (SubgraphLookup) graphVersionResolver::resolve,
                                 ToolNodeRuntime.class, toolRuntime,
@@ -365,5 +344,52 @@ public class AthenaGraphRunRuntimeFactory implements GraphRunRuntimeFactory {
                                 accessPolicyService,
                                 knowledgeBaseMapper,
                                 sessionFileMapper);
+        }
+
+        private Optional<String> resolvePromptContent(String promptVersionId) {
+                SystemPromptVersionEntity version = systemPromptVersionMapper.selectById(promptVersionId);
+                return version == null || version.getContent() == null
+                                || version.getContent().isBlank()
+                                                ? Optional.empty()
+                                                : Optional.of(version.getContent());
+        }
+
+        private List<LlmToolDefinition> resolveToolDefinitions(
+                        ToolRunView toolRunView,
+                        ToolOptions toolOptions,
+                        NodeContext nodeCtx) {
+                ToolRunView scoped = new ToolRunView(
+                                toolRunView.ownerId(),
+                                toolRunView.sessionId(),
+                                toolRunView.depth(),
+                                toolRunView.allowedToolIds(),
+                                toolRunView.selectedSkillIds(),
+                                toolRunView.inputFileIds(),
+                                toolRunView.knowledgeBaseIds(),
+                                toolRunView.evalTrialId(),
+                                nodeCtx.effectivePolicy());
+                return toolBridge.listToolsForRun(scoped, toolOptions);
+        }
+
+        private final class AthenaLlmRuntimeBindings implements LlmNodeRuntime.RuntimeBindings {
+
+                private final ToolRunView toolRunView;
+                private final ToolOptions toolOptions;
+
+                private AthenaLlmRuntimeBindings(ToolRunView toolRunView, ToolOptions toolOptions) {
+                        this.toolRunView = toolRunView;
+                        this.toolOptions = toolOptions;
+                }
+
+                @Override
+                public Optional<String> resolvePromptContent(String promptVersionId) {
+                        return AthenaGraphRunRuntimeFactory.this.resolvePromptContent(promptVersionId);
+                }
+
+                @Override
+                public List<LlmToolDefinition> resolveToolDefinitions(NodeContext nodeCtx) {
+                        return AthenaGraphRunRuntimeFactory.this.resolveToolDefinitions(
+                                        toolRunView, toolOptions, nodeCtx);
+                }
         }
 }

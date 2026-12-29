@@ -85,7 +85,6 @@ public class DocumentParserService {
     /**
      * 可选图片/PDF OCR 扩展点（默认未配置或未启用时仅输出图片元数据或跳过）。
      */
-    @FunctionalInterface
     public interface OcrEngine {
         List<TextBlock> recognize(byte[] imageBytes, String mediaType);
 

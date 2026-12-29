@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "slug": "plan_and_execute",
+  "name": "Plan-and-Execute 模板",
+  "entry_node": "planner",
+  "recursion_limit": 24,
+  "channels": {
+    "plan": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "review_decision": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "step_results": {
+      "type": "reducer",
+      "reducer": "append_list",
+      "schema_version": 1
+    },
+    "replan_output": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "final_answer": {
+      "type": "last_value",
+      "schema_version": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "planner",
+      "type": "llm_node",
+      "label": "规划器",
+      "config": {
+        "system_prompt_inline": "你是执行规划器。请将用户目标拆解为清晰、可验证的分步执行计划。",
+        "output_channel": "plan",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "plan_review",
+      "type": "human_task_node",
+      "label": "计划审阅",
+      "config": {
+        "interrupt_type": "PLAN_REVIEW",
+        "title_expr": "'执行计划审阅'",
+        "output_channel": "review_decision",
+        "on_reject_target": "planner",
+        "routing_policy": {
+          "mode": "SESSION_OWNER"
+        },
+        "timeout_seconds": 86400,
+        "editable_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "修订后的执行计划"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "executor",
+      "type": "llm_node",
+      "label": "执行器",
+      "config": {
+        "system_prompt_inline": "你是执行器。请严格按确认后的执行计划完成本轮步骤并输出结构化执行结果。",
+        "input_channel": "plan",
+        "output_channel": "step_results",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "replan",
+      "type": "llm_node",
+      "label": "重规划评估",
+      "config": {
+        "system_prompt_inline": "你是重规划评估节点。若仍需继续执行下一轮步骤，请在输出中包含 CONTINUE 并说明剩余工作；否则输出 DONE 并给出阶段总结。",
+        "input_channel": "step_results",
+        "output_channel": "replan_output",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "replan_router",
+      "type": "branch_router_node",
+      "label": "继续执行路由",
+      "config": {
+        "cases": [
+          {
+            "id": "continue_exec",
+            "expr": "state.replan_output.contains('CONTINUE') && meta.superstep < 12",
+            "target": "executor"
+          }
+        ],
+        "default_target": "finalize"
+      }
+    },
+    {
+      "id": "finalize",
+      "type": "llm_node",
+      "label": "结果整理",
+      "config": {
+        "system_prompt_inline": "请基于执行与评估记录整理最终答复，列出已完成事项与结论。",
+        "input_channel": "replan_output",
+        "output_channel": "final_answer",
+        "stream_enabled": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_planner_review",
+      "from": "planner",
+      "to": "plan_review",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_review_executor",
+      "from": "plan_review",
+      "to": "executor",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_executor_replan",
+      "from": "executor",
+      "to": "replan",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_replan_router",
+      "from": "replan",
+      "to": "replan_router",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_finalize_end",
+      "from": "finalize",
+      "to": "__END__",
+      "kind": "STATIC"
+    }
+  ]
+}

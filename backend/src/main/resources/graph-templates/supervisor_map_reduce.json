@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "slug": "supervisor_map_reduce",
+  "name": "Supervisor Map-Reduce 模板",
+  "entry_node": "supervisor",
+  "recursion_limit": 16,
+  "channels": {
+    "dispatch_brief": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "specialist_results": {
+      "type": "reducer",
+      "reducer": "append_list",
+      "schema_version": 1
+    },
+    "final_summary": {
+      "type": "last_value",
+      "schema_version": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "supervisor",
+      "type": "llm_node",
+      "label": "任务拆解协调器",
+      "config": {
+        "system_prompt_inline": "你是任务协调器。请拆解用户需求，输出供各领域专家并行分析的关键问题、约束条件与评估维度。",
+        "output_channel": "dispatch_brief",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "specialist_analysis",
+      "type": "llm_node",
+      "label": "方案分析专家",
+      "config": {
+        "system_prompt_inline": "你是方案分析专家。请基于任务拆解要点，给出结构化的实现方案、关键步骤与收益评估。",
+        "input_channel": "dispatch_brief",
+        "output_channel": "specialist_results",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "specialist_risk",
+      "type": "llm_node",
+      "label": "风险与边界专家",
+      "config": {
+        "system_prompt_inline": "你是风险与边界检查专家。请基于任务拆解要点，识别关键风险、边界条件与缓解措施。",
+        "input_channel": "dispatch_brief",
+        "output_channel": "specialist_results",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "reducer",
+      "type": "llm_node",
+      "label": "结果汇聚总结器",
+      "config": {
+        "system_prompt_inline": "你是结果汇聚器。请综合所有专家的分析输出，消除重复并形成简洁、可执行的最终结论。",
+        "input_channel": "specialist_results",
+        "output_channel": "final_summary",
+        "stream_enabled": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_sup_analysis",
+      "from": "supervisor",
+      "to": "specialist_analysis",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_sup_risk",
+      "from": "supervisor",
+      "to": "specialist_risk",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_analysis_reducer",
+      "from": "specialist_analysis",
+      "to": "reducer",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_risk_reducer",
+      "from": "specialist_risk",
+      "to": "reducer",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_reducer_end",
+      "from": "reducer",
+      "to": "__END__",
+      "kind": "STATIC"
+    }
+  ]
+}

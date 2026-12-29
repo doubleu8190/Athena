@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "slug": "actor_critic",
+  "name": "Actor-Critic 模板",
+  "entry_node": "actor",
+  "recursion_limit": 16,
+  "channels": {
+    "draft": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "critique": {
+      "type": "last_value",
+      "schema_version": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "actor",
+      "type": "llm_node",
+      "label": "生成器",
+      "config": {
+        "system_prompt_inline": "你是生成器。请根据用户需求生成草稿；若输入中包含评审意见，请针对意见逐条修订。",
+        "input_channel": "critique",
+        "output_channel": "draft",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "critic",
+      "type": "llm_node",
+      "label": "评审器",
+      "config": {
+        "system_prompt_inline": "你是评审器。请审查草稿质量；若符合要求请在输出中包含 VERDICT:PASS，否则包含 VERDICT:REVISE 并列出具体修订意见。",
+        "input_channel": "draft",
+        "output_channel": "critique",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "verdict_router",
+      "type": "branch_router_node",
+      "label": "评审结果路由",
+      "config": {
+        "cases": [
+          {
+            "id": "pass_or_limit",
+            "expr": "state.critique.contains('VERDICT:PASS') || meta.superstep >= 8",
+            "target": "__END__"
+          }
+        ],
+        "default_target": "actor"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_actor_critic",
+      "from": "actor",
+      "to": "critic",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_critic_router",
+      "from": "critic",
+      "to": "verdict_router",
+      "kind": "STATIC"
+    }
+  ]
+}

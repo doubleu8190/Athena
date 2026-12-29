@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "slug": "swarm_handoff",
+  "name": "Swarm Handoff 模板",
+  "entry_node": "triage",
+  "recursion_limit": 16,
+  "channels": {
+    "triage_output": {
+      "type": "last_value",
+      "schema_version": 1
+    },
+    "result": {
+      "type": "last_value",
+      "schema_version": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "triage",
+      "type": "llm_node",
+      "label": "分诊入口",
+      "config": {
+        "system_prompt_inline": "你是分诊节点。若任务需要领域专家深入处理，请在输出中包含 HANDOFF:SPECIALIST 并说明交接上下文；否则直接给出完整答复。",
+        "output_channel": "triage_output",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "triage_router",
+      "type": "branch_router_node",
+      "label": "分诊交接路由",
+      "config": {
+        "cases": [
+          {
+            "id": "to_specialist",
+            "expr": "state.triage_output.contains('HANDOFF:SPECIALIST')",
+            "target": "specialist"
+          }
+        ],
+        "default_target": "__END__"
+      }
+    },
+    {
+      "id": "specialist",
+      "type": "llm_node",
+      "label": "领域专家",
+      "config": {
+        "system_prompt_inline": "你是领域专家节点，负责处理分诊交接的任务。若需二次复核，请在输出中包含 HANDOFF:REVIEWER 并列出待核验要点。",
+        "input_channel": "triage_output",
+        "output_channel": "result",
+        "stream_enabled": true
+      }
+    },
+    {
+      "id": "specialist_router",
+      "type": "branch_router_node",
+      "label": "专家交接路由",
+      "config": {
+        "cases": [
+          {
+            "id": "to_reviewer",
+            "expr": "state.result.contains('HANDOFF:REVIEWER')",
+            "target": "reviewer"
+          }
+        ],
+        "default_target": "__END__"
+      }
+    },
+    {
+      "id": "reviewer",
+      "type": "llm_node",
+      "label": "复核专家",
+      "config": {
+        "system_prompt_inline": "你是复核专家节点。请核验专家结论中的事实、逻辑与风险，输出最终答复。",
+        "input_channel": "result",
+        "output_channel": "result",
+        "stream_enabled": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_triage_router",
+      "from": "triage",
+      "to": "triage_router",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_specialist_router",
+      "from": "specialist",
+      "to": "specialist_router",
+      "kind": "STATIC"
+    },
+    {
+      "id": "e_reviewer_end",
+      "from": "reviewer",
+      "to": "__END__",
+      "kind": "STATIC"
+    }
+  ]
+}

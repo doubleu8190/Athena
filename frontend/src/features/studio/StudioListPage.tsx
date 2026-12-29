@@ -6,7 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { createStudioGraph } from "./api";
-import { studioQueryKeys, useStudioGraphs } from "./hooks";
+import { studioQueryKeys, useStudioCatalog, useStudioGraphs } from "./hooks";
 
 export function StudioListPage() {
   const navigate = useNavigate();
@@ -17,10 +17,21 @@ export function StudioListPage() {
   const [newSlug, setNewSlug] = useState("");
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const { data, isLoading } = useStudioGraphs(kindFilter || undefined, keyword || undefined);
+  const { data: catalog } = useStudioCatalog();
+  const templates = catalog?.templates ?? [];
+
+  function handleSelectTemplate(templateId: string) {
+    setSelectedTemplateId(templateId);
+    const matched = templates.find((item) => item.id === templateId);
+    if (matched && !newDesc.trim()) {
+      setNewDesc(matched.description);
+    }
+  }
 
   async function handleCreate() {
     if (!newSlug.trim() || !newName.trim()) {
@@ -30,13 +41,24 @@ export function StudioListPage() {
     try {
       setCreating(true);
       setCreateError(null);
+      const selectedTemplate = templates.find(
+        (item) => item.id === selectedTemplateId,
+      );
       const created = await createStudioGraph({
         slug: newSlug.trim(),
         name: newName.trim(),
         description: newDesc.trim(),
+        spec: selectedTemplate
+          ? {
+              ...selectedTemplate.spec,
+              slug: newSlug.trim(),
+              name: newName.trim(),
+            }
+          : undefined,
       });
       await queryClient.invalidateQueries({ queryKey: ["studio", "graphs"] });
       setShowCreate(false);
+      setSelectedTemplateId("");
       navigate(`/admin/studio/${created.id}`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "创建图定义失败");
@@ -153,6 +175,21 @@ export function StudioListPage() {
               新建声明式工作流
             </div>
             <div className="mt-4 flex flex-col gap-3 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="text-text-secondary">模板</span>
+                <select
+                  className="rounded-lg border border-border-subtle bg-canvas px-2.5 py-1.5"
+                  onChange={(e) => handleSelectTemplate(e.target.value)}
+                  value={selectedTemplateId}
+                >
+                  <option value="">空白工作流</option>
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="flex flex-col gap-1">
                 <span className="text-text-secondary">Slug</span>
                 <input

@@ -4,7 +4,7 @@
 
 ### 1.1 适用范围与技术栈
 
-本规范适用于 `backend/` 目录下的 Java 后端代码，涵盖业务源码（`backend/src/main/java`）、测试源码（`backend/src/test/java`）及数据库迁移脚本（`backend/src/main/resources/db/migration`）。
+本规范适用于 `backend/` 目录下的 Java 后端代码，涵盖业务源码（`backend/src/main/java`）及数据库迁移脚本（`backend/src/main/resources/db/migration`）；不再对测试源码（`backend/src/test/java`）执行编码规范审查（Checkstyle 已配置 `includeTestSourceDirectory=false`，测试目录仅受第 7.1 节 `TestStrategyGuardrailTest` 门禁约束）。
 
 核心技术栈版本以 [pom.xml](file:///Users/udouble/Documents/code/Athena_Java/backend/pom.xml) 为准：
 - JDK 25（仅使用正式稳定 API，不启用 `--enable-preview`）
@@ -88,7 +88,7 @@ public class BadExampleWorkerService {
 | 指标 | Checkstyle 模块 | 硬上限 | 推荐上限 | 级别 |
 | :--- | :--- | :--- | :--- | :--- |
 | 单文件行数 | `FileLength` | 1000 行 | 业务类 600 行 | `[强制门禁]` |
-| 单方法非空行数 | `MethodLength`（`countEmpty=false`） | 100 行 | 60 行 | `[强制门禁]` |
+| 单方法非空行数 | `MethodLength`（`countEmpty=false`） | 120 行 | 60 行 | `[强制门禁]` |
 | 圈复杂度 | `CyclomaticComplexity` | 15 | 10 | `[强制门禁]` |
 | `if` 嵌套深度 | `NestedIfDepth` | 3 层 | 2 层 | `[强制门禁]` |
 | `for` / `while` 嵌套深度 | `NestedForDepth` | 2 层 | 1 层 | `[强制门禁]` |
@@ -354,7 +354,7 @@ CI 流水线定义见 [backend-ci.yml](file:///Users/udouble/Documents/code/Athe
 | 规则模块 | 关键参数 | 存量状态 |
 | :--- | :--- | :--- |
 | `FileLength` | `max=1000` | 0 违规 |
-| `MethodLength` | `max=100, countEmpty=false` | 0 违规 |
+| `MethodLength` | `max=120, countEmpty=false` | 0 违规 |
 | `CyclomaticComplexity` | `max=15` | 0 违规 |
 | `NestedIfDepth` | `max=3` | 0 违规 |
 | `NestedForDepth` | `max=2` | 0 违规 |

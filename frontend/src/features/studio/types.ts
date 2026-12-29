@@ -58,6 +58,14 @@ export interface NodeCatalogEntry {
   config_fields: string[];
 }
 
+export interface StudioGraphTemplate {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  spec: GraphSpec;
+}
+
 export interface StudioCatalogResponse {
   nodes: NodeCatalogEntry[];
   reducers: string[];
@@ -69,6 +77,7 @@ export interface StudioCatalogResponse {
     kind: "CODE" | "DECLARATIVE";
     active_version_id: string;
   }>;
+  templates?: StudioGraphTemplate[];
   model_profiles?: Array<{
     id: string;
     name: string;

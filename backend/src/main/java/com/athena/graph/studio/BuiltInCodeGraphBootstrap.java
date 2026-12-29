@@ -10,10 +10,7 @@ import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
 import com.athena.graph.core.BuiltInGraphIds;
-import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
-import com.athena.graph.runtime.GraphRegistry;
-import com.athena.graph.topology.BuiltInTopologies;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,25 +38,20 @@ public class BuiltInCodeGraphBootstrap {
 
     private final GraphDefinitionMapper graphDefinitionMapper;
     private final GraphVersionMapper graphVersionMapper;
-    private final GraphRegistry graphRegistry;
     private final RunWorkerProperties workerProperties;
 
     public BuiltInCodeGraphBootstrap(
-            GraphDefinitionMapper graphDefinitionMapper,
-            GraphVersionMapper graphVersionMapper,
-            GraphRegistry graphRegistry) {
-        this(graphDefinitionMapper, graphVersionMapper, graphRegistry, null);
+            GraphDefinitionMapper graphDefinitionMapper, GraphVersionMapper graphVersionMapper) {
+        this(graphDefinitionMapper, graphVersionMapper, null);
     }
 
     @Autowired
     public BuiltInCodeGraphBootstrap(
             GraphDefinitionMapper graphDefinitionMapper,
             GraphVersionMapper graphVersionMapper,
-            GraphRegistry graphRegistry,
             @Nullable RunWorkerProperties workerProperties) {
         this.graphDefinitionMapper = graphDefinitionMapper;
         this.graphVersionMapper = graphVersionMapper;
-        this.graphRegistry = graphRegistry;
         this.workerProperties =
                 workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
     }
@@ -68,7 +59,6 @@ public class BuiltInCodeGraphBootstrap {
     @EventListener(ApplicationReadyEvent.class)
     @Transactional(rollbackFor = Exception.class)
     public void syncBuiltInCodeGraphs() {
-        registerBuiltInTopologies();
         try {
             upsertCodeGraphSnapshot(
                     CONVERSATION_GRAPH_ID,
@@ -77,78 +67,8 @@ public class BuiltInCodeGraphBootstrap {
                     "内置代码编排主对话图（只读快照）",
                     BuiltInGraphIds.CONVERSATION_GRAPH_VERSION_ID,
                     conversationSnapshotSpec());
-
-            Map<String, CompiledGraph> templates = BuiltInTopologies.defaultTemplates();
-            upsertTemplateSnapshot(
-                    "grd_builtin_supervisor_map_reduce",
-                    "builtin_supervisor_map_reduce",
-                    "Supervisor Map-Reduce 演示拓扑",
-                    "内置多专家扇出汇聚演示拓扑（占位实现，未接入 LLM/工具，仅作只读参考）",
-                    BuiltInTopologies.SUPERVISOR_MAP_REDUCE_VERSION_ID,
-                    templates.get(BuiltInTopologies.SUPERVISOR_MAP_REDUCE_VERSION_ID));
-            upsertTemplateSnapshot(
-                    "grd_builtin_swarm_handoff",
-                    "builtin_swarm_handoff",
-                    "Swarm Handoff 演示拓扑",
-                    "内置多智能体去中心化交接演示拓扑（占位实现，未接入 LLM/工具，仅作只读参考）",
-                    BuiltInTopologies.SWARM_HANDOFF_VERSION_ID,
-                    templates.get(BuiltInTopologies.SWARM_HANDOFF_VERSION_ID));
-            upsertTemplateSnapshot(
-                    "grd_builtin_plan_and_execute",
-                    "builtin_plan_and_execute",
-                    "Plan-and-Execute 演示拓扑",
-                    "内置规划审批与并行执行演示拓扑（占位实现，未接入 LLM/工具，仅作只读参考）",
-                    BuiltInTopologies.PLAN_AND_EXECUTE_VERSION_ID,
-                    templates.get(BuiltInTopologies.PLAN_AND_EXECUTE_VERSION_ID));
-            upsertTemplateSnapshot(
-                    "grd_builtin_actor_critic",
-                    "builtin_actor_critic",
-                    "Actor-Critic 演示拓扑",
-                    "内置生成评审迭代演示拓扑（占位实现，未接入 LLM/工具，仅作只读参考）",
-                    BuiltInTopologies.ACTOR_CRITIC_VERSION_ID,
-                    templates.get(BuiltInTopologies.ACTOR_CRITIC_VERSION_ID));
         } catch (Exception e) {
             log.warn("builtin_code_graph_bootstrap_skipped err={}", e.getMessage());
-        }
-    }
-
-    public void registerBuiltInTopologies() {
-        for (CompiledGraph graph : BuiltInTopologies.defaultTemplates().values()) {
-            graphRegistry.register(graph);
-        }
-    }
-
-    private void upsertTemplateSnapshot(
-            String graphId,
-            String slug,
-            String name,
-            String description,
-            String versionId,
-            CompiledGraph compiled) {
-        if (compiled == null) {
-            return;
-        }
-        String registered =
-                upsertCodeGraphSnapshot(
-                        graphId,
-                        slug,
-                        name,
-                        description,
-                        versionId,
-                        toSnapshotSpec(slug, name, compiled));
-        if (registered != null && !versionId.equals(registered)) {
-            graphRegistry.register(
-                    new CompiledGraph(
-                            registered,
-                            compiled.entryNode(),
-                            compiled.nodes(),
-                            compiled.channels(),
-                            compiled.edges(),
-                            compiled.defaultPolicy(),
-                            compiled.recursionLimit(),
-                            compiled.irSha256(),
-                            compiled.nodeDescriptors(),
-                            compiled.edgeDescriptors()));
         }
     }
 
@@ -263,52 +183,6 @@ public class BuiltInCodeGraphBootstrap {
         return value;
     }
 
-    private Map<String, Object> toSnapshotSpec(String slug, String name, CompiledGraph compiled) {
-        Map<String, Object> channels = new LinkedHashMap<>();
-        compiled.channels()
-                .forEach((chName, ch) ->
-                        channels.put(
-                                chName,
-                                Map.of(
-                                        "type",
-                                        ch.isEphemeral() ? "ephemeral" : "last_value",
-                                        "schema_version",
-                                        ch.schemaVersion())));
-        List<Map<String, Object>> nodes = new ArrayList<>();
-        compiled.nodeDescriptors()
-                .values()
-                .forEach(desc ->
-                        nodes.add(
-                                Map.of(
-                                        "id", desc.nodeId(),
-                                        "type", desc.nodeType(),
-                                        "label", desc.label(),
-                                        "config", desc.configSummary())));
-        List<Map<String, Object>> edges = new ArrayList<>();
-        compiled.edgeDescriptors()
-                .forEach(edge -> {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", edge.id());
-                    item.put("from", edge.from());
-                    item.put("to", edge.to());
-                    item.put("kind", edge.kind());
-                    if (edge.label() != null) {
-                        item.put("label", edge.label());
-                    }
-                    edges.add(item);
-                });
-        Map<String, Object> spec = new LinkedHashMap<>();
-        spec.put("schema_version", 1);
-        spec.put("slug", slug);
-        spec.put("name", name);
-        spec.put("entry_node", compiled.entryNode());
-        spec.put("recursion_limit", compiled.recursionLimit());
-        spec.put("channels", channels);
-        spec.put("nodes", nodes);
-        spec.put("edges", edges);
-        return spec;
-    }
-
     public Map<String, Object> conversationSnapshotSpec() {
         return Map.of(
                 "schema_version",
@@ -323,192 +197,188 @@ public class BuiltInCodeGraphBootstrap {
                 BuiltInGraphIds.computeConversationRecursionLimit(
                         workerProperties.subagentDefaultMaxLlmRequests()),
                 "channels",
-                Map.of(
-                        "canonical_history",
-                        Map.of("type", "reducer", "reducer", "append_history", "schema_version", 1),
-                        "working_context",
-                        Map.of("type", "last_value", "schema_version", 1),
-                        "circuit_breaker",
-                        Map.of("type", "reducer", "reducer", "merge_map", "schema_version", 1),
-                        BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL,
-                        Map.of("type", "last_value", "schema_version", 1),
-                        BuiltInGraphIds.CONVERSATION_PLAN_CHANNEL,
-                        Map.of("type", "last_value", "schema_version", 1)),
+                conversationChannels(),
                 "nodes",
-                List.of(
-                        Map.of(
-                                "id",
-                                "ingest_input",
-                                "type",
-                                "code_node",
-                                "label",
-                                "输入摄入",
-                                "config",
-                                Map.of()),
-                        Map.of(
-                                "id",
-                                "compact_context",
-                                "type",
-                                "context_compact_node",
-                                "label",
-                                "上下文压缩",
-                                "config",
-                                Map.of()),
-                        Map.of(
-                                "id",
-                                "llm_node",
-                                "type",
-                                "llm_node",
-                                "label",
-                                "主模型推理",
-                                "config",
-                                Map.of("stream_enabled", true)),
-                        Map.of(
-                                "id",
-                                "tool_exec",
-                                "type",
-                                "tool_exec_node",
-                                "label",
-                                "工具执行",
-                                "config",
-                                Map.of()),
-                        Map.of(
-                                "id",
-                                "human_input",
-                                "type",
-                                "human_task_node",
-                                "label",
-                                "用户追问",
-                                "config",
-                                Map.of()),
-                        Map.of(
-                                "id",
-                                "plan_review",
-                                "type",
-                                "human_task_node",
-                                "label",
-                                "计划审阅",
-                                "config",
-                                Map.of()),
-                        Map.of(
-                                "id",
-                                "dispatch_subagent",
-                                "type",
-                                "subgraph_node",
-                                "label",
-                                "子智能体委派",
-                                "config",
-                                Map.of())),
+                conversationNodes(),
                 "edges",
-                List.of(
-                        Map.of(
-                                "id",
-                                "e1",
-                                "from",
-                                "ingest_input",
-                                "to",
-                                "compact_context",
-                                "kind",
-                                "STATIC"),
-                        Map.of(
-                                "id",
-                                "e2",
-                                "from",
-                                "compact_context",
-                                "to",
-                                "llm_node",
-                                "kind",
-                                "STATIC"),
-                        Map.of(
-                                "id",
-                                "e3",
-                                "from",
-                                "llm_node",
-                                "to",
-                                "tool_exec",
-                                "kind",
-                                "CONDITIONAL",
-                                "label",
-                                "tool_call"),
-                        Map.of(
-                                "id",
-                                "e4",
-                                "from",
-                                "llm_node",
-                                "to",
-                                "human_input",
-                                "kind",
-                                "CONDITIONAL",
-                                "label",
-                                "human_input"),
-                        Map.of(
-                                "id",
-                                "e5",
-                                "from",
-                                "llm_node",
-                                "to",
-                                "plan_review",
-                                "kind",
-                                "CONDITIONAL",
-                                "label",
-                                "plan_review"),
-                        Map.of(
-                                "id",
-                                "e6",
-                                "from",
-                                "llm_node",
-                                "to",
-                                "dispatch_subagent",
-                                "kind",
-                                "CONDITIONAL",
-                                "label",
-                                "subagent"),
-                        Map.of(
-                                "id",
-                                "e7",
-                                "from",
-                                "llm_node",
-                                "to",
-                                "__END__",
-                                "kind",
-                                "CONDITIONAL",
-                                "label",
-                                "final"),
-                        Map.of(
-                                "id",
-                                "e8",
-                                "from",
-                                "tool_exec",
-                                "to",
-                                "compact_context",
-                                "kind",
-                                "STATIC"),
-                        Map.of(
-                                "id",
-                                "e9",
-                                "from",
-                                "human_input",
-                                "to",
-                                "compact_context",
-                                "kind",
-                                "STATIC"),
-                        Map.of(
-                                "id",
-                                "e10",
-                                "from",
-                                "plan_review",
-                                "to",
-                                "compact_context",
-                                "kind",
-                                "STATIC"),
-                        Map.of(
-                                "id",
-                                "e11",
-                                "from",
-                                "dispatch_subagent",
-                                "to",
-                                "compact_context",
-                                "kind",
-                                "STATIC")));
+                conversationEdges());
+    }
+
+    private static Map<String, Object> conversationChannels() {
+        return Map.of(
+                "canonical_history",
+                Map.of("type", "reducer", "reducer", "append_history", "schema_version", 1),
+                "working_context",
+                Map.of("type", "last_value", "schema_version", 1),
+                "circuit_breaker",
+                Map.of("type", "reducer", "reducer", "merge_map", "schema_version", 1),
+                BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL,
+                Map.of("type", "last_value", "schema_version", 1),
+                BuiltInGraphIds.CONVERSATION_PLAN_CHANNEL,
+                Map.of("type", "last_value", "schema_version", 1));
+    }
+
+    private static List<Map<String, Object>> conversationNodes() {
+        return List.of(
+                Map.of(
+                        "id",
+                        "ingest_input",
+                        "type",
+                        "code_node",
+                        "label",
+                        "输入摄入",
+                        "config",
+                        Map.of()),
+                Map.of(
+                        "id",
+                        "compact_context",
+                        "type",
+                        "context_compact_node",
+                        "label",
+                        "上下文压缩",
+                        "config",
+                        Map.of()),
+                Map.of(
+                        "id",
+                        "llm_node",
+                        "type",
+                        "llm_node",
+                        "label",
+                        "主模型推理",
+                        "config",
+                        Map.of("stream_enabled", true)),
+                Map.of(
+                        "id",
+                        "tool_exec",
+                        "type",
+                        "tool_exec_node",
+                        "label",
+                        "工具执行",
+                        "config",
+                        Map.of()),
+                Map.of(
+                        "id",
+                        "human_input",
+                        "type",
+                        "human_task_node",
+                        "label",
+                        "用户追问",
+                        "config",
+                        Map.of()),
+                Map.of(
+                        "id",
+                        "plan_review",
+                        "type",
+                        "human_task_node",
+                        "label",
+                        "计划审阅",
+                        "config",
+                        Map.of()),
+                Map.of(
+                        "id",
+                        "dispatch_subagent",
+                        "type",
+                        "subgraph_node",
+                        "label",
+                        "子智能体委派",
+                        "config",
+                        Map.of()));
+    }
+
+    private static List<Map<String, Object>> conversationEdges() {
+        return List.of(
+                Map.of(
+                        "id",
+                        "e1",
+                        "from",
+                        "ingest_input",
+                        "to",
+                        "compact_context",
+                        "kind",
+                        "STATIC"),
+                Map.of("id", "e2", "from", "compact_context", "to", "llm_node", "kind", "STATIC"),
+                Map.of(
+                        "id",
+                        "e3",
+                        "from",
+                        "llm_node",
+                        "to",
+                        "tool_exec",
+                        "kind",
+                        "CONDITIONAL",
+                        "label",
+                        "tool_call"),
+                Map.of(
+                        "id",
+                        "e4",
+                        "from",
+                        "llm_node",
+                        "to",
+                        "human_input",
+                        "kind",
+                        "CONDITIONAL",
+                        "label",
+                        "human_input"),
+                Map.of(
+                        "id",
+                        "e5",
+                        "from",
+                        "llm_node",
+                        "to",
+                        "plan_review",
+                        "kind",
+                        "CONDITIONAL",
+                        "label",
+                        "plan_review"),
+                Map.of(
+                        "id",
+                        "e6",
+                        "from",
+                        "llm_node",
+                        "to",
+                        "dispatch_subagent",
+                        "kind",
+                        "CONDITIONAL",
+                        "label",
+                        "subagent"),
+                Map.of(
+                        "id",
+                        "e7",
+                        "from",
+                        "llm_node",
+                        "to",
+                        "__END__",
+                        "kind",
+                        "CONDITIONAL",
+                        "label",
+                        "final"),
+                Map.of("id", "e8", "from", "tool_exec", "to", "compact_context", "kind", "STATIC"),
+                Map.of(
+                        "id",
+                        "e9",
+                        "from",
+                        "human_input",
+                        "to",
+                        "compact_context",
+                        "kind",
+                        "STATIC"),
+                Map.of(
+                        "id",
+                        "e10",
+                        "from",
+                        "plan_review",
+                        "to",
+                        "compact_context",
+                        "kind",
+                        "STATIC"),
+                Map.of(
+                        "id",
+                        "e11",
+                        "from",
+                        "dispatch_subagent",
+                        "to",
+                        "compact_context",
+                        "kind",
+                        "STATIC"));
     }
 }

@@ -89,6 +89,7 @@ public class StudioGraphService {
                     "active_version_id", def.getActiveVersionId()));
         }
         result.put("published_graphs", publishedGraphs);
+        result.put("templates", BuiltInDeclarativeTemplateCatalog.catalogPayload());
         result.put("model_profiles", resourceCatalogPort.listModelProfiles());
         result.put("prompt_versions", resourceCatalogPort.listPromptVersions());
         result.put("tools", resourceCatalogPort.listTools());
@@ -141,9 +142,14 @@ public class StudioGraphService {
         def.setUpdatedAt(now);
         graphDefinitionMapper.insert(def);
 
-        Map<String, Object> specMap = initialSpec != null && !initialSpec.isEmpty()
-                ? initialSpec
-                : defaultBlankSpec(normalizedSlug, name.trim());
+        Map<String, Object> specMap;
+        if (initialSpec != null && !initialSpec.isEmpty()) {
+            specMap = new LinkedHashMap<>(initialSpec);
+            specMap.put("slug", normalizedSlug);
+            specMap.put("name", name.trim());
+        } else {
+            specMap = defaultBlankSpec(normalizedSlug, name.trim());
+        }
         GraphSpec parsed = compiler.fromMap(specMap);
         CompileResult compileResult = compiler.compile("draft", parsed, referenceLookup, false);
         String hash = compileResult.irSha256() == null || compileResult.irSha256().isBlank()

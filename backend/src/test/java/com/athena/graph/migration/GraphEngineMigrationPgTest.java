@@ -1,6 +1,7 @@
 package com.athena.graph.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,6 +113,43 @@ class GraphEngineMigrationPgTest {
                         String.class,
                         schema);
         assertEquals(EXPECTED_TABLES, actualTables);
+        List<String> ledgerColumns =
+                jdbc.queryForList(
+                        "SELECT column_name FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'tool_effect_ledger'",
+                        String.class,
+                        schema);
+        assertFalse(ledgerColumns.contains("worker_id"));
+        assertTrue(ledgerColumns.contains("execution_epoch"));
+
+        Integer actionTableCount =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.tables"
+                                + " WHERE table_schema = ? AND table_name = 'interrupt_ticket_actions'",
+                        Integer.class,
+                        schema);
+        assertEquals(0, actionTableCount);
+        List<String> ticketColumns =
+                jdbc.queryForList(
+                        "SELECT column_name FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'interrupt_tickets'",
+                        String.class,
+                        schema);
+        for (String removedColumn :
+                List.of(
+                        "initiator_id",
+                        "routing_policy",
+                        "assigned_actor_ids",
+                        "assigned_role_ids",
+                        "approval_mode",
+                        "required_actor_ids",
+                        "timeout_action",
+                        "escalation_policy",
+                        "summary_for_initiator",
+                        "expires_at",
+                        "resolved_by")) {
+            assertFalse(ticketColumns.contains(removedColumn), "Unexpected column: " + removedColumn);
+        }
 
         Long seq1 =
                 jdbc.queryForObject("SELECT nextval('seq_checkpoint_blob_version')", Long.class);
@@ -374,16 +412,14 @@ class GraphEngineMigrationPgTest {
 
         jdbc.update(
                 "INSERT INTO interrupt_tickets (id, thread_id, run_id, checkpoint_ns,"
-                    + " checkpoint_id, task_id, interrupt_type, routing_policy, assigned_actor_ids,"
-                    + " assigned_role_ids, initiator_id, payload, status) VALUES ('tkt_1', 'th_1',"
-                    + " 'gr_main_1', '', 'ckpt_1', 'task_1', 'TOOL_APPROVAL',"
-                    + " '{\"mode\":\"ROLE_GROUP\"}'::jsonb, ARRAY['user_1'], ARRAY['dept_admin'],"
-                    + " 'user_1', '{}'::jsonb, 'PENDING')");
+                    + " checkpoint_id, task_id, interrupt_type, payload, status) VALUES ('tkt_1',"
+                    + " 'th_1', 'gr_main_1', '', 'ckpt_1', 'task_1', 'TOOL_APPROVAL',"
+                    + " '{}'::jsonb, 'PENDING')");
 
         List<String> matched =
                 jdbc.queryForList(
-                        "SELECT id FROM interrupt_tickets WHERE status = 'PENDING' AND"
-                            + " assigned_actor_ids @> ARRAY['user_1']",
+                        "SELECT id FROM interrupt_tickets WHERE run_id = 'gr_main_1' AND"
+                            + " status = 'PENDING'",
                         String.class);
         assertEquals(List.of("tkt_1"), matched);
     }

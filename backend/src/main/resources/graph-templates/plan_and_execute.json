@@ -50,10 +50,6 @@
           "plan": "plan"
         },
         "on_reject_target": "planner",
-        "routing_policy": {
-          "mode": "SESSION_OWNER"
-        },
-        "timeout_seconds": 86400,
         "editable_schema": {
           "type": "object",
           "properties": {

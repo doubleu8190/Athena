@@ -8,13 +8,10 @@ import com.athena.graph.middleware.StepTelemetryCollector;
 
 import java.util.Map;
 
-/**
- * 集成测试用 {@link ExecutionRuntimeContext} 工厂辅助类。
- */
+/** 集成测试用 {@link ExecutionRuntimeContext} 工厂辅助类。 */
 public final class ExecutionRuntimeContexts {
 
-    private ExecutionRuntimeContexts() {
-    }
+    private ExecutionRuntimeContexts() {}
 
     public static ExecutionRuntimeContext minimal(
             String runId,
@@ -25,7 +22,8 @@ public final class ExecutionRuntimeContexts {
             CancellationToken cancellationToken,
             GraphStreamSink streamSink) {
         ExecutionIdentity identity =
-                new ExecutionIdentity(runId, threadId, branchId, workerId, executionEpoch, null, null);
+                new ExecutionIdentity(
+                        runId, threadId, branchId, workerId, executionEpoch, null, null);
         CancellationToken token =
                 cancellationToken != null
                         ? cancellationToken
@@ -103,8 +101,7 @@ public final class ExecutionRuntimeContexts {
         ExecutionLifecycle lifecycle = new ExecutionLifecycle(token);
         ExecutionSecurity security = new ExecutionSecurity(rootPolicy, storeAccessContext);
         ExecutionResources resources =
-                new ExecutionResources(
-                        graphStore, artifactStore, IdempotencyScope.root(threadId, runId));
+                new ExecutionResources(graphStore, artifactStore, IdempotencyScope.root(threadId));
         ExecutionObservability observability =
                 new ExecutionObservability(streamSink, telemetryCollector);
         return new ExecutionRuntimeContext(

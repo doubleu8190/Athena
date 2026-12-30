@@ -22,13 +22,8 @@ import {
   InlineAlert,
   Input,
 } from "../../shared/ui";
-import {
-  getApprovalTicket,
-  listApprovalInbox,
-  submitApprovalDecision,
-} from "../approvals/api";
-import { EditableSchemaForm } from "../approvals/EditableSchemaForm";
-import type { ApprovalTicketDetail } from "../approvals/model";
+import { getRun, submitRunInterruptDecision } from "./api";
+import { EditableSchemaForm } from "./EditableSchemaForm";
 import { BranchSwitcher } from "./BranchSwitcher";
 import { PlanReviewCard, type PlanStepItem } from "./PlanReviewCard";
 import { chatKeys } from "./queryKeys";
@@ -385,6 +380,13 @@ function extractOriginalArguments(payload: Record<string, unknown>): Record<stri
   return {};
 }
 
+interface PendingInterruptTicket {
+  id: string;
+  interrupt_type: string;
+  payload: Record<string, unknown>;
+  editable_schema: Record<string, unknown>;
+}
+
 export function SessionInterruptOverlayDock({
   onActionableTicketIdsChange,
   runId,
@@ -396,27 +398,36 @@ export function SessionInterruptOverlayDock({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editedDrafts, setEditedDrafts] = useState<Record<string, Record<string, unknown>>>({});
 
-  const pendingTicketsQuery = useQuery({
+  const pendingTicketsQuery = useQuery<PendingInterruptTicket[]>({
     enabled: Boolean(waiting && runId),
     queryFn: async () => {
-      try {
-        const inbox = await listApprovalInbox({
-          limit: 50,
-          status: "PENDING",
-          tab: "pending",
-        });
-        const matched = inbox.items.filter(
-          (item) => item.run_id === runId && item.is_self_actionable,
-        );
-        const details = await Promise.all(
-          matched.map((item) => getApprovalTicket(item.id)),
-        );
-        return details;
-      } catch {
-        return [];
-      }
+      const run = await getRun(sessionId, runId as string);
+      return (run.pending_interactions ?? []).map((item) => {
+        const rec = item as unknown as Record<string, unknown>;
+        const approvalPayload = (item.approval_payload ?? {}) as unknown as Record<string, unknown>;
+        const payload =
+          rec.payload && typeof rec.payload === "object" && !Array.isArray(rec.payload)
+            ? (rec.payload as Record<string, unknown>)
+            : {};
+        const editableSchema =
+          rec.editable_schema &&
+          typeof rec.editable_schema === "object" &&
+          !Array.isArray(rec.editable_schema)
+            ? (rec.editable_schema as Record<string, unknown>)
+            : approvalPayload.editable_schema &&
+                typeof approvalPayload.editable_schema === "object" &&
+                !Array.isArray(approvalPayload.editable_schema)
+              ? (approvalPayload.editable_schema as Record<string, unknown>)
+              : {};
+        return {
+          editable_schema: editableSchema,
+          id: item.id,
+          interrupt_type: String(rec.interrupt_type ?? item.type ?? ""),
+          payload,
+        };
+      });
     },
-    queryKey: ["session-run-approval-tickets", sessionId, runId],
+    queryKey: ["session-run-interrupt-tickets", sessionId, runId],
     retry: false,
     staleTime: 3_000,
   });
@@ -461,7 +472,7 @@ export function SessionInterruptOverlayDock({
   const invalidateAfterDecision = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: ["session-run-approval-tickets", sessionId, runId],
+        queryKey: ["session-run-interrupt-tickets", sessionId, runId],
       }),
       queryClient.invalidateQueries({
         queryKey: chatKeys.latestRun(sessionId),
@@ -473,11 +484,11 @@ export function SessionInterruptOverlayDock({
   }, [queryClient, runId, sessionId]);
 
   const handlePlanConfirm = useCallback(
-    async (ticket: ApprovalTicketDetail, steps: PlanStepItem[]) => {
+    async (ticket: PendingInterruptTicket, steps: PlanStepItem[]) => {
       setSubmittingId(ticket.id);
       setErrorMsg(null);
       try {
-        await submitApprovalDecision(ticket.id, {
+        await submitRunInterruptDecision(sessionId, runId as string, ticket.id, {
           action: "EDIT_APPROVE",
           edited_payload: {
             plan: formatPlanPayloadForSchema(steps, ticket.editable_schema),
@@ -490,15 +501,17 @@ export function SessionInterruptOverlayDock({
         setSubmittingId(null);
       }
     },
-    [invalidateAfterDecision],
+    [invalidateAfterDecision, runId, sessionId],
   );
 
   const handleRejectTicket = useCallback(
-    async (ticket: ApprovalTicketDetail) => {
+    async (ticket: PendingInterruptTicket) => {
       setSubmittingId(ticket.id);
       setErrorMsg(null);
       try {
-        await submitApprovalDecision(ticket.id, { action: "REJECT" });
+        await submitRunInterruptDecision(sessionId, runId as string, ticket.id, {
+          action: "REJECT",
+        });
         await invalidateAfterDecision();
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "驳回审批失败");
@@ -506,11 +519,11 @@ export function SessionInterruptOverlayDock({
         setSubmittingId(null);
       }
     },
-    [invalidateAfterDecision],
+    [invalidateAfterDecision, runId, sessionId],
   );
 
   const handleEditApprove = useCallback(
-    async (ticket: ApprovalTicketDetail) => {
+    async (ticket: PendingInterruptTicket) => {
       setSubmittingId(ticket.id);
       setErrorMsg(null);
       try {
@@ -527,10 +540,16 @@ export function SessionInterruptOverlayDock({
             editedPayload[key] = draft[key];
           }
         }
-        await submitApprovalDecision(ticket.id, {
+        const rawScriptSha = ticket.payload?.script_sha256;
+        const expectedScriptSha =
+          typeof rawScriptSha === "string" && rawScriptSha.trim().length > 0
+            ? rawScriptSha.trim()
+            : undefined;
+        await submitRunInterruptDecision(sessionId, runId as string, ticket.id, {
           action: Object.keys(editedPayload).length > 0 ? "EDIT_APPROVE" : "APPROVE",
           edited_payload:
             Object.keys(editedPayload).length > 0 ? editedPayload : undefined,
+          expected_script_sha256: expectedScriptSha,
         });
         await invalidateAfterDecision();
       } catch (err) {
@@ -539,10 +558,39 @@ export function SessionInterruptOverlayDock({
         setSubmittingId(null);
       }
     },
-    [editedDrafts, invalidateAfterDecision],
+    [editedDrafts, invalidateAfterDecision, runId, sessionId],
   );
 
-  if (!waiting || actionableTickets.length === 0) {
+  if (!waiting) {
+    return null;
+  }
+
+  if (pendingTicketsQuery.isError) {
+    const loadError =
+      pendingTicketsQuery.error instanceof Error
+        ? pendingTicketsQuery.error.message
+        : "加载待审批信息失败";
+    return (
+      <div className="mb-2 space-y-2">
+        <InlineAlert
+          action={
+            <Button
+              onClick={() => void pendingTicketsQuery.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              重试
+            </Button>
+          }
+          description={loadError}
+          variant="danger"
+        />
+      </div>
+    );
+  }
+
+  if (actionableTickets.length === 0) {
     return null;
   }
 

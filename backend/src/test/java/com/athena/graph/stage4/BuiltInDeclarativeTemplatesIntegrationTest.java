@@ -32,7 +32,6 @@ import com.athena.graph.runtime.ExecutionRuntimeContext;
 import com.athena.graph.runtime.ExecutionRuntimeContexts;
 import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
-import com.athena.graph.runtime.IdempotencyScope;
 import com.athena.graph.runtime.RunExecutionResult;
 import com.athena.graph.runtime.RunTrigger;
 import com.athena.graph.studio.BuiltInDeclarativeTemplateCatalog;

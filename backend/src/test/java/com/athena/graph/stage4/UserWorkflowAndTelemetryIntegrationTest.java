@@ -248,7 +248,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(null, null, IdempotencyScope.root("t", "r")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("t")),
                         new ExecutionObservability(sink, null),
                         Map.of());
         NodeInvocation invocation = new NodeInvocation(null, nodeDef, null, null, nodeCtx);
@@ -263,7 +263,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
 
         emitted.clear();
         InterruptSpec spec =
-                new InterruptSpec("int_1", InterruptType.HUMAN_TASK, Map.of(), Map.of(), Map.of());
+                new InterruptSpec("int_1", InterruptType.HUMAN_TASK, Map.of(), Map.of());
         tracer.trace(invocation, () -> InterruptSignal.of(spec, Map.of()));
         assertEquals(2, emitted.size());
         assertTrue(emitted.stream().allMatch(e -> e.mode() == StreamMode.TRACE));
@@ -301,7 +301,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(null, null, IdempotencyScope.root("t", "r")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("t")),
                         new ExecutionObservability(sink, collector),
                         Map.of());
         NodeInvocation metricsInvocation =

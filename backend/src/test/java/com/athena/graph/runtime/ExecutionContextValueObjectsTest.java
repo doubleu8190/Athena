@@ -41,7 +41,7 @@ class ExecutionContextValueObjectsTest {
 
         NodeTaskAddress addr = new NodeTaskAddress("th-1", "run-1", "sub:0", null, "t-42", 3);
         assertNull(addr.checkpointId());
-        assertEquals("sub:0|t-42", addr.telemetryTaskKey());
+        assertEquals("t-42", addr.telemetryTaskKey());
     }
 
     @Test
@@ -177,7 +177,27 @@ class ExecutionContextValueObjectsTest {
         assertSame(collector, fromRuntime.telemetryCollector());
         assertSame(storeAccess, fromRuntime.storeAccessContext());
         assertEquals(Optional.of("node-ext"), fromRuntime.extension(String.class));
-        assertEquals("|node-a", fromRuntime.telemetryTaskKey());
+        assertEquals("node-a", fromRuntime.telemetryTaskKey());
         assertTrue(!fromRuntime.isCancelled() && !cancelled.get());
+
+        String taskA = DeterministicIds.taskId("th-1", "", 0, "node-a", 0);
+        String taskB = DeterministicIds.taskId("th-2", "", 0, "node-a", 0);
+        assertEquals(taskA, DeterministicIds.taskId("th-1", "", 0, "node-a", 0));
+        assertTrue(!taskA.equals(taskB));
+        IdempotencyScope rootScope = IdempotencyScope.root("th-1");
+        IdempotencyScope taskScope = rootScope.forTask(taskA);
+        assertEquals(
+                taskScope.deriveKey("tool_effect", "0"),
+                IdempotencyScope.forTask("th-1", taskA).deriveKey("tool_effect", "0"));
+        assertTrue(
+                taskScope
+                        .derivePrefixedKey(
+                                new IdempotencyScope.PrefixedKeySpec(
+                                        "tkt_", "tool_approval", "0|fn", 24))
+                        .startsWith("tkt_"));
+        assertTrue(
+                !taskScope
+                        .deriveKey("tool_approval", "0|fn")
+                        .equals(taskScope.deriveKey("tool_escalation", "0|fn")));
     }
 }

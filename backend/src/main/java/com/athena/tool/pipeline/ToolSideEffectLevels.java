@@ -29,4 +29,15 @@ public final class ToolSideEffectLevels {
         return sideEffectLevel != null
                 && HIGH_RISK_LEVELS.contains(sideEffectLevel.trim().toLowerCase(Locale.ROOT));
     }
+
+    /**
+     * 判断工具是否声明为只读。
+     *
+     * @param sideEffectLevel 副作用等级字符串
+     * @return 只读工具返回 true
+     */
+    public static boolean isReadOnly(@Nullable String sideEffectLevel) {
+        return sideEffectLevel != null
+                && READ.equals(sideEffectLevel.trim().toLowerCase(Locale.ROOT));
+    }
 }

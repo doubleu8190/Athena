@@ -3355,10 +3355,16 @@ export interface components {
             /** Id */
             id: string;
             type: components["schemas"]["PendingInteractionType"];
+            /** Interrupt Type */
+            interrupt_type?: string | null;
             /** Protocol Tool Call Id */
             protocol_tool_call_id: string | null;
             /** Tool Name */
             tool_name: string;
+            /** Payload */
+            payload?: Record<string, unknown> | null;
+            /** Editable Schema */
+            editable_schema?: Record<string, unknown> | null;
             approval_payload: components["schemas"]["RunPendingToolApprovalResponse"] | null;
             input_payload: components["schemas"]["PendingInputPayloadResponse"] | null;
         };

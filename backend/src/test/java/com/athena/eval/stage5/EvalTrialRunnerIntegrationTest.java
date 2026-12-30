@@ -517,9 +517,7 @@ class EvalTrialRunnerIntegrationTest {
                                 ctx.mapper(ConversationMessageViewMapper.class),
                                 ctx.mapper(ToolCallAuditMapper.class),
                                 ctx.mapper(RunStepMetricMapper.class),
-                                null),
-                        ctx.mapper(ThreadMapper.class),
-                        null);
+                                null));
         DefaultPregelRunner pregelRunner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
         GraphRunScheduler scheduler =
                 new GraphRunScheduler(
@@ -652,7 +650,8 @@ class EvalTrialRunnerIntegrationTest {
                         timeTravelService,
                         runQueryService,
                         new GraphVersionBindingResolver(ctx.mapper(GraphDefinitionMapper.class)),
-                        Clock.systemUTC());
+                        Clock.systemUTC(),
+                        new com.athena.run.service.RedisRunStreamNotifier(null));
 
         EvalTrialRunner trialRunner =
                 new EvalTrialRunner(

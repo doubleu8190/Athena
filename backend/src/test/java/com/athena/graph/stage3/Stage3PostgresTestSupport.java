@@ -2,15 +2,14 @@ package com.athena.graph.stage3;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.approval.ApprovalTicketService;
-import com.athena.approval.InterruptRoutingResolver;
-import com.athena.approval.InterruptTimeoutScheduler;
 import com.athena.common.ThrowingConsumer;
 import com.athena.config.properties.GraphWorkerProperties;
 import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
 import com.athena.conversation.projection.PostgresCqrsProjector;
+import com.athena.session.mapper.SessionMapper;
+import com.athena.session.service.SessionAccessService;
 import com.athena.graph.checkpoint.LeasedCheckpointStore;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointMapper;
@@ -19,7 +18,6 @@ import com.athena.graph.checkpoint.mapper.GraphArtifactMapper;
 import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
-import com.athena.graph.checkpoint.mapper.InterruptTicketActionMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
@@ -36,6 +34,7 @@ import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.mapper.UserMapper;
+import com.athena.run.service.RunService;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -81,7 +80,6 @@ final class Stage3PostgresTestSupport {
             CheckpointMapper checkpointMapper,
             CheckpointBlobMapper checkpointBlobMapper,
             InterruptTicketMapper interruptTicketMapper,
-            InterruptTicketActionMapper interruptTicketActionMapper,
             ConversationMessageViewMapper messageViewMapper,
             ToolCallAuditMapper toolCallAuditMapper,
             RunStepMetricMapper runStepMetricMapper,
@@ -92,10 +90,9 @@ final class Stage3PostgresTestSupport {
             LeasedCheckpointStore checkpointer,
             PostgresCqrsProjector cqrsProjector,
             DefaultPregelRunner runner,
-            InterruptRoutingResolver routingResolver,
-            ApprovalTicketService approvalTicketService,
-            InterruptTimeoutScheduler timeoutScheduler,
-            TimeTravelService timeTravelService) {
+            RunService runService,
+            TimeTravelService timeTravelService,
+            java.util.List<java.util.Map<String, String>> publishedInterruptEvents) {
 
         void seedUser(String userId, String role) {
             Timestamp now = Timestamp.from(Instant.now());
@@ -139,6 +136,35 @@ final class Stage3PostgresTestSupport {
                     userId,
                     deptId,
                     now);
+        }
+
+        void seedSessionAndThread(String sessionId, String threadId, String branchId, String ownerId) {
+            Timestamp now = Timestamp.from(Instant.now());
+            jdbc.update(
+                    "INSERT INTO sessions (id, owner_id, title, origin, status, created_at,"
+                        + " updated_at) VALUES (?, ?, 'test', 'user', 'active', ?, ?) ON CONFLICT"
+                        + " (id) DO NOTHING",
+                    sessionId,
+                    ownerId,
+                    now,
+                    now);
+            jdbc.update(
+                    "INSERT INTO threads (id, session_id, owner_id, default_graph_version_id,"
+                        + " created_at, updated_at) VALUES (?, ?, ?, 'gv_athena_conversation_v1',"
+                        + " ?, ?)",
+                    threadId,
+                    sessionId,
+                    ownerId,
+                    now,
+                    now);
+            jdbc.update(
+                    "INSERT INTO thread_branches (id, thread_id, name, fork_reason, status,"
+                        + " created_at, updated_at) VALUES (?, ?, 'main', 'ROOT', 'ACTIVE', ?, ?)",
+                    branchId,
+                    threadId,
+                    now,
+                    now);
+            jdbc.update("UPDATE threads SET active_branch_id = ? WHERE id = ?", branchId, threadId);
         }
 
         void seedThreadAndRootBranch(String threadId, String branchId, String ownerId) {
@@ -206,8 +232,7 @@ final class Stage3PostgresTestSupport {
                     sqlSession.getMapper(CheckpointWriteMapper.class);
             InterruptTicketMapper interruptTicketMapper =
                     sqlSession.getMapper(InterruptTicketMapper.class);
-            InterruptTicketActionMapper interruptTicketActionMapper =
-                    sqlSession.getMapper(InterruptTicketActionMapper.class);
+            SessionMapper sessionMapper = sqlSession.getMapper(SessionMapper.class);
             ConversationMessageViewMapper messageViewMapper =
                     sqlSession.getMapper(ConversationMessageViewMapper.class);
             ToolCallAuditMapper toolCallAuditMapper =
@@ -227,12 +252,6 @@ final class Stage3PostgresTestSupport {
                             toolCallAuditMapper,
                             runStepMetricMapper,
                             threadBranchMapper);
-            InterruptRoutingResolver routingResolver =
-                    new InterruptRoutingResolver(
-                            userDepartmentMapper,
-                            departmentMapper,
-                            deptAdminScopeMapper,
-                            Clock.systemUTC());
             LeasedCheckpointStore checkpointer =
                     new LeasedCheckpointStore(
                             graphRunMapper,
@@ -243,23 +262,8 @@ final class Stage3PostgresTestSupport {
                             interruptTicketMapper,
                             tx,
                             new StateCodecRegistry(),
-                            projector,
-                            threadMapper,
-                            routingResolver);
+                            projector);
             DefaultPregelRunner runner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
-            ApprovalTicketService approvalService =
-                    new ApprovalTicketService(
-                            interruptTicketMapper,
-                            interruptTicketActionMapper,
-                            graphRunMapper,
-                            routingResolver,
-                            new com.athena.org.service.UserLookupService(userMapper),
-                            null,
-                            com.athena.config.properties.ApprovalProperties.defaults(),
-                            Clock.systemUTC());
-            InterruptTimeoutScheduler timeoutScheduler =
-                    new InterruptTimeoutScheduler(
-                            interruptTicketMapper, approvalService, Clock.systemUTC());
             TimeTravelService timeTravelService =
                     new TimeTravelService(
                             threadMapper,
@@ -270,6 +274,36 @@ final class Stage3PostgresTestSupport {
                             messageViewMapper,
                             null,
                             Clock.systemUTC());
+            java.util.List<java.util.Map<String, String>> publishedInterruptEvents =
+                    new java.util.concurrent.CopyOnWriteArrayList<>();
+            com.athena.graph.core.RunStreamNotifier capturingNotifier =
+                    (runId, fields) -> publishedInterruptEvents.add(java.util.Map.copyOf(fields));
+            RunService rawRunService =
+                    new RunService(
+                            new SessionAccessService(sessionMapper),
+                            threadMapper,
+                            threadBranchMapper,
+                            graphRunMapper,
+                            interruptTicketMapper,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            timeTravelService,
+                            null,
+                            null,
+                            Clock.systemUTC(),
+                            capturingNotifier);
+            org.springframework.aop.framework.ProxyFactory proxyFactory =
+                    new org.springframework.aop.framework.ProxyFactory(rawRunService);
+            proxyFactory.setProxyTargetClass(true);
+            proxyFactory.addAdvice(
+                    new org.springframework.transaction.interceptor.TransactionInterceptor(
+                            tx.getTransactionManager(),
+                            new org.springframework.transaction.annotation
+                                    .AnnotationTransactionAttributeSource()));
+            RunService runService = (RunService) proxyFactory.getProxy();
 
             action.accept(
                     new Context(
@@ -281,7 +315,6 @@ final class Stage3PostgresTestSupport {
                             checkpointMapper,
                             checkpointBlobMapper,
                             interruptTicketMapper,
-                            interruptTicketActionMapper,
                             messageViewMapper,
                             toolCallAuditMapper,
                             runStepMetricMapper,
@@ -292,10 +325,9 @@ final class Stage3PostgresTestSupport {
                             checkpointer,
                             projector,
                             runner,
-                            routingResolver,
-                            approvalService,
-                            timeoutScheduler,
-                            timeTravelService));
+                            runService,
+                            timeTravelService,
+                            publishedInterruptEvents));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
@@ -324,7 +356,7 @@ final class Stage3PostgresTestSupport {
         configuration.addMapper(CheckpointWriteMapper.class);
         configuration.addMapper(GraphArtifactMapper.class);
         configuration.addMapper(InterruptTicketMapper.class);
-        configuration.addMapper(InterruptTicketActionMapper.class);
+        configuration.addMapper(SessionMapper.class);
         configuration.addMapper(ConversationMessageViewMapper.class);
         configuration.addMapper(ToolCallAuditMapper.class);
         configuration.addMapper(RunStepMetricMapper.class);

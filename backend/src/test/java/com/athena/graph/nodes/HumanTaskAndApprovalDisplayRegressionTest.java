@@ -19,6 +19,7 @@ import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.graph.runtime.ExecutionObservability;
 import com.athena.graph.runtime.ExecutionResources;
 import com.athena.graph.runtime.ExecutionSecurity;
+import com.athena.graph.runtime.DeterministicIds;
 import com.athena.graph.runtime.IdempotencyScope;
 import com.athena.run.model.RunModels.RunPendingInteractionResponse;
 import java.time.Instant;
@@ -88,7 +89,7 @@ class HumanTaskAndApprovalDisplayRegressionTest {
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(null, null, IdempotencyScope.root("thr_1", "run_1")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_1")),
                         ExecutionObservability.noop(),
                         Map.of());
 
@@ -137,44 +138,56 @@ class HumanTaskAndApprovalDisplayRegressionTest {
 
     @Test
     void humanTaskInterruptIdIsUniqueAcrossRunsAndDeterministicWithinSameRun() {
+        String studioTaskId = DeterministicIds.taskId("thr_studio", "", 1, "plan_review", 0);
+        String chatTaskId = DeterministicIds.taskId("thr_chat", "", 1, "plan_review", 0);
+        String chatNextStepTaskId = DeterministicIds.taskId("thr_chat", "", 2, "plan_review", 0);
         NodeContext studioRunCtx =
                 new NodeContext(
-                        new NodeTaskAddress("thr_studio", "run_studio", "", "cp_1", "task_same", 1),
+                        new NodeTaskAddress("thr_studio", "run_studio", "", "cp_1", studioTaskId, 1),
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(
-                                null, null, IdempotencyScope.root("thr_studio", "run_studio")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_studio")),
                         ExecutionObservability.noop(),
                         Map.of());
         NodeContext chatRunCtx =
                 new NodeContext(
-                        new NodeTaskAddress("thr_chat", "run_chat", "", "cp_1", "task_same", 1),
+                        new NodeTaskAddress("thr_chat", "run_chat", "", "cp_1", chatTaskId, 1),
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(
-                                null, null, IdempotencyScope.root("thr_chat", "run_chat")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_chat")),
                         ExecutionObservability.noop(),
                         Map.of());
-        NodeContext sameThreadRerunCtx =
+        NodeContext sameThreadResumeRunCtx =
                 new NodeContext(
-                        new NodeTaskAddress("thr_chat", "run_chat_2", "", "cp_1", "task_same", 1),
+                        new NodeTaskAddress("thr_chat", "run_chat_2", "", "cp_1", chatTaskId, 1),
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(
-                                null, null, IdempotencyScope.root("thr_chat", "run_chat_2")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_chat")),
+                        ExecutionObservability.noop(),
+                        Map.of());
+        NodeContext sameThreadNextStepCtx =
+                new NodeContext(
+                        new NodeTaskAddress(
+                                "thr_chat", "run_chat_2", "", "cp_2", chatNextStepTaskId, 2),
+                        Map.of(),
+                        () -> false,
+                        ExecutionSecurity.DEFAULT,
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_chat")),
                         ExecutionObservability.noop(),
                         Map.of());
 
-        String studioId = HumanTaskNodeExecutor.interruptIdFor(studioRunCtx, "plan_review");
-        String chatId = HumanTaskNodeExecutor.interruptIdFor(chatRunCtx, "plan_review");
-        String rerunId = HumanTaskNodeExecutor.interruptIdFor(sameThreadRerunCtx, "plan_review");
-        String studioIdAgain = HumanTaskNodeExecutor.interruptIdFor(studioRunCtx, "plan_review");
+        String studioId = HumanTaskNodeExecutor.interruptIdFor(studioRunCtx);
+        String chatId = HumanTaskNodeExecutor.interruptIdFor(chatRunCtx);
+        String resumeRunId = HumanTaskNodeExecutor.interruptIdFor(sameThreadResumeRunCtx);
+        String nextStepId = HumanTaskNodeExecutor.interruptIdFor(sameThreadNextStepCtx);
+        String studioIdAgain = HumanTaskNodeExecutor.interruptIdFor(studioRunCtx);
 
         assertNotEquals(studioId, chatId);
-        assertNotEquals(chatId, rerunId);
+        assertNotEquals(chatId, resumeRunId);
+        assertNotEquals(chatId, nextStepId);
         assertEquals(studioId, studioIdAgain);
         assertTrue(studioId.startsWith("tkt_"));
         assertTrue(studioId.length() <= 64);
@@ -223,7 +236,7 @@ class HumanTaskAndApprovalDisplayRegressionTest {
                 };
         NodeContext resumeCtx =
                 new NodeContext(
-                        new NodeTaskAddress("thr_studio", "run_studio", "", "cp_1", "task_same", 1),
+                        new NodeTaskAddress("thr_studio", "run_studio", "", "cp_1", studioTaskId, 1),
                         Map.of(
                                 studioId,
                                 Map.of(
@@ -233,8 +246,7 @@ class HumanTaskAndApprovalDisplayRegressionTest {
                                         Map.of("plan", "1. 修订计划"))),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(
-                                null, null, IdempotencyScope.root("thr_studio", "run_studio")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("thr_studio")),
                         ExecutionObservability.noop(),
                         Map.of());
         NodeOutcome outcome = action.execute(state, resumeCtx);

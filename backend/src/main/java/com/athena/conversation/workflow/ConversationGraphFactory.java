@@ -113,8 +113,6 @@ public final class ConversationGraphFactory {
     private static final CompiledGraph STATIC_GRAPH_WITHOUT_SUBAGENT = compileStaticTemplate(false);
     private static final String EMPTY_JSON_OBJECT = "{}";
     private static final String EMPTY_JSON_ARRAY = "[]";
-    private static final Map<String, Object> SESSION_OWNER_ROUTING =
-            Map.of("mode", "SESSION_OWNER");
     private static final Map<String, Object> PLAN_REVIEW_EDITABLE_SCHEMA =
             Map.of(
                     "type",
@@ -598,11 +596,6 @@ public final class ConversationGraphFactory {
                             task,
                             "工具调用已被审批拒绝: " + call.name(),
                             Map.of("success", false, "rejected", true));
-            case EXPIRED ->
-                    buildToolHistoryUpdate(
-                            task,
-                            "工具调用审批已超时过期: " + call.name(),
-                            Map.of("success", false, "expired", true));
             case NONE -> StateUpdate.empty();
         };
     }
@@ -625,12 +618,6 @@ public final class ConversationGraphFactory {
         if (resumeRaw == null) {
             return buildHumanInputInterrupt(interruptId, task);
         }
-        if (ToolResumeSupport.isExpiredDecision(resumeRaw)) {
-            return buildToolHistoryUpdate(
-                    task,
-                    "用户输入等待已超时过期。",
-                    Map.of("success", false, "expired", true, "interaction", true));
-        }
 
         return buildToolHistoryUpdate(
                 task, extractAnswerText(resumeRaw), Map.of("success", true, "interaction", true));
@@ -647,12 +634,7 @@ public final class ConversationGraphFactory {
         payload.put("tool_kind", "builtin");
         payload.put("ordinal", task.seq());
         InterruptSpec spec =
-                new InterruptSpec(
-                        interruptId,
-                        InterruptType.USER_INPUT,
-                        payload,
-                        Map.of(),
-                        SESSION_OWNER_ROUTING);
+                new InterruptSpec(interruptId, InterruptType.USER_INPUT, payload, Map.of());
         return new InterruptSignal(List.of(spec), Map.of());
     }
 
@@ -673,12 +655,6 @@ public final class ConversationGraphFactory {
         Object resumeRaw = findResumePayload(ctx, interruptId, task.call().id());
         if (resumeRaw == null) {
             return buildPlanReviewInterrupt(interruptId, task);
-        }
-        if (ToolResumeSupport.isExpiredDecision(resumeRaw)) {
-            return buildToolHistoryUpdate(
-                    task,
-                    "执行计划审阅已超时过期。",
-                    Map.of("success", false, "expired", true, "plan_review", true));
         }
         // 复用 ToolResumeSupport.isRejectedDecision，移除类内重复实现
         if (ToolResumeSupport.isRejectedDecision(resumeRaw)) {
@@ -722,8 +698,7 @@ public final class ConversationGraphFactory {
                         interruptId,
                         InterruptType.PLAN_REVIEW,
                         payload,
-                        PLAN_REVIEW_EDITABLE_SCHEMA,
-                        SESSION_OWNER_ROUTING);
+                        PLAN_REVIEW_EDITABLE_SCHEMA);
         return new InterruptSignal(List.of(spec), Map.of());
     }
 

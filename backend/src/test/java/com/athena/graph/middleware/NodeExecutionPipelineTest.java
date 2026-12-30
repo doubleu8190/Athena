@@ -517,7 +517,7 @@ class NodeExecutionPipelineTest {
                         Map.of(),
                         () -> false,
                         ExecutionSecurity.DEFAULT,
-                        new ExecutionResources(null, null, IdempotencyScope.root("t", "r")),
+                        new ExecutionResources(null, null, IdempotencyScope.root("t")),
                         new ExecutionObservability(sink, collector),
                         Map.of());
         return new NodeInvocation(graph, nodeDef, policy, null, nodeCtx);

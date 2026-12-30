@@ -7,11 +7,9 @@ public enum InterruptTicketStatus {
     APPROVED("APPROVED"),
     EDITED_APPROVED("EDITED_APPROVED"),
     REJECTED("REJECTED"),
-    EXPIRED("EXPIRED"),
     CANCELLED("CANCELLED");
 
-    @EnumValue
-    private final String value;
+    @EnumValue private final String value;
 
     InterruptTicketStatus(String value) {
         this.value = value;

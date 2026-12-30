@@ -594,8 +594,7 @@ class PregelKernelPgIntegrationTest {
                                                                     "tkt_nested_1",
                                                                     InterruptType.TOOL_APPROVAL,
                                                                     Map.of("amount", 1000),
-                                                                    Map.of("amount", "number"),
-                                                                    Map.of("actor_ids", List.of("approver_1"))),
+                                                                    Map.of("amount", "number")),
                                                             Map.of());
                                                 }
                                                 return StateUpdate.of(

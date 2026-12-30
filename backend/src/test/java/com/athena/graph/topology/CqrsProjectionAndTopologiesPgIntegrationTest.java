@@ -146,7 +146,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                             ctx.interruptTicketMapper(),
                             ctx.tx(),
                             ctx.codecRegistry(),
-                            failingHook, null, null);
+                            failingHook);
                     ExecutionRuntimeContext rbCtx = ExecutionRuntimeContexts.minimal(
                             claimedRollback.getId(),
                             rollbackSeed.threadId(),

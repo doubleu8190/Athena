@@ -15,6 +15,7 @@ import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.JacksonJsonStateCodec;
 import com.athena.graph.core.Send;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,8 +25,7 @@ final class TaskWriteCodec {
 
     private static final ObjectMapper MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private TaskWriteCodec() {
-    }
+    private TaskWriteCodec() {}
 
     static List<TaskWriteRecord> toRecords(
             String threadId,
@@ -42,9 +42,17 @@ final class TaskWriteCodec {
         for (Map.Entry<String, Object> entry : output.channelWrites().entrySet()) {
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx++, CheckpointWriteKind.CHANNEL_WRITE, entry.getKey(),
-                            wrapData(entry.getValue()), taskPath));
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx++,
+                            CheckpointWriteKind.CHANNEL_WRITE,
+                            entry.getKey(),
+                            wrapData(entry.getValue()),
+                            taskPath));
         }
         for (Send send : output.sends()) {
             Map<String, Object> wrapped = new LinkedHashMap<>();
@@ -52,40 +60,77 @@ final class TaskWriteCodec {
             wrapped.put("payload", send.payload());
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx++, CheckpointWriteKind.SEND, GraphConstants.SEND_CHANNEL,
-                            wrapped, taskPath));
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx++,
+                            CheckpointWriteKind.SEND,
+                            GraphConstants.SEND_CHANNEL,
+                            wrapped,
+                            taskPath));
         }
         for (String target : output.gotos()) {
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx++, CheckpointWriteKind.GOTO, GraphConstants.GOTO_CHANNEL,
-                            Map.of("target", target), taskPath));
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx++,
+                            CheckpointWriteKind.GOTO,
+                            GraphConstants.GOTO_CHANNEL,
+                            Map.of("target", target),
+                            taskPath));
         }
         if (output.parentCommand() != null) {
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx++, CheckpointWriteKind.PARENT_COMMAND,
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx++,
+                            CheckpointWriteKind.PARENT_COMMAND,
                             GraphConstants.PARENT_COMMAND_CHANNEL,
-                            encodeParentCommand(output.parentCommand()), taskPath));
+                            encodeParentCommand(output.parentCommand()),
+                            taskPath));
         }
         for (BubbledInterrupt interrupt : output.interrupts()) {
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx++, CheckpointWriteKind.INTERRUPT,
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx++,
+                            CheckpointWriteKind.INTERRUPT,
                             GraphConstants.INTERRUPT_CHANNEL,
-                            encodeInterrupt(interrupt), taskPath));
+                            encodeInterrupt(interrupt),
+                            taskPath));
         }
         if (output.completed()) {
             records.add(
                     newWrite(
-                            threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                            taskId, idx, CheckpointWriteKind.TASK_COMPLETED,
+                            threadId,
+                            checkpointNs,
+                            targetCheckpointId,
+                            runId,
+                            superstep,
+                            taskId,
+                            idx,
+                            CheckpointWriteKind.TASK_COMPLETED,
                             GraphConstants.TASK_COMPLETED_CHANNEL,
-                            Map.of("completed", true), taskPath));
+                            Map.of("completed", true),
+                            taskPath));
         }
         return records;
     }
@@ -103,8 +148,17 @@ final class TaskWriteCodec {
             Map<String, Object> value,
             String taskPath) {
         return new TaskWriteRecord(
-                threadId, checkpointNs, targetCheckpointId, runId, superstep,
-                taskId, writeIdx, kind, channelName, value, taskPath);
+                threadId,
+                checkpointNs,
+                targetCheckpointId,
+                runId,
+                superstep,
+                taskId,
+                writeIdx,
+                kind,
+                channelName,
+                value,
+                taskPath);
     }
 
     private static Map<String, Object> wrapData(Object data) {
@@ -130,7 +184,6 @@ final class TaskWriteCodec {
         wrapped.put("type", interrupt.spec().type().value());
         wrapped.put("payload", interrupt.spec().payload());
         wrapped.put("editable_schema", interrupt.spec().editableSchema());
-        wrapped.put("routing_policy", interrupt.spec().routingPolicy());
         return wrapped;
     }
 
@@ -146,18 +199,18 @@ final class TaskWriteCodec {
         Map<String, List<CheckpointWriteEntity>> rowsByTask = new LinkedHashMap<>();
         for (CheckpointWriteEntity row : writeRows) {
             if (taskById.containsKey(row.getTaskId())) {
-                rowsByTask
-                        .computeIfAbsent(row.getTaskId(), ignored -> new ArrayList<>())
-                        .add(row);
+                rowsByTask.computeIfAbsent(row.getTaskId(), ignored -> new ArrayList<>()).add(row);
             }
         }
 
         Map<String, TaskExecutionOutput> cached = new LinkedHashMap<>();
         for (Map.Entry<String, List<CheckpointWriteEntity>> entry : rowsByTask.entrySet()) {
             List<CheckpointWriteEntity> rows = entry.getValue();
-            boolean hasCompleted = rows.stream()
-                    .anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.TASK_COMPLETED);
-            boolean hasInterrupt = rows.stream().anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.INTERRUPT);
+            boolean hasCompleted =
+                    rows.stream()
+                            .anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.TASK_COMPLETED);
+            boolean hasInterrupt =
+                    rows.stream().anyMatch(r -> r.getWriteKind() == CheckpointWriteKind.INTERRUPT);
             if (!hasCompleted || hasInterrupt) {
                 continue;
             }
@@ -190,13 +243,14 @@ final class TaskWriteCodec {
                     sends.add(new Send(target, payload));
                 }
                 case GOTO -> gotos.add(String.valueOf(value.get("target")));
-                case PARENT_COMMAND -> parentCommand = new Command(
-                        asMap(value.get("update")),
-                        (String) value.get("goto_target"),
-                        GraphScope.valueOf(String.valueOf(value.get("scope"))));
+                case PARENT_COMMAND ->
+                        parentCommand =
+                                new Command(
+                                        asMap(value.get("update")),
+                                        (String) value.get("goto_target"),
+                                        GraphScope.valueOf(String.valueOf(value.get("scope"))));
                 case INTERRUPT -> interrupts.add(decodeInterrupt(value));
-                case TASK_COMPLETED -> {
-                }
+                case TASK_COMPLETED -> {}
             }
         }
         return new TaskExecutionOutput(
@@ -211,7 +265,8 @@ final class TaskWriteCodec {
                 && channel.codecId().startsWith(JacksonJsonStateCodec.LIST_CODEC_PREFIX)) {
             return convertListElementValue(channel.codecId(), raw);
         }
-        Class<?> targetType = channel.deltaType() != null ? channel.deltaType() : channel.stateType();
+        Class<?> targetType =
+                channel.deltaType() != null ? channel.deltaType() : channel.stateType();
         if (targetType.isInstance(raw)) {
             return raw;
         }
@@ -222,7 +277,8 @@ final class TaskWriteCodec {
     }
 
     private static Object convertListElementValue(String codecId, Object raw) {
-        String elementClassName = codecId.substring(JacksonJsonStateCodec.LIST_CODEC_PREFIX.length());
+        String elementClassName =
+                codecId.substring(JacksonJsonStateCodec.LIST_CODEC_PREFIX.length());
         try {
             Class<?> elementClass = Class.forName(elementClassName);
             if (raw instanceof List<?> list) {
@@ -234,7 +290,8 @@ final class TaskWriteCodec {
             }
             return MAPPER.convertValue(raw, elementClass);
         } catch (ClassNotFoundException e) {
-            throw new IllegalStateException("Cannot resolve list element class: " + elementClassName, e);
+            throw new IllegalStateException(
+                    "Cannot resolve list element class: " + elementClassName, e);
         }
     }
 
@@ -247,12 +304,12 @@ final class TaskWriteCodec {
     }
 
     private static BubbledInterrupt decodeInterrupt(Map<String, Object> value) {
-        InterruptSpec spec = new InterruptSpec(
-                String.valueOf(value.get("interrupt_id")),
-                InterruptType.fromValue(String.valueOf(value.get("type"))),
-                asMap(value.get("payload")),
-                asMap(value.get("editable_schema")),
-                asMap(value.get("routing_policy")));
+        InterruptSpec spec =
+                new InterruptSpec(
+                        String.valueOf(value.get("interrupt_id")),
+                        InterruptType.fromValue(String.valueOf(value.get("type"))),
+                        asMap(value.get("payload")),
+                        asMap(value.get("editable_schema")));
         return new BubbledInterrupt(
                 String.valueOf(value.get("checkpoint_ns")),
                 String.valueOf(value.get("checkpoint_id")),

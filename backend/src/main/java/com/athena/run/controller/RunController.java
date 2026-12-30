@@ -1,5 +1,8 @@
 package com.athena.run.controller;
 
+import com.athena.run.model.RunModels.RunInterruptDecisionRequest;
+import com.athena.run.model.RunModels.RunInterruptDecisionResponse;
+import com.athena.run.model.RunModels.RunInterruptTarget;
 import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -157,6 +160,28 @@ public class RunController {
             @PathVariable("call_id") String callId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.getToolCall(sessionId, ctx.user().id(), runId, callId);
+    }
+
+    /**
+     * 提交单条中断审批票据的决策（批准、改参批准或驳回）。
+     *
+     * @param request 当前 HTTP 请求
+     * @param sessionId 会话标识
+     * @param runId 运行标识
+     * @param ticketId 中断票据标识
+     * @param body 审批决策请求体
+     * @return 审批结果及当前 Run 状态
+     */
+    @PostMapping("/{run_id}/interrupts/{ticket_id}/decision")
+    public RunInterruptDecisionResponse submitInterruptDecision(
+            HttpServletRequest request,
+            @PathVariable("session_id") String sessionId,
+            @PathVariable("run_id") String runId,
+            @PathVariable("ticket_id") String ticketId,
+            @RequestBody @Valid RunInterruptDecisionRequest body) {
+        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
+        return runService.submitInterruptDecision(
+                new RunInterruptTarget(sessionId, ctx.user().id(), runId, ticketId), body);
     }
 
     @GetMapping(value = "/{run_id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

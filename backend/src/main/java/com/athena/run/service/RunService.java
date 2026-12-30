@@ -9,14 +9,13 @@ import com.athena.graph.checkpoint.entity.ThreadBranchEntity;
 import com.athena.graph.checkpoint.entity.ThreadEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
-import com.athena.graph.checkpoint.enums.InterruptTicketStatus;
 import com.athena.graph.checkpoint.enums.ThreadBranchStatus;
 import com.athena.graph.checkpoint.mapper.GraphRunMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.mapper.ThreadMapper;
 import com.athena.graph.checkpoint.model.GraphRunUsage;
-import com.athena.graph.core.InterruptType;
+import com.athena.graph.core.RunStreamNotifier;
 import com.athena.graph.timetravel.ForkReason;
 import com.athena.graph.timetravel.GraphVersionBindingResolver;
 import com.athena.graph.timetravel.TimeTravelModels.ForkRequest;
@@ -26,11 +25,13 @@ import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.entity.RunRequestEntity;
 import com.athena.run.entity.RunRequestResult;
-import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.enums.RunRequestOperation;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
+import com.athena.run.model.RunModels.RunInterruptDecisionRequest;
+import com.athena.run.model.RunModels.RunInterruptDecisionResponse;
+import com.athena.run.model.RunModels.RunInterruptTarget;
 import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -38,8 +39,6 @@ import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
-import com.athena.run.model.RunModels.ToolApprovalDecisionItem;
-import com.athena.run.model.RunModels.UserInputAnswerItem;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
 import com.athena.session.service.SessionAccessService;
@@ -76,7 +75,6 @@ public class RunService {
     private static final String DEFAULT_BRANCH_NAME = "main";
     private static final String ORIGIN_USER = "user";
     private static final String ORIGIN_EVAL = "eval";
-    private static final String APPROVAL_MODE_ALL = "ALL";
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
     private static final String ERROR_BRANCH_NOT_FOUND = "branch_not_found";
     private static final String ERROR_BRANCH_NOT_ACTIVE = "branch_not_active";
@@ -93,33 +91,6 @@ public class RunService {
             String startCheckpointId,
             Map<String, Object> triggerPayload) {}
 
-    // 统一维护一次交互提交产生的恢复载荷与命名空间映射，避免在多个方法间传递双 Map 输出参数
-    private static final class InteractionBatch {
-        private final Map<String, Object> resumePayloads = new LinkedHashMap<>();
-        private final Map<String, String> interruptNamespaces = new LinkedHashMap<>();
-        private int resolvedCount;
-
-        void recordDecision(InterruptTicketEntity ticket, Map<String, Object> decisionPayload) {
-            resumePayloads.put(ticket.getId(), decisionPayload);
-            interruptNamespaces.put(
-                    ticket.getId(),
-                    ticket.getCheckpointNs() == null ? "" : ticket.getCheckpointNs());
-            resolvedCount++;
-        }
-
-        int resolvedCount() {
-            return resolvedCount;
-        }
-
-        Map<String, Object> resumePayloads() {
-            return resumePayloads;
-        }
-
-        Map<String, String> interruptNamespaces() {
-            return interruptNamespaces;
-        }
-    }
-
     private final SessionAccessService sessionAccessService;
     private final ThreadMapper threadMapper;
     private final ThreadBranchMapper threadBranchMapper;
@@ -134,6 +105,7 @@ public class RunService {
     private final RunQueryService runQueryService;
     private final GraphVersionBindingResolver graphVersionBindingResolver;
     private final Clock clock;
+    private final RunInterruptSupport runInterruptSupport;
 
     @Autowired
     public RunService(
@@ -150,7 +122,8 @@ public class RunService {
             TimeTravelService timeTravelService,
             RunQueryService runQueryService,
             GraphVersionBindingResolver graphVersionBindingResolver,
-            Clock clock) {
+            Clock clock,
+            RunStreamNotifier runStreamNotifier) {
         this.sessionAccessService = sessionAccessService;
         this.threadMapper = threadMapper;
         this.threadBranchMapper = threadBranchMapper;
@@ -165,6 +138,12 @@ public class RunService {
         this.runQueryService = runQueryService;
         this.graphVersionBindingResolver = graphVersionBindingResolver;
         this.clock = clock;
+        this.runInterruptSupport =
+                new RunInterruptSupport(
+                        graphRunMapper,
+                        interruptTicketMapper,
+                        clock,
+                        Objects.requireNonNull(runStreamNotifier, "runStreamNotifier"));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -337,140 +316,28 @@ public class RunService {
         return RunResponse.fromGraphRun(forkedRun, List.of());
     }
 
+    /**
+     * 提交单条中断审批票据的决策（批准、改参批准或驳回），并在所有待处理票据解决后唤醒 Run。
+     *
+     * @param target 目标会话、操作人、Run 与票据标识
+     * @param request 审批决策请求体
+     * @return 票据及 Run 最新状态与剩余待处理票据数量
+     * @throws DomainException 会话/Run/票据不可见、状态冲突或参数不合法时抛出
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public RunInterruptDecisionResponse submitInterruptDecision(
+            RunInterruptTarget target, RunInterruptDecisionRequest request) {
+        GraphRunEntity run =
+                requireVisibleRun(target.sessionId(), target.ownerId(), target.runId());
+        return runInterruptSupport.submitDecision(run, target, request);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public RunResponse submitInteractions(
             String sessionId, String ownerId, String runId, RunInteractionsSubmitRequest req) {
         requireRequestId(req == null ? null : req.requestId());
         GraphRunEntity run = requireVisibleRun(sessionId, ownerId, runId);
-        if (run.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
-            throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_interaction");
-        }
-        List<InterruptTicketEntity> pending =
-                interruptTicketMapper.selectPendingByRunIdForUpdate(run.getId());
-        if (pending.isEmpty()) {
-            throw new DomainException(HttpStatus.CONFLICT, "no_pending_interactions");
-        }
-
-        Instant now = clock.instant();
-        InteractionBatch batch = new InteractionBatch();
-        resolveApprovalItems(pending, ownerId, req.approvals(), now, batch);
-        resolveInputItems(pending, ownerId, req.inputs(), now, batch);
-
-        if (batch.resolvedCount() == 0) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "no_interactions_submitted");
-        }
-
-        List<InterruptTicketEntity> remaining =
-                interruptTicketMapper.selectPendingByRunId(run.getId());
-        if (remaining.isEmpty()) {
-            resumeRunWithAllDecisions(run.getId(), batch, now);
-        }
-        GraphRunEntity refreshed = graphRunMapper.selectById(run.getId());
-        return RunResponse.fromGraphRun(refreshed, remaining);
-    }
-
-    private void resolveApprovalItems(
-            List<InterruptTicketEntity> pending,
-            String ownerId,
-            List<ToolApprovalDecisionItem> items,
-            Instant now,
-            InteractionBatch batch) {
-        if (items == null || items.isEmpty()) {
-            return;
-        }
-        for (ToolApprovalDecisionItem item : items) {
-            InterruptTicketEntity ticket = findMatchingApprovalTicket(pending, item.callId());
-            if (ticket == null) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "interaction_ticket_not_found");
-            }
-            requireActorCanApproveTicket(ticket, ownerId);
-            validateSandboxHashIfRequired(ticket, item);
-            boolean approve = item.decision() == ApprovalDecision.APPROVE;
-            InterruptTicketStatus status =
-                    approve ? InterruptTicketStatus.APPROVED : InterruptTicketStatus.REJECTED;
-            Map<String, Object> decisionPayload =
-                    Map.of(
-                            "decision",
-                            approve ? "approved" : "rejected",
-                            "approved_by",
-                            ownerId,
-                            "resolved_at",
-                            now.toString());
-            interruptTicketMapper.resolveTicket(
-                    ticket.getId(), status.value(), ownerId, decisionPayload, now);
-            batch.recordDecision(ticket, decisionPayload);
-        }
-    }
-
-    private void requireActorCanApproveTicket(InterruptTicketEntity ticket, String actorId) {
-        if (APPROVAL_MODE_ALL.equalsIgnoreCase(ticket.getApprovalMode())) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "cross_role_approval_required");
-        }
-        List<String> assignedActors = ticket.getAssignedActorIds();
-        List<String> assignedRoles = ticket.getAssignedRoleIds();
-        boolean hasActorRestriction = assignedActors != null && !assignedActors.isEmpty();
-        boolean hasRoleRestriction = assignedRoles != null && !assignedRoles.isEmpty();
-        if (!hasActorRestriction && !hasRoleRestriction) {
-            return;
-        }
-        if (hasActorRestriction && actorId != null && assignedActors.contains(actorId)) {
-            return;
-        }
-        throw new DomainException(HttpStatus.FORBIDDEN, "approval_actor_forbidden");
-    }
-
-    private void resolveInputItems(
-            List<InterruptTicketEntity> pending,
-            String ownerId,
-            List<UserInputAnswerItem> items,
-            Instant now,
-            InteractionBatch batch) {
-        if (items == null || items.isEmpty()) {
-            return;
-        }
-        for (UserInputAnswerItem item : items) {
-            InterruptTicketEntity ticket = findMatchingInputTicket(pending, item.inputRequestId());
-            if (ticket == null) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "interaction_ticket_not_found");
-            }
-            String text = item.text() == null ? "" : item.text().trim();
-            if (text.isEmpty()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "user_input_answer_empty");
-            }
-            Map<String, Object> decisionPayload =
-                    Map.of(
-                            "answer", text,
-                            "text", text,
-                            "resolved_by", ownerId,
-                            "resolved_at", now.toString());
-            interruptTicketMapper.resolveTicket(
-                    ticket.getId(),
-                    InterruptTicketStatus.APPROVED.value(),
-                    ownerId,
-                    decisionPayload,
-                    now);
-            batch.recordDecision(ticket, decisionPayload);
-        }
-    }
-
-    private void resumeRunWithAllDecisions(String runId, InteractionBatch batch, Instant now) {
-        Map<String, Object> allResumePayloads = new LinkedHashMap<>();
-        Map<String, String> allInterruptNamespaces = new LinkedHashMap<>();
-        for (InterruptTicketEntity ticket : interruptTicketMapper.selectByRunId(runId)) {
-            if (ticket.getDecision() != null && !ticket.getDecision().isEmpty()) {
-                allResumePayloads.put(ticket.getId(), ticket.getDecision());
-                allInterruptNamespaces.put(
-                        ticket.getId(),
-                        ticket.getCheckpointNs() == null ? "" : ticket.getCheckpointNs());
-            }
-        }
-        allResumePayloads.putAll(batch.resumePayloads());
-        allInterruptNamespaces.putAll(batch.interruptNamespaces());
-        Map<String, Object> triggerPayload = new LinkedHashMap<>();
-        triggerPayload.put("resume_payloads", allResumePayloads);
-        triggerPayload.put("interrupt_namespaces", allInterruptNamespaces);
-        graphRunMapper.resumeWaitingRun(runId, triggerPayload, now);
+        return runInterruptSupport.submitInteractions(run, ownerId, req);
     }
 
     public RunToolCallListResponse listToolCalls(
@@ -722,52 +589,6 @@ public class RunService {
             return List.of();
         }
         return interruptTicketMapper.selectPendingByRunId(run.getId());
-    }
-
-    private static InterruptTicketEntity findMatchingApprovalTicket(
-            List<InterruptTicketEntity> pending, String callId) {
-        for (InterruptTicketEntity ticket : pending) {
-            if (ticket.getInterruptType() == InterruptType.USER_INPUT) {
-                continue;
-            }
-            if (Objects.equals(ticket.getId(), callId)) {
-                return ticket;
-            }
-            Object protoId =
-                    ticket.getPayload() == null
-                            ? null
-                            : ticket.getPayload().get("protocol_tool_call_id");
-            if (Objects.equals(protoId, callId)) {
-                return ticket;
-            }
-        }
-        return null;
-    }
-
-    private static InterruptTicketEntity findMatchingInputTicket(
-            List<InterruptTicketEntity> pending, String inputRequestId) {
-        for (InterruptTicketEntity ticket : pending) {
-            if (ticket.getInterruptType() == InterruptType.USER_INPUT
-                    && Objects.equals(ticket.getId(), inputRequestId)) {
-                return ticket;
-            }
-        }
-        return null;
-    }
-
-    private static void validateSandboxHashIfRequired(
-            InterruptTicketEntity ticket, ToolApprovalDecisionItem item) {
-        if (item.decision() != ApprovalDecision.APPROVE || ticket.getPayload() == null) {
-            return;
-        }
-        Object expected = ticket.getPayload().get("script_sha256");
-        if (!(expected instanceof String sha) || sha.isBlank()) {
-            return;
-        }
-        if (item.expectedScriptSha256() == null
-                || !sha.equalsIgnoreCase(item.expectedScriptSha256().trim())) {
-            throw new DomainException(HttpStatus.CONFLICT, "sandbox_script_hash_mismatch");
-        }
     }
 
     private void publishCancelSignal(String runId) {

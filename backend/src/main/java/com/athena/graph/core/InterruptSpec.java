@@ -9,8 +9,7 @@ public record InterruptSpec(
         String interruptId,
         InterruptType type,
         Map<String, Object> payload,
-        Map<String, Object> editableSchema,
-        Map<String, Object> routingPolicy) {
+        Map<String, Object> editableSchema) {
 
     public InterruptSpec {
         Objects.requireNonNull(interruptId, "interruptId");
@@ -20,12 +19,9 @@ public record InterruptSpec(
         }
         payload = copyMap(payload);
         editableSchema = copyMap(editableSchema);
-        routingPolicy = copyMap(routingPolicy);
     }
 
     private static Map<String, Object> copyMap(Map<String, Object> source) {
-        return source == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(source));
+        return source == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 }

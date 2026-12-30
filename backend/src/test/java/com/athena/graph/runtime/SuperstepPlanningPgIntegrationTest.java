@@ -43,7 +43,11 @@ class SuperstepPlanningPgIntegrationTest {
 
         assertThrows(
                 NullPointerException.class,
-                () -> SuperstepPlanner.planContinuation(graph, GraphConstants.ROOT_NAMESPACE, null, 0));
+                () ->
+                        SuperstepPlanner.planContinuation(
+                                new SuperstepPlanner.PlanContext(
+                                        graph, "thr_null_parent", GraphConstants.ROOT_NAMESPACE, 0),
+                                null));
     }
 
     @Test
@@ -175,7 +179,6 @@ class SuperstepPlanningPgIntegrationTest {
                                                                     "ticket_key",
                                                                     InterruptType.TOOL_APPROVAL,
                                                                     Map.of("prompt", "confirm"),
-                                                                    Map.of(),
                                                                     Map.of()),
                                                             Map.of());
                                                 }

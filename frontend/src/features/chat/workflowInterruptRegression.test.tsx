@@ -7,22 +7,21 @@ import {
   parsePlanSteps,
   SessionInterruptOverlayDock,
 } from "./SessionGraphControls";
-import {
-  getApprovalTicket,
-  listApprovalInbox,
-  submitApprovalDecision,
-} from "../approvals/api";
+import { getRun, submitRunInterruptDecision } from "./api";
 import { appendStreamCursorParam, useRunStream } from "./useRunStream";
 import type {
   ConnectEventStreamOptions,
   EventStreamConnection,
 } from "../../shared/api/sse";
 
-vi.mock("../approvals/api", () => ({
-  getApprovalTicket: vi.fn(),
-  listApprovalInbox: vi.fn(),
-  submitApprovalDecision: vi.fn(),
-}));
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  return {
+    ...actual,
+    getRun: vi.fn(),
+    submitRunInterruptDecision: vi.fn(),
+  };
+});
 
 describe("D1 regression: SSE cursor resume and epoch guard", () => {
   it("appendStreamCursorParam adds or replaces after_cursor cleanly", () => {
@@ -234,28 +233,24 @@ describe("D2 regression: PLAN_REVIEW string plan parsing and single dock ownersh
   });
 
   it("SessionInterruptOverlayDock enables confirm for string plan and reports owned ticket ids", async () => {
-    vi.mocked(listApprovalInbox).mockResolvedValue({
-      items: [
+    vi.mocked(getRun).mockResolvedValue({
+      pending_interactions: [
         {
+          editable_schema: {
+            properties: { plan: { type: "string" } },
+            type: "object",
+          },
           id: "tkt_plan_1",
-          is_self_actionable: true,
-          run_id: "run_plan_1",
+          interrupt_type: "PLAN_REVIEW",
+          payload: {
+            state_snapshot: { plan: "1. 检查配置\n2. 重启服务" },
+            title: "执行计划审阅",
+          },
+          type: "tool_approval",
         },
       ],
     } as never);
-    vi.mocked(getApprovalTicket).mockResolvedValue({
-      editable_schema: {
-        properties: { plan: { type: "string" } },
-        type: "object",
-      },
-      id: "tkt_plan_1",
-      interrupt_type: "PLAN_REVIEW",
-      payload: {
-        state_snapshot: { plan: "1. 检查配置\n2. 重启服务" },
-        title: "执行计划审阅",
-      },
-    } as never);
-    vi.mocked(submitApprovalDecision).mockResolvedValue({} as never);
+    vi.mocked(submitRunInterruptDecision).mockResolvedValue({} as never);
 
     const onActionableTicketIdsChange = vi.fn();
     const queryClient = new QueryClient({
@@ -284,10 +279,106 @@ describe("D2 regression: PLAN_REVIEW string plan parsing and single dock ownersh
 
     fireEvent.click(confirmBtn);
     await waitFor(() => {
-      expect(submitApprovalDecision).toHaveBeenCalledWith("tkt_plan_1", {
-        action: "EDIT_APPROVE",
-        edited_payload: { plan: "1. 检查配置\n2. 重启服务" },
-      });
+      expect(submitRunInterruptDecision).toHaveBeenCalledWith(
+        "sess_plan_1",
+        "run_plan_1",
+        "tkt_plan_1",
+        {
+          action: "EDIT_APPROVE",
+          edited_payload: { plan: "1. 检查配置\n2. 重启服务" },
+        },
+      );
+    });
+  });
+
+  it("SessionInterruptOverlayDock handles TOOL_APPROVAL edit-approve with script hash and reject", async () => {
+    vi.mocked(getRun).mockResolvedValue({
+      pending_interactions: [
+        {
+          editable_schema: {
+            properties: {
+              amount: { title: "金额", type: "number" },
+            },
+            type: "object",
+          },
+          id: "tkt_tool_1",
+          interrupt_type: "TOOL_APPROVAL",
+          payload: {
+            function_name: "transfer_funds",
+            proposed_arguments: { amount: 100 },
+            script_sha256: "sha256_deadbeef",
+          },
+          type: "tool_approval",
+        },
+      ],
+    } as never);
+    vi.mocked(submitRunInterruptDecision).mockResolvedValue({} as never);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionInterruptOverlayDock
+          runId="run_tool_1"
+          sessionId="sess_tool_1"
+          waiting
+        />
+      </QueryClientProvider>,
+    );
+
+    const amountInput = await screen.findByDisplayValue("100");
+    fireEvent.change(amountInput, { target: { value: "250" } });
+    fireEvent.click(screen.getByRole("button", { name: "修改并批准" }));
+
+    await waitFor(() => {
+      expect(submitRunInterruptDecision).toHaveBeenCalledWith(
+        "sess_tool_1",
+        "run_tool_1",
+        "tkt_tool_1",
+        {
+          action: "EDIT_APPROVE",
+          edited_payload: { amount: 250 },
+          expected_script_sha256: "sha256_deadbeef",
+        },
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    await waitFor(() => {
+      expect(submitRunInterruptDecision).toHaveBeenCalledWith(
+        "sess_tool_1",
+        "run_tool_1",
+        "tkt_tool_1",
+        { action: "REJECT" },
+      );
+    });
+  });
+
+  it("SessionInterruptOverlayDock surfaces load errors and supports retry", async () => {
+    vi.mocked(getRun)
+      .mockRejectedValueOnce(new Error("网络异常"))
+      .mockResolvedValueOnce({ pending_interactions: [] } as never);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionInterruptOverlayDock
+          runId="run_err_1"
+          sessionId="sess_err_1"
+          waiting
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("网络异常")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => {
+      expect(getRun).toHaveBeenCalledTimes(2);
     });
   });
 });

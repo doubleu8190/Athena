@@ -193,15 +193,18 @@ class P0AlignmentPgIntegrationTest {
                     NodeContext crashCtx = NodeContexts.minimal(
                             seed.threadId(), run.getId(), "", "ckpt_2", "task_2", 0, Map.of(), () -> false);
                     String crashKey = ToolEffectLedgerSupport.idempotencyKey(crashCtx, 0);
-                    ctx.jdbc().update(
-                            "INSERT INTO tool_effect_ledger (idempotency_key, thread_id, run_id, checkpoint_ns, tool_id, status)"
-                                    + " VALUES (?, ?, ?, '', 'pay_tool', 'IN_FLIGHT')",
-                            crashKey, seed.threadId(), run.getId());
-
                     ToolInvocation crashInv = new ToolInvocation(
                             "pay_tool", "pay_tool", "tc_2", "mcp", 0, "srv_1", Set.of(), "write",
                             false, false, Map.of(), Map.of("amount", 200), Map.of("amount", 200), Map.of(),
                             Set.of(), true, false, "u1", null, null, crashCtx, 0, CircuitBreakerState.empty());
+                    try {
+                        ledger.executeWithLedger(
+                                crashInv, inv -> {
+                                    throw new IllegalStateException("crashed");
+                                });
+                    } catch (IllegalStateException ignored) {
+                        // 模拟 Worker 在工具执行期间崩溃，账本保留 IN_FLIGHT。
+                    }
                     ToolExecutionOutcome.Interrupted unkEx = assertInstanceOf(
                             ToolExecutionOutcome.Interrupted.class,
                             ledger.executeWithLedger(crashInv, inv -> ToolInvocationResult.ok("dup", Map.of())));
@@ -234,8 +237,14 @@ class P0AlignmentPgIntegrationTest {
 
     @Test
     void escalationInterruptIdScopedToThreadAndConsumedOnResume() {
-        NodeContext ctxA = NodeContexts.minimal("thr_a", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
-        NodeContext ctxB = NodeContexts.minimal("thr_b", "run_1", "", "ck_1", "task_1", 0, Map.of(), () -> false);
+        String taskA =
+                com.athena.graph.runtime.DeterministicIds.taskId("thr_a", "", 0, "transfer", 0);
+        String taskB =
+                com.athena.graph.runtime.DeterministicIds.taskId("thr_b", "", 0, "transfer", 0);
+        NodeContext ctxA =
+                NodeContexts.minimal("thr_a", "run_1", "", "ck_1", taskA, 0, Map.of(), () -> false);
+        NodeContext ctxB =
+                NodeContexts.minimal("thr_b", "run_1", "", "ck_1", taskB, 0, Map.of(), () -> false);
         String idA = ToolPostEditValidator.escalationInterruptIdFor(
                 ctxA, 0, "transfer");
         String idB = ToolPostEditValidator.escalationInterruptIdFor(
@@ -251,8 +260,7 @@ class P0AlignmentPgIntegrationTest {
                         List.of(new ApprovalOverrideRule(
                                 "transfer",
                                 Map.of("tier", "executive"),
-                                true,
-                                Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN"))))),
+                                true))),
                 new ModelPolicy(Set.of("*"), null),
                 DataBoundary.unrestricted());
 
@@ -261,7 +269,7 @@ class P0AlignmentPgIntegrationTest {
                 "run_1",
                 "",
                 "ck_1",
-                "task_1",
+                taskA,
                 0,
                 Map.of(idA, Map.of("decision", "approved", "approved_by", "boss_1")),
                 () -> false);
@@ -274,9 +282,6 @@ class P0AlignmentPgIntegrationTest {
                 null, null, (a, i) -> true, null);
         RevalidationOutcome outcome = validator.revalidate(inv);
         assertInstanceOf(RevalidationOutcome.Passed.class, outcome);
-
-        assertTrue(ToolResumeSupport.isExpiredDecision(Map.of("decision", "expired")));
-        assertFalse(ToolResumeSupport.isExpiredDecision(Map.of("decision", "approved")));
     }
 
     @Test
@@ -418,8 +423,7 @@ class P0AlignmentPgIntegrationTest {
                         List.of(new ApprovalOverrideRule(
                                 "transfer",
                                 Map.of("tier", "executive"),
-                                true,
-                                Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN"))))),
+                                true))),
                 new ModelPolicy(Set.of("*"), null),
                 DataBoundary.unrestricted());
 

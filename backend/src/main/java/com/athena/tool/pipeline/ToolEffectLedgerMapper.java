@@ -39,12 +39,12 @@ public interface ToolEffectLedgerMapper extends BaseMapper<ToolEffectLedgerEntit
             "INSERT INTO tool_effect_ledger (idempotency_key, thread_id, run_id, checkpoint_ns, "
                     + "checkpoint_id, task_id, tool_call_seq, protocol_tool_call_id, tool_id, "
                     + "function_name, tool_kind, side_effect_level, arguments_json, "
-                    + "proposed_arguments_json, arguments_sha256, worker_id, execution_epoch, status, "
+                    + "proposed_arguments_json, arguments_sha256, execution_epoch, status, "
                     + "reconciliation_status, created_at, updated_at) VALUES ("
                     + "#{idempotencyKey}, #{threadId}, #{runId}, #{checkpointNs}, #{checkpointId}, "
                     + "#{taskId}, #{toolCallSeq}, #{protocolToolCallId,jdbcType=VARCHAR}, #{toolId}, "
                     + "#{functionName}, #{toolKind}, #{sideEffectLevel}, #{argumentsJson}, "
-                    + "#{proposedArgumentsJson}, #{argumentsSha256}, #{workerId,jdbcType=VARCHAR}, "
+                    + "#{proposedArgumentsJson}, #{argumentsSha256}, "
                     + "#{executionEpoch,jdbcType=BIGINT}, #{status}, #{reconciliationStatus}, "
                     + "#{createdAt}, #{updatedAt}) ON CONFLICT (idempotency_key) DO NOTHING")
     int insertIfAbsent(ToolEffectLedgerEntity entry);
@@ -73,15 +73,17 @@ public interface ToolEffectLedgerMapper extends BaseMapper<ToolEffectLedgerEntit
                     + "arguments_json = #{entry.argumentsJson}, "
                     + "proposed_arguments_json = #{entry.proposedArgumentsJson}, "
                     + "arguments_sha256 = #{entry.argumentsSha256}, "
-                    + "worker_id = #{entry.workerId,jdbcType=VARCHAR}, "
-                    + "execution_epoch = #{entry.executionEpoch,jdbcType=BIGINT}, status = 'IN_FLIGHT', "
+                    + "execution_epoch = #{entry.executionEpoch,jdbcType=BIGINT}, "
+                    + "status = 'IN_FLIGHT', "
                     + "result_ref = NULL, reconciliation_status = 'NONE', "
                     + "reconciliation_reason = NULL, reconciliation_action = NULL, "
                     + "resolved_by = NULL, resolved_at = NULL, resolution_note = NULL, "
                     + "updated_at = #{entry.updatedAt} WHERE idempotency_key = #{entry.idempotencyKey} "
                     + "AND execution_epoch = #{expectedExecutionEpoch} "
                     + "AND ((status = 'IN_FLIGHT' AND reconciliation_status = 'NONE') "
-                    + "OR (status = 'FAILED' AND reconciliation_action = 'NOT_OCCURRED'))")
+                    + "OR (status = 'UNKNOWN' AND reconciliation_status <> 'RESOLVED') "
+                    + "OR (status = 'FAILED' AND (reconciliation_status = 'NONE' "
+                    + "OR reconciliation_action = 'NOT_OCCURRED')))")
     int restartInFlight(
             @Param("entry") ToolEffectLedgerEntity entry,
             @Param("expectedExecutionEpoch") long expectedExecutionEpoch);

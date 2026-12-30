@@ -31,9 +31,9 @@ public record NodeTaskAddress(
     /**
      * 生成遥测聚合使用的任务键。
      *
-     * @return 由命名空间与任务标识拼接而成的键
+     * @return 用于遥测标注的任务标识键（即 {@code taskId}）
      */
     public String telemetryTaskKey() {
-        return checkpointNs + "|" + taskId;
+        return taskId;
     }
 }

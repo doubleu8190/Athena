@@ -178,8 +178,7 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                                             new ApprovalOverrideRule(
                                                     "mcp:srv_pay:transfer",
                                                     Map.of(),
-                                                    true,
-                                                    Map.of("mode", "ROLE_GROUP", "role_ids", List.of("finance"))))));
+                                                    true))));
 
                     Map<String, Object> schema = Map.of(
                             "type", "object",

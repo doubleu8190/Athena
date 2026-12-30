@@ -1,6 +1,7 @@
 package com.athena.graph.nodes;
 
 import com.athena.graph.declarative.BuiltInReducers;
+
 import java.util.List;
 import java.util.Map;
 
@@ -12,11 +13,9 @@ public final class StandardNodeCatalog {
             String category,
             String description,
             Map<String, Object> defaultConfig,
-            List<String> configFields) {
-    }
+            List<String> configFields) {}
 
-    private StandardNodeCatalog() {
-    }
+    private StandardNodeCatalog() {}
 
     public static List<NodeCatalogEntry> entries() {
         return List.of(
@@ -26,7 +25,13 @@ public final class StandardNodeCatalog {
                         "MODEL",
                         "调用多厂商 LLM 网关，支持流式输出与结构化响应",
                         Map.of("output_channel", "assistant_output", "stream_enabled", true),
-                        List.of("model_profile_id", "prompt_version_id", "system_prompt_inline", "input_channel", "output_channel", "stream_enabled")),
+                        List.of(
+                                "model_profile_id",
+                                "prompt_version_id",
+                                "system_prompt_inline",
+                                "input_channel",
+                                "output_channel",
+                                "stream_enabled")),
                 new NodeCatalogEntry(
                         "tool_router_node",
                         "工具扇出路由",
@@ -47,14 +52,25 @@ public final class StandardNodeCatalog {
                         "ORCHESTRATION",
                         "嵌套调用已发布 GraphVersion，支持 fan_out_expr 并发扇出",
                         Map.of("output_channel", "subgraph_results"),
-                        List.of("graph_slug", "graph_version_id", "fan_out_expr", "input_mapping", "output_mapping", "output_channel")),
+                        List.of(
+                                "graph_slug",
+                                "graph_version_id",
+                                "fan_out_expr",
+                                "input_mapping",
+                                "output_mapping",
+                                "output_channel")),
                 new NodeCatalogEntry(
                         "human_task_node",
                         "人工审批/任务节点",
                         "HITL",
-                        "触发跨角色 InterruptTicket 并支持改参恢复与驳回回流",
-                        Map.of("interrupt_type", "HUMAN_TASK", "routing_policy", Map.of("mode", "SESSION_OWNER"), "timeout_seconds", 86400),
-                        List.of("interrupt_type", "title_expr", "routing_policy", "editable_schema", "on_reject_target", "output_channel", "timeout_seconds")),
+                        "触发 InterruptTicket 并支持改参恢复与驳回回流",
+                        Map.of("interrupt_type", "HUMAN_TASK"),
+                        List.of(
+                                "interrupt_type",
+                                "title_expr",
+                                "editable_schema",
+                                "on_reject_target",
+                                "output_channel")),
                 new NodeCatalogEntry(
                         "context_compact_node",
                         "上下文压缩节点",
@@ -81,8 +97,22 @@ public final class StandardNodeCatalog {
                         "沙盒脚本节点",
                         "TOOL",
                         "调用受限 Python/Node 沙盒执行数据处理脚本",
-                        Map.of("runtime", "python", "timeout_seconds", 15, "memory_limit_mb", 256, "output_channel", "script_output"),
-                        List.of("runtime", "script_inline", "input_channel", "output_channel", "timeout_seconds", "memory_limit_mb")));
+                        Map.of(
+                                "runtime",
+                                "python",
+                                "timeout_seconds",
+                                15,
+                                "memory_limit_mb",
+                                256,
+                                "output_channel",
+                                "script_output"),
+                        List.of(
+                                "runtime",
+                                "script_inline",
+                                "input_channel",
+                                "output_channel",
+                                "timeout_seconds",
+                                "memory_limit_mb")));
     }
 
     public static Map<String, Object> catalogPayload() {

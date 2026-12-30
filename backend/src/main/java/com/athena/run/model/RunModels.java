@@ -14,6 +14,7 @@ import com.athena.run.enums.ToolKind;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import org.springframework.http.HttpStatus;
@@ -101,6 +102,49 @@ public final class RunModels {
         }
     }
 
+    /**
+     * 单条中断审批票据的目标定位信息。
+     *
+     * @param sessionId 会话标识
+     * @param ownerId 操作用户标识
+     * @param runId 运行标识
+     * @param ticketId 中断票据标识
+     */
+    public record RunInterruptTarget(
+            String sessionId, String ownerId, String runId, String ticketId) {}
+
+    /**
+     * 单条中断审批票据的决策请求体。
+     *
+     * @param action 审批动作（APPROVE / EDIT_APPROVE / REJECT）
+     * @param editedPayload 改参批准时提交的可编辑字段键值
+     * @param comment 可选审批备注
+     * @param answer USER_INPUT 场景下的用户输入回答
+     * @param expectedScriptSha256 沙盒脚本审批时的预期 SHA-256 哈希
+     */
+    public record RunInterruptDecisionRequest(
+            @NotBlank String action,
+            @Nullable Map<String, Object> editedPayload,
+            @Nullable String comment,
+            @Nullable String answer,
+            @Nullable String expectedScriptSha256) {}
+
+    /**
+     * 单条中断审批票据决策提交后的响应体。
+     *
+     * @param ticketId 票据标识
+     * @param runId 运行标识
+     * @param ticketStatus 票据最新状态
+     * @param runStatus Run 最新状态
+     * @param remainingPendingCount 当前 Run 剩余待处理票据数量
+     */
+    public record RunInterruptDecisionResponse(
+            String ticketId,
+            String runId,
+            String ticketStatus,
+            @Nullable String runStatus,
+            int remainingPendingCount) {}
+
     public record RunPendingToolApprovalResponse(
             String callId,
             String ticketId,
@@ -109,17 +153,19 @@ public final class RunModels {
             ToolKind toolKind,
             Map<String, Object> proposedArguments,
             Map<String, Object> editableSchema,
-            Map<String, Object> routingPolicy,
             String scriptSha256,
             Instant createdAt) {}
 
     public record RunPendingInteractionResponse(
             String id,
             PendingInteractionType type,
-            String protocolToolCallId,
+            @Nullable String interruptType,
+            @Nullable String protocolToolCallId,
             String toolName,
-            RunPendingToolApprovalResponse approvalPayload,
-            PendingInputPayload inputPayload) {
+            Map<String, Object> payload,
+            Map<String, Object> editableSchema,
+            @Nullable RunPendingToolApprovalResponse approvalPayload,
+            @Nullable PendingInputPayload inputPayload) {
 
         public static RunPendingInteractionResponse fromTicket(InterruptTicketEntity ticket) {
             Map<String, Object> payload =
@@ -144,8 +190,11 @@ public final class RunModels {
             return new RunPendingInteractionResponse(
                     ticket.getId(),
                     PendingInteractionType.USER_INPUT,
+                    ticket.getInterruptType() == null ? null : ticket.getInterruptType().value(),
                     protoId,
                     "request_user_input",
+                    payload,
+                    ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema(),
                     null,
                     new PendingInputPayload(
                             ticket.getId(), question, options, allowMultiple, createdAt));
@@ -164,14 +213,19 @@ public final class RunModels {
                     payload.get("proposed_arguments") instanceof Map<?, ?> m
                             ? (Map<String, Object>) m
                             : Map.of();
+            Map<String, Object> editableSchema =
+                    ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema();
             String sha = payload.get("script_sha256") instanceof String s ? s : null;
             Instant createdAt =
                     ticket.getCreatedAt() == null ? Instant.EPOCH : ticket.getCreatedAt();
             return new RunPendingInteractionResponse(
                     ticket.getId(),
                     PendingInteractionType.TOOL_APPROVAL,
+                    ticket.getInterruptType() == null ? null : ticket.getInterruptType().value(),
                     protoId,
                     fnName,
+                    payload,
+                    editableSchema,
                     new RunPendingToolApprovalResponse(
                             protoId,
                             ticket.getId(),
@@ -179,12 +233,7 @@ public final class RunModels {
                             fnName,
                             kind,
                             proposed,
-                            ticket.getEditableSchema() == null
-                                    ? Map.of()
-                                    : ticket.getEditableSchema(),
-                            ticket.getRoutingPolicy() == null
-                                    ? Map.of()
-                                    : ticket.getRoutingPolicy().toMap(),
+                            editableSchema,
                             sha,
                             createdAt),
                     null);

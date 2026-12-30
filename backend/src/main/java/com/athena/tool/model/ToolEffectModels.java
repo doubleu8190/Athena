@@ -37,7 +37,6 @@ public final class ToolEffectModels {
             String resolvedBy,
             Instant resolvedAt,
             String resolutionNote,
-            String workerId,
             Long executionEpoch,
             Instant createdAt,
             Instant updatedAt) {}

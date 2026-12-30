@@ -6,9 +6,6 @@ com.athena.access.service.UserAccessSnapshotStore -> com.athena.org.mapper.DeptA
 com.athena.access.service.UserAccessSnapshotStore -> com.athena.org.mapper.UserDepartmentMapper
 com.athena.access.service.VisibilityGrantService -> com.athena.org.mapper.DepartmentMapper
 com.athena.access.service.VisibilityGrantService -> com.athena.org.mapper.UserDepartmentMapper
-com.athena.approval.InterruptRoutingResolver -> com.athena.org.mapper.DepartmentMapper
-com.athena.approval.InterruptRoutingResolver -> com.athena.org.mapper.DeptAdminScopeMapper
-com.athena.approval.InterruptRoutingResolver -> com.athena.org.mapper.UserDepartmentMapper
 com.athena.auth.service.AuthService -> com.athena.org.mapper.UserMapper
 com.athena.cli.OpsCliRunner -> com.athena.file.mapper.SessionFileMapper
 com.athena.eval.service.EvalDatasetService -> com.athena.preference.mapper.UserMemoryMapper

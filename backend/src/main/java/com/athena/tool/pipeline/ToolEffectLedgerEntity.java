@@ -25,7 +25,6 @@ public class ToolEffectLedgerEntity {
     private String argumentsJson;
     private String proposedArgumentsJson;
     private String argumentsSha256;
-    private String workerId;
     private Long executionEpoch;
     private ToolEffectStatus status;
 
@@ -159,14 +158,6 @@ public class ToolEffectLedgerEntity {
 
     public void setArgumentsSha256(String argumentsSha256) {
         this.argumentsSha256 = argumentsSha256;
-    }
-
-    public String getWorkerId() {
-        return workerId;
-    }
-
-    public void setWorkerId(String workerId) {
-        this.workerId = workerId;
     }
 
     public Long getExecutionEpoch() {

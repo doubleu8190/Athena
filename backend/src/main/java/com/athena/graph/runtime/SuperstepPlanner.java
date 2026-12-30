@@ -12,6 +12,7 @@ import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.NodeDefinition;
 import com.athena.graph.core.Send;
 import com.fasterxml.jackson.core.JsonProcessingException;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -22,44 +23,50 @@ import java.util.Set;
 
 public final class SuperstepPlanner {
 
-    private SuperstepPlanner() {
-    }
+    private SuperstepPlanner() {}
 
-    public static List<ScheduledTask> planEntry(
-            CompiledGraph graph,
-            String checkpointNs,
-            int superstep,
-            Map<String, Object> input) {
-        String taskId = DeterministicIds.taskId(checkpointNs, superstep, graph.entryNode(), 0);
+    /**
+     * 超步任务规划上下文。
+     *
+     * @param graph 已编译图定义
+     * @param threadId 所属线程标识
+     * @param checkpointNs 检查点命名空间
+     * @param superstep 当前或目标超步序号
+     */
+    public record PlanContext(
+            CompiledGraph graph, String threadId, String checkpointNs, int superstep) {}
+
+    public static List<ScheduledTask> planEntry(PlanContext context, Map<String, Object> input) {
+        Objects.requireNonNull(context, "context must not be null");
+        String entryNode = context.graph().entryNode();
+        String taskId =
+                DeterministicIds.taskId(
+                        context.threadId(), context.checkpointNs(), context.superstep(), entryNode, 0);
         Map<String, Object> effectiveInput = input == null ? Map.of() : input;
-        return List.of(new ScheduledTask(taskId, graph.entryNode(), 0, effectiveInput, graph.entryNode()));
+        return List.of(new ScheduledTask(taskId, entryNode, 0, effectiveInput, entryNode));
     }
 
     public static List<ScheduledTask> planContinuation(
-            CompiledGraph graph,
-            String checkpointNs,
-            LoadedCheckpoint parent,
-            int nextSuperstep) {
+            PlanContext context, LoadedCheckpoint parent) {
+        Objects.requireNonNull(context, "context must not be null");
         Objects.requireNonNull(parent, "parent must not be null");
         if (parent.status() == CheckpointStatus.INTERRUPTED) {
-            return planFromFrontier(graph, checkpointNs, parent.nextFrontier(), nextSuperstep, Map.of());
+            return planFromFrontier(context, parent.nextFrontier(), Map.of());
         }
 
         List<ScheduledTask> tasks = new ArrayList<>();
         NextFrontier frontier =
                 parent.nextFrontier() == null ? NextFrontier.empty() : parent.nextFrontier();
         tasks.addAll(
-                planFromFrontier(
-                        graph, checkpointNs, frontier, nextSuperstep, findTriggeredNodes(graph, parent)));
+                planFromFrontier(context, frontier, findTriggeredNodes(context.graph(), parent)));
         return tasks;
     }
 
     private static List<ScheduledTask> planFromFrontier(
-            CompiledGraph graph,
-            String checkpointNs,
+            PlanContext context,
             NextFrontier frontier,
-            int superstep,
             Map<String, Map<String, Object>> triggeredNodePayloads) {
+        CompiledGraph graph = context.graph();
         NextFrontier effective = frontier == null ? NextFrontier.empty() : frontier;
         List<PendingItem> items = new ArrayList<>();
         Set<String> regularNodes = new LinkedHashSet<>();
@@ -79,19 +86,29 @@ public final class SuperstepPlanner {
         }
         for (Send send : effective.sends()) {
             if (isRunnableNode(graph, send.targetNode())) {
-                items.add(new PendingItem(send.targetNode(), send.payload(), canonicalPayloadKey(send.payload())));
+                items.add(
+                        new PendingItem(
+                                send.targetNode(),
+                                send.payload(),
+                                canonicalPayloadKey(send.payload())));
             }
         }
 
-        items.sort(
-                Comparator.comparing(PendingItem::nodeId)
-                        .thenComparing(PendingItem::sortKey));
+        items.sort(Comparator.comparing(PendingItem::nodeId).thenComparing(PendingItem::sortKey));
 
         List<ScheduledTask> result = new ArrayList<>(items.size());
         for (int ordinal = 0; ordinal < items.size(); ordinal++) {
             PendingItem item = items.get(ordinal);
-            String taskId = DeterministicIds.taskId(checkpointNs, superstep, item.nodeId(), ordinal);
-            result.add(new ScheduledTask(taskId, item.nodeId(), ordinal, item.payload(), item.nodeId()));
+            String taskId =
+                    DeterministicIds.taskId(
+                            context.threadId(),
+                            context.checkpointNs(),
+                            context.superstep(),
+                            item.nodeId(),
+                            ordinal);
+            result.add(
+                    new ScheduledTask(
+                            taskId, item.nodeId(), ordinal, item.payload(), item.nodeId()));
         }
         return result;
     }
@@ -99,7 +116,8 @@ public final class SuperstepPlanner {
     private static Map<String, Map<String, Object>> findTriggeredNodes(
             CompiledGraph graph, LoadedCheckpoint parent) {
         Map<String, Map<String, Object>> triggered = new java.util.LinkedHashMap<>();
-        Map<String, Long> versions = parent.channelVersions() == null ? Map.of() : parent.channelVersions();
+        Map<String, Long> versions =
+                parent.channelVersions() == null ? Map.of() : parent.channelVersions();
         Map<String, Map<String, Long>> seenByNode =
                 parent.versionsSeen() == null ? Map.of() : parent.versionsSeen();
         Map<String, Object> ephemeral =
@@ -109,7 +127,8 @@ public final class SuperstepPlanner {
             if (node.triggers().isEmpty()) {
                 continue;
             }
-            if (shouldTriggerNode(graph, node, versions, seenByNode, ephemeral, parent.channelValues())) {
+            if (shouldTriggerNode(
+                    graph, node, versions, seenByNode, ephemeral, parent.channelValues())) {
                 triggered.put(node.id(), Map.of());
             }
         }
@@ -158,7 +177,8 @@ public final class SuperstepPlanner {
 
     private static String canonicalPayloadKey(Map<String, Object> payload) {
         try {
-            return JacksonConfig.sharedJsonMapper().writeValueAsString(payload == null ? Map.of() : payload);
+            return JacksonConfig.sharedJsonMapper()
+                    .writeValueAsString(payload == null ? Map.of() : payload);
         } catch (JsonProcessingException e) {
             return String.valueOf(payload);
         }

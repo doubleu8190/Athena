@@ -80,11 +80,14 @@ class CircuitBreakerAndOffloadPgIntegrationTest {
 
                     ToolEffectLedgerSupport ledger = new ToolEffectLedgerSupport(
                             ctx.toolEffectLedgerMapper(), ctx.artifactStore());
-                    String key = ToolEffectLedgerSupport.idempotencyKey(nodeCtx, 0);
-                    ctx.jdbc().update(
-                            "INSERT INTO tool_effect_ledger (idempotency_key, thread_id, run_id, checkpoint_ns, tool_id, status)"
-                                    + " VALUES (?, ?, ?, '', 'pay_tool', 'IN_FLIGHT')",
-                            key, seed.threadId(), run.getId());
+                    try {
+                        ledger.executeWithLedger(
+                                writeInv, inv -> {
+                                    throw new IllegalStateException("crashed");
+                                });
+                    } catch (IllegalStateException ignored) {
+                        // 模拟 Worker 在工具执行期间崩溃，账本保留 IN_FLIGHT。
+                    }
 
                     ToolExecutionOutcome.Interrupted ex = assertInstanceOf(
                             ToolExecutionOutcome.Interrupted.class,

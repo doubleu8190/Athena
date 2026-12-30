@@ -1,5 +1,4 @@
-import { apiGet, apiPost, type ApiSchemas } from "../../shared/api/client";
-import { submitApprovalDecision } from "../approvals/api";
+import { apiGet, apiJson, apiPost, type ApiSchemas } from "../../shared/api/client";
 import type {
   ConversationMessagePage,
   Run,
@@ -160,43 +159,49 @@ export interface PendingInteractionSubmitRequest {
   }>;
 }
 
-export async function submitRunInteractions(
+export interface RunInterruptDecisionRequest {
+  action: "APPROVE" | "EDIT_APPROVE" | "REJECT";
+  edited_payload?: Record<string, unknown>;
+  comment?: string;
+  answer?: string;
+  expected_script_sha256?: string | null;
+}
+
+export interface RunInterruptDecisionResponse {
+  ticket_id: string;
+  run_id: string;
+  ticket_status: string;
+  run_status: string | null;
+  remaining_pending_count: number;
+}
+
+export function submitRunInterruptDecision(
+  sessionId: string,
+  runId: string,
+  ticketId: string,
+  body: RunInterruptDecisionRequest,
+): Promise<RunInterruptDecisionResponse> {
+  return apiJson<RunInterruptDecisionResponse>(
+    `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/interrupts/${encodeURIComponent(ticketId)}/decision`,
+    {
+      body,
+      method: "POST",
+    },
+  );
+}
+
+export function submitRunInteractions(
   sessionId: string,
   runId: string,
   body: PendingInteractionSubmitRequest,
 ): Promise<Run> {
-  const run = await getRun(sessionId, runId);
-  const pending = run.pending_interactions ?? [];
-  for (const item of body.approvals ?? []) {
-    const match = pending.find(
-      (entry) =>
-        entry.approval_payload?.call_id === item.call_id ||
-        entry.protocol_tool_call_id === item.call_id,
-    );
-    const payload = match?.approval_payload as
-      | { ticket_id?: string }
-      | null
-      | undefined;
-    const ticketId = payload?.ticket_id ?? match?.id ?? item.call_id;
-    await submitApprovalDecision(ticketId, {
-      action: item.decision === "approve" ? "APPROVE" : "REJECT",
-      request_id: `${body.request_id}:${item.call_id}`,
-    });
-  }
-  for (const item of body.inputs ?? []) {
-    const match = pending.find(
-      (entry) =>
-        entry.input_payload?.input_request_id === item.input_request_id ||
-        entry.id === item.input_request_id,
-    );
-    const ticketId = match?.id ?? item.input_request_id;
-    await submitApprovalDecision(ticketId, {
-      action: "APPROVE",
-      answer: item.text,
-      request_id: `${body.request_id}:${item.input_request_id}`,
-    });
-  }
-  return getRun(sessionId, runId);
+  return apiJson<Run>(
+    `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/interactions`,
+    {
+      body,
+      method: "POST",
+    },
+  );
 }
 
 export function listRunToolCalls(

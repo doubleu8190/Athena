@@ -54,7 +54,8 @@ public record NodeContext(
                         ? new ExecutionResources(
                                 null,
                                 null,
-                                IdempotencyScope.root(taskAddress.threadId(), taskAddress.runId()))
+                                IdempotencyScope.forTask(
+                                        taskAddress.threadId(), taskAddress.taskId()))
                         : resources;
         observability = observability == null ? ExecutionObservability.noop() : observability;
         extensions =
@@ -166,6 +167,15 @@ public record NodeContext(
             return null;
         }
         return resumePayloads.get(interruptId);
+    }
+
+    /**
+     * 获取当前节点执行绑定的幂等键派生作用域。
+     *
+     * @return 当前任务的 {@link IdempotencyScope}
+     */
+    public IdempotencyScope idempotencyScope() {
+        return resources.idempotencyScope().forTask(taskAddress.taskId());
     }
 
     public String telemetryTaskKey() {

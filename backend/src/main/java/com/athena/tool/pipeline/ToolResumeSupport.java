@@ -11,8 +11,7 @@ public final class ToolResumeSupport {
 
     public enum TerminalDecision {
         NONE,
-        REJECTED,
-        EXPIRED
+        REJECTED
     }
 
     public record ResolvedToolResume(
@@ -119,16 +118,9 @@ public final class ToolResumeSupport {
         return "rejected".equals(extractDecision(resumeRaw));
     }
 
-    public static boolean isExpiredDecision(Object resumeRaw) {
-        return "expired".equals(extractDecision(resumeRaw));
-    }
-
     public static TerminalDecision terminalDecisionOf(Object resumeRaw) {
         if (isRejectedDecision(resumeRaw)) {
             return TerminalDecision.REJECTED;
-        }
-        if (isExpiredDecision(resumeRaw)) {
-            return TerminalDecision.EXPIRED;
         }
         return TerminalDecision.NONE;
     }

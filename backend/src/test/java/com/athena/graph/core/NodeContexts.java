@@ -14,13 +14,10 @@ import com.athena.graph.runtime.IdempotencyScope;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
-/**
- * 集成测试用 {@link NodeContext} 工厂辅助类。
- */
+/** 集成测试用 {@link NodeContext} 工厂辅助类。 */
 public final class NodeContexts {
 
-    private NodeContexts() {
-    }
+    private NodeContexts() {}
 
     public static NodeContext minimal(
             String threadId,
@@ -98,17 +95,20 @@ public final class NodeContexts {
             GraphStreamSink streamSink,
             Map<Class<?>, Object> extensions) {
         NodeTaskAddress address =
-                new NodeTaskAddress(
-                        threadId, runId, checkpointNs, checkpointId, taskId, superstep);
+                new NodeTaskAddress(threadId, runId, checkpointNs, checkpointId, taskId, superstep);
         ExecutionSecurity security = new ExecutionSecurity(effectivePolicy, storeAccessContext);
         String safeThreadId = threadId == null ? "" : threadId;
-        String safeRunId = runId == null ? "" : runId;
         ExecutionResources resources =
-                new ExecutionResources(
-                        store, artifactStore, IdempotencyScope.root(safeThreadId, safeRunId));
+                new ExecutionResources(store, artifactStore, IdempotencyScope.root(safeThreadId));
         ExecutionObservability observability =
                 new ExecutionObservability(streamSink, telemetryCollector);
         return new NodeContext(
-                address, resumePayloads, cancelProbe, security, resources, observability, extensions);
+                address,
+                resumePayloads,
+                cancelProbe,
+                security,
+                resources,
+                observability,
+                extensions);
     }
 }

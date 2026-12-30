@@ -118,18 +118,16 @@ class CapabilityPolicyTest {
                         true,
                         List.of(
                                 new ApprovalOverrideRule(
-                                        "mcp:srv_pay:*", Map.of(), false, Map.of("mode", "SESSION_OWNER")),
+                                        "mcp:srv_pay:*", Map.of(), false),
                                 new ApprovalOverrideRule(
                                         "mcp:srv_pay:transfer",
                                         Map.of("currency", "USD"),
-                                        true,
-                                        Map.of("mode", "ROLE_GROUP", "role_ids", List.of("finance_admin"))))));
+                                        true))));
 
         ToolAccessQuery query = new ToolAccessQuery("t1", "transfer", "srv_pay", Set.of(), false, false);
         ApprovalOverrideRule matched = policy.toolPolicy()
                 .matchApprovalOverride(query, Map.of("currency", "USD"), null)
                 .orElseThrow();
         assertTrue(matched.requireApproval());
-        assertEquals("ROLE_GROUP", matched.routingPolicy().get("mode"));
     }
 }

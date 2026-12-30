@@ -106,10 +106,7 @@ class StageCDAlignmentPgIntegrationTest {
                                                                     "int_partial:" + ctx.taskId(),
                                                                     InterruptType.HUMAN_TASK,
                                                                     Map.of("msg", "pause"),
-                                                                    Map.of(),
-                                                                    Map.of(
-                                                                            "mode",
-                                                                            "SESSION_OWNER")),
+                                                                    Map.of()),
                                                             Map.of("draft", "partial_draft_v1"));
                                                 }
                                                 return StateUpdate.of(
@@ -447,7 +444,6 @@ class StageCDAlignmentPgIntegrationTest {
                         "*",
                         Map.of(),
                         true,
-                        Map.of("mode", "ROLE_GROUP", "role_ids", List.of("SUPER_ADMIN")),
                         "input.amount > 1000",
                         "write");
         ToolAccessQuery writeQuery =
@@ -577,8 +573,7 @@ class StageCDAlignmentPgIntegrationTest {
                                             "int_card_1",
                                             InterruptType.TOOL_APPROVAL,
                                             Map.of("title", "审批转账"),
-                                            Map.of(),
-                                            Map.of("mode", "SESSION_OWNER")));
+                                            Map.of()));
                     projector.projectInterrupt(
                             ctx.identity(),
                             new InterruptCommitRequest(

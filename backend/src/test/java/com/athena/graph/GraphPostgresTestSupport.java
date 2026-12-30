@@ -40,7 +40,6 @@ import com.athena.graph.core.StateCodecRegistry;
 import com.athena.graph.declarative.CelExpressionEngine;
 import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
-import com.athena.approval.InterruptRoutingResolver;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.projection.RunStepMetricMapper;
@@ -314,9 +313,7 @@ public record GraphTestContext(
                             interruptTicketMapper,
                             tx,
                             codecRegistry,
-                            cqrsProjector,
-                            threadMapper,
-                            new InterruptRoutingResolver(null, null, null));
+                            cqrsProjector);
             DefaultPregelRunner runner = new DefaultPregelRunner(workerProps);
             GraphRegistry registry = new GraphRegistry();
             GraphVersionResolver graphVersionResolver = new GraphVersionResolver(

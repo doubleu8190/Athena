@@ -273,7 +273,6 @@ public class ToolEffectReconciliationService {
                 row.getResolvedBy(),
                 row.getResolvedAt(),
                 row.getResolutionNote(),
-                row.getWorkerId(),
                 row.getExecutionEpoch(),
                 row.getCreatedAt(),
                 row.getUpdatedAt());

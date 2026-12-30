@@ -3,14 +3,13 @@ package com.athena.tool.pipeline;
 import com.athena.common.policy.ApprovalConditionEvaluator;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.tool.pipeline.ToolPostEditValidator.RevalidationOutcome;
-import java.util.Objects;
-import java.util.concurrent.TimeUnit;
+
 import org.springframework.lang.Nullable;
 
-/**
- * 工具执行流水线，按固定顺序编排策略校验、身份绑定、审批检查、修订重校验、熔断检查、
- * 幂等账本执行、产物卸载与审计记录。
- */
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+
+/** 工具执行流水线，按固定顺序编排策略校验、身份绑定、审批检查、修订重校验、熔断检查、 幂等账本执行、产物卸载与审计记录。 */
 public final class ToolExecutionPipeline {
 
     private final ToolPolicyGuard policyGuard;
@@ -28,11 +27,12 @@ public final class ToolExecutionPipeline {
         this.policyGuard = new ToolPolicyGuard(builder.resourceAccessPort);
         this.identityBindingPort = builder.identityBindingPort;
         this.approvalGate = new ToolApprovalGate(builder.conditionEvaluator, this.auditRecorder);
-        this.postEditValidator = new ToolPostEditValidator(
-                builder.schemaValidationPort,
-                builder.identityBindingPort,
-                builder.resourceAccessPort,
-                builder.conditionEvaluator);
+        this.postEditValidator =
+                new ToolPostEditValidator(
+                        builder.schemaValidationPort,
+                        builder.identityBindingPort,
+                        builder.resourceAccessPort,
+                        builder.conditionEvaluator);
         this.circuitBreaker = builder.circuitBreaker;
         this.artifactOffloader = builder.artifactOffloader;
         this.effectLedger = builder.effectLedger;
@@ -101,9 +101,13 @@ public final class ToolExecutionPipeline {
 
     private ToolExecutionOutcome executeTerminal(ToolInvocation invocation) {
         long startNs = System.nanoTime();
-        ToolExecutionOutcome execOutcome = effectLedger != null
-                ? effectLedger.executeWithLedger(invocation, terminalExecutor)
-                : ToolExecutionOutcome.completed(terminalExecutor.execute(invocation));
+        boolean ledgerEnabled =
+                effectLedger != null
+                        && !ToolSideEffectLevels.isReadOnly(invocation.sideEffectLevel());
+        ToolExecutionOutcome execOutcome =
+                ledgerEnabled
+                        ? effectLedger.executeWithLedger(invocation, terminalExecutor)
+                        : ToolExecutionOutcome.completed(terminalExecutor.execute(invocation));
         long durationMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs));
         return switch (execOutcome) {
             case ToolExecutionOutcome.Interrupted interrupted -> interrupted;
@@ -125,9 +129,7 @@ public final class ToolExecutionPipeline {
         return ToolExecutionOutcome.completed(result);
     }
 
-    /**
-     * {@link ToolExecutionPipeline} 构建器。未配置的熔断器与产物卸载器将跳过对应阶段。
-     */
+    /** {@link ToolExecutionPipeline} 构建器。未配置的熔断器与产物卸载器将跳过对应阶段。 */
     public static final class Builder {
 
         private final ToolExecutionPort terminalExecutor;

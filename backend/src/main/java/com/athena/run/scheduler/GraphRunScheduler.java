@@ -164,8 +164,7 @@ public class GraphRunScheduler {
         boolean dispatched = false;
         try {
             GraphRunEntity claimed =
-                    graphRunMapper.claimNextQueuedRun(
-                            workerId, props.leaseSeconds());
+                    graphRunMapper.claimNextQueuedRun(workerId, props.leaseSeconds());
             if (claimed == null) {
                 return false;
             }
@@ -249,16 +248,13 @@ public class GraphRunScheduler {
                         lease.executionEpoch(),
                         run.getSessionId(),
                         run.getGraphVersionId());
-        ExecutionLifecycle lifecycle =
-                new ExecutionLifecycle(lease.cancellationToken());
+        ExecutionLifecycle lifecycle = new ExecutionLifecycle(lease.cancellationToken());
         ExecutionSecurity security =
                 new ExecutionSecurity(
                         resolvedExecution.rootPolicy(), resolvedExecution.storeAccessContext());
         ExecutionResources resources =
                 new ExecutionResources(
-                        graphStore,
-                        artifactStore,
-                        IdempotencyScope.root(run.getThreadId(), lease.runId()));
+                        graphStore, artifactStore, IdempotencyScope.root(run.getThreadId()));
         ExecutionObservability observability =
                 new ExecutionObservability(
                         resolvedExecution.streamSink(), new StepTelemetryCollector());
@@ -419,7 +415,8 @@ public class GraphRunScheduler {
                         TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedNanos);
                 if (elapsedSeconds >= nextWarnSeconds) {
                     log.warn(
-                            "graph_run_long_running run_id={} worker_id={} execution_epoch={} status={} elapsed_seconds={}",
+                            "graph_run_long_running run_id={} worker_id={} execution_epoch={}"
+                                + " status={} elapsed_seconds={}",
                             lease.runId(),
                             lease.workerId(),
                             lease.executionEpoch(),

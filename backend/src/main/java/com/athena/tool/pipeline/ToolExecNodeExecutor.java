@@ -10,20 +10,21 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.tool.pipeline.ToolResumeSupport.ResolvedToolResume;
 import com.athena.tool.pipeline.ToolResumeSupport.TerminalDecision;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class ToolExecNodeExecutor {
 
-    private ToolExecNodeExecutor() {
-    }
+    private ToolExecNodeExecutor() {}
 
     public static NodeAction create(NodeSpec spec) {
         Map<String, Object> cfg = spec.config() == null ? Map.of() : spec.config();
-        String outputChannel = cfg.get("output_channel") instanceof String s && !s.isBlank()
-                ? s.trim()
-                : "tool_results";
+        String outputChannel =
+                cfg.get("output_channel") instanceof String s && !s.isBlank()
+                        ? s.trim()
+                        : "tool_results";
         return (state, ctx) -> execute(spec.id(), outputChannel, state, ctx);
     }
 
@@ -40,7 +41,8 @@ public final class ToolExecNodeExecutor {
                 && runtime.toolExecutionPipeline() != null
                 && runtime.toolInvocationResolver() != null
                 && !toolId.isEmpty()) {
-            return executeWithRuntime(nodeId, outputChannel, state, ctx, runtime, toolId, callId, argsJson, seq);
+            return executeWithRuntime(
+                    nodeId, outputChannel, state, ctx, runtime, toolId, callId, argsJson, seq);
         }
 
         Map<String, Object> fallback = new LinkedHashMap<>(input);
@@ -63,35 +65,45 @@ public final class ToolExecNodeExecutor {
         ToolNodeRuntime.ToolCallInput callInput =
                 new ToolNodeRuntime.ToolCallInput(effectiveCallId, toolId, argsJson, seq);
         ToolInvocation base = runtime.toolInvocationResolver().resolve(callInput, ctx);
-        ResolvedToolResume resume = ToolResumeSupport.resolve(base, ctx, seq, toolId, effectiveCallId);
+        ResolvedToolResume resume =
+                ToolResumeSupport.resolve(base, ctx, seq, toolId, effectiveCallId);
         if (resume.terminalDecision() != TerminalDecision.NONE) {
-            return buildTerminalOutcome(nodeId, outputChannel, toolId, effectiveCallId, resume.terminalDecision());
+            return buildRejectedOutcome(nodeId, outputChannel, toolId, effectiveCallId);
         }
 
-        CircuitBreakerState cbState = state.get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState cb
-                ? cb
-                : CircuitBreakerState.empty();
+        CircuitBreakerState cbState =
+                state.get(CircuitBreakerChannel.DEFAULT_NAME) instanceof CircuitBreakerState cb
+                        ? cb
+                        : CircuitBreakerState.empty();
         ToolInvocation invocation = resume.invocation().withCircuitBreakerState(cbState);
         ToolExecutionOutcome outcome = runtime.toolExecutionPipeline().execute(invocation);
         return switch (outcome) {
             case ToolExecutionOutcome.Completed completed ->
-                    buildResultOutcome(nodeId, outputChannel, state, toolId, effectiveCallId, completed.result());
+                    buildResultOutcome(
+                            nodeId,
+                            outputChannel,
+                            state,
+                            toolId,
+                            effectiveCallId,
+                            completed.result());
             case ToolExecutionOutcome.Interrupted interrupted ->
                     new InterruptSignal(List.of(interrupted.interruptSpec()), Map.of());
         };
     }
 
-    private static NodeOutcome buildTerminalOutcome(
-            String nodeId, String outputChannel, String toolId, String callId, TerminalDecision decision) {
-        boolean expired = decision == TerminalDecision.EXPIRED;
+    private static NodeOutcome buildRejectedOutcome(
+            String nodeId,
+            String outputChannel,
+            String toolId,
+            String callId) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("node_id", nodeId);
         out.put("tool_id", toolId);
         out.put("call_id", callId);
         out.put("success", false);
-        out.put("status", expired ? "EXPIRED" : "REJECTED");
-        out.put("output", expired ? "工具调用审批已超时过期: " + toolId : "工具调用已被审批拒绝: " + toolId);
-        out.put("error_code", expired ? "approval_expired" : "approval_rejected");
+        out.put("status", "REJECTED");
+        out.put("output", "工具调用已被审批拒绝: " + toolId);
+        out.put("error_code", "approval_rejected");
         return new StateUpdate(Map.of(outputChannel, out));
     }
 

@@ -423,17 +423,20 @@ public class DefaultPregelRunner implements PregelRunner {
 
     private List<ScheduledTask> planNextTasks(SuperstepContext stepCtx, StepPlanningInput input) {
         CompiledGraph graph = stepCtx.graph();
+        String threadId = stepCtx.runtime().identity().threadId();
         String checkpointNs = stepCtx.checkpointNs();
         LoadedCheckpoint currentCheckpoint = input.currentCheckpoint();
         int superstep = input.superstep();
         RunTrigger trigger = input.trigger();
 
+        SuperstepPlanner.PlanContext planContext =
+                new SuperstepPlanner.PlanContext(graph, threadId, checkpointNs, superstep);
         if (currentCheckpoint == null) {
             Map<String, Object> entryInput =
                     trigger instanceof RunTrigger.InitialInputTrigger init
                             ? init.input()
                             : Map.of();
-            return SuperstepPlanner.planEntry(graph, checkpointNs, superstep, entryInput);
+            return SuperstepPlanner.planEntry(planContext, entryInput);
         }
 
         boolean isNewTurnFirstStep =
@@ -442,20 +445,18 @@ public class DefaultPregelRunner implements PregelRunner {
                         && currentCheckpoint.status() != CheckpointStatus.INTERRUPTED;
         if (isNewTurnFirstStep) {
             if (trigger instanceof RunTrigger.InitialInputTrigger init) {
-                return SuperstepPlanner.planEntry(graph, checkpointNs, superstep, init.input());
+                return SuperstepPlanner.planEntry(planContext, init.input());
             }
             if (trigger instanceof RunTrigger.ForkReplayTrigger fork) {
                 List<ScheduledTask> planned =
-                        SuperstepPlanner.planContinuation(
-                                graph, checkpointNs, currentCheckpoint, superstep);
+                        SuperstepPlanner.planContinuation(planContext, currentCheckpoint);
                 if (!planned.isEmpty()) {
                     return planned;
                 }
-                return SuperstepPlanner.planEntry(
-                        graph, checkpointNs, superstep, fork.statePatch());
+                return SuperstepPlanner.planEntry(planContext, fork.statePatch());
             }
         }
-        return SuperstepPlanner.planContinuation(graph, checkpointNs, currentCheckpoint, superstep);
+        return SuperstepPlanner.planContinuation(planContext, currentCheckpoint);
     }
 
     private LoadedCheckpoint buildCommittedCheckpoint(

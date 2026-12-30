@@ -9,24 +9,20 @@ public record ApprovalOverrideRule(
         String toolPattern,
         Map<String, Object> argConditions,
         boolean requireApproval,
-        Map<String, Object> routingPolicy,
         String conditionExpr,
         String sideEffectLevel) {
 
     public ApprovalOverrideRule {
         Objects.requireNonNull(toolPattern, "toolPattern");
         argConditions = ToolPatternMatcher.immutableMapOrEmpty(argConditions);
-        routingPolicy = ToolPatternMatcher.immutableMapOrEmpty(routingPolicy);
-        conditionExpr = conditionExpr == null || conditionExpr.isBlank() ? null : conditionExpr.trim();
+        conditionExpr =
+                conditionExpr == null || conditionExpr.isBlank() ? null : conditionExpr.trim();
         sideEffectLevel = ToolPatternMatcher.normalizeOptionalToken(sideEffectLevel);
     }
 
     public ApprovalOverrideRule(
-            String toolPattern,
-            Map<String, Object> argConditions,
-            boolean requireApproval,
-            Map<String, Object> routingPolicy) {
-        this(toolPattern, argConditions, requireApproval, routingPolicy, null, null);
+            String toolPattern, Map<String, Object> argConditions, boolean requireApproval) {
+        this(toolPattern, argConditions, requireApproval, null, null);
     }
 
     public boolean matches(
@@ -37,7 +33,8 @@ public record ApprovalOverrideRule(
             return false;
         }
         if (sideEffectLevel != null
-                && !ToolPatternMatcher.matchesSideEffectClass(sideEffectLevel, query.sideEffectLevel())) {
+                && !ToolPatternMatcher.matchesSideEffectClass(
+                        sideEffectLevel, query.sideEffectLevel())) {
             return false;
         }
         Map<String, Object> effectiveArgs = arguments == null ? Map.of() : arguments;
@@ -51,7 +48,8 @@ public record ApprovalOverrideRule(
             throw new IllegalStateException(
                     "ApprovalConditionEvaluator is required when conditionExpr is set");
         }
-        return evaluator.evaluate(conditionExpr, buildEvaluationState(query, effectiveArgs), effectiveArgs);
+        return evaluator.evaluate(
+                conditionExpr, buildEvaluationState(query, effectiveArgs), effectiveArgs);
     }
 
     private boolean matchesArgConditions(Map<String, Object> arguments) {

@@ -3,7 +3,6 @@ import {
   BookOpen,
   Bot,
   ChevronRight,
-  ClipboardCheck,
   FileText,
   FlaskConical,
   Folder,
@@ -20,7 +19,6 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 import { useAuth } from "../../features/auth/AuthProvider";
-import { useApprovalInbox } from "../../features/approvals/hooks";
 import { useProjectDirectory } from "../../features/projects/hooks";
 import {
   Collapsible,
@@ -102,10 +100,7 @@ export function SidebarWorkspaceNav({
   const isKnowledgeActive =
     location.pathname.startsWith("/knowledge") && !isDeptKnowledgeActive;
   const isSkillsActive = location.pathname.startsWith("/skills");
-  const isApprovalsActive = location.pathname.startsWith("/approvals");
   const isAllProjectsActive = location.pathname === "/projects";
-  const pendingApprovals = useApprovalInbox("pending", undefined, Boolean(user));
-  const pendingApprovalCount = pendingApprovals.data?.pending_count ?? 0;
 
   const recentProjects = (projects.data ?? []).slice(0, MAX_SIDEBAR_PROJECTS);
 
@@ -245,34 +240,6 @@ export function SidebarWorkspaceNav({
         ) : null}
         <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0" />
         <span className="truncate">技能库</span>
-      </Link>
-
-      <Link
-        aria-current={isApprovalsActive ? "page" : undefined}
-        className={cn(
-          "relative flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors",
-          "focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring-focus",
-          isApprovalsActive
-            ? "bg-active font-medium text-brand"
-            : "text-text-secondary hover:bg-muted/80 hover:text-text-primary",
-        )}
-        to="/approvals"
-      >
-        {isApprovalsActive ? (
-          <span
-            aria-hidden="true"
-            className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-full bg-brand"
-          />
-        ) : null}
-        <span className="flex min-w-0 items-center gap-2.5">
-          <ClipboardCheck aria-hidden="true" className="h-4 w-4 shrink-0" />
-          <span className="truncate">审批待办</span>
-        </span>
-        {pendingApprovalCount > 0 ? (
-          <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-status-warning/15 px-1.5 text-[11px] font-medium text-status-warning tabular-nums">
-            {pendingApprovalCount}
-          </span>
-        ) : null}
       </Link>
 
       {/* 角色动态管理分区：普通员工完全不渲染 */}

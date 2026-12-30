@@ -605,14 +605,15 @@ Worker 虚拟线程启动单次 Run 时，通过 JDK 25 `ScopedValue`（JEP 506�
    - Worker 在 `T3` 执行期间崩溃后，新 Worker 重新抢占并加载上一 `Checkpoint` 及已落盘 `checkpoint_writes`，跳过 `T1`、`T2` 直接复用结果，仅重跑 `T3`。
 2. **确定性幂等键与未知副作用确认**：
    - 外部工具调用自动计算确定性幂等键：`SHA256(thread_id | checkpoint_ns | task_id | tool_call_seq)`，不包含 `run_id` 与 `checkpoint_id`；同一逻辑调用在租约重试、中断恢复和手动重试之间复用同一键。
-   - 调用外部工具前写入 `tool_effect_ledger` 的 `IN_FLIGHT` 记录，完整保存工具标识、函数名、有效参数与模型原始参数、参数哈希、`checkpoint_id`、`task_id`、`tool_call_seq`、`worker_id` 与 `execution_epoch`。
+   - 仅可能产生副作用的写工具写入 `tool_effect_ledger`，只读工具跳过账本；写入 `IN_FLIGHT` 时保存工具标识、函数名、有效参数与模型原始参数、参数哈希、`checkpoint_id`、`task_id`、`tool_call_seq` 与 `execution_epoch`，不记录 `worker_id`。
    - MCP 调用通过 `X-Idempotency-Key` 请求头透传该键；沙箱网关读取同一请求头，按请求指纹校验并回放已持久化的完成结果，请求指纹不一致返回 409 冲突。
-   - 高风险工具（`write`、`high`、`external_write`、`unknown`）或对账标记为 `UNKNOWN` 的调用处于 `IN_FLIGHT` 时，恢复执行生成 `UNKNOWN_SIDE_EFFECT_CONFIRM` 人工确认中断，人工确认结果直接更新账本。
+   - 对账标记为 `UNKNOWN` 的调用，或高风险工具（`write`、`high`、`external_write`、`unknown`）未声明 `supportsIdempotencyKey=true` 且处于 `IN_FLIGHT` 时，恢复执行生成 `UNKNOWN_SIDE_EFFECT_CONFIRM` 人工确认中断，人工确认结果直接更新账本。
+   - 声明支持幂等键的高风险工具在 `IN_FLIGHT` 或普通 `FAILED` 时使用同一幂等键重试；账本状态约束为 `COMMITTED` 与人工处置结果不可覆盖，普通执行失败可被后续同键成功结果推进为 `COMMITTED`。账本通过自增 `execution_epoch` CAS 围栏防止旧执行者回写覆盖新尝试。
    - 终态 run（`FAILED`、`CANCELLED`、`COMPLETED`）遗留的 `IN_FLIGHT` 记录由后台对账任务标记为 `UNKNOWN` / `PENDING`。会话所有者通过 `GET /api/v1/tool-effect-reconciliations` 查询待对账记录，通过 `POST /api/v1/tool-effect-reconciliations/{idempotency_key}/resolve` 提交 `CONFIRMED`、`NOT_OCCURRED` 或 `ABORTED`：`CONFIRMED` 写入结果产物并将账本置为 `COMMITTED`（`resultText` 为空时采用 `athena.workers.tool-effect-reconciliation.default-confirmed-text`），`NOT_OCCURRED` 置为 `FAILED` 且允许后续重试再次执行，`ABORTED` 置为 `FAILED` 并阻止后续重试执行。
-   - **V36 迁移兼容说明**：`V36__extend_tool_effect_ledger_with_invocation_and_reconciliation.sql` 为 `tool_effect_ledger` 新增调用详情与对账列（`task_id`、`resolved_by` 为 `VARCHAR(128)`，并建立匹配对账查询谓词的部分索引）。历史存量记录新增列使用默认值（`arguments_sha256=''`），`ToolEffectLedgerSupport.findExisting` 兼容查询旧版含 `checkpoint_id` 的幂等键，且 `matchesInvocation` 对空 `arguments_sha256` 放行。
+   - **V1 基线收敛说明**：所有表结构简化统一收敛至 `V1__initial_schema.sql`（已移除 `V2__simplify_tool_effect_ledger.sql`）；`tool_effect_ledger` 仅删除 `worker_id` 列，保留 `execution_epoch` 作为账本 CAS 围栏；`graph_runs`、`checkpoint_writes` 与 Run 状态推进继续保留 `execution_epoch` fencing。
    - **验证记录（2026-12-30）**：
      - 静态门禁：`scripts/review/gate.sh --fast` 通过（Checkstyle 0 违例，ArchUnit 与测试策略门禁 17/17 通过）。
-     - 后端集成测试：`ToolEffectReconciliationControllerIntegrationTest`、`ToolEffectReconciliationWorkerIntegrationTest`、`RemoteHttpSandboxClientTest` 与 `ToolEffectReconciliationPgIntegrationTest` 覆盖 REST 鉴权/响应头/错误映射、Worker 启停与指标、旧键兼容、`approved`/`retry`/`rejected` 恢复分支、`CANCELLED`/`COMPLETED` 终态扫描、非 `CONFIRMED` 清空 `result_ref` 及 `restartInFlight` `execution_epoch` 乐观锁。
+     - 后端集成测试：`ToolEffectReconciliationControllerIntegrationTest`、`ToolEffectReconciliationWorkerIntegrationTest`、`RemoteHttpSandboxClientTest` 与 `ToolEffectReconciliationPgIntegrationTest` 覆盖 REST 鉴权/响应头/错误映射、Worker 启停与指标、`approved`/`retry`/`rejected` 恢复分支、`CANCELLED`/`COMPLETED` 终态扫描、非 `CONFIRMED` 清空 `result_ref`、只读工具跳过账本、普通失败重试及 `COMMITTED`/人工结论不可覆盖。
      - Go 沙盒网关：`infra/sandbox/gateway` `go test -v ./...` 全部通过（含磁盘按需读盘与 LRU 淘汰、`staging_failed` 不缓存、等待取消 408、损坏/过期文件清理及 Prometheus 指标断言）。
 
 ---

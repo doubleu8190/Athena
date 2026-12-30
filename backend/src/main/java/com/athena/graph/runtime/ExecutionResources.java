@@ -30,7 +30,6 @@ public record ExecutionResources(
      */
     public static ExecutionResources empty(ExecutionIdentity identity) {
         Objects.requireNonNull(identity, "identity");
-        return new ExecutionResources(
-                null, null, IdempotencyScope.root(identity.threadId(), identity.runId()));
+        return new ExecutionResources(null, null, IdempotencyScope.root(identity.threadId()));
     }
 }

@@ -115,7 +115,6 @@ class ArchitectureGuardrailTest {
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.payload",
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.editableSchema",
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.decision",
-                "com.athena.graph.checkpoint.entity.InterruptTicketActionEntity.editedPayload",
                 "com.athena.eval.entity.EvalCheckpointSnapshotEntity.checkpointMetadata",
                 "com.athena.eval.entity.EvalCheckpointSnapshotEntity.blobsBundle",
                 "com.athena.graph.checkpoint.entity.CheckpointEntity.metadata",
@@ -602,8 +601,7 @@ class ArchitectureGuardrailTest {
         for (JavaClass origin : classes) {
             for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
                 String targetPkg = dep.getTargetClass().getPackageName();
-                if (isPackageOrSubpackage(targetPkg, "com.athena.approval")
-                        || isPackageOrSubpackage(targetPkg, "com.athena.conversation")
+                if (isPackageOrSubpackage(targetPkg, "com.athena.conversation")
                         || isPackageOrSubpackage(targetPkg, "com.athena.llm")
                         || isPackageOrSubpackage(targetPkg, "com.athena.memory")
                         || isPackageOrSubpackage(targetPkg, "com.athena.run")
@@ -618,7 +616,7 @@ class ArchitectureGuardrailTest {
 
         assertTrue(
                 violations.isEmpty(),
-                () -> "com.athena.graph 禁止直接依赖已迁出的业务域（approval、conversation、llm、memory、run、sandbox、mcp、systemprompt、tool）：\n"
+                () -> "com.athena.graph 禁止直接依赖已迁出的业务域（conversation、llm、memory、run、sandbox、mcp、systemprompt、tool）：\n"
                         + String.join("\n", violations));
     }
 
@@ -660,7 +658,6 @@ class ArchitectureGuardrailTest {
                 "com.athena.sandbox",
                 "com.athena.org",
                 "com.athena.memory",
-                "com.athena.approval",
                 "com.athena.run");
         List<String> violations = new ArrayList<>();
         for (JavaClass origin : classes) {

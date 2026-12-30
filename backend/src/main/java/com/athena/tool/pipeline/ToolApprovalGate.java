@@ -6,20 +6,19 @@ import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.NodeContext;
+import com.athena.graph.runtime.IdempotencyScope.PrefixedKeySpec;
+
+import org.springframework.lang.Nullable;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import org.springframework.lang.Nullable;
 
-/**
- * 工具审批闸门，根据工具声明与能力策略中的审批覆盖规则决定是否生成审批中断。
- */
+/** 工具审批闸门，根据工具声明与能力策略中的审批覆盖规则决定是否生成审批中断。 */
 public final class ToolApprovalGate {
 
-    private static final String ROUTING_KEY_MODE = "mode";
-    private static final String ROUTING_MODE_SESSION_OWNER = "SESSION_OWNER";
     private static final String KEY_TOOL_ID = "tool_id";
     private static final String KEY_FUNCTION_NAME = "function_name";
     private static final String KEY_PROTOCOL_TOOL_CALL_ID = "protocol_tool_call_id";
@@ -29,6 +28,7 @@ public final class ToolApprovalGate {
     private static final String KEY_EFFECTIVE_ARGUMENTS = "effective_arguments";
     private static final String SCHEMA_KEY_PROPERTIES = "properties";
     private static final String SCHEMA_KEY_REQUIRED = "required";
+    private static final String DOMAIN_TOOL_APPROVAL = "tool_approval";
     private static final String TICKET_PREFIX = "tkt_";
     private static final int TICKET_HASH_LENGTH = 24;
 
@@ -39,7 +39,7 @@ public final class ToolApprovalGate {
      * 构造审批闸门实例。
      *
      * @param conditionEvaluator 可选的审批条件求值器；为 {@code null} 时按策略静态匹配
-     * @param auditRecorder      可选的审计记录器；为 {@code null} 时使用新建实例
+     * @param auditRecorder 可选的审计记录器；为 {@code null} 时使用新建实例
      */
     public ToolApprovalGate(
             @Nullable ApprovalConditionEvaluator conditionEvaluator,
@@ -58,51 +58,58 @@ public final class ToolApprovalGate {
     @Nullable
     public InterruptSpec checkApproval(ToolInvocation invocation) {
         Optional<ApprovalOverrideRule> override =
-                invocation.effectivePolicy().toolPolicy().matchApprovalOverride(
-                        invocation.toAccessQuery(), invocation.arguments(), conditionEvaluator);
-        boolean requireApproval = override.map(ApprovalOverrideRule::requireApproval)
-                .orElse(invocation.requiresApproval());
+                invocation
+                        .effectivePolicy()
+                        .toolPolicy()
+                        .matchApprovalOverride(
+                                invocation.toAccessQuery(),
+                                invocation.arguments(),
+                                conditionEvaluator);
+        boolean requireApproval =
+                override.map(ApprovalOverrideRule::requireApproval)
+                        .orElse(invocation.requiresApproval());
 
         if (!requireApproval || invocation.approved()) {
             return null;
         }
 
-        Map<String, Object> routingPolicy = override
-                .map(ApprovalOverrideRule::routingPolicy)
-                .filter(map -> !map.isEmpty())
-                .orElse(Map.of(ROUTING_KEY_MODE, ROUTING_MODE_SESSION_OWNER));
-        Map<String, Object> editableSchema = stripLockedFields(
-                invocation.inputSchema(), invocation.lockedFields());
-        String interruptId = interruptIdFor(
-                invocation.nodeContext(), invocation.toolCallSeq(), invocation.functionName());
+        Map<String, Object> editableSchema =
+                stripLockedFields(invocation.inputSchema(), invocation.lockedFields());
+        String interruptId =
+                interruptIdFor(
+                        invocation.nodeContext(),
+                        invocation.toolCallSeq(),
+                        invocation.functionName());
         Map<String, Object> payload = buildApprovalPayload(invocation);
 
         auditRecorder.recordPendingApproval(invocation);
 
-        return new InterruptSpec(
-                interruptId,
-                InterruptType.TOOL_APPROVAL,
-                payload,
-                editableSchema,
-                routingPolicy);
+        return new InterruptSpec(interruptId, InterruptType.TOOL_APPROVAL, payload, editableSchema);
     }
 
     /**
      * 计算工具审批中断的确定性票据标识。
      *
-     * @param ctx          当前节点执行上下文；可为 {@code null}
-     * @param toolCallSeq  同一任务内的工具调用序号
+     * @param ctx 当前节点执行上下文；可为 {@code null}
+     * @param toolCallSeq 同一任务内的工具调用序号
      * @param functionName 工具函数名称；可为 {@code null}
      * @return 以 {@code tkt_} 开头的确定性审批中断标识
      */
     public static String interruptIdFor(
             @Nullable NodeContext ctx, int toolCallSeq, @Nullable String functionName) {
-        String seed = (ctx == null ? "" : ctx.threadId() + "|" + ctx.checkpointNs() + "|" + ctx.taskId())
-                + "|"
-                + toolCallSeq
-                + "|"
-                + (functionName == null ? "" : functionName);
-        return TICKET_PREFIX + Hashes.sha256Hex(seed).substring(0, TICKET_HASH_LENGTH);
+        String op = toolCallSeq + "|" + (functionName == null ? "" : functionName);
+        if (ctx == null) {
+            return TICKET_PREFIX
+                    + Hashes.sha256Hex(DOMAIN_TOOL_APPROVAL + "|" + op)
+                            .substring(0, TICKET_HASH_LENGTH);
+        }
+        return ctx.idempotencyScope()
+                .derivePrefixedKey(
+                        new PrefixedKeySpec(
+                                TICKET_PREFIX,
+                                DOMAIN_TOOL_APPROVAL,
+                                ctx.runId() + "|" + op,
+                                TICKET_HASH_LENGTH));
     }
 
     static Map<String, Object> stripLockedFields(
@@ -139,7 +146,9 @@ public final class ToolApprovalGate {
     private static Map<String, Object> buildApprovalPayload(ToolInvocation invocation) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(KEY_TOOL_ID, invocation.toolId() == null ? "" : invocation.toolId());
-        payload.put(KEY_FUNCTION_NAME, invocation.functionName() == null ? "" : invocation.functionName());
+        payload.put(
+                KEY_FUNCTION_NAME,
+                invocation.functionName() == null ? "" : invocation.functionName());
         if (invocation.protocolToolCallId() != null && !invocation.protocolToolCallId().isBlank()) {
             payload.put(KEY_PROTOCOL_TOOL_CALL_ID, invocation.protocolToolCallId());
         }

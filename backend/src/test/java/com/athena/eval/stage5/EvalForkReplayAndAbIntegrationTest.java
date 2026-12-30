@@ -312,9 +312,7 @@ class EvalForkReplayAndAbIntegrationTest {
                     new PostgresCqrsProjector(
                             ctx.mapper(ConversationMessageViewMapper.class),
                             ctx.mapper(ToolCallAuditMapper.class),
-                            ctx.mapper(RunStepMetricMapper.class), null),
-                    ctx.mapper(ThreadMapper.class),
-                    null);
+                            ctx.mapper(RunStepMetricMapper.class), null));
             DefaultPregelRunner runner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
             EvalForkReplayExecutor forkExecutor = new EvalForkReplayExecutor(
                     ctx.mapper(EvalCheckpointSnapshotMapper.class),

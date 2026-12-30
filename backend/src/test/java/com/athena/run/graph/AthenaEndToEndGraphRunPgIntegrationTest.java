@@ -34,7 +34,6 @@ import com.athena.graph.checkpoint.typehandler.ChannelVersionsTypeHandler;
 import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.StateCodecRegistry;
-import com.athena.approval.InterruptRoutingResolver;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.conversation.projection.PostgresCqrsProjector;
@@ -134,6 +133,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                     verifyCancelAndRetryIdempotency(env);
                     verifyStreamModeAuthorization(env);
                     verifyAskUserInterruptAndResume(env);
+                    verifyInterruptDecisionEndToEndResume(env);
                     verifyExplicitBranchIsolation(env);
                 });
     }
@@ -259,6 +259,41 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30);
         env.scheduler.executeClaimedRun(attempt2);
         assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(submitted.id()).getStatus());
+    }
+
+    private void verifyInterruptDecisionEndToEndResume(Env env) {
+        env.mode = "ask_user";
+        env.llmStep.set(0);
+        RunResponse submitted =
+                env.runService.createRun(
+                        "s_e2e",
+                        "u_e2e",
+                        new RunSubmitRequest(
+                                "req_ask_decision",
+                                "经单票据决策接口恢复",
+                                null,
+                                null,
+                                null,
+                                "mp_stub",
+                                null));
+
+        GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30);
+        env.scheduler.executeClaimedRun(attempt1);
+        RunResponse waiting = env.runService.getRun("s_e2e", "u_e2e", submitted.id());
+        assertEquals(RunStatus.WAITING_FOR_USER_ACTION, waiting.status());
+        String ticketId = waiting.pendingInteractions().getFirst().id();
+
+        env.runService.submitInterruptDecision(
+                new com.athena.run.model.RunModels.RunInterruptTarget(
+                        "s_e2e", "u_e2e", submitted.id(), ticketId),
+                new com.athena.run.model.RunModels.RunInterruptDecisionRequest(
+                        "APPROVE", null, null, "经新接口确认", null));
+
+        GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30);
+        env.scheduler.executeClaimedRun(attempt2);
+        assertEquals(
+                GraphRunStatus.COMPLETED,
+                env.graphRunMapper.selectById(submitted.id()).getStatus());
     }
 
     private void verifyExplicitBranchIsolation(Env env) {
@@ -403,9 +438,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 ticketMapper,
                 tx,
                 new StateCodecRegistry(),
-                projector,
-                threadMapper,
-                new InterruptRoutingResolver(null, null, null));
+                projector);
 
         ModelProfileService stubProfileService = new StubModelProfileService();
         AtomicInteger llmStep = new AtomicInteger(0);
@@ -498,7 +531,8 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                         auditMapper,
                         artifactStore),
                 com.athena.graph.timetravel.GraphVersionBindingResolver.fallbackOnly(),
-                Clock.systemUTC());
+                Clock.systemUTC(),
+                new com.athena.run.service.RedisRunStreamNotifier(null));
         env.streamService = new RunStreamService(
                 new com.athena.session.service.SessionAccessService(sessionMapper),
                 graphRunMapper,

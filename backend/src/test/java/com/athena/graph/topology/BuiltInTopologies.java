@@ -1,7 +1,7 @@
 package com.athena.graph.topology;
 
-import com.athena.graph.core.BarrierChannel;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.graph.core.BarrierChannel;
 import com.athena.graph.core.Command;
 import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.EdgeRouter;
@@ -16,6 +16,7 @@ import com.athena.graph.core.Send;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.dsl.StateGraphBuilder;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,8 +25,7 @@ import java.util.function.Function;
 
 public final class BuiltInTopologies {
 
-    private BuiltInTopologies() {
-    }
+    private BuiltInTopologies() {}
 
     public static CompiledGraph supervisorMapReduce(
             String graphVersionId,
@@ -34,17 +34,18 @@ public final class BuiltInTopologies {
             Set<String> expectedBranches,
             NodeAction reducerAction,
             CapabilityPolicy policy) {
-        StateGraphBuilder builder = new StateGraphBuilder()
-                .channel(ReducerChannel.appendList("specialist_results", Map.class))
-                .channel(BarrierChannel.of("specialist_gate", expectedBranches))
-                .channel(LastValueChannel.of("final_summary", String.class, ""))
-                .defaultPolicy(policy == null ? CapabilityPolicy.defaults() : policy)
-                .addNode(
-                        "supervisor",
-                        (state, ctx) -> new SendBatch(fanOutPlanner.apply(state), Map.of()))
-                .addNode("reducer", reducerAction, Set.of("specialist_gate"))
-                .addEdge("reducer", GraphConstants.END)
-                .entryPoint("supervisor");
+        StateGraphBuilder builder =
+                new StateGraphBuilder()
+                        .channel(ReducerChannel.appendList("specialist_results", Map.class))
+                        .channel(BarrierChannel.of("specialist_gate", expectedBranches))
+                        .channel(LastValueChannel.of("final_summary", String.class, ""))
+                        .defaultPolicy(policy == null ? CapabilityPolicy.defaults() : policy)
+                        .addNode(
+                                "supervisor",
+                                (state, ctx) -> new SendBatch(fanOutPlanner.apply(state), Map.of()))
+                        .addNode("reducer", reducerAction, Set.of("specialist_gate"))
+                        .addEdge("reducer", GraphConstants.END)
+                        .entryPoint("supervisor");
 
         Set<String> specialistNames = specialists.keySet();
         builder.addConditionalEdge("supervisor", s -> List.of(), specialistNames);
@@ -55,11 +56,18 @@ public final class BuiltInTopologies {
                     entry.getValue(),
                     state -> state.inputPayload(),
                     (parentState, childState) -> {
-                        String branchId = String.valueOf(
-                                parentState.inputPayload().getOrDefault("branch_id", key));
+                        String branchId =
+                                String.valueOf(
+                                        parentState.inputPayload().getOrDefault("branch_id", key));
                         return Map.of(
                                 "specialist_results",
-                                Map.of("specialist", key, "branch_id", branchId, "output", childState),
+                                Map.of(
+                                        "specialist",
+                                        key,
+                                        "branch_id",
+                                        branchId,
+                                        "output",
+                                        childState),
                                 "specialist_gate",
                                 branchId);
                     },
@@ -75,13 +83,14 @@ public final class BuiltInTopologies {
             Map<String, NodeAction> agents,
             CapabilityPolicy policy,
             int recursionLimit) {
-        StateGraphBuilder builder = new StateGraphBuilder()
-                .channel(LastValueChannel.of("active_agent", String.class, entryAgent))
-                .channel(ReducerChannel.appendList("handoff_log", String.class))
-                .channel(LastValueChannel.of("result", String.class, ""))
-                .defaultPolicy(policy == null ? CapabilityPolicy.defaults() : policy)
-                .recursionLimit(recursionLimit)
-                .entryPoint(entryAgent);
+        StateGraphBuilder builder =
+                new StateGraphBuilder()
+                        .channel(LastValueChannel.of("active_agent", String.class, entryAgent))
+                        .channel(ReducerChannel.appendList("handoff_log", String.class))
+                        .channel(LastValueChannel.of("result", String.class, ""))
+                        .defaultPolicy(policy == null ? CapabilityPolicy.defaults() : policy)
+                        .recursionLimit(recursionLimit)
+                        .entryPoint(entryAgent);
 
         Set<String> targets = new java.util.LinkedHashSet<>(agents.keySet());
         targets.add(GraphConstants.END);
@@ -98,7 +107,11 @@ public final class BuiltInTopologies {
             NodeAction plannerAction,
             Function<List<Map<String, Object>>, List<Send>> dispatcher,
             NodeAction executorAction,
-            BiFunction<com.athena.graph.core.NodeStateView, com.athena.graph.core.NodeContext, Command> replanAction,
+            BiFunction<
+                            com.athena.graph.core.NodeStateView,
+                            com.athena.graph.core.NodeContext,
+                            Command>
+                    replanAction,
             CapabilityPolicy policy,
             int recursionLimit) {
         return new StateGraphBuilder()
@@ -122,8 +135,7 @@ public final class BuiltInTopologies {
                                                 interruptId,
                                                 InterruptType.PLAN_REVIEW,
                                                 Map.of("plan", state.get("plan")),
-                                                Map.of("plan", "array"),
-                                                Map.of("mode", "SESSION_OWNER")),
+                                                Map.of("plan", "array")),
                                         Map.of());
                             }
                             if (decision instanceof List<?> revised) {
@@ -147,7 +159,8 @@ public final class BuiltInTopologies {
                 .addEdge("plan_review", "dispatcher")
                 .addConditionalEdge("dispatcher", s -> List.of(), Set.of("executor"))
                 .addEdge("executor", "replan")
-                .addConditionalEdge("replan", s -> List.of(), Set.of("dispatcher", GraphConstants.END))
+                .addConditionalEdge(
+                        "replan", s -> List.of(), Set.of("dispatcher", GraphConstants.END))
                 .entryPoint("planner")
                 .compile(graphVersionId);
     }
@@ -172,7 +185,8 @@ public final class BuiltInTopologies {
                         "critic",
                         EdgeRouter.single(state -> {
                             String verdict = String.valueOf(state.get("verdict"));
-                            int revision = state.get("revision") instanceof Number n ? n.intValue() : 0;
+                            int revision =
+                                    state.get("revision") instanceof Number n ? n.intValue() : 0;
                             if ("PASS".equalsIgnoreCase(verdict) || revision >= maxRevisions) {
                                 return GraphConstants.END;
                             }

@@ -544,23 +544,6 @@ CREATE TABLE graph_versions (
 
 
 --
--- Name: interrupt_ticket_actions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE interrupt_ticket_actions (
-    id character varying(64) NOT NULL,
-    ticket_id character varying(64) NOT NULL,
-    actor_id character varying(128) NOT NULL,
-    action_type character varying(24) NOT NULL,
-    edited_payload jsonb,
-    target_actor_id character varying(128),
-    comment text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_interrupt_ticket_actions_type CHECK (((action_type)::text = ANY ((ARRAY['APPROVE'::character varying, 'EDIT_APPROVE'::character varying, 'REJECT'::character varying, 'REASSIGN'::character varying, 'ESCALATE'::character varying, 'EXPIRE'::character varying, 'CANCEL'::character varying])::text[])))
-);
-
-
---
 -- Name: interrupt_tickets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -572,27 +555,14 @@ CREATE TABLE interrupt_tickets (
     checkpoint_id character varying(64) NOT NULL,
     task_id character varying(128) NOT NULL,
     interrupt_type character varying(32) NOT NULL,
-    routing_policy jsonb NOT NULL,
-    assigned_actor_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    assigned_role_ids text[] DEFAULT '{}'::text[] NOT NULL,
     payload jsonb NOT NULL,
     editable_schema jsonb DEFAULT '{}'::jsonb NOT NULL,
     status character varying(24) NOT NULL,
-    resolved_by character varying(128),
     decision jsonb,
-    expires_at timestamp with time zone,
     resolved_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    initiator_id character varying(128) NOT NULL,
-    approval_mode character varying(16) DEFAULT 'ANY'::character varying NOT NULL,
-    required_actor_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    timeout_action character varying(24) DEFAULT 'EXPIRE'::character varying NOT NULL,
-    escalation_policy jsonb,
-    summary_for_initiator character varying(256),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_interrupt_tickets_approval_mode CHECK (((approval_mode)::text = ANY ((ARRAY['ANY'::character varying, 'ALL'::character varying])::text[]))),
-    CONSTRAINT ck_interrupt_tickets_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'EDITED_APPROVED'::character varying, 'REJECTED'::character varying, 'EXPIRED'::character varying, 'CANCELLED'::character varying])::text[]))),
-    CONSTRAINT ck_interrupt_tickets_timeout_action CHECK (((timeout_action)::text = ANY ((ARRAY['EXPIRE'::character varying, 'REJECT'::character varying, 'ESCALATE'::character varying])::text[]))),
+    CONSTRAINT ck_interrupt_tickets_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'EDITED_APPROVED'::character varying, 'REJECTED'::character varying, 'CANCELLED'::character varying])::text[]))),
     CONSTRAINT ck_interrupt_tickets_type CHECK (((interrupt_type)::text = ANY ((ARRAY['TOOL_APPROVAL'::character varying, 'USER_INPUT'::character varying, 'PLAN_REVIEW'::character varying, 'HUMAN_TASK'::character varying, 'UNKNOWN_SIDE_EFFECT_CONFIRM'::character varying])::text[])))
 );
 
@@ -1309,7 +1279,6 @@ CREATE TABLE tool_effect_ledger (
     arguments_json text DEFAULT '{}'::text NOT NULL,
     proposed_arguments_json text DEFAULT '{}'::text NOT NULL,
     arguments_sha256 character(64) DEFAULT ''::bpchar NOT NULL,
-    worker_id character varying(64),
     execution_epoch bigint DEFAULT 0 NOT NULL,
     reconciliation_status character varying(24) DEFAULT 'NONE'::character varying NOT NULL,
     reconciliation_reason character varying(64),
@@ -1578,14 +1547,6 @@ ALTER TABLE ONLY graph_store_items
 
 ALTER TABLE ONLY graph_versions
     ADD CONSTRAINT graph_versions_pkey PRIMARY KEY (id);
-
-
---
--- Name: interrupt_ticket_actions interrupt_ticket_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_ticket_actions
-    ADD CONSTRAINT interrupt_ticket_actions_pkey PRIMARY KEY (id);
 
 
 --
@@ -2412,45 +2373,17 @@ CREATE INDEX ix_graph_versions_graph_status ON graph_versions USING btree (graph
 
 
 --
--- Name: ix_interrupt_ticket_actions_ticket; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_interrupt_ticket_actions_ticket ON interrupt_ticket_actions USING btree (ticket_id, created_at);
-
-
---
--- Name: ix_interrupt_tickets_initiator_created; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_interrupt_tickets_initiator_created ON interrupt_tickets USING btree (initiator_id, created_at DESC, id DESC);
-
-
---
--- Name: ix_interrupt_tickets_pending_actors; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_interrupt_tickets_pending_actors ON interrupt_tickets USING gin (assigned_actor_ids) WHERE ((status)::text = 'PENDING'::text);
-
-
---
--- Name: ix_interrupt_tickets_pending_expires; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_interrupt_tickets_pending_expires ON interrupt_tickets USING btree (expires_at) WHERE (((status)::text = 'PENDING'::text) AND (expires_at IS NOT NULL));
-
-
---
--- Name: ix_interrupt_tickets_pending_roles; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_interrupt_tickets_pending_roles ON interrupt_tickets USING gin (assigned_role_ids) WHERE ((status)::text = 'PENDING'::text);
-
-
---
 -- Name: ix_interrupt_tickets_run_status; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_interrupt_tickets_run_status ON interrupt_tickets USING btree (run_id, status);
+
+
+--
+-- Name: ix_interrupt_tickets_thread_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_interrupt_tickets_thread_status ON interrupt_tickets USING btree (thread_id, status);
 
 
 --
@@ -3448,12 +3381,6 @@ INSERT INTO graph_versions (id, graph_id, version_no, spec, ir_sha256, status, c
 
 
 --
--- Data for Name: interrupt_ticket_actions; Type: TABLE DATA; Schema: public; Owner: -
---
-
-
-
---
 -- Data for Name: knowledge_bases; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -4024,46 +3951,6 @@ ALTER TABLE ONLY graph_versions
 
 ALTER TABLE ONLY graph_versions
     ADD CONSTRAINT graph_versions_graph_id_fkey FOREIGN KEY (graph_id) REFERENCES graph_definitions(id) ON DELETE RESTRICT;
-
-
---
--- Name: interrupt_ticket_actions interrupt_ticket_actions_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_ticket_actions
-    ADD CONSTRAINT interrupt_ticket_actions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE RESTRICT;
-
-
---
--- Name: interrupt_ticket_actions interrupt_ticket_actions_target_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_ticket_actions
-    ADD CONSTRAINT interrupt_ticket_actions_target_actor_id_fkey FOREIGN KEY (target_actor_id) REFERENCES users(id) ON DELETE RESTRICT;
-
-
---
--- Name: interrupt_ticket_actions interrupt_ticket_actions_ticket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_ticket_actions
-    ADD CONSTRAINT interrupt_ticket_actions_ticket_id_fkey FOREIGN KEY (ticket_id) REFERENCES interrupt_tickets(id) ON DELETE CASCADE;
-
-
---
--- Name: interrupt_tickets interrupt_tickets_initiator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_tickets
-    ADD CONSTRAINT interrupt_tickets_initiator_id_fkey FOREIGN KEY (initiator_id) REFERENCES users(id) ON DELETE RESTRICT;
-
-
---
--- Name: interrupt_tickets interrupt_tickets_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY interrupt_tickets
-    ADD CONSTRAINT interrupt_tickets_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES users(id) ON DELETE SET NULL;
 
 
 --

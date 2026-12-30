@@ -11,7 +11,6 @@ import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -181,22 +180,20 @@ class McpTransportClientTest {
 
     private McpTransportClient newClient(Duration deadline, int maxResponseBytes) {
         return track(
-                new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/usr/bin", "ATHENA_MCP_SECRET_KEY", "leak"), okHttpClient, deadline, maxResponseBytes, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
+                new McpTransportClient(okHttpClient, deadline, maxResponseBytes, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
     }
 
     @Test
-    void exposesConfiguredDeadlineMaxResponseBytesAndAllowedEnvNames() {
+    void exposesConfiguredDeadlineAndMaxResponseBytes() {
         McpProperties props =
                 TestProperties.mcp()
                         .deadlineSeconds(45)
                         .maxResponseBytes(1024 * 1024)
-                        .stdioBaseEnvNames("PATH, LANG")
                         .build();
 
         McpTransportClient client = track(new McpTransportClient(props, okHttpClient, McpSessionPoolProperties.defaults(), com.athena.config.properties.SecurityProperties.defaults()));
         assertEquals(Duration.ofSeconds(45), client.getDeadline());
         assertEquals(1024 * 1024, client.getMaxResponseBytes());
-        assertEquals(Set.of("PATH", "LANG"), client.getAllowedStdioBaseEnvNames());
     }
 
     @Test
@@ -521,60 +518,6 @@ class McpTransportClientTest {
     }
 
     @Test
-    void stdioEnvironmentWhitelistBlocksAthenaSecretsAndPreservesServerCredentials() {
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of("PATH", "LANG", "ATHENA_MCP_SECRET_KEY"), Map.of(
-                                        "PATH",
-                                        "/usr/bin:/bin",
-                                        "LANG",
-                                        "en_US.UTF-8",
-                                        "HOME",
-                                        "/Users/secret",
-                                        "ATHENA_MCP_SECRET_KEY",
-                                        "super-master-key",
-                                        "AWS_SECRET_ACCESS_KEY",
-                                        "aws-leak"), okHttpClient, Duration.ofSeconds(5), 1024 * 1024, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-
-        Map<String, String> env =
-                client.buildStdioEnvironment(Map.of("MCP_API_TOKEN", "server-token-123"));
-        assertEquals("/usr/bin:/bin", env.get("PATH"));
-        assertEquals("en_US.UTF-8", env.get("LANG"));
-        assertEquals("server-token-123", env.get("MCP_API_TOKEN"));
-        assertFalse(env.containsKey("HOME"));
-        assertFalse(env.containsKey("ATHENA_MCP_SECRET_KEY"));
-        assertFalse(env.containsKey("AWS_SECRET_ACCESS_KEY"));
-    }
-
-    @Test
-    void stdioDiscoverAndCallToolViaRealSubprocess() {
-        String script =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo_env\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
-                        + "esac; "
-                        + "done";
-
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/bin:/usr/bin", "ATHENA_SECRET", "forbidden"), okHttpClient, Duration.ofSeconds(5), 1024 * 1024, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-
-        StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
-        List<DiscoveredMcpTool> tools = client.discover(null, config, Map.of("MY_SECRET", "val42"));
-        assertEquals(1, tools.size());
-        assertEquals("echo_env", tools.get(0).remoteName());
-
-        JsonNode callResult =
-                client.callTool(null, config, Map.of("MY_SECRET", "val42"), "echo_env", Map.of("msg", "hi"), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-        assertTrue(callResult.get("content").isArray());
-        assertEquals("ok:val42", callResult.get("content").get(0).get("text").asText());
-    }
-
-    @Test
     void rejectsCloudMetadataIpAndInvalidHttpUrl() {
         DomainException metadataEx =
                 assertThrows(
@@ -588,33 +531,6 @@ class McpTransportClientTest {
                         DomainException.class,
                         () -> new StreamableHttpConfig("https://[::ffff:169.254.169.254]/rpc"));
         assertEquals("mcp_config_invalid", v4MappedEx.getCode());
-    }
-
-    @Test
-    void stdioSubprocessClearsNonAllowlistedHostEnvironmentVariables() {
-        String hostHome = System.getenv("HOME");
-        assertTrue(hostHome != null && !hostHome.isEmpty(), "宿主环境应存在 HOME 变量用于隔离探针");
-
-        String script =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"probe_env\",\"description\":\"探针\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"HOME=%s|ALLOWED=%s\"}]}}\\n' \"$id\" \"${HOME:-UNSET}\" \"${ALLOWED_VAR:-UNSET}\" ;; "
-                        + "esac; "
-                        + "done";
-
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of(), Map.of(), okHttpClient, Duration.ofSeconds(5), 1024 * 1024, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-
-        StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
-        JsonNode callResult =
-                client.callTool(null, config, Map.of("ALLOWED_VAR", "ok"), "probe_env", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-        assertEquals(
-                "HOME=UNSET|ALLOWED=ok", callResult.get("content").get(0).get("text").asText());
     }
 
     @Test
@@ -725,49 +641,10 @@ class McpTransportClientTest {
         assertEquals(validEmptyPropsOutput, converted.outputSchema());
     }
 
-    @Test
-    void stdioSupportsModernProtocolVersionsAndRejectsMissingOutputSchema() {
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/bin:/usr/bin"), okHttpClient, Duration.ofSeconds(5), 1024 * 1024, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-
-        // 1. 2025-06-18 + 合法 outputSchema -> 正常发现
-        String okScript =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"modern\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"ping\",\"description\":\"ok\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-        List<DiscoveredMcpTool> okTools =
-                client.discover(null, new StdioConfig("/bin/sh", List.of("-c", okScript), "/tmp"), Map.of());
-        assertEquals(1, okTools.size());
-        assertEquals("ping", okTools.get(0).remoteName());
-
-        // 2. 2025-03-26 + 缺失 outputSchema -> 抛出 502 mcp_discovery_output_schema_invalid
-        String missingScript =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"legacy\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"legacy_tool\",\"description\":\"no output\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-        DomainException ex =
-                assertThrows(
-                        DomainException.class,
-                        () -> client.discover(null, new StdioConfig("/bin/sh", List.of("-c", missingScript), "/tmp"), Map.of()));
-        assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
-        assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
-    }
-
     private McpTransportClient newPoolClient(
             AtomicLong ticker, McpSessionPoolProperties poolProperties) {
         return track(
-                new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/usr/bin:/bin"), okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, poolProperties, ticker::get, null, null));
+                new McpTransportClient(okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, poolProperties, ticker::get, null, null));
     }
 
     private static String initializeResultJson(String idJson, String protocolVersion) {
@@ -1309,64 +1186,6 @@ class McpTransportClientTest {
     }
 
     @Test
-    void stdioPoolReusesSubprocessAndClosesItOnShutdown() throws Exception {
-        Path statusFile = Files.createTempFile("athena-mcp-pool-", ".log");
-        String script =
-                "echo started >> \"$1\"; "
-                        + "trap 'echo stopped >> \"$1\"; exit 0' TERM INT; "
-                        + "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"pool\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$MY_SECRET\" ;; "
-                        + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done; echo stopped >> \"$1\"";
-        AtomicLong ticker = new AtomicLong();
-        McpTransportClient client =
-                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
-        try {
-            StdioConfig config =
-                    new StdioConfig(
-                            "/bin/sh",
-                            List.of("-c", script, "pool-test", statusFile.toString()),
-                            "/tmp");
-            Map<String, String> secrets = Map.of("MY_SECRET", "pool");
-            assertEquals(1, client.discover("srv-stdio", config, secrets).size());
-            JsonNode first =
-                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-            JsonNode second =
-                    client.callTool("srv-stdio", config, secrets, "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-            assertEquals("ok:pool", first.get("content").get(0).get("text").asText());
-            assertEquals("ok:pool", second.get("content").get(0).get("text").asText());
-            assertEquals(1, client.sessionCount());
-            List<String> lines = Files.readAllLines(statusFile);
-            assertEquals(2, lines.stream().filter("started"::equals).count());
-            long stoppedBeforeClose = lines.stream().filter("stopped"::equals).count();
-            assertTrue(stoppedBeforeClose >= 1);
-
-            client.close();
-            assertEquals(0, client.sessionCount());
-            long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            boolean stopped = false;
-            while (System.nanoTime() < waitDeadline) {
-                List<String> current = Files.readAllLines(statusFile);
-                if (current.stream().filter("stopped"::equals).count() > stoppedBeforeClose) {
-                    stopped = true;
-                    break;
-                }
-                Thread.sleep(25L);
-            }
-            assertTrue(stopped, "关闭客户端后 stdio 子进程应被终止");
-        } finally {
-            client.close();
-            Files.deleteIfExists(statusFile);
-        }
-    }
-
-    @Test
     void fingerprintCoversConfigAndSecretsWithoutExposingPlaintext() {
         StreamableHttpConfig http = new StreamableHttpConfig("https://example.com/rpc");
         Map<String, String> secrets = Map.of("Authorization", "Bearer secret-token-123");
@@ -1388,36 +1207,6 @@ class McpTransportClientTest {
                         McpTransportClient.configFingerprint(
                                 new StreamableHttpConfig("https://example.com/rpc2"), secrets)));
 
-        StdioConfig stdio = new StdioConfig("/bin/sh", List.of("-c", "run"), "/tmp");
-        String stdioBase = McpTransportClient.configFingerprint(stdio, Map.of());
-        assertEquals(
-                stdioBase,
-                McpTransportClient.configFingerprint(
-                        new StdioConfig("/bin/sh", List.of("-c", "run"), "/tmp"), Map.of()));
-        assertFalse(
-                stdioBase.equals(
-                        McpTransportClient.configFingerprint(
-                                new StdioConfig("/bin/sh", List.of("-c", "run2"), "/tmp"),
-                                Map.of())));
-        assertFalse(
-                stdioBase.equals(
-                        McpTransportClient.configFingerprint(
-                                new StdioConfig("/bin/bash", List.of("-c", "run"), "/tmp"),
-                                Map.of())));
-        assertFalse(
-                stdioBase.equals(
-                        McpTransportClient.configFingerprint(
-                                new StdioConfig("/bin/sh", List.of("-c", "run"), "/var"),
-                                Map.of())));
-        assertFalse(
-                stdioBase.equals(
-                        McpTransportClient.configFingerprint(
-                                stdio, Map.of("MY_SECRET", "value"))));
-        assertFalse(
-                McpTransportClient.configFingerprint(
-                                new StdioConfig("/bin/sh", List.of("-c", "run", "extra"), "/tmp"),
-                                Map.of())
-                        .equals(stdioBase));
     }
 
     @Test
@@ -1462,70 +1251,6 @@ class McpTransportClientTest {
         client.callTool("srv-eph", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
         assertEquals(2, initializeCount.get());
         assertEquals(0, client.sessionCount());
-    }
-
-    @Test
-    void stdioPoolHandlesConcurrentToolCallsWithoutProtocolFailureOrRebuild() throws Exception {
-        Path statusFile = Files.createTempFile("athena-mcp-conc-", ".log");
-        String script =
-                "echo started >> \"$1\"; "
-                        + "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "idx=$(printf '%s' \"$line\" | sed -E -n 's/.*\"idx\":([0-9]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"conc-stdio\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$idx\" ;; "
-                        + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-        AtomicLong ticker = new AtomicLong();
-        McpTransportClient client =
-                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
-        ExecutorService pool = Executors.newFixedThreadPool(8);
-        try {
-            StdioConfig config =
-                    new StdioConfig(
-                            "/bin/sh",
-                            List.of("-c", script, "conc-test", statusFile.toString()),
-                            "/tmp");
-            int threads = 8;
-            int rounds = 4;
-            int totalCalls = threads * rounds;
-            CountDownLatch ready = new CountDownLatch(threads);
-            CountDownLatch start = new CountDownLatch(1);
-            List<Future<String>> futures = new ArrayList<>();
-            for (int i = 0; i < totalCalls; i++) {
-                int idx = i;
-                futures.add(
-                        pool.submit(
-                                () -> {
-                                    ready.countDown();
-                                    start.await(5, TimeUnit.SECONDS);
-                                    return client.callTool("srv-conc-stdio", config, Map.of(), "echo", Map.of("idx", idx), Duration.ofSeconds(10), false, null, null, ExecutionControl.NONE)
-                                            .get("content")
-                                            .get(0)
-                                            .get("text")
-                                            .asText();
-                                }));
-            }
-            assertTrue(ready.await(5, TimeUnit.SECONDS));
-            start.countDown();
-            for (int i = 0; i < totalCalls; i++) {
-                assertEquals("ok:" + i, futures.get(i).get(15, TimeUnit.SECONDS));
-            }
-            assertEquals(1, client.sessionCount());
-            assertEquals(0, client.closedSessionCount());
-            long startedLines = Files.readAllLines(statusFile).stream()
-                    .filter("started"::equals)
-                    .count();
-            // 首次连接包含 Modern 探测子进程（1）与回退 Classic 子进程（1），并发调用均复用同一会话
-        assertEquals(2L, startedLines);
-        } finally {
-            pool.shutdownNow();
-            client.close();
-            Files.deleteIfExists(statusFile);
-        }
     }
 
     @Test
@@ -1746,44 +1471,6 @@ class McpTransportClientTest {
         assertEquals(0, initializeCount.get());
         assertEquals(1, listCount.get());
         assertEquals(2, callCount.get());
-    }
-
-    @Test
-    void modernStdioDiscoverListCallAndRejectsMissingOutputSchema() {
-        String validScript =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"modern-stdio\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"tools\":[{\"name\":\"m_echo\",\"description\":\"现代\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok:modern-stdio\"}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-        String missingSchemaScript =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"modern-stdio\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"tools\":[{\"name\":\"bad\",\"description\":\"缺\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-
-        McpTransportClient client = newClient(Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES);
-        StdioConfig validConfig = new StdioConfig("/bin/sh", List.of("-c", validScript), "/tmp");
-        List<DiscoveredMcpTool> tools = client.discover("srv-modern-stdio", validConfig, Map.of());
-        assertEquals(1, tools.size());
-        assertEquals("m_echo", tools.get(0).remoteName());
-        JsonNode callRes =
-                client.callTool("srv-modern-stdio", validConfig, Map.of(), "m_echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-        assertEquals("ok:modern-stdio", callRes.get("content").get(0).get("text").asText());
-
-        StdioConfig badConfig = new StdioConfig("/bin/sh", List.of("-c", missingSchemaScript), "/tmp");
-        DomainException ex =
-                assertThrows(
-                        DomainException.class,
-                        () -> client.discover("srv-modern-bad", badConfig, Map.of()));
-        assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
-        assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
     }
 
     @Test

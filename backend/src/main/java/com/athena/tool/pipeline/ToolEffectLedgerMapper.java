@@ -19,7 +19,11 @@ public interface ToolEffectLedgerMapper extends BaseMapper<ToolEffectLedgerEntit
 
     /** 标记工具执行结果的参数对象。 */
     record ExecutionResultUpdate(
-            String key, String status, @Nullable String resultRef, Instant updatedAt) {}
+            String key,
+            long expectedExecutionEpoch,
+            String status,
+            @Nullable String resultRef,
+            Instant updatedAt) {}
 
     /** 写入人工/系统对账结论的参数对象。 */
     record ResolveEntryCommand(
@@ -53,7 +57,8 @@ public interface ToolEffectLedgerMapper extends BaseMapper<ToolEffectLedgerEntit
                     + "reconciliation_action = CASE WHEN status = 'UNKNOWN' THEN 'SYSTEM' "
                     + "ELSE reconciliation_action END, "
                     + "resolved_at = CASE WHEN status = 'UNKNOWN' THEN #{updatedAt} ELSE resolved_at END "
-                    + "WHERE idempotency_key = #{key} AND status IN ('IN_FLIGHT', 'UNKNOWN') "
+                    + "WHERE idempotency_key = #{key} AND execution_epoch = #{expectedExecutionEpoch} "
+                    + "AND status IN ('IN_FLIGHT', 'UNKNOWN') "
                     + "AND reconciliation_status <> 'RESOLVED'")
     int markExecutionResult(ExecutionResultUpdate command);
 
@@ -74,13 +79,12 @@ public interface ToolEffectLedgerMapper extends BaseMapper<ToolEffectLedgerEntit
                     + "reconciliation_reason = NULL, reconciliation_action = NULL, "
                     + "resolved_by = NULL, resolved_at = NULL, resolution_note = NULL, "
                     + "updated_at = #{entry.updatedAt} WHERE idempotency_key = #{entry.idempotencyKey} "
-                    + "AND ((#{expectedExecutionEpoch,jdbcType=BIGINT} IS NULL AND execution_epoch IS NULL) "
-                    + "OR execution_epoch = #{expectedExecutionEpoch,jdbcType=BIGINT}) "
+                    + "AND execution_epoch = #{expectedExecutionEpoch} "
                     + "AND ((status = 'IN_FLIGHT' AND reconciliation_status = 'NONE') "
                     + "OR (status = 'FAILED' AND reconciliation_action = 'NOT_OCCURRED'))")
     int restartInFlight(
             @Param("entry") ToolEffectLedgerEntity entry,
-            @Param("expectedExecutionEpoch") @Nullable Long expectedExecutionEpoch);
+            @Param("expectedExecutionEpoch") long expectedExecutionEpoch);
 
     @Update(
             "UPDATE tool_effect_ledger SET status = #{status}, result_ref = #{resultRef,jdbcType=VARCHAR}, "

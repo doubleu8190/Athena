@@ -217,7 +217,7 @@ class KnowledgeServiceExtendedTest {
 
         McpServerCreateRequest mcpReq =
                 mapper.readValue(
-                        "{\"name\":\"srv\",\"transport\":\"stdio\",\"command\":\"/bin/echo\","
+                        "{\"name\":\"srv\",\"transport\":\"streamable_http\",\"url\":\"https://example.com/mcp\","
                                 + "\"visibility_scope\":\"\u3000\"}",
                         McpServerCreateRequest.class);
         assertThat(mcpReq.visibilityScope()).isNull();

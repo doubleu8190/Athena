@@ -37,6 +37,11 @@ class ToolRetryPolicyTest {
         write.setSideEffectLevel(ToolSideEffectLevel.WRITE);
         assertFalse(policy.isRetryableMcpTool(write));
 
+        McpToolEntity idempotentWrite = new McpToolEntity();
+        idempotentWrite.setSideEffectLevel(ToolSideEffectLevel.WRITE);
+        idempotentWrite.setSupportsIdempotencyKey(true);
+        assertTrue(policy.isRetryableMcpTool(idempotentWrite));
+
         McpToolEntity unknown = new McpToolEntity();
         unknown.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         assertFalse(policy.isRetryableMcpTool(unknown));

@@ -23,6 +23,9 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+
+import org.springframework.http.HttpStatus;
+
 import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -41,15 +44,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.http.HttpStatus;
 
-/**
- * MCP Server 请求/响应 DTO、连接配置密封类型与工具目录投影模型。
- */
+/** MCP Server 请求/响应 DTO、连接配置密封类型与工具目录投影模型。 */
 public final class McpModels {
 
-    private McpModels() {
-    }
+    private McpModels() {}
 
     public static final String FUNCTION_NAME_PREFIX = "mcp__";
     public static final int MAX_NAME_LENGTH = 120;
@@ -57,19 +56,15 @@ public final class McpModels {
     public static final int MAX_REMOTE_NAME_LENGTH = 256;
     public static final int MAX_TOOL_SCHEMA_BYTES = 256 * 1024;
 
-    /**
-     * 严格连接配置密封接口（按 JSONB 互斥键 url / command 无判别字段反序列化）。
-     */
+    /** 严格连接配置密封接口（目前仅支持 Streamable HTTP）。 */
     @JsonDeserialize(using = McpServerConfigDeserializer.class)
-    public sealed interface McpServerConfig permits StreamableHttpConfig, StdioConfig {
+    public sealed interface McpServerConfig permits StreamableHttpConfig {
         McpTransport transport();
 
         SecretPurpose secretPurpose();
     }
 
-    /**
-     * Streamable HTTP 连接配置（仅允许 HTTPS，拒绝凭据、查询串、片段、控制字符与云元数据 IP）。
-     */
+    /** Streamable HTTP 连接配置（仅允许 HTTPS，拒绝凭据、查询串、片段、控制字符与云元数据 IP）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -89,47 +84,7 @@ public final class McpModels {
         }
     }
 
-    /**
-     * Stdio 子进程连接配置（仅允许绝对路径 command、无 NUL 的 args 与可选绝对路径 cwd）。
-     */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record StdioConfig(String command, List<String> args, String cwd)
-            implements McpServerConfig {
-        public StdioConfig {
-            if (command == null
-                    || !command.startsWith("/")
-                    || command.indexOf('\0') >= 0
-                    || args == null) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            for (String arg : args) {
-                if (arg == null || arg.indexOf('\0') >= 0) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-                }
-            }
-            if (cwd != null && (!cwd.startsWith("/") || cwd.indexOf('\0') >= 0)) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-            }
-            args = List.copyOf(args);
-        }
-
-        @Override
-        public McpTransport transport() {
-            return McpTransport.STDIO;
-        }
-
-        @Override
-        public SecretPurpose secretPurpose() {
-            return SecretPurpose.STDIO_ENVIRONMENT;
-        }
-    }
-
-    /**
-     * McpServerConfig 多态反序列化器：根据 config_json 互斥键 url / command 区分具体实现并忽略未知历史字段。
-     */
+    /** McpServerConfig 反序列化器：仅接受含 url 的 Streamable HTTP 配置对象并忽略未知历史字段。 */
     static final class McpServerConfigDeserializer extends StdDeserializer<McpServerConfig> {
 
         McpServerConfigDeserializer() {
@@ -143,51 +98,22 @@ public final class McpModels {
             if (node == null || node.isNull()) {
                 return null;
             }
-            boolean hasUrl = node.isObject() && node.hasNonNull("url");
-            boolean hasCommand = node.isObject() && node.hasNonNull("command");
-            if (hasUrl == hasCommand) {
+            if (!node.isObject() || !node.hasNonNull("url") || node.hasNonNull("command")) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
             try {
-                if (hasUrl) {
-                    return new StreamableHttpConfig(requireText(p, node.get("url")));
-                }
-                return new StdioConfig(
-                        requireText(p, node.get("command")),
-                        readStdioArgs(p, node.get("args")),
-                        optionalText(p, node.get("cwd")));
+                return new StreamableHttpConfig(requireText(p, node.get("url")));
             } catch (DomainException e) {
                 throw JsonMappingException.from(p, e.getCode(), e);
             }
         }
 
-        private static String requireText(JsonParser p, JsonNode value) throws JsonMappingException {
+        private static String requireText(JsonParser p, JsonNode value)
+                throws JsonMappingException {
             if (!value.isTextual()) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
             return value.textValue();
-        }
-
-        private static String optionalText(JsonParser p, JsonNode value) throws JsonMappingException {
-            if (value == null || value.isNull()) {
-                return null;
-            }
-            return requireText(p, value);
-        }
-
-        private static List<String> readStdioArgs(JsonParser p, JsonNode argsNode)
-                throws JsonMappingException {
-            if (argsNode == null || argsNode.isNull()) {
-                return List.of();
-            }
-            if (!argsNode.isArray()) {
-                throw JsonMappingException.from(p, "mcp_config_invalid");
-            }
-            List<String> args = new ArrayList<>(argsNode.size());
-            for (JsonNode item : argsNode) {
-                args.add(requireText(p, item));
-            }
-            return args;
         }
     }
 
@@ -196,8 +122,7 @@ public final class McpModels {
             String description,
             Map<String, Object> inputSchema,
             Map<String, Object> outputSchema,
-            ToolSideEffectLevel sideEffectLevel) {
-    }
+            ToolSideEffectLevel sideEffectLevel) {}
 
     public record VisibilityGrantRequest(
             GrantTargetType targetType, String targetId, Boolean includeSubdepartments) {
@@ -254,9 +179,7 @@ public final class McpModels {
         }
     }
 
-    /**
-     * 局部 PATCH 更新模型：使用 JsonNode 精确区分“未传字段”与“显式传 null”。
-     */
+    /** 局部 PATCH 更新模型：使用 JsonNode 精确区分“未传字段”与“显式传 null”。 */
     public record McpServerPatchRequest(
             Integer expectedConfigVersion,
             String name,
@@ -270,15 +193,16 @@ public final class McpModels {
             boolean rediscover,
             Set<String> changedFields) {
 
-        private static final Set<String> MUTABLE_FIELDS = Set.of(
-                "name",
-                "config",
-                "secrets_upsert",
-                "secrets_remove",
-                "visibility_scope",
-                "owner_department_id",
-                "visibility_grants",
-                "enabled");
+        private static final Set<String> MUTABLE_FIELDS =
+                Set.of(
+                        "name",
+                        "config",
+                        "secrets_upsert",
+                        "secrets_remove",
+                        "visibility_scope",
+                        "owner_department_id",
+                        "visibility_grants",
+                        "enabled");
 
         public McpServerPatchRequest {
             changedFields = Set.copyOf(changedFields);
@@ -289,29 +213,37 @@ public final class McpModels {
         public static McpServerPatchRequest fromJsonNode(JsonNode body) {
             StrictJsonNodes.requireObject(body, INVALID_CODE);
             Set<String> changedFields = extractChangedFields(body);
-            int expectedVersion = StrictJsonNodes.requireInt(body.get("expected_config_version"), INVALID_CODE);
+            int expectedVersion =
+                    StrictJsonNodes.requireInt(body.get("expected_config_version"), INVALID_CODE);
             if (expectedVersion < 1) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
             }
-            String scope = body.has("visibility_scope")
-                    ? StrictJsonNodes.requireText(body.get("visibility_scope"), INVALID_CODE)
-                    : null;
+            String scope =
+                    body.has("visibility_scope")
+                            ? StrictJsonNodes.requireText(
+                                    body.get("visibility_scope"), INVALID_CODE)
+                            : null;
             return new McpServerPatchRequest(
                     expectedVersion,
-                    body.has("name") ? StrictJsonNodes.requireText(body.get("name"), INVALID_CODE) : null,
+                    body.has("name")
+                            ? StrictJsonNodes.requireText(body.get("name"), INVALID_CODE)
+                            : null,
                     body.has("config")
                             ? jsonObjectToMap(
                                     StrictJsonNodes.requireObject(body.get("config"), INVALID_CODE))
                             : null,
                     body.hasNonNull("secrets_upsert")
-                            ? StrictJsonNodes.readStringMap(body.get("secrets_upsert"), INVALID_CODE)
+                            ? StrictJsonNodes.readStringMap(
+                                    body.get("secrets_upsert"), INVALID_CODE)
                             : null,
                     body.hasNonNull("secrets_remove")
-                            ? StrictJsonNodes.readStringList(body.get("secrets_remove"), INVALID_CODE)
+                            ? StrictJsonNodes.readStringList(
+                                    body.get("secrets_remove"), INVALID_CODE)
                             : null,
                     scope == null ? null : parseVisibilityScope(scope),
                     body.hasNonNull("owner_department_id")
-                            ? StrictJsonNodes.requireText(body.get("owner_department_id"), INVALID_CODE)
+                            ? StrictJsonNodes.requireText(
+                                    body.get("owner_department_id"), INVALID_CODE)
                             : null,
                     body.hasNonNull("visibility_grants")
                             ? readGrants(body.get("visibility_grants"))
@@ -360,26 +292,20 @@ public final class McpModels {
                 }
                 grants.add(
                         new VisibilityGrantRequest(
-                                targetType,
-                                item.path("target_id").textValue(),
-                                item.path("include_subdepartments").booleanValue())
+                                        targetType,
+                                        item.path("target_id").textValue(),
+                                        item.path("include_subdepartments").booleanValue())
                                 .toDomain());
             }
             return grants;
         }
     }
 
-    public record McpServerEnabledRequest(Boolean enabled, Integer expectedConfigVersion) {
-    }
+    public record McpServerEnabledRequest(Boolean enabled, Integer expectedConfigVersion) {}
 
-    public record McpHttpConfigResponse(String url) {
-    }
+    public record McpHttpConfigResponse(String url) {}
 
-    public record McpStdioConfigResponse(String command, List<String> args, String cwd) {
-    }
-
-    public record McpSecretMetadataResponse(String name, boolean hasValue) {
-    }
+    public record McpSecretMetadataResponse(String name, boolean hasValue) {}
 
     public record McpServerResponse(
             String id,
@@ -395,16 +321,12 @@ public final class McpModels {
             String createdBy,
             Instant createdAt,
             Instant updatedAt,
-            Instant toolsDiscoveredAt) {
-    }
+            Instant toolsDiscoveredAt) {}
 
     public record McpServerListResponse(
-            List<McpServerResponse> items, long total, int page, int pageSize) {
-    }
+            List<McpServerResponse> items, long total, int page, int pageSize) {}
 
-    /**
-     * MCP Server 名下工具来源投影（与管理端工具目录 JSON 契约保持完全一致）。
-     */
+    /** MCP Server 名下工具来源投影（与管理端工具目录 JSON 契约保持完全一致）。 */
     public record McpServerToolResponse(
             String toolId,
             String functionName,
@@ -415,14 +337,13 @@ public final class McpModels {
             String remoteName,
             boolean requiresApproval,
             ToolSideEffectLevel sideEffectLevel,
+            boolean supportsIdempotencyKey,
             String displayName,
             String approvalSummaryTemplate,
-            String resultSummaryTemplate) {
-    }
+            String resultSummaryTemplate) {}
 
     public record McpServerToolListResponse(
-            List<McpServerToolResponse> items, long total, int page, int pageSize) {
-    }
+            List<McpServerToolResponse> items, long total, int page, int pageSize) {}
 
     public static McpServerToolResponse toServerToolResponse(McpToolEntity row) {
         return new McpServerToolResponse(
@@ -435,6 +356,7 @@ public final class McpModels {
                 row.getRemoteName(),
                 Boolean.TRUE.equals(row.getRequiresApproval()),
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
+                Boolean.TRUE.equals(row.getSupportsIdempotencyKey()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
                 row.getResultSummaryTemplate());
@@ -452,43 +374,43 @@ public final class McpModels {
     }
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
-    private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
-    };
-    private static final Pattern SECRET_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)\\}");
-    private static final Pattern HTTP_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9!#$%&'*+\\-.^_`|~]+");
-    private static final Pattern ENV_NAME_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
+            new TypeReference<>() {};
+    private static final Pattern SECRET_PLACEHOLDER_PATTERN =
+            Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)\\}");
+    private static final Pattern HTTP_TOKEN_PATTERN =
+            Pattern.compile("[A-Za-z0-9!#$%&'*+\\-.^_`|~]+");
 
-    private static final Set<String> RESERVED_HTTP_SECRET_NAMES = Set.of(
-            "host",
-            "content-length",
-            "connection",
-            "transfer-encoding",
-            "accept",
-            "content-type",
-            "mcp-protocol-version",
-            "mcp-method",
-            "mcp-name",
-            "mcp-session-id",
-            "last-event-id");
+    private static final Set<String> RESERVED_HTTP_SECRET_NAMES =
+            Set.of(
+                    "host",
+                    "content-length",
+                    "connection",
+                    "transfer-encoding",
+                    "accept",
+                    "content-type",
+                    "mcp-protocol-version",
+                    "mcp-method",
+                    "mcp-name",
+                    "mcp-session-id",
+                    "last-event-id");
 
-    private static final Set<String> CLOUD_METADATA_IPS = Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200",
-            "fd00:ec2::254");
+    private static final Set<String> CLOUD_METADATA_IPS =
+            Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254");
 
     public static McpServerConfig buildConfig(
             McpTransport transport, String url, String command, List<String> args, String cwd) {
         if (transport == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
-        if (transport == McpTransport.STREAMABLE_HTTP) {
-            if (url == null || command != null || args != null || cwd != null) {
-                throw invalidConfig();
-            }
-            return new StreamableHttpConfig(url);
-        }
-        if (command == null || url != null) {
+        if (transport != McpTransport.STREAMABLE_HTTP
+                || url == null
+                || command != null
+                || args != null
+                || cwd != null) {
             throw invalidConfig();
         }
-        return new StdioConfig(command, args != null ? args : List.of(), cwd);
+        return new StreamableHttpConfig(url);
     }
 
     public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
@@ -541,11 +463,10 @@ public final class McpModels {
         Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         long totalBytes = 0;
         Set<String> lowerHttpKeys = new HashSet<>();
-        boolean isHttp = config instanceof StreamableHttpConfig;
         for (Map.Entry<String, String> entry : safeSecrets.entrySet()) {
             String key = entry.getKey();
             String val = entry.getValue();
-            validateSecretEntry(key, val, isHttp, lowerHttpKeys);
+            validateSecretEntry(key, val, lowerHttpKeys);
             totalBytes += key.getBytes(StandardCharsets.UTF_8).length;
             totalBytes += val.getBytes(StandardCharsets.UTF_8).length;
         }
@@ -556,24 +477,15 @@ public final class McpModels {
         return Collections.unmodifiableMap(new LinkedHashMap<>(safeSecrets));
     }
 
-    private static void validateSecretEntry(
-            String key, String val, boolean isHttp, Set<String> lowerHttpKeys) {
+    private static void validateSecretEntry(String key, String val, Set<String> lowerHttpKeys) {
         if (key == null || val == null || key.indexOf('\0') >= 0 || val.indexOf('\0') >= 0) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
         }
-        if (isHttp) {
-            if (!isValidHttpSecretName(key)
-                    || !lowerHttpKeys.add(key.toLowerCase(Locale.ROOT))) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
-            }
-            if (val.indexOf('\r') >= 0 || val.indexOf('\n') >= 0) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
-            }
-            return;
-        }
-        if (!isValidEnvironmentName(key)) {
+        if (!isValidHttpSecretName(key) || !lowerHttpKeys.add(key.toLowerCase(Locale.ROOT))) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_name_invalid");
+        }
+        if (val.indexOf('\r') >= 0 || val.indexOf('\n') >= 0) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_invalid");
         }
     }
 
@@ -582,18 +494,9 @@ public final class McpModels {
         if (referenced.isEmpty()) {
             return;
         }
-        if (config instanceof StreamableHttpConfig) {
-            Set<String> availableLower = toLowerSet(secrets.keySet());
-            for (String ref : referenced) {
-                if (!availableLower.contains(ref.toLowerCase(Locale.ROOT))) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_placeholder_missing");
-                }
-            }
-            return;
-        }
+        Set<String> availableLower = toLowerSet(secrets.keySet());
         for (String ref : referenced) {
-            if (!secrets.containsKey(ref)) {
+            if (!availableLower.contains(ref.toLowerCase(Locale.ROOT))) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_secret_placeholder_missing");
             }
@@ -604,12 +507,6 @@ public final class McpModels {
         List<String> texts = new ArrayList<>();
         if (config instanceof StreamableHttpConfig http) {
             texts.add(http.url());
-        } else if (config instanceof StdioConfig stdio) {
-            texts.add(stdio.command());
-            texts.addAll(stdio.args());
-            if (stdio.cwd() != null) {
-                texts.add(stdio.cwd());
-            }
         }
         Set<String> placeholders = new LinkedHashSet<>();
         for (String text : texts) {
@@ -629,9 +526,6 @@ public final class McpModels {
         if (existing instanceof StreamableHttpConfig) {
             return mergeHttpConfig(patch);
         }
-        if (existing instanceof StdioConfig stdio) {
-            return mergeStdioConfig(stdio, patch);
-        }
         throw invalidConfig();
     }
 
@@ -646,63 +540,6 @@ public final class McpModels {
             throw invalidConfig();
         }
         return new StreamableHttpConfig(urlStr);
-    }
-
-    private static StdioConfig mergeStdioConfig(StdioConfig stdio, Map<String, Object> patch) {
-        if (!Set.of("transport", "command", "args", "cwd").containsAll(patch.keySet())) {
-            throw invalidConfig();
-        }
-        boolean hasField = patch.containsKey("command")
-                || patch.containsKey("args")
-                || patch.containsKey("cwd");
-        if (!hasField) {
-            throw invalidConfig();
-        }
-        if (patch.containsKey("transport") && !"stdio".equals(patch.get("transport"))) {
-            throw invalidConfig();
-        }
-        String command = readPatchedCommand(stdio.command(), patch);
-        List<String> args = readPatchedArgs(stdio.args(), patch);
-        String cwd = readPatchedCwd(stdio.cwd(), patch);
-        return new StdioConfig(command, args, cwd);
-    }
-
-    private static String readPatchedCommand(String current, Map<String, Object> patch) {
-        if (!patch.containsKey("command")) {
-            return current;
-        }
-        if (!(patch.get("command") instanceof String cmdStr)) {
-            throw invalidConfig();
-        }
-        return cmdStr;
-    }
-
-    private static List<String> readPatchedArgs(List<String> current, Map<String, Object> patch) {
-        if (!patch.containsKey("args")) {
-            return current;
-        }
-        if (!(patch.get("args") instanceof List<?> list)) {
-            throw invalidConfig();
-        }
-        List<String> nextArgs = new ArrayList<>(list.size());
-        for (Object item : list) {
-            if (!(item instanceof String s)) {
-                throw invalidConfig();
-            }
-            nextArgs.add(s);
-        }
-        return nextArgs;
-    }
-
-    private static String readPatchedCwd(String current, Map<String, Object> patch) {
-        if (!patch.containsKey("cwd")) {
-            return current;
-        }
-        Object rawCwd = patch.get("cwd");
-        if (rawCwd != null && !(rawCwd instanceof String)) {
-            throw invalidConfig();
-        }
-        return (String) rawCwd;
     }
 
     public static Map<String, String> mergeSecrets(
@@ -777,13 +614,12 @@ public final class McpModels {
         Set<String> removeLower = toLowerSet(removeKeys);
         Set<String> upsertLower = toLowerSet(upsertKeys);
         merged.keySet()
-                .removeIf(
-                        oldKey -> {
-                            String oldLower = oldKey.toLowerCase(Locale.ROOT);
-                            return removeKeys.contains(oldKey)
-                                    || removeLower.contains(oldLower)
-                                    || upsertLower.contains(oldLower);
-                        });
+                .removeIf(oldKey -> {
+                    String oldLower = oldKey.toLowerCase(Locale.ROOT);
+                    return removeKeys.contains(oldKey)
+                            || removeLower.contains(oldLower)
+                            || upsertLower.contains(oldLower);
+                });
     }
 
     static void validateHttpUrl(String url) {
@@ -920,10 +756,6 @@ public final class McpModels {
         }
         String lower = name.toLowerCase(Locale.ROOT);
         return !RESERVED_HTTP_SECRET_NAMES.contains(lower) && !lower.startsWith("mcp-param-");
-    }
-
-    private static boolean isValidEnvironmentName(String name) {
-        return ENV_NAME_PATTERN.matcher(name).matches();
     }
 
     private static Set<String> toLowerSet(Iterable<String> keys) {

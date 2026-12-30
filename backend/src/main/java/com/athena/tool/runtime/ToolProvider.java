@@ -12,6 +12,9 @@ import java.util.Set;
 /** 工具源策略接口：按工具分类内聚 Schema 定义、可用性列举、参数校验与执行逻辑。 */
 public interface ToolProvider {
 
+    /**
+     * 工具目录描述符。supportsIdempotencyKey 为 true 时表示远端 HTTP 工具支持按 Idempotency-Key 幂等重放。
+     */
     record ToolDescriptor(
             String toolId,
             String functionName,
@@ -21,7 +24,8 @@ public interface ToolProvider {
             String serverId,
             Set<String> tags,
             String sideEffectLevel,
-            Map<String, Object> inputSchema) {
+            Map<String, Object> inputSchema,
+            boolean supportsIdempotencyKey) {
 
         public ToolDescriptor {
             tags = tags == null ? Set.of() : Set.copyOf(tags);
@@ -30,8 +34,41 @@ public interface ToolProvider {
             inputSchema = inputSchema == null ? Map.of() : Map.copyOf(inputSchema);
         }
 
+        public ToolDescriptor(
+                String toolId,
+                String functionName,
+                LlmToolDefinition definition,
+                boolean requiresApproval,
+                boolean approvalWorkflowAccess,
+                String serverId,
+                Set<String> tags,
+                String sideEffectLevel,
+                Map<String, Object> inputSchema) {
+            this(
+                    toolId,
+                    functionName,
+                    definition,
+                    requiresApproval,
+                    approvalWorkflowAccess,
+                    serverId,
+                    tags,
+                    sideEffectLevel,
+                    inputSchema,
+                    false);
+        }
+
         public ToolDescriptor(String toolId, String functionName, LlmToolDefinition definition) {
-            this(toolId, functionName, definition, false, false, null, Set.of(), "read", Map.of());
+            this(
+                    toolId,
+                    functionName,
+                    definition,
+                    false,
+                    false,
+                    null,
+                    Set.of(),
+                    "read",
+                    Map.of(),
+                    false);
         }
 
         public ToolDescriptor(
@@ -51,7 +88,8 @@ public interface ToolProvider {
                     "read",
                     definition != null && definition.inputSchema() != null
                             ? definition.inputSchema()
-                            : Map.of());
+                            : Map.of(),
+                    false);
         }
 
         public ToolDescriptor(
@@ -73,7 +111,8 @@ public interface ToolProvider {
                     "read",
                     definition != null && definition.inputSchema() != null
                             ? definition.inputSchema()
-                            : Map.of());
+                            : Map.of(),
+                    false);
         }
 
         public ToolDescriptor(
@@ -94,7 +133,8 @@ public interface ToolProvider {
                     sideEffectLevel,
                     definition != null && definition.inputSchema() != null
                             ? definition.inputSchema()
-                            : Map.of());
+                            : Map.of(),
+                    false);
         }
 
         public ToolAccessQuery toAccessQuery() {

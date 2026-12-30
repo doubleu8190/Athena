@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -271,28 +270,6 @@ class McpModernProtocolClientTest {
     }
 
     @Test
-    void classicStdioNegotiates20251125Protocol() {
-        String script =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"classic-1125\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"回显\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:2025-11-25\"}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-
-        McpTransportClient client = newClient(Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES);
-        StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
-        List<DiscoveredMcpTool> tools = client.discover("srv-p07", config, Map.of());
-        assertEquals(1, tools.size());
-        JsonNode res =
-                client.callTool("srv-p07", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-        assertEquals("ok:2025-11-25", res.get("content").get(0).get("text").asText());
-    }
-
-    @Test
     void sharesSingleHttpSessionAcrossConcurrentUsersAndIsolatesArguments() throws Exception {
         AtomicInteger discoverCount = new AtomicInteger();
         AtomicInteger initializeCount = new AtomicInteger();
@@ -395,43 +372,6 @@ class McpModernProtocolClientTest {
     }
 
     @Test
-    void modernStdioHealthCheckRebuildsAfterSubprocessCrash() throws Exception {
-        Path startsFile = Files.createTempFile("athena-modern-crash-", ".log");
-        String script =
-                "echo started >> '"
-                        + startsFile
-                        + "'; "
-                        + "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"crash-srv\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
-                        + "*\\\"crash_after_reply\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok:before-crash\"}]}}\\n' \"$id\"; exit 0 ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok:recovered\"}]}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-
-        AtomicLong ticker = new AtomicLong();
-        McpTransportClient client =
-                newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 10));
-        StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
-        try {
-            JsonNode first =
-                    client.callTool("srv-c08", config, Map.of(), "crash_after_reply", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-            assertEquals("ok:before-crash", first.get("content").get(0).get("text").asText());
-            Thread.sleep(150L);
-            ticker.addAndGet(TimeUnit.SECONDS.toNanos(11));
-
-            JsonNode second =
-                    client.callTool("srv-c08", config, Map.of(), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-            assertEquals("ok:recovered", second.get("content").get(0).get("text").asText());
-            assertEquals(2L, Files.readAllLines(startsFile).stream().filter("started"::equals).count());
-        } finally {
-            client.close();
-            Files.deleteIfExists(startsFile);
-        }
-    }
-
-    @Test
     void rejectsOversizedModernHttpResponse() {
         String largePadding = "x".repeat(4096);
         activeHandler.set(
@@ -462,26 +402,6 @@ class McpModernProtocolClientTest {
     }
 
     @Test
-    void modernStdioIsolatesNonAllowlistedHostEnvironmentVariables() {
-        String script =
-                "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E 's/\"params\":\\{.*//' | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{}},\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"env-srv\",\"version\":\"1.0\"}}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"%s|%s\"}]}}\\n' \"$id\" \"$AWS_SECRET_ACCESS_KEY\" \"$MY_KEY\" ;; "
-                        + "esac; "
-                        + "done";
-
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of("PATH"), Map.of("PATH", "/bin:/usr/bin", "AWS_SECRET_ACCESS_KEY", "leak"), okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-        StdioConfig config = new StdioConfig("/bin/sh", List.of("-c", script), "/tmp");
-        JsonNode res =
-                client.callTool("srv-s05", config, Map.of("MY_KEY", "allowed"), "echo", Map.of(), Duration.ofSeconds(5), false, null, null, ExecutionControl.NONE);
-        assertEquals("|allowed", res.get("content").get(0).get("text").asText());
-    }
-
-    @Test
     void modernProbeTimeoutDoesNotFallbackToClassic() {
         AtomicInteger initializeCount = new AtomicInteger();
         activeHandler.set(
@@ -509,59 +429,6 @@ class McpModernProtocolClientTest {
         assertEquals(HttpStatus.GATEWAY_TIMEOUT, ex.getStatus());
         assertEquals("mcp_discovery_timeout", ex.getCode());
         assertEquals(0, initializeCount.get());
-    }
-
-    @Test
-    void endToEndModernStdioWithPythonRecruitmentAndPayrollServers() throws Exception {
-        String python = resolvePython3();
-        Path repoRoot = resolveRepoRoot();
-        Path tmpDir = Files.createTempDirectory("athena-mcp-py-stdio-");
-        McpTransportClient client =
-                track(
-                        new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, Duration.ofSeconds(15), TEST_MAX_RESPONSE_BYTES, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
-        try {
-            StdioConfig recConfig =
-                    new StdioConfig(
-                            python,
-                            List.of(
-                                    "-m",
-                                    "mcp_servers.enterprise_recruitment.mcp_server",
-                                    "--profile",
-                                    "recruiter",
-                                    "--state-file",
-                                    tmpDir.resolve("rec.db").toString()),
-                            repoRoot.toString());
-            List<DiscoveredMcpTool> recTools = client.discover("py-rec-stdio", recConfig, Map.of());
-            assertEquals(9, recTools.size());
-            JsonNode recCall =
-                    client.callTool("py-rec-stdio", recConfig, Map.of(), "rec_list_requisitions", Map.of("operator_id", "QL0604", "status", "OPEN"), Duration.ofSeconds(15), false, null, null, ExecutionControl.NONE);
-            assertTrue(!recCall.path("isError").asBoolean(false));
-
-            StdioConfig payConfig =
-                    new StdioConfig(
-                            python,
-                            List.of(
-                                    "-m",
-                                    "mcp_servers.enterprise_payroll.mcp_server",
-                                    "--profile",
-                                    "payroll_audit",
-                                    "--state-file",
-                                    tmpDir.resolve("pay.db").toString()),
-                            repoRoot.toString());
-            List<DiscoveredMcpTool> payTools = client.discover("py-pay-stdio", payConfig, Map.of());
-            assertEquals(8, payTools.size());
-            JsonNode payCall =
-                    client.callTool("py-pay-stdio", payConfig, Map.of(), "pay_list_variance_alerts", Map.of(
-                                    "operator_id", "P9001",
-                                    "run_id", "RUN-2026-12-HQ",
-                                    "severity", "HIGH"), Duration.ofSeconds(15), false, null, null, ExecutionControl.NONE);
-            assertTrue(!payCall.path("isError").asBoolean(false));
-            JsonNode payload = MAPPER.readTree(payCall.get("content").get(0).get("text").asText());
-            assertEquals(6, payload.get("total").asInt());
-        } finally {
-            client.close();
-            deleteDirQuietly(tmpDir);
-        }
     }
 
     @Test
@@ -660,12 +527,12 @@ class McpModernProtocolClientTest {
 
     private McpTransportClient newClient(Duration timeout, int maxResponseBytes) {
         return track(
-                new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, timeout, maxResponseBytes, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
+                new McpTransportClient(okHttpClient, timeout, maxResponseBytes, McpSessionPoolProperties.defaults(), System::nanoTime, null, null));
     }
 
     private McpTransportClient newPoolClient(AtomicLong ticker, McpSessionPoolProperties props) {
         return track(
-                new McpTransportClient(Set.of("PATH"), System.getenv(), okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, props, ticker::get, null, null));
+                new McpTransportClient(okHttpClient, Duration.ofSeconds(5), TEST_MAX_RESPONSE_BYTES, props, ticker::get, null, null));
     }
 
     private McpTransportClient track(McpTransportClient client) {

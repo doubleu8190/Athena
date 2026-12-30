@@ -174,7 +174,7 @@ public final class McpPostgresTestSupport {
                 JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
                 String schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "");
                 adminJdbc.execute("CREATE SCHEMA " + schema);
-                OkHttpClient okHttpClient = new OkHttpClient();
+                OkHttpClient okHttpClient = LocalMcpHttpsServer.newTrustedOkHttpClient();
                 try {
                         String sep = baseUrl.contains("?") ? "&" : "?";
                         DriverManagerDataSource ds = new DriverManagerDataSource(
@@ -222,7 +222,6 @@ public final class McpPostgresTestSupport {
                                 TestProperties.mcp()
                                         .secretKey(Base64.getEncoder().encodeToString(TEST_SECRET_KEY))
                                         .secretKeyVersion(1)
-                                        .stdioBaseEnvNames("PATH")
                                         .deadlineSeconds(10)
                                         .maxResponseBytes(2 * 1024 * 1024)
                                         .build();
@@ -297,40 +296,6 @@ public final class McpPostgresTestSupport {
                                 .setControllerAdvice(new GlobalExceptionHandler())
                                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
                                 .build();
-        }
-
-        /**
-         * 构造一个真实运行于 /bin/sh 的最小 JSON-RPC 2.0 Stdio MCP 辅助进程参数（支持动态工具列表 JSON）。
-         */
-        public static List<String> stdioMcpScriptArgs(String toolsJsonArray) {
-                String script = "while IFS= read -r line; do "
-                                + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                                + "case \"$line\" in "
-                                + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                                + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"athena-it\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                                + "*\\\"tools/list\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":%s}}\\n' \"$id\" '"
-                                + toolsJsonArray
-                                + "' ;; "
-                                + "esac; "
-                                + "done";
-                return List.of("-c", script);
-        }
-
-        /**
-         * 构造一个从本地文件读取 tools JSON 数组的 Stdio MCP 辅助进程参数，便于验证 rediscover 增量工具对齐。
-         */
-        public static List<String> stdioMcpFileBackedScriptArgs(String toolsFilePath) {
-                String script = "while IFS= read -r line; do "
-                                + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                                + "case \"$line\" in "
-                                + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                                + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"athena-it\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                                + "*\\\"tools/list\\\"*) tools=$(cat '"
-                                + toolsFilePath
-                                + "'); printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":%s}}\\n' \"$id\" \"$tools\" ;; "
-                                + "esac; "
-                                + "done";
-                return List.of("-c", script);
         }
 
         public static AuthContext seedActiveSuperAdmin(

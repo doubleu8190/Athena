@@ -134,7 +134,6 @@ class ApplicationConfigBindingTest {
                                 Map.entry("ATHENA_STORAGE_BUCKET", "athena-private"),
                                 Map.entry("ATHENA_STORAGE_SECURE", "false"),
                                 Map.entry("ATHENA_RUN_SUBAGENT_DEFAULT_MAX_LLM_REQUESTS", "12"),
-                                Map.entry("ATHENA_MCP_STDIO_BASE_ENV_NAMES", "PATH,HOME"),
                                 Map.entry("ATHENA_SKILL_PYTHON_EXECUTABLE", "/usr/bin/python3"),
                                 Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"),
                                 Map.entry("ATHENA_SANDBOX_MODE", "remote"),
@@ -186,7 +185,6 @@ class ApplicationConfigBindingTest {
         assertEquals("athena-private", storage.bucket());
         assertFalse(storage.secure());
         assertEquals(12, runWorker.subagentDefaultMaxLlmRequests());
-        assertEquals("PATH,HOME", mcp.stdioBaseEnvNames());
         assertEquals("/usr/bin/python3", skill.pythonExecutable());
         assertEquals("/tmp/athena-skills", skill.tempRoot());
         assertEquals(SandboxMode.REMOTE, sandbox.mode());

@@ -6,7 +6,6 @@ import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpServerConfig;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -22,12 +21,6 @@ import io.modelcontextprotocol.modern.client.McpTimeoutException;
 import io.modelcontextprotocol.modern.client.transport.HttpClientMcpTransport;
 import io.modelcontextprotocol.modern.client.transport.McpClientTransport;
 import io.modelcontextprotocol.modern.client.transport.McpHttpStatusException;
-import io.modelcontextprotocol.modern.client.transport.McpTransportRequest;
-import io.modelcontextprotocol.modern.client.transport.StdioMcpClientTransport;
-import java.io.EOFException;
-import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -37,11 +30,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.net.ssl.SSLContext;
 import org.springframework.http.HttpStatus;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -59,7 +50,6 @@ final class McpModernProtocolSupport {
     static ModernBuiltClient buildClient(
             McpServerConfig config,
             Map<String, String> secrets,
-            Map<String, String> stdioEnv,
             Duration timeout,
             int maxResponseBytes,
             SSLContext customSslContext,
@@ -74,8 +64,6 @@ final class McpModernProtocolSupport {
                         maxResponseBytes,
                         customSslContext,
                         globalIdentitySigningSecret);
-            } else if (config instanceof StdioConfig stdioConfig) {
-                transport = buildStdioTransport(stdioConfig, stdioEnv);
             } else {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
@@ -146,40 +134,6 @@ final class McpModernProtocolSupport {
         return builder.build();
     }
 
-    private static McpClientTransport buildStdioTransport(
-            StdioConfig stdioConfig, Map<String, String> stdioEnv) {
-        List<String> cmd = new ArrayList<>();
-        cmd.add(stdioConfig.command());
-        if (stdioConfig.args() != null) {
-            cmd.addAll(stdioConfig.args());
-        }
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.environment().clear();
-        pb.environment().putAll(stdioEnv);
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        String cwd = stdioConfig.cwd();
-        if (cwd != null && !cwd.isBlank()) {
-            pb.directory(new File(cwd));
-        }
-        Process process;
-        try {
-            process = pb.start();
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to start modern MCP stdio process", e);
-        }
-        try {
-            StdioMcpClientTransport transport = StdioMcpClientTransport.builder(
-                    process.getInputStream(), process.getOutputStream())
-                    .jsonMapper(MCP_JSON_MAPPER)
-                    .shutdownTimeout(CLOSE_TIMEOUT)
-                    .start();
-            return new ProcessBoundModernStdioTransport(transport, process);
-        } catch (RuntimeException e) {
-            destroyProcess(process);
-            throw e;
-        }
-    }
-
     static List<DiscoveredMcpTool> listTools(McpAsyncClient client, long deadlineNanos) {
         List<DiscoveredMcpTool> collector = new ArrayList<>();
         String cursor = null;
@@ -239,10 +193,6 @@ final class McpModernProtocolSupport {
     }
 
     static Mono<Void> ping(ModernBuiltClient built) {
-        if (built.transport() instanceof ProcessBoundModernStdioTransport stdio
-                && !stdio.isProcessAlive()) {
-            return Mono.error(new EOFException("Modern MCP stdio process exited"));
-        }
         return Mono.empty();
     }
 
@@ -459,22 +409,6 @@ final class McpModernProtocolSupport {
         }
     }
 
-    private static void destroyProcess(Process process) {
-        if (process == null) {
-            return;
-        }
-        process.destroy();
-        try {
-            if (!process.waitFor(CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly();
-                process.waitFor(CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            process.destroyForcibly();
-        }
-    }
-
     private static Duration remainingTimeout(long deadlineNanos, boolean discovery) {
         long remainingNanos = deadlineNanos - System.nanoTime();
         if (remainingNanos <= 0L) {
@@ -519,34 +453,5 @@ final class McpModernProtocolSupport {
     }
 
     record ModernBuiltClient(McpAsyncClient client, McpClientTransport transport) {
-    }
-
-    static final class ProcessBoundModernStdioTransport
-            implements McpClientTransport, AutoCloseable {
-        private final StdioMcpClientTransport delegate;
-        private final Process process;
-
-        ProcessBoundModernStdioTransport(StdioMcpClientTransport delegate, Process process) {
-            this.delegate = delegate;
-            this.process = process;
-        }
-
-        @Override
-        public Flux<JsonRpc.JSONRPCMessage> exchange(McpTransportRequest request) {
-            return delegate.exchange(request);
-        }
-
-        boolean isProcessAlive() {
-            return process.isAlive();
-        }
-
-        @Override
-        public void close() {
-            try {
-                delegate.close();
-            } finally {
-                destroyProcess(process);
-            }
-        }
     }
 }

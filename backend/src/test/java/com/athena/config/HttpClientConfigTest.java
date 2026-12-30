@@ -78,7 +78,7 @@ class HttpClientConfigTest {
         props.setCookieSecure(true);
         props.setPublicOrigin("https://athena.example");
         RedisProperties redis = TestProperties.redis().url("redis://localhost:6379").build();
-        McpProperties mcp = TestProperties.mcp().stdioBaseEnvNames("PATH").build();
+        McpProperties mcp = TestProperties.mcp().deadlineSeconds(45).build();
         SkillProperties skill = TestProperties.skill()
                 .pythonExecutable("/usr/bin/python3")
                 .tempRoot("/tmp")
@@ -88,7 +88,7 @@ class HttpClientConfigTest {
         assertThat(props.isCookieSecure()).isTrue();
         assertThat(props.getPublicOrigin()).isEqualTo("https://athena.example");
         assertThat(redis.url()).isEqualTo("redis://localhost:6379");
-        assertThat(mcp.stdioBaseEnvNames()).isEqualTo("PATH");
+        assertThat(mcp.deadlineSeconds()).isEqualTo(45);
         assertThat(skill.pythonExecutable()).isEqualTo("/usr/bin/python3");
         assertThat(skill.tempRoot()).isEqualTo("/tmp");
         assertThat(security.identityBoundParams()).containsKey("operator_no");

@@ -711,14 +711,12 @@ public final class TestProperties {
     public static final class McpBuilder {
         private String secretKey;
         private int secretKeyVersion;
-        private String stdioBaseEnvNames;
         private int deadlineSeconds;
         private int maxResponseBytes;
 
         private McpBuilder(McpProperties base) {
             this.secretKey = base.secretKey();
             this.secretKeyVersion = base.secretKeyVersion();
-            this.stdioBaseEnvNames = base.stdioBaseEnvNames();
             this.deadlineSeconds = base.deadlineSeconds();
             this.maxResponseBytes = base.maxResponseBytes();
         }
@@ -730,11 +728,6 @@ public final class TestProperties {
 
         public McpBuilder secretKeyVersion(int secretKeyVersion) {
             this.secretKeyVersion = secretKeyVersion;
-            return this;
-        }
-
-        public McpBuilder stdioBaseEnvNames(String stdioBaseEnvNames) {
-            this.stdioBaseEnvNames = stdioBaseEnvNames;
             return this;
         }
 
@@ -752,7 +745,6 @@ public final class TestProperties {
             return new McpProperties(
                     secretKey,
                     secretKeyVersion,
-                    stdioBaseEnvNames,
                     deadlineSeconds,
                     maxResponseBytes);
         }

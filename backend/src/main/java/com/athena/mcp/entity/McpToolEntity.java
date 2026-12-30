@@ -1,22 +1,20 @@
 package com.athena.mcp.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+
 import java.time.Instant;
 import java.util.Map;
 
-/**
- * MCP 工具持久化实体（对应 mcp_tools 表）。
- */
+/** MCP 工具持久化实体（对应 mcp_tools 表）。 */
 @TableName(value = "mcp_tools", autoResultMap = true)
 public class McpToolEntity {
 
-    @TableId
-    private String id;
+    @TableId private String id;
 
     private String serverId;
     private String remoteName;
@@ -31,6 +29,7 @@ public class McpToolEntity {
 
     private Boolean requiresApproval;
     private ToolSideEffectLevel sideEffectLevel;
+    private Boolean supportsIdempotencyKey;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String displayName;
@@ -113,6 +112,14 @@ public class McpToolEntity {
 
     public void setSideEffectLevel(ToolSideEffectLevel sideEffectLevel) {
         this.sideEffectLevel = sideEffectLevel;
+    }
+
+    public Boolean getSupportsIdempotencyKey() {
+        return supportsIdempotencyKey;
+    }
+
+    public void setSupportsIdempotencyKey(Boolean supportsIdempotencyKey) {
+        this.supportsIdempotencyKey = supportsIdempotencyKey;
     }
 
     public String getDisplayName() {

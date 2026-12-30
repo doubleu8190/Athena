@@ -141,8 +141,6 @@ class McpIdempotencyHeaderIntegrationTest {
                     .sslSocketFactory(sslSocketFactory, trustManager)
                     .build();
             McpTransportClient client = new McpTransportClient(
-                    Set.of(),
-                    Map.of(),
                     okHttpClient,
                     Duration.ofSeconds(15),
                     2 * 1024 * 1024,
@@ -209,7 +207,6 @@ class McpIdempotencyHeaderIntegrationTest {
                     "https://localhost:" + port + "/mcp");
             McpModernProtocolSupport.ModernBuiltClient built = McpModernProtocolSupport.buildClient(
                     cfg,
-                    Map.of(),
                     Map.of(),
                     Duration.ofSeconds(5),
                     1024 * 1024,

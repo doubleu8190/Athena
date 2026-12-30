@@ -28,8 +28,6 @@ import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
-import com.athena.mcp.model.McpModels.McpStdioConfigResponse;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.model.AuthContext;
@@ -545,9 +543,10 @@ public class McpService {
         if (secretCipher == null) {
             throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_secret_key_missing");
         }
-        SecretPurpose purpose = row.getTransport() == McpTransport.STREAMABLE_HTTP
-                ? SecretPurpose.HTTP_HEADERS
-                : SecretPurpose.STDIO_ENVIRONMENT;
+        if (row.getTransport() != McpTransport.STREAMABLE_HTTP) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        }
+        SecretPurpose purpose = SecretPurpose.HTTP_HEADERS;
         try {
             return secretCipher.open(
                     row.getId(),
@@ -635,11 +634,12 @@ public class McpService {
     private static McpServerResponse toServerResponse(
             McpServerEntity row, Set<String> secretNames, List<VisibilityGrant> grants) {
         McpServerConfig config = row.requireConfig();
-        Object configDto = switch (config) {
-            case StreamableHttpConfig http -> new McpHttpConfigResponse(http.url());
-            case StdioConfig stdio -> new McpStdioConfigResponse(
-                    stdio.command(), stdio.args(), stdio.cwd());
-        };
+        Object configDto;
+        if (config instanceof StreamableHttpConfig http) {
+            configDto = new McpHttpConfigResponse(http.url());
+        } else {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        }
 
         List<McpSecretMetadataResponse> secretMetadata = secretNames == null || secretNames.isEmpty()
                 ? List.of()

@@ -2,7 +2,6 @@ import { formatDateTime } from "../../shared/lib/format";
 import type {
   McpHttpConfig,
   McpServer,
-  McpStdioConfig,
   ModelProfile,
 } from "./model";
 
@@ -56,18 +55,11 @@ export function formatTokenCount(value: number | null): string {
 }
 
 export function mcpConfigSummary(server: McpServer): string {
-  if (server.transport === "streamable_http") {
-    return (server.config as McpHttpConfig).url;
-  }
-  const config = server.config as McpStdioConfig;
-  const commandLine = [config.command, ...config.args].join(" ");
-  return config.cwd
-    ? `${commandLine} · cwd=${config.cwd}`
-    : commandLine;
+  return (server.config as McpHttpConfig).url;
 }
 
-export function mcpTransportLabel(server: McpServer): string {
-  return server.transport === "streamable_http" ? "HTTPS" : "STDIO";
+export function mcpTransportLabel(_server: McpServer): string {
+  return "HTTPS";
 }
 
 export function discoveredAtLabel(server: McpServer): string {

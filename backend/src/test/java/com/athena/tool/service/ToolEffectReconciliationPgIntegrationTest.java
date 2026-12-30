@@ -1,6 +1,7 @@
 package com.athena.tool.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -24,6 +25,7 @@ import com.athena.tool.model.ToolEffectModels.ToolEffectReconciliationListRespon
 import com.athena.tool.model.ToolEffectModels.ToolEffectReconciliationResolveRequest;
 import com.athena.tool.pipeline.CircuitBreakerState;
 import com.athena.tool.pipeline.ToolEffectLedgerEntity;
+import com.athena.tool.pipeline.ToolEffectLedgerMapper.ExecutionResultUpdate;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
 import com.athena.tool.pipeline.ToolEffectReconciliationAction;
 import com.athena.tool.pipeline.ToolEffectReconciliationStatus;
@@ -36,13 +38,20 @@ import com.athena.web.DomainException;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 class ToolEffectReconciliationPgIntegrationTest {
 
     private static ToolInvocation invocation(NodeContext nodeCtx, Map<String, Object> arguments) {
+        return invocation(nodeCtx, arguments, false);
+    }
+
+    private static ToolInvocation invocation(
+            NodeContext nodeCtx, Map<String, Object> arguments, boolean supportsIdempotencyKey) {
         return new ToolInvocation(
                 "pay_tool",
                 "pay_tool",
@@ -66,7 +75,9 @@ class ToolEffectReconciliationPgIntegrationTest {
                 null,
                 nodeCtx,
                 0,
-                CircuitBreakerState.empty());
+                CircuitBreakerState.empty(),
+                supportsIdempotencyKey,
+                null);
     }
 
     private static ToolEffectLedgerSupport ledger(GraphPostgresTestSupport.GraphTestContext ctx) {
@@ -648,36 +659,32 @@ class ToolEffectReconciliationPgIntegrationTest {
                     assertEquals("retried-ok", retried.result().outputText());
                     assertEquals(1, executions.get());
                 });
+    }
 
+    @Test
+    void highRiskIdempotentToolAutoReplaysInFlightWithSameKey() throws Exception {
         GraphPostgresTestSupport.withIsolatedSchema(
-                "ter_legacy_key",
+                "ter_idem_replay",
                 ctx -> {
-                    GraphRunEntity run = seedRun(ctx, "legacy");
-                    String legacyKey =
-                            com.athena.common.Hashes.sha256Hex(
-                                    (run.getThreadId() + "||ckpt_legacy|task_1|0")
-                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    GraphRunEntity run = seedRun(ctx, "idem_replay");
+                    ToolEffectLedgerEntity entry = startInFlight(ctx, run);
                     ctx.jdbc()
                             .update(
-                                    "INSERT INTO tool_effect_ledger (idempotency_key, thread_id,"
-                                        + " run_id, checkpoint_ns, tool_id, status, created_at,"
-                                        + " updated_at) VALUES (?, ?, ?, '', 'pay_tool',"
-                                        + " 'COMMITTED', NOW(), NOW())",
-                                    legacyKey,
-                                    run.getThreadId(),
-                                    run.getId());
+                                    "UPDATE tool_effect_ledger SET execution_epoch = 1"
+                                            + " WHERE idempotency_key = ?",
+                                    entry.getIdempotencyKey());
                     NodeContext nodeCtx =
                             NodeContexts.minimal(
                                     run.getThreadId(),
                                     run.getId(),
                                     "",
-                                    "ckpt_legacy",
+                                    "ckpt_1",
                                     "task_1",
                                     0,
                                     Map.of(),
                                     () -> false);
-                    AtomicInteger executions = new AtomicInteger();
-                    ToolExecutionOutcome.Completed replayed =
+                    AtomicReference<String> receivedKey = new AtomicReference<>();
+                    ToolExecutionOutcome.Completed completed =
                             assertInstanceOf(
                                     ToolExecutionOutcome.Completed.class,
                                     ledger(ctx)
@@ -688,15 +695,288 @@ class ToolEffectReconciliationPgIntegrationTest {
                                                                     "amount",
                                                                     100,
                                                                     "currency",
-                                                                    "CNY")),
-                                                    ignored -> {
-                                                        executions.incrementAndGet();
+                                                                    "CNY"),
+                                                            true),
+                                                    inv -> {
+                                                        receivedKey.set(inv.idempotencyKey());
                                                         return ToolInvocationResult.ok(
-                                                                "should-not-run", Map.of());
+                                                                "{\"order_id\":\"ord_123\"}",
+                                                                Map.of("order_id", "ord_123"));
                                                     }));
+                    assertEquals(entry.getIdempotencyKey(), receivedKey.get());
+                    assertEquals("{\"order_id\":\"ord_123\"}", completed.result().outputText());
+                    ToolEffectLedgerEntity updated =
+                            ctx.toolEffectLedgerMapper().selectById(entry.getIdempotencyKey());
+                    assertEquals(ToolEffectStatus.COMMITTED, updated.getStatus());
+                    assertEquals(0L, updated.getExecutionEpoch());
+                });
+    }
+
+    @Test
+    void highRiskNonIdempotentToolStillInterruptsWhenInFlight() throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "ter_non_idem_int",
+                ctx -> {
+                    GraphRunEntity run = seedRun(ctx, "non_idem_int");
+                    startInFlight(ctx, run);
+                    NodeContext nodeCtx =
+                            NodeContexts.minimal(
+                                    run.getThreadId(),
+                                    run.getId(),
+                                    "",
+                                    "ckpt_1",
+                                    "task_1",
+                                    0,
+                                    Map.of(),
+                                    () -> false);
+                    ToolExecutionOutcome.Interrupted interrupted =
+                            assertInstanceOf(
+                                    ToolExecutionOutcome.Interrupted.class,
+                                    ledger(ctx)
+                                            .executeWithLedger(
+                                                    invocation(
+                                                            nodeCtx,
+                                                            Map.of(
+                                                                    "amount",
+                                                                    100,
+                                                                    "currency",
+                                                                    "CNY"),
+                                                            false),
+                                                    ignored ->
+                                                            ToolInvocationResult.ok(
+                                                                    "should-not-run", Map.of())));
+                    assertEquals(
+                            InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM,
+                            interrupted.interruptSpec().type());
+                });
+    }
+
+    @Test
+    void markExecutionResultRejectsStaleExecutionEpoch() throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "ter_mark_epoch",
+                ctx -> {
+                    GraphRunEntity run = seedRun(ctx, "mark_epoch");
+                    ToolEffectLedgerEntity entry = startInFlight(ctx, run);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE tool_effect_ledger SET execution_epoch = 2"
+                                            + " WHERE idempotency_key = ?",
+                                    entry.getIdempotencyKey());
+                    Instant now = Instant.now();
+                    int staleUpdated =
+                            ctx.toolEffectLedgerMapper()
+                                    .markExecutionResult(
+                                            new ExecutionResultUpdate(
+                                                    entry.getIdempotencyKey(),
+                                                    1L,
+                                                    ToolEffectStatus.COMMITTED.value(),
+                                                    null,
+                                                    now));
+                    assertEquals(0, staleUpdated);
+                    ToolEffectLedgerEntity stillInFlight =
+                            ctx.toolEffectLedgerMapper().selectById(entry.getIdempotencyKey());
+                    assertEquals(ToolEffectStatus.IN_FLIGHT, stillInFlight.getStatus());
+
+                    int currentUpdated =
+                            ctx.toolEffectLedgerMapper()
+                                    .markExecutionResult(
+                                            new ExecutionResultUpdate(
+                                                    entry.getIdempotencyKey(),
+                                                    2L,
+                                                    ToolEffectStatus.COMMITTED.value(),
+                                                    null,
+                                                    now));
+                    assertEquals(1, currentUpdated);
+                    ToolEffectLedgerEntity committed =
+                            ctx.toolEffectLedgerMapper().selectById(entry.getIdempotencyKey());
+                    assertEquals(ToolEffectStatus.COMMITTED, committed.getStatus());
+                });
+    }
+
+    @Test
+    void autoReplayFallsBackToReplayCommittedOnConcurrentCommit() throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "ter_replay_race",
+                ctx -> {
+                    GraphRunEntity run = seedRun(ctx, "replay_race");
+                    ToolEffectLedgerEntity entry = startInFlight(ctx, run);
+                    String artifactId =
+                            ctx.artifactStore()
+                                    .storeText(run.getThreadId(), "committed-by-old", "text/plain", 64)
+                                    .artifactId();
+                    NodeContext nodeCtx =
+                            NodeContexts.minimal(
+                                    run.getThreadId(),
+                                    run.getId(),
+                                    "",
+                                    "ckpt_1",
+                                    "task_1",
+                                    0,
+                                    Map.of(),
+                                    () -> false);
+                    ToolEffectLedgerSupport realLedger =
+                            new ToolEffectLedgerSupport(
+                                    ctx.toolEffectLedgerMapper(), ctx.artifactStore());
+                    AtomicInteger executions = new AtomicInteger();
+
+                    // 使用真实 PostgreSQL 行锁制造并发竞态：锁持有事务提交 COMMITTED 后，
+                    // 阻塞在 restartInFlight 上的重放线程应返回 0 行并回退 replayCommitted。
+                    try (java.sql.Connection lockConn = ctx.jdbc().getDataSource().getConnection()) {
+                        lockConn.setAutoCommit(false);
+                        try (java.sql.PreparedStatement lockStmt =
+                                lockConn.prepareStatement(
+                                        "SELECT idempotency_key FROM tool_effect_ledger"
+                                                + " WHERE idempotency_key = ? FOR UPDATE")) {
+                            lockStmt.setString(1, entry.getIdempotencyKey());
+                            try (java.sql.ResultSet rs = lockStmt.executeQuery()) {
+                                assertTrue(rs.next());
+                            }
+                        }
+
+                        java.util.concurrent.CompletableFuture<ToolExecutionOutcome> replayFuture =
+                                java.util.concurrent.CompletableFuture.supplyAsync(
+                                        () ->
+                                                realLedger.executeWithLedger(
+                                                        invocation(
+                                                                nodeCtx,
+                                                                Map.of(
+                                                                        "amount",
+                                                                        100,
+                                                                        "currency",
+                                                                        "CNY"),
+                                                                true),
+                                                        ignored -> {
+                                                            executions.incrementAndGet();
+                                                            return ToolInvocationResult.ok(
+                                                                    "should-not-run", Map.of());
+                                                        }));
+
+                        long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                        while (System.nanoTime() < waitDeadline) {
+                            Integer waiting =
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT COUNT(*) FROM pg_stat_activity"
+                                                            + " WHERE wait_event_type = 'Lock'"
+                                                            + " AND query ILIKE '%UPDATE tool_effect_ledger%'",
+                                                    Integer.class);
+                            if (waiting != null && waiting > 0) {
+                                break;
+                            }
+                            Thread.sleep(20L);
+                        }
+
+                        try (java.sql.PreparedStatement commitStmt =
+                                lockConn.prepareStatement(
+                                        "UPDATE tool_effect_ledger"
+                                                + " SET status = 'COMMITTED', result_ref = ?"
+                                                + " WHERE idempotency_key = ?")) {
+                            commitStmt.setString(1, artifactId);
+                            commitStmt.setString(2, entry.getIdempotencyKey());
+                            assertEquals(1, commitStmt.executeUpdate());
+                        }
+                        lockConn.commit();
+
+                        ToolExecutionOutcome.Completed replayed =
+                                assertInstanceOf(
+                                        ToolExecutionOutcome.Completed.class,
+                                        replayFuture.get(10, java.util.concurrent.TimeUnit.SECONDS));
+                        assertEquals(0, executions.get());
+                        assertEquals("committed-by-old", replayed.result().outputText());
+                        assertEquals(true, replayed.result().outcome().get("replayed_from_ledger"));
+                    }
+                });
+    }
+
+    @Test
+    void unknownStatusWithSupportsIdempotencyKeyStillInterruptsForConfirmation() throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "ter_unknown_idem",
+                ctx -> {
+                    GraphRunEntity run = seedRun(ctx, "unknown_idem");
+                    ToolEffectLedgerEntity entry = startInFlight(ctx, run);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE tool_effect_ledger SET status = 'UNKNOWN'"
+                                            + " WHERE idempotency_key = ?",
+                                    entry.getIdempotencyKey());
+                    NodeContext nodeCtx =
+                            NodeContexts.minimal(
+                                    run.getThreadId(),
+                                    run.getId(),
+                                    "",
+                                    "ckpt_1",
+                                    "task_1",
+                                    0,
+                                    Map.of(),
+                                    () -> false);
+                    ToolEffectLedgerSupport realLedger =
+                            new ToolEffectLedgerSupport(
+                                    ctx.toolEffectLedgerMapper(), ctx.artifactStore());
+                    AtomicInteger executions = new AtomicInteger();
+                    ToolExecutionOutcome.Interrupted interrupted =
+                            assertInstanceOf(
+                                    ToolExecutionOutcome.Interrupted.class,
+                                    realLedger.executeWithLedger(
+                                            invocation(
+                                                    nodeCtx,
+                                                    Map.of("amount", 100, "currency", "CNY"),
+                                                    true),
+                                            ignored -> {
+                                                executions.incrementAndGet();
+                                                return ToolInvocationResult.ok(
+                                                        "should-not-run", Map.of());
+                                            }));
                     assertEquals(0, executions.get());
-                    assertEquals(true, replayed.result().outcome().get("replayed_from_ledger"));
-                    assertEquals(legacyKey, replayed.result().outcome().get("idempotency_key"));
+                    assertEquals(
+                            InterruptType.UNKNOWN_SIDE_EFFECT_CONFIRM,
+                            interrupted.interruptSpec().type());
+                });
+    }
+
+    @Test
+    void executeAndRecordReturnsConflictWhenExecutionEpochAdvancedDuringExecution()
+            throws Exception {
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "ter_stale_writeback",
+                ctx -> {
+                    GraphRunEntity run = seedRun(ctx, "stale_writeback");
+                    NodeContext nodeCtx =
+                            NodeContexts.minimal(
+                                    run.getThreadId(),
+                                    run.getId(),
+                                    "",
+                                    "ckpt_1",
+                                    "task_1",
+                                    0,
+                                    Map.of(),
+                                    () -> false);
+                    ToolEffectLedgerSupport realLedger =
+                            new ToolEffectLedgerSupport(
+                                    ctx.toolEffectLedgerMapper(), ctx.artifactStore());
+                    ToolExecutionOutcome.Completed outcome =
+                            assertInstanceOf(
+                                    ToolExecutionOutcome.Completed.class,
+                                    realLedger.executeWithLedger(
+                                            invocation(
+                                                    nodeCtx,
+                                                    Map.of("amount", 100, "currency", "CNY"),
+                                                    true),
+                                            inv -> {
+                                                ctx.jdbc()
+                                                        .update(
+                                                                "UPDATE tool_effect_ledger"
+                                                                        + " SET execution_epoch = execution_epoch + 1"
+                                                                        + " WHERE idempotency_key = ?",
+                                                                inv.idempotencyKey());
+                                                return ToolInvocationResult.ok(
+                                                        "stale-worker-output", Map.of());
+                                            }));
+                    assertFalse(outcome.result().success());
+                    assertEquals(
+                            "tool_effect_ledger_state_conflict",
+                            outcome.result().errorCode());
                 });
     }
 

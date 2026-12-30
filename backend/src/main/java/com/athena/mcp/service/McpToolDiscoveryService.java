@@ -1,8 +1,8 @@
 package com.athena.mcp.service;
 
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpToolEntity;
-import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
@@ -11,6 +11,11 @@ import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerToolResponse;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,9 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
 
 @Service
 public class McpToolDiscoveryService {
@@ -35,16 +37,13 @@ public class McpToolDiscoveryService {
             String description,
             Map<String, Object> inputSchema,
             Map<String, Object> outputSchema,
-            ToolSideEffectLevel sideEffectLevel) {
-    }
+            ToolSideEffectLevel sideEffectLevel) {}
 
     private final McpToolMapper toolMapper;
     private final McpTransportClient transportClient;
 
     @Autowired
-    public McpToolDiscoveryService(
-            McpToolMapper toolMapper,
-            McpTransportClient transportClient) {
+    public McpToolDiscoveryService(McpToolMapper toolMapper, McpTransportClient transportClient) {
         this.toolMapper = toolMapper;
         this.transportClient = transportClient;
     }
@@ -72,14 +71,15 @@ public class McpToolDiscoveryService {
             }
             String uuidHex = toolId.substring("tool_".length());
             String functionName = McpModels.FUNCTION_NAME_PREFIX + uuidHex;
-            prepared.add(new PreparedTool(
-                    toolId,
-                    functionName,
-                    tool.remoteName(),
-                    tool.description(),
-                    tool.inputSchema(),
-                    tool.outputSchema(),
-                    McpModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
+            prepared.add(
+                    new PreparedTool(
+                            toolId,
+                            functionName,
+                            tool.remoteName(),
+                            tool.description(),
+                            tool.inputSchema(),
+                            tool.outputSchema(),
+                            McpModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
         }
         return prepared;
     }
@@ -96,10 +96,12 @@ public class McpToolDiscoveryService {
     }
 
     @SuppressWarnings("null")
-    public void alignServerToolsInTx(String serverId, List<PreparedTool> desiredTools, Instant now) {
-        List<McpToolEntity> existingRows = toolMapper.selectList(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .eq(McpToolEntity::getServerId, serverId));
+    public void alignServerToolsInTx(
+            String serverId, List<PreparedTool> desiredTools, Instant now) {
+        List<McpToolEntity> existingRows =
+                toolMapper.selectList(
+                        new LambdaQueryWrapper<McpToolEntity>()
+                                .eq(McpToolEntity::getServerId, serverId));
         Map<String, McpToolEntity> existingByRemote = new HashMap<>(existingRows.size());
         Set<String> desiredRemoteNames = new HashSet<>(desiredTools.size());
         for (PreparedTool pt : desiredTools) {
@@ -147,20 +149,23 @@ public class McpToolDiscoveryService {
     @SuppressWarnings("null")
     public McpServerToolListResponse listServerTools(String serverId, int page, int pageSize) {
         long offset = (long) (page - 1) * pageSize;
-        Long total = toolMapper.selectCount(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .eq(McpToolEntity::getServerId, serverId));
+        Long total =
+                toolMapper.selectCount(
+                        new LambdaQueryWrapper<McpToolEntity>()
+                                .eq(McpToolEntity::getServerId, serverId));
         long totalCount = total != null ? total : 0L;
         if (totalCount == 0L || offset >= totalCount) {
             return new McpServerToolListResponse(List.of(), totalCount, page, pageSize);
         }
-        List<McpToolEntity> rows = toolMapper.selectList(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .eq(McpToolEntity::getServerId, serverId)
-                        .orderByAsc(McpToolEntity::getCreatedAt)
-                        .orderByAsc(McpToolEntity::getId)
-                        .last("LIMIT " + pageSize + " OFFSET " + offset));
-        List<McpServerToolResponse> items = rows.stream().map(McpModels::toServerToolResponse).toList();
+        List<McpToolEntity> rows =
+                toolMapper.selectList(
+                        new LambdaQueryWrapper<McpToolEntity>()
+                                .eq(McpToolEntity::getServerId, serverId)
+                                .orderByAsc(McpToolEntity::getCreatedAt)
+                                .orderByAsc(McpToolEntity::getId)
+                                .last("LIMIT " + pageSize + " OFFSET " + offset));
+        List<McpServerToolResponse> items =
+                rows.stream().map(McpModels::toServerToolResponse).toList();
         return new McpServerToolListResponse(items, totalCount, page, pageSize);
     }
 
@@ -171,7 +176,8 @@ public class McpToolDiscoveryService {
         }
     }
 
-    private static McpToolEntity newToolEntity(String serverId, PreparedTool tool, Instant createdAt) {
+    private static McpToolEntity newToolEntity(
+            String serverId, PreparedTool tool, Instant createdAt) {
         McpToolEntity entity = new McpToolEntity();
         entity.setId(tool.toolId());
         entity.setServerId(serverId);
@@ -182,6 +188,7 @@ public class McpToolDiscoveryService {
         entity.setOutputSchema(tool.outputSchema());
         entity.setRequiresApproval(false);
         entity.setSideEffectLevel(McpModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
+        entity.setSupportsIdempotencyKey(false);
         entity.setDisplayName(null);
         entity.setApprovalSummaryTemplate(null);
         entity.setCreatedAt(createdAt);

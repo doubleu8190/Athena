@@ -15,7 +15,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.LongSupplier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -44,9 +43,6 @@ public class McpTransportClient {
             McpSessionPoolProperties poolProperties,
             SecurityProperties securityProperties) {
         this(
-                DefaultMcpClientConnector.parseAllowedEnvNames(
-                        mcpProperties != null ? mcpProperties.stdioBaseEnvNames() : null),
-                System.getenv(),
                 okHttpClient,
                 resolveDeadline(mcpProperties),
                 resolveMaxResponseBytes(mcpProperties),
@@ -57,8 +53,6 @@ public class McpTransportClient {
     }
 
     McpTransportClient(
-            Set<String> allowedStdioBaseEnvNames,
-            Map<String, String> hostEnvironment,
             OkHttpClient okHttpClient,
             Duration deadline,
             int maxResponseBytes,
@@ -77,8 +71,6 @@ public class McpTransportClient {
                         ? globalIdentitySigningSecret.trim()
                         : null;
         this.connector = new DefaultMcpClientConnector(
-                allowedStdioBaseEnvNames,
-                hostEnvironment,
                 resolvedSslContext,
                 resolvedSecret,
                 maxResponseBytes);
@@ -91,10 +83,6 @@ public class McpTransportClient {
 
     public int getMaxResponseBytes() {
         return connector.getMaxResponseBytes();
-    }
-
-    public Set<String> getAllowedStdioBaseEnvNames() {
-        return connector.getAllowedStdioBaseEnvNames();
     }
 
     public List<DiscoveredMcpTool> discover(
@@ -152,10 +140,6 @@ public class McpTransportClient {
     @PreDestroy
     public void close() {
         sessionPool.close();
-    }
-
-    Map<String, String> buildStdioEnvironment(Map<String, String> serverCredentials) {
-        return connector.buildStdioEnvironment(serverCredentials);
     }
 
     int sessionCount() {

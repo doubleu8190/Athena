@@ -29,7 +29,6 @@ export type McpTransport = McpServer["transport"];
 export type McpVisibilityScope = McpServer["visibility_scope"];
 export type McpSecretMetadata = ApiSchemas["McpSecretMetadataResponse"];
 export type McpHttpConfig = ApiSchemas["McpHttpConfigResponse"];
-export type McpStdioConfig = ApiSchemas["McpStdioConfigResponse"];
 export type McpServerListResponse = ApiSchemas["McpServerListResponse"];
 export type AdminTool = ApiSchemas["AdminToolResponse"];
 export type AdminToolListResponse = ApiSchemas["AdminToolListResponse"];
@@ -45,16 +44,12 @@ export interface AdminToolsQuery extends AdminPageQuery {
   serverId?: string;
 }
 
-// 判别联合写入类型：基于 UpdateRequest 去除乐观锁版本，确保 secrets 必填以同时满足注册与全量更新契约。
+// 写入类型：基于 UpdateRequest 去除乐观锁版本，确保 secrets 必填以同时满足注册与全量更新契约。
 export type McpHttpWriteInput = Omit<
   ApiSchemas["HttpServerUpdateRequest"],
   "expected_config_version"
 >;
-export type McpStdioWriteInput = Omit<
-  ApiSchemas["StdioServerUpdateRequest"],
-  "expected_config_version"
->;
-export type McpServerWriteInput = McpHttpWriteInput | McpStdioWriteInput;
+export type McpServerWriteInput = McpHttpWriteInput;
 
 export interface McpServerUpdateInput {
   expected_config_version: number;
@@ -92,9 +87,6 @@ export interface McpServerFormValues {
   name: string;
   transport: McpTransport;
   url: string;
-  command: string;
-  argsText: string;
-  cwd: string;
   secrets: McpSecretRow[];
   visibility_scope: McpVisibilityScope;
   owner_department_id: string;
@@ -106,13 +98,9 @@ export type McpServerField =
   | "name"
   | "transport"
   | "url"
-  | "command"
-  | "argsText"
-  | "cwd"
   | "secrets"
   | "owner_department_id";
 
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HTTP_SECRET_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const RESERVED_HTTP_SECRET_NAMES = new Set([
   "host",
@@ -130,7 +118,7 @@ const RESERVED_HTTP_SECRET_NAMES = new Set([
 
 function validateSecretName(
   name: string,
-  transport: McpTransport,
+  _transport: McpTransport,
 ): string | null {
   if (!name) {
     return "Secret 名称不能为空。";
@@ -138,24 +126,19 @@ function validateSecretName(
   if (name.includes("\x00")) {
     return "Secret 名称不能包含 NUL 字符。";
   }
-  if (transport === "streamable_http") {
-    const normalized = name.toLowerCase();
-    if (
-      !HTTP_SECRET_NAME_PATTERN.test(name) ||
-      RESERVED_HTTP_SECRET_NAMES.has(normalized) ||
-      normalized.startsWith("mcp-param-")
-    ) {
-      return "HTTP Secret 名称必须是合法 header token，且不能使用协议保留名。";
-    }
-    return null;
+  const normalized = name.toLowerCase();
+  if (
+    !HTTP_SECRET_NAME_PATTERN.test(name) ||
+    RESERVED_HTTP_SECRET_NAMES.has(normalized) ||
+    normalized.startsWith("mcp-param-")
+  ) {
+    return "HTTP Secret 名称必须是合法 header token，且不能使用协议保留名。";
   }
-  return ENV_NAME_PATTERN.test(name)
-    ? null
-    : "stdio Secret 名称必须是合法 POSIX 环境变量名。";
+  return null;
 }
 
-function secretDedupeKey(name: string, transport: McpTransport): string {
-  return transport === "streamable_http" ? name.toLowerCase() : name;
+function secretDedupeKey(name: string, _transport: McpTransport): string {
+  return name.toLowerCase();
 }
 
 function validateBasicMcpFields(
@@ -164,9 +147,6 @@ function validateBasicMcpFields(
 ): {
   name: string;
   trimmedUrl: string;
-  command: string;
-  cwd: string;
-  args: string[];
   trimmedOwnerDeptId: string;
 } {
   const name = values.name.trim();
@@ -190,63 +170,38 @@ function validateBasicMcpFields(
   }
 
   const trimmedUrl = values.url.trim();
-  const command = values.command.trim();
-  const cwd = values.cwd.trim();
-  const args = values.argsText
-    .split("\n")
-    .map((line) => line.replace(/\r$/, ""))
-    .filter((line) => line.length > 0);
-
-  if (values.transport === "streamable_http") {
-    const urlError = validateHttpsUrl(values.url);
-    if (urlError) {
-      errors.url = urlError;
-    }
-  } else {
-    if (!command.startsWith("/") || command.includes("\x00")) {
-      errors.command = "stdio command 必须是绝对路径，且不能包含 NUL。";
-    }
-    if (cwd && (!cwd.startsWith("/") || cwd.includes("\x00"))) {
-      errors.cwd = "工作目录必须是绝对路径，且不能包含 NUL。";
-    }
-    if (args.some((argument) => argument.includes("\x00"))) {
-      errors.argsText = "参数不能包含 NUL 字符。";
-    }
+  const urlError = validateHttpsUrl(values.url);
+  if (urlError) {
+    errors.url = urlError;
   }
 
   return {
     name,
     trimmedUrl,
-    command,
-    cwd,
-    args,
     trimmedOwnerDeptId,
   };
 }
 
 function validateSecretValueCharacters(
   value: string,
-  transport: McpTransport,
+  _transport: McpTransport,
 ): boolean {
   if (value.includes("\x00")) {
     return false;
   }
-  if (
-    transport === "streamable_http" &&
-    (value.includes("\r") || value.includes("\n"))
-  ) {
+  if (value.includes("\r") || value.includes("\n")) {
     return false;
   }
   return true;
 }
 
-/** 校验 MCP Server 表单与秘密列表，按传输方式生成创建/全量替换写入载荷。 */
+/** 校验 MCP Server 表单与秘密列表，生成 Streamable HTTP 注册/全量替换写入载荷。 */
 export function validateMcpServerForm(values: McpServerFormValues): {
   errors: FieldErrors<McpServerField>;
   input: McpServerWriteInput | null;
 } {
   const errors: FieldErrors<McpServerField> = {};
-  const { name, trimmedUrl, command, cwd, args, trimmedOwnerDeptId } =
+  const { name, trimmedUrl, trimmedOwnerDeptId } =
     validateBasicMcpFields(values, errors);
 
   const secrets: Record<string, string> = {};
@@ -317,27 +272,12 @@ export function validateMcpServerForm(values: McpServerFormValues): {
             visibility_grants: [] as VisibilityGrantInput[],
           };
 
-  if (values.transport === "streamable_http") {
-    return {
-      errors,
-      input: {
-        name,
-        transport: "streamable_http",
-        url: trimmedUrl,
-        secrets,
-        ...visibilityPayload,
-      },
-    };
-  }
-
   return {
     errors,
     input: {
       name,
-      transport: "stdio",
-      command,
-      args,
-      cwd: cwd || null,
+      transport: "streamable_http",
+      url: trimmedUrl,
       secrets,
       ...visibilityPayload,
     },
@@ -355,7 +295,7 @@ export function validateMcpServerPatchForm(
   hasChanges: boolean;
 } {
   const errors: FieldErrors<McpServerField> = {};
-  const { name, trimmedUrl, command, cwd, args, trimmedOwnerDeptId } =
+  const { name, trimmedUrl, trimmedOwnerDeptId } =
     validateBasicMcpFields(values, errors);
 
   const secretsUpsert: Record<string, string> = {};
@@ -450,24 +390,6 @@ export function validateMcpServerPatchForm(
       patch.config = { url: trimmedUrl };
       hasChanges = true;
     }
-  } else if (server.transport === "stdio" && "command" in server.config) {
-    const stdioConfig = server.config;
-    const currentCwd = stdioConfig.cwd ?? "";
-    const argsChanged =
-      args.length !== stdioConfig.args.length ||
-      args.some((arg, idx) => arg !== stdioConfig.args[idx]);
-    if (
-      command !== stdioConfig.command ||
-      cwd !== currentCwd ||
-      argsChanged
-    ) {
-      patch.config = {
-        command,
-        args,
-        cwd: cwd || null,
-      };
-      hasChanges = true;
-    }
   }
 
   if (Object.keys(secretsUpsert).length > 0) {
@@ -543,9 +465,6 @@ export function mcpServerForm(server?: McpServer): McpServerFormValues {
       name: "",
       transport: "streamable_http",
       url: "",
-      command: "",
-      argsText: "",
-      cwd: "",
       secrets: [],
       visibility_scope: "company",
       owner_department_id: "",
@@ -553,13 +472,8 @@ export function mcpServerForm(server?: McpServer): McpServerFormValues {
       rediscover: false,
     };
   }
-  // 按传输方式与结构键收窄联合配置，避免不安全类型断言。
   const httpConfig =
     server.transport === "streamable_http" && "url" in server.config
-      ? server.config
-      : null;
-  const stdioConfig =
-    server.transport === "stdio" && "command" in server.config
       ? server.config
       : null;
   const ownerDeptId = server.owner_department_id ?? "";
@@ -567,9 +481,6 @@ export function mcpServerForm(server?: McpServer): McpServerFormValues {
     name: server.name,
     transport: server.transport,
     url: httpConfig?.url ?? "",
-    command: stdioConfig?.command ?? "",
-    argsText: stdioConfig?.args.join("\n") ?? "",
-    cwd: stdioConfig?.cwd ?? "",
     secrets: server.secrets.map((secret, index) => ({
       id: `existing-${index}-${secret.name}`,
       name: secret.name,

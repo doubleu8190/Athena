@@ -37,16 +37,14 @@ describe("管理 MCP 页", () => {
   it("展示真实分页、配置、秘密状态和发现时间，并提供启停、重发现与删除入口", async () => {
     const second = makeMcpServer({
       config: {
-        args: ["--stdio"],
-        command: "/usr/local/bin/mcp",
-        cwd: "/srv/mcp",
+        url: "https://mcp-2.example/mcp",
       },
       config_version: 2,
       id: "mcp-2",
       name: "本地工具桥",
       secrets: [],
       tools_discovered_at: null,
-      transport: "stdio",
+      transport: "streamable_http",
     });
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -113,9 +111,9 @@ describe("管理 MCP 页", () => {
     expect(
       await screen.findByText("本地工具桥"),
     ).toBeInTheDocument();
-    expect(screen.getByText("STDIO")).toBeInTheDocument();
+    expect(screen.getByText("HTTPS")).toBeInTheDocument();
     expect(
-      screen.getByText("/usr/local/bin/mcp --stdio · cwd=/srv/mcp"),
+      screen.getByText("https://mcp-2.example/mcp"),
     ).toBeInTheDocument();
     expect(screen.getByText("无已保存 Secret")).toBeInTheDocument();
     expect(
@@ -281,10 +279,8 @@ describe("管理 MCP 页", () => {
     expect(within(dialog).getByLabelText("Server 名称")).toBeDisabled();
     expect(within(dialog).getByLabelText(/^HTTPS MCP URL/)).toBeDisabled();
     expect(
-      within(dialog).getByRole("radio", {
-        name: "Streamable HTTP",
-      }),
-    ).toBeDisabled();
+      within(dialog).getByText("Streamable HTTP（HTTPS）"),
+    ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("button", { name: "关闭弹窗" }),
     ).toBeDisabled();
@@ -598,134 +594,6 @@ describe("管理 MCP 页", () => {
     expect(
       within(dialog).getByLabelText("Secret 值（已加密保存，留空保留原值）"),
     ).toHaveValue("");
-  });
-
-  it("切换 STDIO 后校验绝对 command/cwd 并提交逐行参数", async () => {
-    let posted: unknown = null;
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = requestUrl(input);
-        if (url.pathname.endsWith("/auth/me")) {
-          return jsonResponse(TEST_ADMIN);
-        }
-        if (
-          url.pathname === "/api/v1/admin/mcp/servers" &&
-          (!init?.method || init.method === "GET")
-        ) {
-          return jsonResponse(listResponse([], 1, 10, 0));
-        }
-        if (
-          url.pathname === "/api/v1/admin/mcp/servers" &&
-          init?.method === "POST"
-        ) {
-          posted = JSON.parse(String(init.body));
-          return jsonResponse(
-            makeMcpServer({
-              config: {
-                args: ["--stdio", "--trace"],
-                command: "/usr/local/bin/mcp",
-                cwd: "/srv/mcp",
-              },
-              id: "mcp-stdio",
-              name: "本地工具桥",
-              secrets: [],
-              transport: "stdio",
-            }),
-            201,
-          );
-        }
-        throw new Error(
-          `Unexpected request: ${init?.method ?? "GET"} ${url}`,
-        );
-      },
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const user = userEvent.setup();
-
-    renderApp("/admin/mcp");
-
-    await screen.findByRole("heading", {
-      name: "还没有 MCP Server",
-    });
-    await user.click(
-      screen.getByRole("button", { name: "新建 MCP Server" }),
-    );
-    const dialog = screen.getByRole("dialog", {
-      name: "新建 MCP Server",
-    });
-    await user.type(
-      within(dialog).getByLabelText("Server 名称"),
-      "本地工具桥",
-    );
-    await user.click(
-      within(dialog).getByRole("radio", { name: "STDIO" }),
-    );
-    expect(
-      within(dialog).queryByLabelText("HTTPS MCP URL"),
-    ).not.toBeInTheDocument();
-    await user.type(
-      within(dialog).getByLabelText("绝对命令路径"),
-      "bin/mcp",
-    );
-    await user.type(
-      within(dialog).getByLabelText(
-        "工作目录（可选，必须是绝对路径）",
-      ),
-      "relative/path",
-    );
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: "创建并发现工具",
-      }),
-    );
-    expect(
-      within(dialog).getByText(
-        "stdio command 必须是绝对路径，且不能包含 NUL。",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        "工作目录必须是绝对路径，且不能包含 NUL。",
-      ),
-    ).toBeInTheDocument();
-
-    const command = within(dialog).getByLabelText("绝对命令路径");
-    await user.clear(command);
-    await user.type(command, "/usr/local/bin/mcp");
-    const cwd = within(dialog).getByLabelText(
-      "工作目录（可选，必须是绝对路径）",
-    );
-    await user.clear(cwd);
-    await user.type(cwd, "/srv/mcp");
-    await user.type(
-      within(dialog).getByLabelText(
-        "参数（每行一个，不使用 shell 引号）",
-      ),
-      "--stdio\n--trace",
-    );
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: "创建并发现工具",
-      }),
-    );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", {
-          name: "新建 MCP Server",
-        }),
-      ).not.toBeInTheDocument();
-    });
-    expect(posted).toEqual({
-      args: ["--stdio", "--trace"],
-      command: "/usr/local/bin/mcp",
-      cwd: "/srv/mcp",
-      name: "本地工具桥",
-      owner_department_id: null,
-      secrets: {},
-      transport: "stdio",
-      visibility_grants: [],
-      visibility_scope: "company",
-    });
   });
 
   it("部门共享 Server 映射部门中文名，并支持启停、重发现与删除确认", async () => {

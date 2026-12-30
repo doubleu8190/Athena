@@ -105,7 +105,7 @@ class McpIdentitySignerIntegrationTest {
                 .start();
 
         McpProperties mcpProperties = new McpProperties(
-                null, 1, null, 15, 2 * 1024 * 1024, caCert.toString());
+                null, 1, 15, 2 * 1024 * 1024, caCert.toString());
         SecurityProperties securityProperties = new SecurityProperties(
                 SecurityProperties.defaultIdentityBoundParams(),
                 SecurityProperties.defaults().identitySpoofingPolicy(),

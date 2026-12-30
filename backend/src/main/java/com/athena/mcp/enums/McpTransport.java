@@ -9,8 +9,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * MCP 服务器传输协议枚举。
  */
 public enum McpTransport implements CodedEnum {
-    STREAMABLE_HTTP("streamable_http"),
-    STDIO("stdio");
+    STREAMABLE_HTTP("streamable_http");
 
     @EnumValue
     private final String value;

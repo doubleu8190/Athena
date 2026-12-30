@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.athena.mcp.LocalMcpHttpsServer;
 import com.athena.mcp.McpPostgresTestSupport;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
@@ -35,17 +36,14 @@ class McpControllerTest {
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
                     MockMvc mvc = McpPostgresTestSupport.buildMockMvc(ctx.mcpService());
 
-                    List<String> args =
-                            McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"query\",\"description\":\"desc\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}}}}]");
-
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(
+                                    "[{\"name\":\"query\",\"description\":\"desc\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}}}}]")) {
                     Map<String, Object> createPayload = new LinkedHashMap<>();
                     createPayload.put("name", "CRM MCP");
-                    createPayload.put("transport", "stdio");
-                    createPayload.put("command", "/bin/sh");
-                    createPayload.put("args", args);
-                    createPayload.put("cwd", "/tmp");
-                    createPayload.put("secrets", Map.of("CRM_TOKEN", "secret-abc"));
+                    createPayload.put("transport", "streamable_http");
+                    createPayload.put("url", mcpServer.url());
+                    createPayload.put("secrets", Map.of("X-CRM-Token", "secret-abc"));
 
                     // 1. POST ""
                     MvcResult createdResult =
@@ -58,7 +56,7 @@ class McpControllerTest {
                                                     .content(MAPPER.writeValueAsString(createPayload)))
                                     .andExpect(status().isCreated())
                                     .andExpect(jsonPath("$.name").value("CRM MCP"))
-                                    .andExpect(jsonPath("$.secrets[0].name").value("CRM_TOKEN"))
+                                    .andExpect(jsonPath("$.secrets[0].name").value("X-CRM-Token"))
                                     .andExpect(jsonPath("$.secrets[0].has_value").value(true))
                                     .andReturn();
 
@@ -164,6 +162,7 @@ class McpControllerTest {
                                                     admin))
                             .andExpect(status().isNotFound())
                             .andExpect(header().doesNotExist("Location"));
+                    }
                 });
     }
 }

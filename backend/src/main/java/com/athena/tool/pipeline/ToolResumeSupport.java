@@ -1,6 +1,7 @@
 package com.athena.tool.pipeline;
 
 import com.athena.graph.core.NodeContext;
+
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -17,11 +18,9 @@ public final class ToolResumeSupport {
     public record ResolvedToolResume(
             ToolInvocation invocation,
             Object effectiveResumeRaw,
-            TerminalDecision terminalDecision) {
-    }
+            TerminalDecision terminalDecision) {}
 
-    private ToolResumeSupport() {
-    }
+    private ToolResumeSupport() {}
 
     public static Object findPrimaryResumePayload(
             NodeContext ctx, int toolCallSeq, String functionName, String protocolCallId) {
@@ -37,8 +36,13 @@ public final class ToolResumeSupport {
     }
 
     public static ResolvedToolResume resolve(
-            ToolInvocation base, NodeContext ctx, int toolCallSeq, String functionName, String protocolCallId) {
-        Object primaryResume = findPrimaryResumePayload(ctx, toolCallSeq, functionName, protocolCallId);
+            ToolInvocation base,
+            NodeContext ctx,
+            int toolCallSeq,
+            String functionName,
+            String protocolCallId) {
+        Object primaryResume =
+                findPrimaryResumePayload(ctx, toolCallSeq, functionName, protocolCallId);
         TerminalDecision primaryTerminal = terminalDecisionOf(primaryResume);
         if (primaryTerminal != TerminalDecision.NONE) {
             return new ResolvedToolResume(base, primaryResume, primaryTerminal);
@@ -47,8 +51,8 @@ public final class ToolResumeSupport {
         Object effectiveResume = primaryResume;
 
         if (current.resumedAfterEdit() && ctx != null) {
-            String escId = ToolPostEditValidator.escalationInterruptIdFor(
-                    ctx, toolCallSeq, functionName);
+            String escId =
+                    ToolPostEditValidator.escalationInterruptIdFor(ctx, toolCallSeq, functionName);
             Object escResume = ctx.resumePayloadFor(escId);
             if (escResume != null) {
                 TerminalDecision escTerminal = terminalDecisionOf(escResume);
@@ -71,7 +75,9 @@ public final class ToolResumeSupport {
         if (!approved) {
             return base;
         }
-        boolean edited = "edited_approved".equals(decision) && map.get("edited_arguments") instanceof Map<?, ?>;
+        boolean edited =
+                "edited_approved".equals(decision)
+                        && map.get("edited_arguments") instanceof Map<?, ?>;
         Map<String, Object> effectiveArgs = base.arguments();
         if (edited) {
             Map<String, Object> editedMap = new LinkedHashMap<>();
@@ -108,7 +114,9 @@ public final class ToolResumeSupport {
                 base.effectivePolicy(),
                 base.nodeContext(),
                 base.toolCallSeq(),
-                base.circuitBreakerState());
+                base.circuitBreakerState(),
+                base.supportsIdempotencyKey(),
+                base.idempotencyKey());
     }
 
     public static boolean isRejectedDecision(Object resumeRaw) {

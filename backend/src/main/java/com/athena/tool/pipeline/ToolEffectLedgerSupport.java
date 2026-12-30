@@ -66,20 +66,6 @@ public final class ToolEffectLedgerSupport {
         return Hashes.sha256Hex(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String legacyIdempotencyKey(NodeContext ctx, int toolCallSeq) {
-        String raw =
-                ctx.threadId()
-                        + "|"
-                        + ctx.checkpointNs()
-                        + "|"
-                        + ctx.checkpointId()
-                        + "|"
-                        + ctx.taskId()
-                        + "|"
-                        + toolCallSeq;
-        return Hashes.sha256Hex(raw.getBytes(StandardCharsets.UTF_8));
-    }
-
     public static String unknownSideEffectInterruptId(String idempotencyKey) {
         return "tkt_unk_" + idempotencyKey.substring(0, Math.min(20, idempotencyKey.length()));
     }
@@ -88,14 +74,14 @@ public final class ToolEffectLedgerSupport {
             ToolInvocation invocation, ToolExecutionPort port) {
         NodeContext ctx = invocation.nodeContext();
         String key = idempotencyKey(ctx, invocation.toolCallSeq());
-        ToolEffectLedgerEntity existing = findExisting(ctx, key, invocation.toolCallSeq());
+        ToolEffectLedgerEntity existing = mapper.selectById(key);
         if (existing != null) {
             return handleExistingEntry(existing, invocation, port, existing.getIdempotencyKey());
         }
 
         ToolEffectLedgerEntity entry = buildEntry(invocation, ctx, key);
         if (mapper.insertIfAbsent(entry) == 0) {
-            ToolEffectLedgerEntity concurrent = findExisting(ctx, key, invocation.toolCallSeq());
+            ToolEffectLedgerEntity concurrent = mapper.selectById(key);
             if (concurrent != null) {
                 return handleExistingEntry(
                         concurrent, invocation, port, concurrent.getIdempotencyKey());
@@ -103,27 +89,6 @@ public final class ToolEffectLedgerSupport {
             throw new IllegalStateException("tool_effect_ledger_insert_conflict");
         }
         return executeAndRecord(entry, invocation, port, key);
-    }
-
-    @Nullable
-    private ToolEffectLedgerEntity findExisting(NodeContext ctx, String key, int toolCallSeq) {
-        ToolEffectLedgerEntity existing = mapper.selectById(key);
-        if (existing != null) {
-            return existing;
-        }
-        String legacyKey = legacyIdempotencyKey(ctx, toolCallSeq);
-        if (legacyKey.equals(key)) {
-            return null;
-        }
-        ToolEffectLedgerEntity legacyEntry = mapper.selectById(legacyKey);
-        if (legacyEntry != null) {
-            log.info(
-                    "tool_effect_legacy_key_hit run_id={} thread_id={} idempotency_key={}",
-                    ctx.runId(),
-                    ctx.threadId(),
-                    legacyKey);
-        }
-        return legacyEntry;
     }
 
     private ToolEffectLedgerEntity buildEntry(
@@ -165,11 +130,19 @@ public final class ToolEffectLedgerSupport {
         entry.setArgumentsSha256(Hashes.sha256Hex(argumentsJson.getBytes(StandardCharsets.UTF_8)));
     }
 
+    private static final long UNBOUND_EXECUTION_EPOCH = 0L;
+
+    private static long resolveExecutionEpoch(@Nullable Long epoch) {
+        return epoch == null ? UNBOUND_EXECUTION_EPOCH : epoch;
+    }
+
     private static void populateRuntimeIdentity(ToolEffectLedgerEntity entry) {
         ExecutionRuntimeContext runtime = ExecutionRuntimeScope.currentOptional().orElse(null);
         if (runtime != null) {
             entry.setWorkerId(runtime.identity().workerId());
             entry.setExecutionEpoch(runtime.identity().executionEpoch());
+        } else {
+            entry.setExecutionEpoch(UNBOUND_EXECUTION_EPOCH);
         }
     }
 
@@ -196,9 +169,10 @@ public final class ToolEffectLedgerSupport {
         if (existing.getStatus() == ToolEffectStatus.FAILED) {
             return handleFailedEntry(existing, invocation, port, key);
         }
+        boolean isUnknown = existing.getStatus() == ToolEffectStatus.UNKNOWN;
+        boolean highRisk = ToolSideEffectLevels.isHighRisk(invocation.sideEffectLevel());
         boolean requiresConfirmation =
-                ToolSideEffectLevels.isHighRisk(invocation.sideEffectLevel())
-                        || existing.getStatus() == ToolEffectStatus.UNKNOWN;
+                isUnknown || (highRisk && !invocation.supportsIdempotencyKey());
         if (requiresConfirmation) {
             String ticketId = unknownSideEffectInterruptId(key);
             Object resumeRaw =
@@ -217,7 +191,39 @@ public final class ToolEffectLedgerSupport {
             }
             return handleUnknownSideEffectResume(existing, invocation, port, key, resumeRaw);
         }
-        if (!prepareRetryEntry(existing, invocation)) {
+        return handleAutoRetryEntry(existing, invocation, port, key);
+    }
+
+    private ToolExecutionOutcome handleAutoRetryEntry(
+            ToolEffectLedgerEntity existing,
+            ToolInvocation invocation,
+            ToolExecutionPort port,
+            String key) {
+        long existingEpoch = resolveExecutionEpoch(existing.getExecutionEpoch());
+        if (ToolSideEffectLevels.isHighRisk(invocation.sideEffectLevel())
+                && invocation.supportsIdempotencyKey()) {
+            log.info(
+                    "tool_effect_idempotent_auto_replay run_id={} thread_id={}"
+                            + " idempotency_key={} tool_id={} execution_epoch={}",
+                    existing.getRunId(),
+                    existing.getThreadId(),
+                    key,
+                    invocation.toolId(),
+                    existingEpoch);
+        }
+        ToolEffectLedgerEntity restarted = prepareRetryEntry(existing, invocation);
+        if (restarted == null) {
+            ToolEffectLedgerEntity latest = mapper.selectById(key);
+            if (latest != null && latest.getStatus() == ToolEffectStatus.COMMITTED) {
+                log.info(
+                        "tool_effect_idempotent_replay_race_committed run_id={} thread_id={}"
+                                + " idempotency_key={} execution_epoch={}",
+                        latest.getRunId(),
+                        latest.getThreadId(),
+                        key,
+                        resolveExecutionEpoch(latest.getExecutionEpoch()));
+                return replayCommitted(latest, key);
+            }
             log.warn(
                     "tool_effect_ledger_state_conflict run_id={} thread_id={} idempotency_key={}",
                     existing.getRunId(),
@@ -226,7 +232,7 @@ public final class ToolEffectLedgerSupport {
             return completedError(
                     "tool_effect_ledger_state_conflict", "Tool effect state changed before retry.");
         }
-        return executeAndRecord(existing, invocation, port, key);
+        return executeAndRecord(restarted, invocation, port, key);
     }
 
     private ToolExecutionOutcome handleFailedEntry(
@@ -236,8 +242,11 @@ public final class ToolEffectLedgerSupport {
             String key) {
         boolean retryAllowed =
                 existing.getReconciliationAction() == ToolEffectReconciliationAction.NOT_OCCURRED;
-        if (retryAllowed && prepareRetryEntry(existing, invocation)) {
-            return executeAndRecord(existing, invocation, port, key);
+        if (retryAllowed) {
+            ToolEffectLedgerEntity restarted = prepareRetryEntry(existing, invocation);
+            if (restarted != null) {
+                return executeAndRecord(restarted, invocation, port, key);
+            }
         }
         log.warn(
                 "tool_effect_ledger_state_conflict run_id={} thread_id={} idempotency_key={}"
@@ -251,19 +260,25 @@ public final class ToolEffectLedgerSupport {
                 "Tool effect already recorded with status: " + existing.getStatus());
     }
 
-    private boolean prepareRetryEntry(ToolEffectLedgerEntity existing, ToolInvocation invocation) {
-        Long expectedExecutionEpoch = existing.getExecutionEpoch();
+    @Nullable
+    private ToolEffectLedgerEntity prepareRetryEntry(
+            ToolEffectLedgerEntity existing, ToolInvocation invocation) {
+        long expectedExecutionEpoch = resolveExecutionEpoch(existing.getExecutionEpoch());
+        ToolEffectLedgerEntity candidate = new ToolEffectLedgerEntity();
+        candidate.setIdempotencyKey(existing.getIdempotencyKey());
+        candidate.setThreadId(existing.getThreadId());
+        candidate.setCreatedAt(existing.getCreatedAt());
         NodeContext ctx = invocation.nodeContext();
-        applyInvocationContent(existing, invocation, ctx, Instant.now());
-        existing.setStatus(ToolEffectStatus.IN_FLIGHT);
-        existing.setResultRef(null);
-        existing.setReconciliationStatus(ToolEffectReconciliationStatus.NONE);
-        existing.setReconciliationReason(null);
-        existing.setReconciliationAction(null);
-        existing.setResolvedBy(null);
-        existing.setResolvedAt(null);
-        existing.setResolutionNote(null);
-        return mapper.restartInFlight(existing, expectedExecutionEpoch) == 1;
+        applyInvocationContent(candidate, invocation, ctx, Instant.now());
+        candidate.setStatus(ToolEffectStatus.IN_FLIGHT);
+        candidate.setResultRef(null);
+        candidate.setReconciliationStatus(ToolEffectReconciliationStatus.NONE);
+        candidate.setReconciliationReason(null);
+        candidate.setReconciliationAction(null);
+        candidate.setResolvedBy(null);
+        candidate.setResolvedAt(null);
+        candidate.setResolutionNote(null);
+        return mapper.restartInFlight(candidate, expectedExecutionEpoch) == 1 ? candidate : null;
     }
 
     private static boolean matchesInvocation(
@@ -344,33 +359,76 @@ public final class ToolEffectLedgerSupport {
             ToolInvocation invocation,
             ToolExecutionPort port,
             String key) {
+        long executionEpoch = resolveExecutionEpoch(entry.getExecutionEpoch());
         ToolInvocationResult result;
         try {
-            result = port.execute(invocation);
+            result = port.execute(invocation.withIdempotencyKey(key));
         } catch (GraphLeaseLostException | GraphShutdownException | GraphCancelledException e) {
             throw e;
         } catch (RuntimeException e) {
             if (!ToolSideEffectLevels.isHighRisk(invocation.sideEffectLevel())) {
-                markResult(key, ToolEffectStatus.FAILED, null, Instant.now());
+                int updated =
+                        markResult(key, executionEpoch, ToolEffectStatus.FAILED, null, Instant.now());
+                if (updated == 0) {
+                    logMarkResultConflict(entry, key, executionEpoch, ToolEffectStatus.FAILED);
+                }
             }
             throw e;
         }
         if (result == null) {
-            markResult(key, ToolEffectStatus.FAILED, null, Instant.now());
+            int updated =
+                    markResult(key, executionEpoch, ToolEffectStatus.FAILED, null, Instant.now());
+            if (updated == 0) {
+                logMarkResultConflict(entry, key, executionEpoch, ToolEffectStatus.FAILED);
+                return completedError(
+                        "tool_effect_ledger_state_conflict",
+                        "Tool effect ledger state changed during execution.");
+            }
             return completedError("tool_execution_null_result", "工具执行未返回结果。");
         }
+        ToolEffectStatus targetStatus;
+        String resultRef;
         if (result.success()) {
-            String resultRef = persistResultRef(invocation.nodeContext(), result, key);
-            markResult(key, ToolEffectStatus.COMMITTED, resultRef, Instant.now());
+            targetStatus = ToolEffectStatus.COMMITTED;
+            resultRef = persistResultRef(invocation.nodeContext(), result, key);
         } else {
-            markResult(key, ToolEffectStatus.FAILED, null, Instant.now());
+            targetStatus = ToolEffectStatus.FAILED;
+            resultRef = null;
+        }
+        int updated = markResult(key, executionEpoch, targetStatus, resultRef, Instant.now());
+        if (updated == 0) {
+            logMarkResultConflict(entry, key, executionEpoch, targetStatus);
+            return completedError(
+                    "tool_effect_ledger_state_conflict",
+                    "Tool effect ledger state changed during execution.");
         }
         return ToolExecutionOutcome.completed(result);
     }
 
-    private void markResult(
-            String key, ToolEffectStatus status, @Nullable String resultRef, Instant now) {
-        mapper.markExecutionResult(new ExecutionResultUpdate(key, status.value(), resultRef, now));
+    private void logMarkResultConflict(
+            ToolEffectLedgerEntity entry,
+            String key,
+            long expectedExecutionEpoch,
+            ToolEffectStatus targetStatus) {
+        log.warn(
+                "tool_effect_ledger_mark_result_conflict run_id={} thread_id={}"
+                        + " idempotency_key={} expected_execution_epoch={} target_status={}",
+                entry.getRunId(),
+                entry.getThreadId(),
+                key,
+                expectedExecutionEpoch,
+                targetStatus.value());
+    }
+
+    private int markResult(
+            String key,
+            long expectedExecutionEpoch,
+            ToolEffectStatus status,
+            @Nullable String resultRef,
+            Instant now) {
+        return mapper.markExecutionResult(
+                new ExecutionResultUpdate(
+                        key, expectedExecutionEpoch, status.value(), resultRef, now));
     }
 
     private ToolExecutionOutcome handleUnknownSideEffectResume(
@@ -381,7 +439,8 @@ public final class ToolEffectLedgerSupport {
             Object resumeRaw) {
         String decision = extractDecision(resumeRaw);
         if (RETRY_DECISIONS.contains(decision)) {
-            if (!prepareRetryEntry(existing, invocation)) {
+            ToolEffectLedgerEntity restarted = prepareRetryEntry(existing, invocation);
+            if (restarted == null) {
                 log.warn(
                         "tool_effect_ledger_state_conflict run_id={} thread_id={}"
                                 + " idempotency_key={} action=retry",
@@ -392,10 +451,10 @@ public final class ToolEffectLedgerSupport {
             }
             log.info(
                     "tool_effect_resume_retry run_id={} thread_id={} idempotency_key={}",
-                    existing.getRunId(),
-                    existing.getThreadId(),
+                    restarted.getRunId(),
+                    restarted.getThreadId(),
                     key);
-            return executeAndRecord(existing, invocation, port, key);
+            return executeAndRecord(restarted, invocation, port, key);
         }
         String resolvedBy = extractText(resumeRaw, KEY_RESOLVED_BY, KEY_APPROVED_BY);
         // 优先读取统一术语 note，保留 comment 作为既有中断载荷兼容回退。

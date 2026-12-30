@@ -87,11 +87,14 @@ public record ToolRetryPolicy(
         return modelName != null && RETRYABLE_READ_ONLY_BUILTINS.contains(modelName);
     }
 
-    /** Fail-Closed：仅当外部 MCP 显式标注为 READ_ONLY 时允许服务端自动重试。 */
+    /** Fail-Closed：仅当外部 MCP 为 READ_ONLY 或显式声明支持幂等键时允许服务端自动重试。 */
     public boolean isRetryableMcpTool(McpToolEntity tool) {
-        return tool != null
-                && ToolModels.SIDE_EFFECT_READ_ONLY
-                        == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
+        if (tool == null) {
+            return false;
+        }
+        return ToolModels.SIDE_EFFECT_READ_ONLY
+                        == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel())
+                || Boolean.TRUE.equals(tool.getSupportsIdempotencyKey());
     }
 
     public boolean isTransientErrorCode(String errorCode) {

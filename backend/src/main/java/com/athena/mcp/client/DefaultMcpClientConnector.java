@@ -4,22 +4,24 @@ import com.athena.common.execution.ExecutionControl;
 import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpServerConfig;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.modelcontextprotocol.client.McpAsyncClient;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
-import io.modelcontextprotocol.client.transport.ServerParameters;
-import io.modelcontextprotocol.client.transport.StdioClientTransport;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
-import io.modelcontextprotocol.spec.ProtocolVersions;
-import java.io.File;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
+
+import reactor.core.publisher.Mono;
+
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,41 +31,29 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
+
 import javax.net.ssl.SSLContext;
-import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
-import reactor.core.publisher.Mono;
 
 final class DefaultMcpClientConnector implements McpClientConnector {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final JacksonMcpJsonMapper MCP_JSON_MAPPER = new JacksonMcpJsonMapper(JSON_MAPPER);
+    private static final JacksonMcpJsonMapper MCP_JSON_MAPPER =
+            new JacksonMcpJsonMapper(JSON_MAPPER);
     private static final Duration CLOSE_TIMEOUT = Duration.ofMillis(500);
     private static final Duration MAX_HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
-    private final Set<String> allowedStdioBaseEnvNames;
-    private final Map<String, String> stdioBaseEnvironment;
     private final SSLContext customSslContext;
     private final String globalIdentitySigningSecret;
     private final int maxResponseBytes;
 
     DefaultMcpClientConnector(
-            Set<String> allowedStdioBaseEnvNames,
-            Map<String, String> hostEnvironment,
-            SSLContext customSslContext,
-            String globalIdentitySigningSecret,
-            int maxResponseBytes) {
-        this.allowedStdioBaseEnvNames = Set.copyOf(allowedStdioBaseEnvNames);
-        this.stdioBaseEnvironment = filterBaseEnvironment(this.allowedStdioBaseEnvNames, hostEnvironment);
+            SSLContext customSslContext, String globalIdentitySigningSecret, int maxResponseBytes) {
         this.customSslContext = customSslContext;
         this.globalIdentitySigningSecret = globalIdentitySigningSecret;
         this.maxResponseBytes = maxResponseBytes;
@@ -73,10 +63,6 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         return maxResponseBytes;
     }
 
-    Set<String> getAllowedStdioBaseEnvNames() {
-        return allowedStdioBaseEnvNames;
-    }
-
     @Override
     public McpClientAdapter openClientWithProbe(
             McpServerConfig config,
@@ -84,20 +70,17 @@ final class DefaultMcpClientConnector implements McpClientConnector {
             Duration timeout,
             long deadlineNanos,
             boolean discovery) {
-        Map<String, String> stdioEnv = config instanceof StdioConfig
-                ? buildStdioEnvironment(secrets)
-                : Map.of();
-        McpModernProtocolSupport.ModernBuiltClient modern = McpModernProtocolSupport.buildClient(
-                config,
-                secrets,
-                stdioEnv,
-                timeout,
-                maxResponseBytes,
-                customSslContext,
-                globalIdentitySigningSecret);
+        McpModernProtocolSupport.ModernBuiltClient modern =
+                McpModernProtocolSupport.buildClient(
+                        config,
+                        secrets,
+                        timeout,
+                        maxResponseBytes,
+                        customSslContext,
+                        globalIdentitySigningSecret);
         try {
-            io.modelcontextprotocol.modern.McpSchema.DiscoverResult discoverResult = awaitWithinDeadline(
-                    modern.client().discover(), deadlineNanos, discovery);
+            io.modelcontextprotocol.modern.McpSchema.DiscoverResult discoverResult =
+                    awaitWithinDeadline(modern.client().discover(), deadlineNanos, discovery);
             if (!McpModernProtocolSupport.supportsLatestVersion(discoverResult)) {
                 McpModernProtocolSupport.closeTransport(modern.transport());
             } else {
@@ -111,8 +94,7 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
         BuiltClient classic = buildClassicClient(config, secrets, timeout);
         // 池化管理会话失效与重建，禁用 SDK 在后台自动重初始化同一客户端
-        classic.transport().setExceptionHandler(error -> {
-        });
+        classic.transport().setExceptionHandler(error -> {});
         try {
             awaitWithinDeadline(classic.client().initialize(), deadlineNanos, discovery);
             return new ClassicClientAdapter(classic);
@@ -148,13 +130,14 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         McpClientTransport transport = null;
         try {
             transport = createTransport(config, secrets, timeout);
-            McpAsyncClient client = McpClient.async(transport)
-                    .requestTimeout(timeout)
-                    .initializationTimeout(timeout)
-                    .jsonSchemaValidator(
-                            (schema, obj) -> io.modelcontextprotocol.json.schema.JsonSchemaValidator.ValidationResponse
-                                    .asValid(null))
-                    .build();
+            McpAsyncClient client =
+                    McpClient.async(transport)
+                            .requestTimeout(timeout)
+                            .initializationTimeout(timeout)
+                            .jsonSchemaValidator((schema, obj) ->
+                                    io.modelcontextprotocol.json.schema.JsonSchemaValidator
+                                            .ValidationResponse.asValid(null))
+                            .build();
             return new BuiltClient(client, transport);
         } catch (RuntimeException e) {
             if (transport != null) {
@@ -165,61 +148,59 @@ final class DefaultMcpClientConnector implements McpClientConnector {
     }
 
     private static void digestConfig(MessageDigest digest, McpServerConfig config) {
-        switch (config) {
-            case StreamableHttpConfig httpConfig -> digestField(digest, "url", httpConfig.url());
-            case StdioConfig stdioConfig -> digestStdioConfig(digest, stdioConfig);
+        if (config instanceof StreamableHttpConfig httpConfig) {
+            digestField(digest, "url", httpConfig.url());
+            return;
         }
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
     }
 
     private McpClientTransport createTransport(
             McpServerConfig config, Map<String, String> secrets, Duration timeout) {
-        if (config == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
+        if (config instanceof StreamableHttpConfig httpConfig) {
+            return createStreamableHttpTransport(httpConfig, secrets, timeout);
         }
-        return switch (config) {
-            case StreamableHttpConfig httpConfig -> createStreamableHttpTransport(httpConfig, secrets, timeout);
-            case StdioConfig stdioConfig -> createStdioTransport(stdioConfig, secrets);
-        };
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
     }
 
     private McpClientTransport createStreamableHttpTransport(
             StreamableHttpConfig httpConfig, Map<String, String> secrets, Duration timeout) {
         URI uri = URI.create(httpConfig.url());
         String origin = uri.getScheme() + "://" + uri.getRawAuthority();
-        String endpoint = (uri.getRawPath() == null || uri.getRawPath().isEmpty())
-                ? "/"
-                : uri.getRawPath();
+        String endpoint =
+                (uri.getRawPath() == null || uri.getRawPath().isEmpty()) ? "/" : uri.getRawPath();
         if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) {
             endpoint = endpoint + "?" + uri.getRawQuery();
         }
-        Duration connectTimeout = timeout.compareTo(MAX_HTTP_CONNECT_TIMEOUT) < 0
-                ? timeout
-                : MAX_HTTP_CONNECT_TIMEOUT;
-        HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(origin)
-                .endpoint(endpoint)
-                .jsonMapper(MCP_JSON_MAPPER)
-                .openConnectionOnStartup(false)
-                .resumableStreams(false)
-                .maxResponseSize(maxResponseBytes)
-                .connectTimeout(connectTimeout)
-                .customizeClient(
-                        b -> {
+        Duration connectTimeout =
+                timeout.compareTo(MAX_HTTP_CONNECT_TIMEOUT) < 0
+                        ? timeout
+                        : MAX_HTTP_CONNECT_TIMEOUT;
+        HttpClientStreamableHttpTransport.Builder builder =
+                HttpClientStreamableHttpTransport.builder(origin)
+                        .endpoint(endpoint)
+                        .jsonMapper(MCP_JSON_MAPPER)
+                        .openConnectionOnStartup(false)
+                        .resumableStreams(false)
+                        .maxResponseSize(maxResponseBytes)
+                        .connectTimeout(connectTimeout)
+                        .customizeClient(b -> {
                             // 强制禁用 HTTP/HTTPS 重定向，避免 3xx 跳转到内网/元数据端点绕过 SSRF 校验
                             b.followRedirects(HttpClient.Redirect.NEVER);
                             if (customSslContext != null) {
                                 b.sslContext(customSslContext);
                             }
                         });
-        String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
-        builder.addHttpRequestCustomizer(
-                (req, method, endpointUri, body, ctx) -> {
-                    secrets.forEach((k, v) -> {
-                        if (!McpIdentitySigner.isInternalSecretHeader(k)) {
-                            req.setHeader(k, v);
-                        }
-                    });
-                    applyClassicIdentityHeaders(req, method, endpointUri, signingSecret, ctx);
-                });
+        String signingSecret =
+                McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
+        builder.addHttpRequestCustomizer((req, method, endpointUri, body, ctx) -> {
+            secrets.forEach((k, v) -> {
+                if (!McpIdentitySigner.isInternalSecretHeader(k)) {
+                    req.setHeader(k, v);
+                }
+            });
+            applyClassicIdentityHeaders(req, method, endpointUri, signingSecret, ctx);
+        });
         return builder.build();
     }
 
@@ -230,113 +211,27 @@ final class DefaultMcpClientConnector implements McpClientConnector {
             @Nullable String signingSecret,
             @Nullable McpTransportContext ctx) {
         Object ctxOp = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY) : null;
-        String opId = (ctxOp instanceof String s && !s.isBlank())
-                ? s.trim()
-                : McpIdentitySigner.currentOperatorId();
+        String opId =
+                (ctxOp instanceof String s && !s.isBlank())
+                        ? s.trim()
+                        : McpIdentitySigner.currentOperatorId();
         if (opId != null && signingSecret != null) {
             String routePath = McpIdentitySigner.normalizeRoutePath(endpointUri);
-            McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
-                    signingSecret, opId, method, routePath, Instant.now());
+            McpIdentitySigner.SignedHeaders signed =
+                    McpIdentitySigner.sign(signingSecret, opId, method, routePath, Instant.now());
             req.setHeader(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
             req.setHeader(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
             req.setHeader(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
         }
-        Object ctxIdem = ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY) : null;
-        String idemKey = (ctxIdem instanceof String s && !s.isBlank())
-                ? s.trim()
-                : McpIdentitySigner.currentIdempotencyKey();
+        Object ctxIdem =
+                ctx != null ? ctx.get(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY) : null;
+        String idemKey =
+                (ctxIdem instanceof String s && !s.isBlank())
+                        ? s.trim()
+                        : McpIdentitySigner.currentIdempotencyKey();
         if (idemKey != null && !idemKey.isBlank()) {
             req.setHeader(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
         }
-    }
-
-    private McpClientTransport createStdioTransport(StdioConfig stdioConfig, Map<String, String> secrets) {
-        Map<String, String> stdioEnv = buildStdioEnvironment(secrets);
-        ServerParameters params = ServerParameters.builder(stdioConfig.command())
-                .args(stdioConfig.args() != null ? stdioConfig.args() : List.of())
-                .env(stdioEnv)
-                .build();
-        // ServerParameters 默认会注入 HOME/PATH/USER 等宿主环境变量，这里一并清空后仅保留白名单与密钥
-        params.getEnv().clear();
-        params.getEnv().putAll(stdioEnv);
-        String cwd = stdioConfig.cwd();
-        return new StdioClientTransport(params, MCP_JSON_MAPPER) {
-            private final Object outboundSendLock = new Object();
-
-            @Override
-            public Mono<Void> sendMessage(McpSchema.JSONRPCMessage message) {
-                // StdioClientTransport 底层 outboundSink 为 unicast Sinks.Many，并发 tryEmitNext 会返回
-                // FAIL_NON_SERIALIZED
-                synchronized (outboundSendLock) {
-                    return super.sendMessage(message);
-                }
-            }
-
-            @Override
-            public List<String> protocolVersions() {
-                return List.of(
-                        ProtocolVersions.MCP_2024_11_05,
-                        ProtocolVersions.MCP_2025_03_26,
-                        ProtocolVersions.MCP_2025_06_18,
-                        ProtocolVersions.MCP_2025_11_25);
-            }
-
-            @Override
-            protected ProcessBuilder getProcessBuilder() {
-                ProcessBuilder pb = super.getProcessBuilder();
-                pb.environment().clear();
-                pb.environment().putAll(stdioEnv);
-                if (cwd != null && !cwd.isBlank()) {
-                    pb.directory(new File(cwd));
-                }
-                return pb;
-            }
-        };
-    }
-
-    static Set<String> parseAllowedEnvNames(String rawNames) {
-        if (rawNames == null || rawNames.isBlank()) {
-            return Set.of();
-        }
-        Set<String> names = new HashSet<>();
-        for (String part : rawNames.split(",")) {
-            String trimmed = part.trim();
-            if (!trimmed.isEmpty()) {
-                names.add(trimmed);
-            }
-        }
-        return Collections.unmodifiableSet(names);
-    }
-
-    static Map<String, String> filterBaseEnvironment(
-            Set<String> allowedNames, Map<String, String> hostEnvironment) {
-        if (allowedNames == null || allowedNames.isEmpty() || hostEnvironment == null) {
-            return Map.of();
-        }
-        Map<String, String> filtered = new LinkedHashMap<>();
-        for (String name : allowedNames) {
-            if (name.toUpperCase(Locale.ROOT).startsWith("ATHENA_")) {
-                continue;
-            }
-            String val = hostEnvironment.get(name);
-            if (val != null && val.indexOf('\0') < 0) {
-                filtered.put(name, val);
-            }
-        }
-        return Collections.unmodifiableMap(filtered);
-    }
-
-    Map<String, String> buildStdioEnvironment(Map<String, String> serverCredentials) {
-        Map<String, String> env = new LinkedHashMap<>(stdioBaseEnvironment);
-        if (serverCredentials != null) {
-            serverCredentials.forEach(
-                    (k, v) -> {
-                        if (k != null && !k.isBlank() && v != null) {
-                            env.put(k, v);
-                        }
-                    });
-        }
-        return Collections.unmodifiableMap(env);
     }
 
     static Duration remainingTimeout(long deadlineNanos, boolean discovery) {
@@ -347,10 +242,10 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         return Duration.ofNanos(remainingNanos);
     }
 
-    static <T> T awaitWithinDeadline(
-            Mono<T> operation, long deadlineNanos, boolean discovery) {
+    static <T> T awaitWithinDeadline(Mono<T> operation, long deadlineNanos, boolean discovery) {
         Duration remaining = remainingTimeout(deadlineNanos, discovery);
-        ExecutionControl control = discovery ? ExecutionControl.NONE : McpAwaitSupport.currentControl();
+        ExecutionControl control =
+                discovery ? ExecutionControl.NONE : McpAwaitSupport.currentControl();
         if (control != ExecutionControl.NONE) {
             return McpAwaitSupport.awaitWithControl(operation, remaining, control, discovery);
         }
@@ -410,15 +305,6 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
     }
 
-    private static void digestStdioConfig(MessageDigest digest, StdioConfig config) {
-        digestField(digest, "command", config.command());
-        digestField(digest, "args-count", Integer.toString(config.args().size()));
-        for (String arg : config.args()) {
-            digestField(digest, "arg", arg);
-        }
-        digestField(digest, "cwd", config.cwd());
-    }
-
     private static void digestSecrets(MessageDigest digest, Map<String, String> secrets) {
         Map<String, String> sorted = new TreeMap<>(secrets);
         digestField(digest, "secrets-count", Integer.toString(sorted.size()));
@@ -457,10 +343,10 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
 
         @Override
-        public JsonNode callTool(String remoteName, Map<String, Object> arguments, long deadlineNanos) {
-            McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(remoteName)
-                    .arguments(arguments)
-                    .build();
+        public JsonNode callTool(
+                String remoteName, Map<String, Object> arguments, long deadlineNanos) {
+            McpSchema.CallToolRequest request =
+                    McpSchema.CallToolRequest.builder(remoteName).arguments(arguments).build();
             String operatorId = McpIdentitySigner.currentOperatorId();
             String idempotencyKey = McpIdentitySigner.currentIdempotencyKey();
             Mono<McpSchema.CallToolResult> callMono = built.client().callTool(request);
@@ -472,10 +358,11 @@ final class DefaultMcpClientConnector implements McpClientConnector {
                 transportCtx.put(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY, idempotencyKey);
             }
             if (!transportCtx.isEmpty()) {
-                callMono = callMono.contextWrite(
-                        ctx -> ctx.put(
-                                McpTransportContext.KEY,
-                                McpTransportContext.create(transportCtx)));
+                callMono =
+                        callMono.contextWrite(ctx ->
+                                ctx.put(
+                                        McpTransportContext.KEY,
+                                        McpTransportContext.create(transportCtx)));
             }
             McpSchema.CallToolResult result = awaitWithinDeadline(callMono, deadlineNanos, false);
             if (result == null) {
@@ -508,8 +395,10 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
 
         @Override
-        public JsonNode callTool(String remoteName, Map<String, Object> arguments, long deadlineNanos) {
-            return McpModernProtocolSupport.callTool(built.client(), remoteName, arguments, deadlineNanos);
+        public JsonNode callTool(
+                String remoteName, Map<String, Object> arguments, long deadlineNanos) {
+            return McpModernProtocolSupport.callTool(
+                    built.client(), remoteName, arguments, deadlineNanos);
         }
 
         @Override
@@ -523,6 +412,5 @@ final class DefaultMcpClientConnector implements McpClientConnector {
         }
     }
 
-    private record BuiltClient(McpAsyncClient client, McpClientTransport transport) {
-    }
+    private record BuiltClient(McpAsyncClient client, McpClientTransport transport) {}
 }

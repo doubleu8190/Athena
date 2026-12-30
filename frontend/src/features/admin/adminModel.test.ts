@@ -259,9 +259,6 @@ describe("管理表单纯校验", () => {
 
   it("MCP 表单校验协议秘密名、stdin 环境变量与完整替换", () => {
     const baseFormula: McpServerFormValues = {
-      argsText: "",
-      command: "",
-      cwd: "",
       name: "MCP",
       secrets: [],
       transport: "streamable_http",
@@ -318,24 +315,6 @@ describe("管理表单纯校验", () => {
     expect(missingExistingValue.errors.secrets).toContain(
       "重新输入",
     );
-
-    const stdio = validateMcpServerForm({
-      ...baseFormula,
-      command: "bin/mcp",
-      cwd: "relative",
-      secrets: [
-        {
-          existing: false,
-          id: "secret-env",
-          name: "api-token",
-          value: "value",
-        },
-      ],
-      transport: "stdio",
-    });
-    expect(stdio.errors.command).toContain("绝对路径");
-    expect(stdio.errors.cwd).toContain("绝对路径");
-    expect(stdio.errors.secrets).toContain("环境变量");
   });
 
   it("编辑表单保留已有秘密名称但不回显值", () => {

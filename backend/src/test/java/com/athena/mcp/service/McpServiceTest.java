@@ -12,6 +12,7 @@ import com.athena.common.enums.SecretPurpose;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
+import com.athena.mcp.LocalMcpHttpsServer;
 import com.athena.mcp.McpPostgresTestSupport;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
@@ -23,7 +24,6 @@ import com.athena.mcp.model.McpModels.McpServerCreateRequest;
 import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpServerToolListResponse;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
@@ -139,25 +139,15 @@ class McpServiceTest {
         assertFalse(httpNode.has("secret_purpose"));
         assertEquals(httpConfig, jsonbMapper.readValue(httpJson, McpServerConfig.class));
 
-        StdioConfig stdioNoCwd =
-                new StdioConfig("/usr/bin/python3", List.of("srv.py", "--stdio"), null);
-        String stdioJson = jsonbMapper.writeValueAsString(stdioNoCwd);
-        JsonNode stdioNode = jsonbMapper.readTree(stdioJson);
-        assertEquals("/usr/bin/python3", stdioNode.get("command").asText());
-        assertEquals(2, stdioNode.get("args").size());
-        assertFalse(stdioNode.has("cwd"));
-        assertFalse(stdioNode.has("transport"));
-        assertEquals(stdioNoCwd, jsonbMapper.readValue(stdioJson, McpServerConfig.class));
-
-        String legacyStdioJson =
-                "{\"command\":\"/usr/bin/python3\",\"args\":[\"srv.py\"],\"cwd\":null,\"legacy_extra\":1}";
-        assertEquals(
-                new StdioConfig("/usr/bin/python3", List.of("srv.py"), null),
-                jsonbMapper.readValue(legacyStdioJson, McpServerConfig.class));
-
         assertThrows(
                 JsonMappingException.class,
                 () -> jsonbMapper.readValue("{}", McpServerConfig.class));
+        assertThrows(
+                JsonMappingException.class,
+                () ->
+                        jsonbMapper.readValue(
+                                "{\"command\":\"/usr/bin/python3\",\"args\":[\"srv.py\"]}",
+                                McpServerConfig.class));
         assertThrows(
                 JsonMappingException.class,
                 () ->
@@ -167,16 +157,11 @@ class McpServiceTest {
     }
 
     @Test
-    void mcpServerEntityRequireConfigValidatesTransportConsistency() {
+    void mcpServerEntityRequireConfigValidatesConfigPresence() {
         McpServerEntity entity = new McpServerEntity();
         entity.setTransport(McpTransport.STREAMABLE_HTTP);
-        entity.setConfig(new StdioConfig("/usr/bin/python3", List.of("srv.py"), null));
-
-        DomainException mismatch = assertThrows(DomainException.class, entity::requireConfig);
-        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, mismatch.getStatus());
-        assertEquals("mcp_config_invalid", mismatch.getCode());
-
         entity.setConfig(null);
+
         DomainException missing = assertThrows(DomainException.class, entity::requireConfig);
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, missing.getStatus());
         assertEquals("mcp_config_invalid", missing.getCode());
@@ -203,20 +188,6 @@ class McpServiceTest {
                     httpEntity.setUpdatedAt(ctx.clock().instant());
                     ctx.serverMapper().insert(httpEntity);
 
-                    McpServerEntity stdioEntity = new McpServerEntity();
-                    stdioEntity.setId("mcp_stdio_rt");
-                    stdioEntity.setName("STDIO RT");
-                    stdioEntity.setTransport(McpTransport.STDIO);
-                    stdioEntity.setConfig(
-                            new StdioConfig("/usr/bin/python3", List.of("srv.py"), "/tmp"));
-                    stdioEntity.setConfigVersion(1);
-                    stdioEntity.setEnabled(true);
-                    stdioEntity.setVisibilityScope(VisibilityScope.COMPANY);
-                    stdioEntity.setCreatedBy(admin.user().id());
-                    stdioEntity.setCreatedAt(ctx.clock().instant());
-                    stdioEntity.setUpdatedAt(ctx.clock().instant());
-                    ctx.serverMapper().insert(stdioEntity);
-
                     McpServerEntity lockedHttp =
                             ctx.transactionTemplate()
                                     .execute(
@@ -227,17 +198,6 @@ class McpServiceTest {
                     assertEquals(
                             new StreamableHttpConfig("https://mcp.example.com/rpc"),
                             lockedHttp.requireConfig());
-
-                    McpServerEntity lockedStdio =
-                            ctx.transactionTemplate()
-                                    .execute(
-                                            status ->
-                                                    ctx.serverMapper()
-                                                            .selectActiveByIdForUpdate("mcp_stdio_rt"));
-                    assertNotNull(lockedStdio);
-                    assertEquals(
-                            new StdioConfig("/usr/bin/python3", List.of("srv.py"), "/tmp"),
-                            lockedStdio.requireConfig());
                 });
     }
 
@@ -249,9 +209,9 @@ class McpServiceTest {
                 ctx -> {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
-                    List<String> args =
-                            McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"search_docs\",\"description\":\"搜索文档\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\"}}}}]");
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(
+                                    "[{\"name\":\"search_docs\",\"description\":\"搜索文档\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\"}}}}]")) {
 
                     McpServerResponse created =
                             ctx.mcpService()
@@ -259,20 +219,20 @@ class McpServiceTest {
                                             admin,
                                             new McpServerCreateRequest(
                                                     "Docs MCP",
-                                                    McpTransport.STDIO,
+                                                    McpTransport.STREAMABLE_HTTP,
+                                                    mcpServer.url(),
                                                     null,
-                                                    "/bin/sh",
-                                                    args,
-                                                    "/tmp",
-                                                    Map.of("AUTH_TOKEN", "top-secret", "TENANT_ID", "t1"),
+                                                    null,
+                                                    null,
+                                                    Map.of("X-Auth-Token", "top-secret", "X-Tenant-Id", "t1"),
                                                     VisibilityScope.COMPANY,
                                                     null,
                                                     null));
                     assertEquals("Docs MCP", created.name());
                     assertEquals(
                             List.of(
-                                    new McpSecretMetadataResponse("AUTH_TOKEN", true),
-                                    new McpSecretMetadataResponse("TENANT_ID", true)),
+                                    new McpSecretMetadataResponse("X-Auth-Token", true),
+                                    new McpSecretMetadataResponse("X-Tenant-Id", true)),
                             created.secrets());
 
                     McpServerEntity stored = ctx.serverMapper().selectById(created.id());
@@ -281,18 +241,18 @@ class McpServiceTest {
                             ctx.secretCipher()
                                     .open(
                                             stored.getId(),
-                                            SecretPurpose.STDIO_ENVIRONMENT,
+                                            SecretPurpose.HTTP_HEADERS,
                                             stored.getSecretsCiphertext(),
                                             stored.getSecretsNonce(),
                                             stored.getSecretsKeyVersion());
-                    assertEquals(Map.of("AUTH_TOKEN", "top-secret", "TENANT_ID", "t1"), decrypted);
+                    assertEquals(Map.of("X-Auth-Token", "top-secret", "X-Tenant-Id", "t1"), decrypted);
 
                     String patchJson =
                             """
                             {
                               "expected_config_version": 1,
-                              "secrets_upsert": {"API_KEY": "new-key"},
-                              "secrets_remove": ["TENANT_ID"]
+                              "secrets_upsert": {"X-Api-Key": "new-key"},
+                              "secrets_remove": ["X-Tenant-Id"]
                             }
                             """;
                     McpServerPatchRequest patch =
@@ -302,13 +262,13 @@ class McpServiceTest {
                     assertEquals(2, patched.configVersion());
                     assertEquals(
                             List.of(
-                                    new McpSecretMetadataResponse("API_KEY", true),
-                                    new McpSecretMetadataResponse("AUTH_TOKEN", true)),
+                                    new McpSecretMetadataResponse("X-Api-Key", true),
+                                    new McpSecretMetadataResponse("X-Auth-Token", true)),
                             patched.secrets());
 
                     McpServerEntity afterPatch = ctx.serverMapper().selectById(created.id());
                     assertEquals(
-                            Map.of("AUTH_TOKEN", "top-secret", "API_KEY", "new-key"),
+                            Map.of("X-Auth-Token", "top-secret", "X-Api-Key", "new-key"),
                             ctx.mcpService().decryptServerSecrets(afterPatch));
 
                     McpServerToolListResponse toolsResp =
@@ -322,39 +282,32 @@ class McpServiceTest {
                                     "properties",
                                     Map.of("items", Map.of("type", "array"))),
                             toolsResp.items().get(0).outputSchema());
+                    }
                 });
     }
 
     @Test
     void rediscoverAlignsToolsIncrementallyPreservingIdAndApprovalMetadata() throws Exception {
-        Path toolsFile = Files.createTempFile("athena-mcp-tools-", ".json");
-        try {
-            Files.writeString(
-                    toolsFile,
-                    "[{\"name\":\"approve_leave\",\"description\":\"旧描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"}}}},"
-                            + "{\"name\":\"legacy_tool\",\"description\":\"下线工具\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
-
-            McpPostgresTestSupport.withIsolatedSchema(
-                    "mcp_rediscover",
-                    ctx -> {
-                        AuthContext admin =
-                                McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
-                        List<String> args =
-                                McpPostgresTestSupport.stdioMcpFileBackedScriptArgs(
-                                        toolsFile.toAbsolutePath().toString());
-
+        String initialTools =
+                "[{\"name\":\"approve_leave\",\"description\":\"旧描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"}}}},{\"name\":\"legacy_tool\",\"description\":\"下线工具\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]";
+        McpPostgresTestSupport.withIsolatedSchema(
+                "mcp_rediscover",
+                ctx -> {
+                    AuthContext admin =
+                            McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
+                    try (LocalMcpHttpsServer mcpServer = new LocalMcpHttpsServer(initialTools)) {
                         McpServerResponse created =
                                 ctx.mcpService()
                                         .registerMcp(
                                                 admin,
                                                 new McpServerCreateRequest(
                                                         "HR MCP",
-                                                        McpTransport.STDIO,
+                                                        McpTransport.STREAMABLE_HTTP,
+                                                        mcpServer.url(),
                                                         null,
-                                                        "/bin/sh",
-                                                        args,
-                                                        "/tmp",
-                                                        Map.of("HR_TOKEN", "sec-1"),
+                                                        null,
+                                                        null,
+                                                        Map.of("X-HR-Token", "sec-1"),
                                                         VisibilityScope.COMPANY,
                                                         null,
                                                         null));
@@ -364,9 +317,7 @@ class McpServiceTest {
                                         .selectOne(
                                                 new LambdaQueryWrapper<McpToolEntity>()
                                                         .eq(McpToolEntity::getServerId, created.id())
-                                                        .eq(
-                                                                McpToolEntity::getRemoteName,
-                                                                "approve_leave"));
+                                                        .eq(McpToolEntity::getRemoteName, "approve_leave"));
                         assertNotNull(surviving);
                         String originalId = surviving.getId();
                         String originalFunctionName = surviving.getFunctionName();
@@ -375,10 +326,8 @@ class McpServiceTest {
                         surviving.setApprovalSummaryTemplate("批准 [(${fmt(args['employee'])})] 的请假申请");
                         ctx.toolMapper().updateById(surviving);
 
-                        Files.writeString(
-                                toolsFile,
-                                "[{\"name\":\"approve_leave\",\"description\":\"新描述：审批员工请假\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"employee\"]},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"},\"approved\":{\"type\":\"boolean\"}},\"required\":[\"ticket_id\"]}},"
-                                        + "{\"name\":\"list_holidays\",\"description\":\"查询节假日\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
+                        mcpServer.setToolsJson(
+                                "[{\"name\":\"approve_leave\",\"description\":\"新描述：审批员工请假\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"employee\"]},\"outputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"string\"},\"approved\":{\"type\":\"boolean\"}},\"required\":[\"ticket_id\"]}},{\"name\":\"list_holidays\",\"description\":\"查询节假日\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
 
                         McpServerResponse rediscovered =
                                 ctx.mcpService().rediscoverMcp(admin, created.id());
@@ -390,9 +339,7 @@ class McpServiceTest {
                                                 new LambdaQueryWrapper<McpToolEntity>()
                                                         .eq(McpToolEntity::getServerId, created.id()));
                         assertEquals(2, afterTools.size());
-                        assertTrue(
-                                afterTools.stream()
-                                        .noneMatch(t -> "legacy_tool".equals(t.getRemoteName())));
+                        assertTrue(afterTools.stream().noneMatch(t -> "legacy_tool".equals(t.getRemoteName())));
 
                         McpToolEntity updated =
                                 afterTools.stream()
@@ -409,13 +356,11 @@ class McpServiceTest {
                         McpToolEntity added =
                                 afterTools.stream()
                                         .filter(t -> "list_holidays".equals(t.getRemoteName()))
-                                .findFirst()
-                                .orElseThrow();
+                                        .findFirst()
+                                        .orElseThrow();
                         assertFalse(added.getRequiresApproval());
-                    });
-        } finally {
-            Files.deleteIfExists(toolsFile);
-        }
+                    }
+                });
     }
 
     @Test
@@ -426,9 +371,9 @@ class McpServiceTest {
                 ctx -> {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
-                    List<String> args =
-                            McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"approve_leave\",\"description\":\"初始描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(
+                                    "[{\"name\":\"approve_leave\",\"description\":\"初始描述\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");) {
 
                     McpServerResponse created =
                             ctx.mcpService()
@@ -436,11 +381,11 @@ class McpServiceTest {
                                             admin,
                                             new McpServerCreateRequest(
                                                     "Race MCP",
-                                                    McpTransport.STDIO,
+                                                    McpTransport.STREAMABLE_HTTP,
+                                                    mcpServer.url(),
                                                     null,
-                                                    "/bin/sh",
-                                                    args,
-                                                    "/tmp",
+                                                    null,
+                                                    null,
                                                     Map.of(),
                                                     VisibilityScope.COMPANY,
                                                     null,
@@ -484,6 +429,7 @@ class McpServiceTest {
                     assertTrue(after.getRequiresApproval());
                     assertEquals("审批请假", after.getDisplayName());
                     assertEquals("批准 [(${fmt(args['employee'])})] 的请假申请", after.getApprovalSummaryTemplate());
+                    }
                 });
     }
 
@@ -494,17 +440,17 @@ class McpServiceTest {
                 ctx -> {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
-                    List<String> args = McpPostgresTestSupport.stdioMcpScriptArgs("[]");
+                    try (LocalMcpHttpsServer mcpServer = new LocalMcpHttpsServer("[]")) {
 
                     McpServerCreateRequest req =
                             new McpServerCreateRequest(
                                     "SharedName",
-                                    McpTransport.STDIO,
+                                    McpTransport.STREAMABLE_HTTP,
+                                    mcpServer.url(),
                                     null,
-                                    "/bin/sh",
-                                    args,
-                                    "/tmp",
-                                    Map.of("API_TOKEN", "s1"),
+                                    null,
+                                    null,
+                                    Map.of("X-Api-Token", "s1"),
                                     VisibilityScope.COMPANY,
                                     null,
                                     null);
@@ -528,6 +474,7 @@ class McpServiceTest {
                     // 软删除后同名可复用
                     McpServerResponse recreated = ctx.mcpService().registerMcp(admin, req);
                     assertEquals("SharedName", recreated.name());
+                    }
                 });
     }
 
@@ -539,7 +486,7 @@ class McpServiceTest {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
                     McpPostgresTestSupport.seedDepartment(ctx, "dept_hr", "人力资源");
-                    List<String> args = McpPostgresTestSupport.stdioMcpScriptArgs("[]");
+                    try (LocalMcpHttpsServer mcpServer = new LocalMcpHttpsServer("[]")) {
 
                     McpServerResponse created =
                             ctx.mcpService()
@@ -547,12 +494,12 @@ class McpServiceTest {
                                             admin,
                                             new McpServerCreateRequest(
                                                     "DeptOps",
-                                                    McpTransport.STDIO,
+                                                    McpTransport.STREAMABLE_HTTP,
+                                                    mcpServer.url(),
                                                     null,
-                                                    "/bin/sh",
-                                                    args,
-                                                    "/tmp",
-                                                    Map.of("TOKEN", "abc"),
+                                                    null,
+                                                    null,
+                                                    Map.of("X-Token", "abc"),
                                                     VisibilityScope.DEPARTMENT,
                                                     "dept_hr",
                                                     null));
@@ -563,7 +510,7 @@ class McpServiceTest {
                             {
                               "expected_config_version": 1,
                               "visibility_scope": "company",
-                              "secrets_remove": ["TOKEN"]
+                              "secrets_remove": ["X-Token"]
                             }
                             """;
                     McpServerPatchRequest patch =
@@ -580,6 +527,7 @@ class McpServiceTest {
                     assertNull(stored.getSecretsCiphertext());
                     assertNull(stored.getSecretsNonce());
                     assertNull(stored.getSecretsKeyVersion());
+                    }
                 });
     }
 
@@ -601,18 +549,18 @@ class McpServiceTest {
                     assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatus());
                     assertEquals("mcp_admin_required", forbidden.getCode());
 
-                    List<String> args = McpPostgresTestSupport.stdioMcpScriptArgs("[]");
+                    try (LocalMcpHttpsServer mcpServer = new LocalMcpHttpsServer("[]")) {
                     McpServerResponse created =
                             ctx.mcpService()
                                     .registerMcp(
                                             admin,
                                             new McpServerCreateRequest(
                                                     "CAS MCP",
-                                                    McpTransport.STDIO,
+                                                    McpTransport.STREAMABLE_HTTP,
+                                                    mcpServer.url(),
                                                     null,
-                                                    "/bin/sh",
-                                                    args,
-                                                    "/tmp",
+                                                    null,
+                                                    null,
                                                     Map.of(),
                                                     VisibilityScope.COMPANY,
                                                     null,
@@ -626,6 +574,7 @@ class McpServiceTest {
                                                     .setMcpEnabled(admin, created.id(), false, 99));
                     assertEquals(HttpStatus.CONFLICT, casConflict.getStatus());
                     assertEquals("mcp_config_version_conflict", casConflict.getCode());
+                    }
                 });
     }
 
@@ -636,9 +585,9 @@ class McpServiceTest {
                 ctx -> {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
-                    List<String> args =
-                            McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"legacy\",\"description\":\"无输出Schema\",\"inputSchema\":{\"type\":\"object\"}}]");
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(
+                                    "[{\"name\":\"legacy\",\"description\":\"无输出Schema\",\"inputSchema\":{\"type\":\"object\"}}]");) {
                     DomainException ex =
                             assertThrows(
                                     DomainException.class,
@@ -648,17 +597,18 @@ class McpServiceTest {
                                                             admin,
                                                             new McpServerCreateRequest(
                                                                     "Invalid Output MCP",
-                                                                    McpTransport.STDIO,
+                                                                    McpTransport.STREAMABLE_HTTP,
+                                                                    mcpServer.url(),
                                                                     null,
-                                                                    "/bin/sh",
-                                                                    args,
-                                                                    "/tmp",
+                                                                    null,
+                                                                    null,
                                                                     Map.of(),
                                                                     VisibilityScope.COMPANY,
                                                                     null,
                                                                     null)));
                     assertEquals(HttpStatus.BAD_GATEWAY, ex.getStatus());
                     assertEquals("mcp_discovery_output_schema_invalid", ex.getCode());
+                    }
                 });
     }
 
@@ -670,37 +620,32 @@ class McpServiceTest {
                     AuthContext admin =
                             McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
                     int discoveryLimit = McpTransportClient.MAX_DISCOVERED_TOOLS;
-                    Path toolsFile = Files.createTempFile("mcp-batch-tools-", ".json");
-                    try {
-                        List<Map<String, Object>> initialTools = new ArrayList<>(discoveryLimit);
-                        for (int i = 0; i < discoveryLimit; i++) {
-                            initialTools.add(
-                                    Map.of(
-                                            "name",
-                                            String.format("tool_%03d", i),
-                                            "description",
-                                            "初始工具 " + i,
-                                            "inputSchema",
-                                            Map.of("type", "object"),
-                                            "outputSchema",
-                                            Map.of("type", "object")));
-                        }
-                        Files.writeString(toolsFile, MAPPER.writeValueAsString(initialTools));
-
-                        List<String> args =
-                                McpPostgresTestSupport.stdioMcpFileBackedScriptArgs(
-                                        toolsFile.toString());
+                    List<Map<String, Object>> initialTools = new ArrayList<>(discoveryLimit);
+                    for (int i = 0; i < discoveryLimit; i++) {
+                        initialTools.add(
+                                Map.of(
+                                        "name",
+                                        String.format("tool_%03d", i),
+                                        "description",
+                                        "初始工具 " + i,
+                                        "inputSchema",
+                                        Map.of("type", "object"),
+                                        "outputSchema",
+                                        Map.of("type", "object")));
+                    }
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(MAPPER.writeValueAsString(initialTools))) {
                         McpServerResponse created =
                                 ctx.mcpService()
                                         .registerMcp(
                                                 admin,
                                                 new McpServerCreateRequest(
                                                         "Batch Tools MCP",
-                                                        McpTransport.STDIO,
+                                                        McpTransport.STREAMABLE_HTTP,
+                                                        mcpServer.url(),
                                                         null,
-                                                        "/bin/sh",
-                                                        args,
-                                                        "/tmp",
+                                                        null,
+                                                        null,
                                                         Map.of(),
                                                         VisibilityScope.COMPANY,
                                                         null,
@@ -741,7 +686,7 @@ class McpServiceTest {
                                             "outputSchema",
                                             Map.of("type", "object")));
                         }
-                        Files.writeString(toolsFile, MAPPER.writeValueAsString(nextTools));
+                        mcpServer.setToolsJson(MAPPER.writeValueAsString(nextTools));
 
                         String patchJson =
                                 "{\"expected_config_version\":1,\"rediscover\":true}";
@@ -816,8 +761,6 @@ class McpServiceTest {
                         assertEquals(
                                 "批量工具 219",
                                 storedByRemote.get("batch_remote_219").getDescription());
-                    } finally {
-                        Files.deleteIfExists(toolsFile);
                     }
                 });
     }
@@ -841,20 +784,20 @@ class McpServiceTest {
                                     + "VALUES (?, ?, ?, ?, 'active', 'member', 'local', ?, ?)",
                             "usr_other", "other@test.local", "placeholder", "普通成员", nowTs, nowTs);
 
-                    List<String> args =
-                            McpPostgresTestSupport.stdioMcpScriptArgs(
-                                    "[{\"name\":\"ping\",\"description\":\"Ping\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");
+                    try (LocalMcpHttpsServer mcpServer =
+                            new LocalMcpHttpsServer(
+                                    "[{\"name\":\"ping\",\"description\":\"Ping\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"}}]");) {
                     McpServerResponse created =
                             ctx.mcpService()
                                     .registerMcp(
                                             admin,
                                             new McpServerCreateRequest(
                                                     "Restricted E2E MCP",
-                                                    McpTransport.STDIO,
+                                                    McpTransport.STREAMABLE_HTTP,
+                                                    mcpServer.url(),
                                                     null,
-                                                    "/bin/sh",
-                                                    args,
-                                                    "/tmp",
+                                                    null,
+                                                    null,
                                                     Map.of(),
                                                     VisibilityScope.RESTRICTED,
                                                     null,
@@ -882,6 +825,7 @@ class McpServiceTest {
                     assertEquals(1, ctx.mcpService().listMcpServers(admin, 1, 20).total());
                     assertEquals(created.id(), ctx.mcpService().getMcpServer(admin, created.id()).id());
                     ctx.mcpService().unregisterMcp(admin, created.id());
+                    }
                 });
     }
 }

@@ -191,19 +191,10 @@ export function updateMcpServer(
   serverId: string,
   input: McpServerUpdateInput,
 ): Promise<McpServer> {
-  // 按传输类型收窄判别联合，确保 OpenAPI 请求体在编译期受严格字段校验。
-  const body:
-    | ApiSchemas["HttpServerUpdateRequest"]
-    | ApiSchemas["StdioServerUpdateRequest"] =
-    input.server.transport === "streamable_http"
-      ? {
-          ...input.server,
-          expected_config_version: input.expected_config_version,
-        }
-      : {
-          ...input.server,
-          expected_config_version: input.expected_config_version,
-        };
+  const body: ApiSchemas["HttpServerUpdateRequest"] = {
+    ...input.server,
+    expected_config_version: input.expected_config_version,
+  };
   return apiPut("/api/v1/admin/mcp/servers/{server_id}", {
     body,
     params: { path: { server_id: serverId } },

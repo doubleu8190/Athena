@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.common.execution.ExecutionControl;
-import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +48,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * MCP 工具调用高并发压力测试（Streamable HTTP Classic/Modern、Stdio 串行化、健康检查与失效重建）。
+ * MCP 工具调用高并发压力测试（Streamable HTTP Classic/Modern、健康检查与失效重建）。
  */
 class McpTransportClientConcurrencyStressTest {
 
@@ -164,8 +163,6 @@ class McpTransportClientConcurrencyStressTest {
 
     private McpTransportClient newPoolClient(AtomicLong ticker, McpSessionPoolProperties props) {
         McpTransportClient client = new McpTransportClient(
-                Set.of("PATH"),
-                Map.of("PATH", "/usr/bin:/bin"),
                 okHttpClient,
                 Duration.ofSeconds(15),
                 TEST_MAX_RESPONSE_BYTES,
@@ -362,64 +359,6 @@ class McpTransportClientConcurrencyStressTest {
         assertEquals(0, initCount.get());
         assertEquals(threads * rounds, callCount.get());
         assertEquals(1, client.sessionCount());
-    }
-
-    @Test
-    void highConcurrencyStdioPoolSerializesOutboundWithoutCorruption() throws Exception {
-        Path statusFile = Files.createTempFile("athena-mcp-stress-stdio-", ".log");
-        String script =
-                "echo started >> \"$1\"; "
-                        + "while IFS= read -r line; do "
-                        + "id=$(printf '%s' \"$line\" | sed -E -n 's/.*\"id\":([^,}]+).*/\\1/p'); "
-                        + "idx=$(printf '%s' \"$line\" | sed -E -n 's/.*\"idx\":([0-9]+).*/\\1/p'); "
-                        + "case \"$line\" in "
-                        + "*\\\"server/discover\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\\n' \"$id\" ;; "
-                        + "*\\\"initialize\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"stress-stdio\",\"version\":\"1.0\"}}}\\n' \"$id\" ;; "
-                        + "*\\\"tools/call\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok:%s\"}]}}\\n' \"$id\" \"$idx\" ;; "
-                        + "*\\\"ping\\\"*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;; "
-                        + "esac; "
-                        + "done";
-
-        AtomicLong ticker = new AtomicLong();
-        McpTransportClient client = newPoolClient(ticker, new McpSessionPoolProperties(true, 300, 1800, 64, 0));
-        try {
-            StdioConfig config = new StdioConfig(
-                    "/bin/sh",
-                    List.of("-c", script, "stress-stdio", statusFile.toString()),
-                    "/tmp");
-            int threads = 16;
-            int rounds = 10;
-            runStressWorkload(
-                    "Classic-Stdio",
-                    threads,
-                    rounds,
-                    reqId -> {
-                        String text = client.callTool(
-                                        "srv-stress-stdio",
-                                        config,
-                                        Map.of(),
-                                        "echo",
-                                        Map.of("idx", reqId),
-                                        Duration.ofSeconds(15),
-                                        false,
-                                        null,
-                                        null,
-                                        ExecutionControl.NONE)
-                                .get("content")
-                                .get(0)
-                                .get("text")
-                                .asText();
-                        assertEquals("ok:" + reqId, text);
-                    });
-
-            assertEquals(1, client.sessionCount());
-            assertEquals(0, client.closedSessionCount());
-            long started = Files.readAllLines(statusFile).stream().filter("started"::equals).count();
-            assertEquals(2L, started, "首次连接应仅启动 Modern 探测与 Classic 回退两个子进程");
-        } finally {
-            client.close();
-            Files.deleteIfExists(statusFile);
-        }
     }
 
     @Test

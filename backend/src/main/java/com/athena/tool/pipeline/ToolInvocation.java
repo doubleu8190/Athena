@@ -3,6 +3,9 @@ package com.athena.tool.pipeline;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.policy.ToolAccessQuery;
 import com.athena.graph.core.NodeContext;
+
+import org.springframework.lang.Nullable;
+
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -32,30 +35,33 @@ public record ToolInvocation(
         CapabilityPolicy effectivePolicy,
         NodeContext nodeContext,
         int toolCallSeq,
-        CircuitBreakerState circuitBreakerState) {
+        CircuitBreakerState circuitBreakerState,
+        boolean supportsIdempotencyKey,
+        @Nullable String idempotencyKey) {
 
     public ToolInvocation {
         toolKind = toolKind == null || toolKind.isBlank() ? "builtin" : toolKind;
         tags = tags == null ? Set.of() : Set.copyOf(tags);
-        inputSchema = inputSchema == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(inputSchema));
-        arguments = arguments == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(arguments));
-        proposedArguments = proposedArguments == null
-                ? arguments
-                : Collections.unmodifiableMap(new LinkedHashMap<>(proposedArguments));
-        approvalMetadata = approvalMetadata == null
-                ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(approvalMetadata));
+        inputSchema =
+                inputSchema == null
+                        ? Map.of()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(inputSchema));
+        arguments =
+                arguments == null
+                        ? Map.of()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(arguments));
+        proposedArguments =
+                proposedArguments == null
+                        ? arguments
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(proposedArguments));
+        approvalMetadata =
+                approvalMetadata == null
+                        ? Map.of()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(approvalMetadata));
         lockedFields = lockedFields == null ? Set.of() : Set.copyOf(lockedFields);
-        effectivePolicy = effectivePolicy == null
-                ? CapabilityPolicy.defaults()
-                : effectivePolicy;
-        circuitBreakerState = circuitBreakerState == null
-                ? CircuitBreakerState.empty()
-                : circuitBreakerState;
+        effectivePolicy = effectivePolicy == null ? CapabilityPolicy.defaults() : effectivePolicy;
+        circuitBreakerState =
+                circuitBreakerState == null ? CircuitBreakerState.empty() : circuitBreakerState;
     }
 
     public ToolInvocation(
@@ -100,7 +106,61 @@ public record ToolInvocation(
                 effectivePolicy,
                 nodeContext,
                 toolCallSeq,
-                CircuitBreakerState.empty());
+                CircuitBreakerState.empty(),
+                false,
+                null);
+    }
+
+    public ToolInvocation(
+            String toolId,
+            String functionName,
+            String protocolToolCallId,
+            String toolKind,
+            long ordinal,
+            String serverId,
+            Set<String> tags,
+            String sideEffectLevel,
+            boolean requiresApproval,
+            boolean approvalWorkflowAccess,
+            Map<String, Object> inputSchema,
+            Map<String, Object> arguments,
+            Map<String, Object> proposedArguments,
+            Map<String, Object> approvalMetadata,
+            Set<String> lockedFields,
+            boolean approved,
+            boolean resumedAfterEdit,
+            String approvedBy,
+            Instant approvedAt,
+            CapabilityPolicy effectivePolicy,
+            NodeContext nodeContext,
+            int toolCallSeq,
+            CircuitBreakerState circuitBreakerState) {
+        this(
+                toolId,
+                functionName,
+                protocolToolCallId,
+                toolKind,
+                ordinal,
+                serverId,
+                tags,
+                sideEffectLevel,
+                requiresApproval,
+                approvalWorkflowAccess,
+                inputSchema,
+                arguments,
+                proposedArguments,
+                approvalMetadata,
+                lockedFields,
+                approved,
+                resumedAfterEdit,
+                approvedBy,
+                approvedAt,
+                effectivePolicy,
+                nodeContext,
+                toolCallSeq,
+                circuitBreakerState,
+                false,
+                null);
     }
 
     public ToolAccessQuery toAccessQuery() {
@@ -139,7 +199,9 @@ public record ToolInvocation(
                 effectivePolicy,
                 nodeContext,
                 toolCallSeq,
-                circuitBreakerState);
+                circuitBreakerState,
+                supportsIdempotencyKey,
+                idempotencyKey);
     }
 
     public ToolInvocation withResumedAfterEdit(boolean value) {
@@ -166,7 +228,9 @@ public record ToolInvocation(
                 effectivePolicy,
                 nodeContext,
                 toolCallSeq,
-                circuitBreakerState);
+                circuitBreakerState,
+                supportsIdempotencyKey,
+                idempotencyKey);
     }
 
     public ToolInvocation withCircuitBreakerState(CircuitBreakerState state) {
@@ -193,7 +257,39 @@ public record ToolInvocation(
                 effectivePolicy,
                 nodeContext,
                 toolCallSeq,
-                state);
+                state,
+                supportsIdempotencyKey,
+                idempotencyKey);
+    }
+
+    /** 返回绑定指定幂等键的新调用快照，用于向远端 MCP 透传 Idempotency-Key。 */
+    public ToolInvocation withIdempotencyKey(@Nullable String key) {
+        return new ToolInvocation(
+                toolId,
+                functionName,
+                protocolToolCallId,
+                toolKind,
+                ordinal,
+                serverId,
+                tags,
+                sideEffectLevel,
+                requiresApproval,
+                approvalWorkflowAccess,
+                inputSchema,
+                arguments,
+                proposedArguments,
+                approvalMetadata,
+                lockedFields,
+                approved,
+                resumedAfterEdit,
+                approvedBy,
+                approvedAt,
+                effectivePolicy,
+                nodeContext,
+                toolCallSeq,
+                circuitBreakerState,
+                supportsIdempotencyKey,
+                key);
     }
 
     public static Builder builder() {
@@ -226,6 +322,8 @@ public record ToolInvocation(
         private NodeContext nodeContext;
         private int toolCallSeq;
         private CircuitBreakerState circuitBreakerState;
+        private boolean supportsIdempotencyKey;
+        private @Nullable String idempotencyKey;
 
         public Builder toolId(String toolId) {
             this.toolId = toolId;
@@ -343,6 +441,16 @@ public record ToolInvocation(
             return this;
         }
 
+        public Builder supportsIdempotencyKey(boolean supportsIdempotencyKey) {
+            this.supportsIdempotencyKey = supportsIdempotencyKey;
+            return this;
+        }
+
+        public Builder idempotencyKey(@Nullable String idempotencyKey) {
+            this.idempotencyKey = idempotencyKey;
+            return this;
+        }
+
         public ToolInvocation build() {
             return new ToolInvocation(
                     toolId,
@@ -367,7 +475,9 @@ public record ToolInvocation(
                     effectivePolicy,
                     nodeContext,
                     toolCallSeq,
-                    circuitBreakerState);
+                    circuitBreakerState,
+                    supportsIdempotencyKey,
+                    idempotencyKey);
         }
     }
 }

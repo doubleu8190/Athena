@@ -201,6 +201,7 @@ public class AthenaToolPipelineFactory {
                 .effectivePolicy(request.effectivePolicy())
                 .nodeContext(request.context())
                 .toolCallSeq(request.seq())
+                .supportsIdempotencyKey(descriptor != null && descriptor.supportsIdempotencyKey())
                 .build();
     }
 
@@ -258,7 +259,9 @@ public class AthenaToolPipelineFactory {
         NodeContext nodeContext = invocation.nodeContext();
         String callId = resolveCallId(invocation, nodeContext);
         String idempotencyKey =
-                resolveIdempotencyKey(nodeContext, invocation.toolCallSeq(), callId);
+                invocation.idempotencyKey() != null && !invocation.idempotencyKey().isBlank()
+                        ? invocation.idempotencyKey()
+                        : resolveIdempotencyKey(nodeContext, invocation.toolCallSeq(), callId);
         ToolExecutionContext context =
                 new ToolExecutionContext(
                         nodeContext != null ? nodeContext.runId() : "",

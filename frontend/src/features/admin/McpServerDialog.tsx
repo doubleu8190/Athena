@@ -8,7 +8,6 @@ import {
   EMPTY_INLINE_CLASS,
   FIELD_CLASS,
   FIELD_INPUT_CLASS,
-  FIELD_TEXTAREA_CLASS,
   FORM_STACK_CLASS,
   ICON_BUTTON_CLASS,
   ICON_BUTTON_DANGER_CLASS,
@@ -145,12 +144,7 @@ export function McpServerDialog({
     field: Field,
     value: McpServerFormValues[Field],
   ) => {
-    const affectsDiscovery =
-      editing &&
-      (field === "url" ||
-        field === "command" ||
-        field === "cwd" ||
-        field === "argsText");
+    const affectsDiscovery = editing && field === "url";
     setValues((current) => ({
       ...current,
       [field]: value,
@@ -454,121 +448,37 @@ export function McpServerDialog({
             </label>
             <FieldError error={errors.name} id={fieldId("name-error")} />
 
-            <fieldset className="m-0 border-0 p-0">
-              <legend className="mb-[7px] text-xs font-semibold text-text-primary">
+            <div className="m-0 border-0 p-0">
+              <div className="mb-[7px] text-xs font-semibold text-text-primary">
                 Transport
-              </legend>
-              <div className="grid grid-cols-1 gap-[7px] sm:grid-cols-2">
-                <label className="relative min-w-0 cursor-pointer">
-                  <input
-                    checked={values.transport === "streamable_http"}
-                    className="peer sr-only"
-                    disabled={pending || editing}
-                    name={`${formId}-transport`}
-                    onChange={() => update("transport", "streamable_http")}
-                    type="radio"
-                  />
-                  <span className="flex min-h-10 items-center justify-center rounded-[9px] border border-border-default bg-canvas px-2.5 text-xs font-semibold text-text-secondary transition-colors peer-checked:border-brand-border peer-checked:bg-brand-subtle peer-checked:text-brand peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring-focus peer-disabled:cursor-not-allowed peer-disabled:opacity-55">
-                    Streamable HTTP
-                  </span>
-                </label>
-                <label className="relative min-w-0 cursor-pointer">
-                  <input
-                    checked={values.transport === "stdio"}
-                    className="peer sr-only"
-                    disabled={pending || editing}
-                    name={`${formId}-transport`}
-                    onChange={() => update("transport", "stdio")}
-                    type="radio"
-                  />
-                  <span className="flex min-h-10 items-center justify-center rounded-[9px] border border-border-default bg-canvas px-2.5 text-xs font-semibold text-text-secondary transition-colors peer-checked:border-brand-border peer-checked:bg-brand-subtle peer-checked:text-brand peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring-focus peer-disabled:cursor-not-allowed peer-disabled:opacity-55">
-                    STDIO
-                  </span>
-                </label>
               </div>
-              {editing ? (
-                <small className="mt-1 block text-xs text-text-tertiary">
-                  编辑模式下不可切换传输协议；如需更改协议请新建 MCP Server。
-                </small>
-              ) : null}
-            </fieldset>
+              <div className="flex min-h-10 items-center rounded-[9px] border border-brand-border bg-brand-subtle px-3 text-xs font-semibold text-brand">
+                Streamable HTTP（HTTPS）
+              </div>
+            </div>
 
-            {values.transport === "streamable_http" ? (
-              <>
-                <label className={FIELD_CLASS} htmlFor={fieldId("url")}>
-                  <span>HTTPS MCP URL</span>
-                  <input
-                    aria-describedby={
-                      errors.url
-                        ? fieldId("url-error")
-                        : fieldId("url-help")
-                    }
-                    aria-invalid={Boolean(errors.url)}
-                    autoComplete="url"
-                    className={FIELD_INPUT_CLASS}
-                    disabled={pending}
-                    id={fieldId("url")}
-                    onChange={(event) => update("url", event.target.value)}
-                    placeholder="https://mcp.example/mcp"
-                    value={values.url}
-                  />
-                  <small id={fieldId("url-help")}>
-                    只允许 HTTPS，且不能包含账号、查询参数或 URL 片段。
-                  </small>
-                </label>
-                <FieldError error={errors.url} id={fieldId("url-error")} />
-              </>
-            ) : (
-              <>
-                <label className={FIELD_CLASS} htmlFor={fieldId("command")}>
-                  <span>绝对命令路径</span>
-                  <input
-                    aria-invalid={Boolean(errors.command)}
-                    autoComplete="off"
-                    className={FIELD_INPUT_CLASS}
-                    disabled={pending}
-                    id={fieldId("command")}
-                    onChange={(event) => update("command", event.target.value)}
-                    placeholder="/usr/local/bin/mcp-server"
-                    value={values.command}
-                  />
-                </label>
-                <FieldError
-                  error={errors.command}
-                  id={fieldId("command-error")}
-                />
-                <label className={FIELD_CLASS} htmlFor={fieldId("cwd")}>
-                  <span>工作目录（可选，必须是绝对路径）</span>
-                  <input
-                    aria-invalid={Boolean(errors.cwd)}
-                    autoComplete="off"
-                    className={FIELD_INPUT_CLASS}
-                    disabled={pending}
-                    id={fieldId("cwd")}
-                    onChange={(event) => update("cwd", event.target.value)}
-                    placeholder="/srv/mcp"
-                    value={values.cwd}
-                  />
-                </label>
-                <FieldError error={errors.cwd} id={fieldId("cwd-error")} />
-                <label className={FIELD_CLASS} htmlFor={fieldId("args")}>
-                  <span>参数（每行一个，不使用 shell 引号）</span>
-                  <textarea
-                    aria-invalid={Boolean(errors.argsText)}
-                    className={FIELD_TEXTAREA_CLASS}
-                    disabled={pending}
-                    id={fieldId("args")}
-                    onChange={(event) => update("argsText", event.target.value)}
-                    rows={4}
-                    value={values.argsText}
-                  />
-                </label>
-                <FieldError
-                  error={errors.argsText}
-                  id={fieldId("args-error")}
-                />
-              </>
-            )}
+            <label className={FIELD_CLASS} htmlFor={fieldId("url")}>
+              <span>HTTPS MCP URL</span>
+              <input
+                aria-describedby={
+                  errors.url
+                    ? fieldId("url-error")
+                    : fieldId("url-help")
+                }
+                aria-invalid={Boolean(errors.url)}
+                autoComplete="url"
+                className={FIELD_INPUT_CLASS}
+                disabled={pending}
+                id={fieldId("url")}
+                onChange={(event) => update("url", event.target.value)}
+                placeholder="https://mcp.example/mcp"
+                value={values.url}
+              />
+              <small id={fieldId("url-help")}>
+                只允许 HTTPS，且不能包含账号、查询参数或 URL 片段。
+              </small>
+            </label>
+            <FieldError error={errors.url} id={fieldId("url-error")} />
 
             <AdminVisibilityFields
               disabled={pending || !editReady}

@@ -2787,7 +2787,7 @@ export interface components {
          */
         McpServerResponse: {
             /** Config */
-            config: components["schemas"]["McpHttpConfigResponse"] | components["schemas"]["McpStdioConfigResponse"];
+            config: components["schemas"]["McpHttpConfigResponse"];
             /** Config Version */
             config_version: number;
             /**
@@ -2813,7 +2813,7 @@ export interface components {
              * Transport
              * @enum {string}
              */
-            transport: "streamable_http" | "stdio";
+            transport: "streamable_http";
             /**
              * Updated At
              * Format: date-time
@@ -5606,7 +5606,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HttpServerCreateRequest"] | components["schemas"]["StdioServerCreateRequest"];
+                "application/json": components["schemas"]["HttpServerCreateRequest"];
             };
         };
         responses: {
@@ -5663,7 +5663,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HttpServerUpdateRequest"] | components["schemas"]["StdioServerUpdateRequest"];
+                "application/json": components["schemas"]["HttpServerUpdateRequest"];
             };
         };
         responses: {

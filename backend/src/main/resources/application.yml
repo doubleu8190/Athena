@@ -52,7 +52,8 @@ athena:
   run-stream:
     read-block-ms: ${ATHENA_RUN_STREAM_READ_BLOCK_MS:1000}
     read-count: ${ATHENA_RUN_STREAM_READ_COUNT:100}
-    max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:1800000}
+    heartbeat-interval-ms: ${ATHENA_RUN_STREAM_HEARTBEAT_INTERVAL_MS:15000}
+    max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:0}
   mcp:
     secret-key: ${ATHENA_MCP_SECRET_KEY:ckgccszE8YW/Rlgghn+30a+WcbWRoEo6AVDsmq6nyHk=}
     secret-key-version: ${ATHENA_MCP_SECRET_KEY_VERSION:1}

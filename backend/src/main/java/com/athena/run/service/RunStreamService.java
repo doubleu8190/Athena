@@ -17,7 +17,10 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,11 +81,7 @@ public class RunStreamService {
         }
 
         Set<StreamMode> modes = parseModes(modesParam, isSuperAdmin);
-        SseEmitter emitter = new SseEmitter(Math.max(30_000L, properties.maxConnectionDurationMs()));
-        Thread.ofVirtual()
-                .name("athena-graph-sse-", 0)
-                .start(() -> pumpStream(emitter, runId, afterCursor, modes));
-        return emitter;
+        return startStream(runId, afterCursor, modes);
     }
 
     public SseEmitter streamRunById(
@@ -96,11 +95,7 @@ public class RunStreamService {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
         Set<StreamMode> modes = parseModes(modesParam, isSuperAdmin);
-        SseEmitter emitter = new SseEmitter(Math.max(30_000L, properties.maxConnectionDurationMs()));
-        Thread.ofVirtual()
-                .name("athena-graph-sse-", 0)
-                .start(() -> pumpStream(emitter, runId, afterCursor, modes));
-        return emitter;
+        return startStream(runId, afterCursor, modes);
     }
 
     public Set<StreamMode> parseModes(String rawModes, boolean isSuperAdmin) {
@@ -124,41 +119,177 @@ public class RunStreamService {
         return selected;
     }
 
+    private SseEmitter startStream(
+            String runId, String afterCursor, Set<StreamMode> allowedModes) {
+        long maxDurationMs = properties.maxConnectionDurationMs();
+        // 0 表示不设容器级异步超时，连接由 run 终态、等待交互或客户端断开结束
+        long emitterTimeoutMs = maxDurationMs > 0L ? Math.max(1_000L, maxDurationMs) : 0L;
+        SseEmitter emitter = new SseEmitter(emitterTimeoutMs);
+        AtomicBoolean streamClosed = new AtomicBoolean(false);
+        AtomicReference<Subscription> subscriptionRef = new AtomicReference<>();
+        Runnable markClosedAndWake = () -> {
+            streamClosed.set(true);
+            Subscription active = subscriptionRef.get();
+            if (active != null) {
+                active.wake();
+            }
+        };
+        emitter.onCompletion(markClosedAndWake);
+        emitter.onTimeout(markClosedAndWake);
+        emitter.onError(error -> markClosedAndWake.run());
+        Thread.ofVirtual()
+                .name("athena-graph-sse-", 0)
+                .start(
+                        () ->
+                                pumpStream(
+                                        emitter,
+                                        runId,
+                                        afterCursor,
+                                        allowedModes,
+                                        emitterTimeoutMs,
+                                        streamClosed,
+                                        subscriptionRef));
+        return emitter;
+    }
+
     private void pumpStream(
-            SseEmitter emitter, String runId, String afterCursor, Set<StreamMode> allowedModes) {
+            SseEmitter emitter,
+            String runId,
+            String afterCursor,
+            Set<StreamMode> allowedModes,
+            long emitterTimeoutMs,
+            AtomicBoolean streamClosed,
+            AtomicReference<Subscription> subscriptionRef) {
         String lastId = resolveStartRedisId(afterCursor);
-        long deadlineMs = System.currentTimeMillis() + Math.max(30_000L, properties.maxConnectionDurationMs());
-        try (Subscription sub = notificationHub.register(runId)) {
-            while (System.currentTimeMillis() < deadlineMs) {
-                lastId = flushRedisEntries(emitter, runId, lastId, allowedModes);
+        long startedAtMs = System.currentTimeMillis();
+        long deadlineMs = emitterTimeoutMs > 0L ? startedAtMs + emitterTimeoutMs : Long.MAX_VALUE;
+        long heartbeatIntervalMs = resolveHeartbeatIntervalMs(properties.heartbeatIntervalMs());
+        long lastWriteAtMs = startedAtMs;
+        String closeReason = "client_closed";
+        try (Subscription sub = notificationHub != null ? notificationHub.register(runId) : null) {
+            subscriptionRef.set(sub);
+            if (streamClosed.get()) {
+                return;
+            }
+            while (!streamClosed.get()) {
+                if (System.currentTimeMillis() >= deadlineMs) {
+                    closeReason = "timeout";
+                    break;
+                }
+                String nextId = flushRedisEntries(emitter, runId, lastId, allowedModes);
+                if (!Objects.equals(nextId, lastId)) {
+                    lastId = nextId;
+                    lastWriteAtMs = System.currentTimeMillis();
+                }
                 GraphRunEntity current = graphRunMapper.selectById(runId);
                 if (current == null || isTerminal(current.getStatus())) {
                     flushRedisEntries(emitter, runId, lastId, allowedModes);
                     sendTerminalSnapshot(emitter, current);
-                    emitter.complete();
-                    return;
+                    closeReason = "terminal";
+                    break;
                 }
                 if (current.getStatus() == GraphRunStatus.WAITING_FOR_INTERACTION) {
                     lastId = flushRedisEntries(emitter, runId, lastId, allowedModes);
                     sendWaitingSnapshot(emitter, current);
-                    emitter.complete();
-                    return;
+                    closeReason = "waiting";
+                    break;
                 }
-                if (sub != null) {
-                    sub.await(Math.max(200L, properties.readBlockMs()));
-                } else {
-                    Thread.sleep(Math.max(200L, properties.readBlockMs()));
-                }
+                lastWriteAtMs = maybeSendKeepalive(emitter, heartbeatIntervalMs, lastWriteAtMs);
+                long nowMs = System.currentTimeMillis();
+                long waitMs =
+                        computeWaitMs(
+                                properties.readBlockMs(),
+                                deadlineMs,
+                                heartbeatIntervalMs,
+                                lastWriteAtMs,
+                                nowMs);
+                awaitNextEvent(sub, waitMs);
             }
-            emitter.complete();
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            emitter.complete();
+            completeQuietly(emitter, streamClosed);
+        } catch (IOException e) {
+            closeReason = "client_closed";
+            completeQuietly(emitter, streamClosed);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeReason = "interrupted";
+            completeQuietly(emitter, streamClosed);
         } catch (Exception e) {
-            log.debug("graph_sse_pump_error run_id={} err={}", runId, e.getMessage());
+            closeReason = "error";
+            log.warn(
+                    "graph_sse_pump_error run_id={} duration_ms={}",
+                    runId,
+                    System.currentTimeMillis() - startedAtMs,
+                    e);
+            completeQuietly(emitter, streamClosed);
+        } finally {
+            subscriptionRef.set(null);
+            logStreamClosed(runId, closeReason, System.currentTimeMillis() - startedAtMs);
+        }
+    }
+
+    private static long resolveHeartbeatIntervalMs(long configuredMs) {
+        return configuredMs > 0L ? Math.max(1_000L, configuredMs) : 0L;
+    }
+
+    private static long maybeSendKeepalive(
+            SseEmitter emitter, long heartbeatIntervalMs, long lastWriteAtMs) throws IOException {
+        if (heartbeatIntervalMs <= 0L) {
+            return lastWriteAtMs;
+        }
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastWriteAtMs < heartbeatIntervalMs) {
+            return lastWriteAtMs;
+        }
+        emitter.send(SseEmitter.event().comment("keepalive"));
+        return nowMs;
+    }
+
+    private static long computeWaitMs(
+            long readBlockMs,
+            long deadlineMs,
+            long heartbeatIntervalMs,
+            long lastWriteAtMs,
+            long nowMs) {
+        long waitMs = Math.max(200L, readBlockMs);
+        if (deadlineMs < Long.MAX_VALUE) {
+            waitMs = Math.min(waitMs, Math.max(1L, deadlineMs - nowMs));
+        }
+        if (heartbeatIntervalMs > 0L) {
+            long untilHeartbeatMs = Math.max(1L, heartbeatIntervalMs - (nowMs - lastWriteAtMs));
+            waitMs = Math.min(waitMs, untilHeartbeatMs);
+        }
+        return waitMs;
+    }
+
+    private static void awaitNextEvent(@Nullable Subscription sub, long waitMs)
+            throws InterruptedException {
+        if (sub != null) {
+            sub.await(waitMs);
+        } else {
+            Thread.sleep(waitMs);
+        }
+    }
+
+    private static void logStreamClosed(String runId, String closeReason, long durationMs) {
+        if ("timeout".equals(closeReason)) {
+            log.info("graph_sse_connection_timeout run_id={} duration_ms={}", runId, durationMs);
+            return;
+        }
+        log.debug(
+                "graph_sse_closed run_id={} reason={} duration_ms={}",
+                runId,
+                closeReason,
+                durationMs);
+    }
+
+    private static void completeQuietly(SseEmitter emitter, AtomicBoolean streamClosed) {
+        if (!streamClosed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
             emitter.complete();
+        } catch (IllegalStateException ignored) {
+            // 连接已由容器或并发回调完成
         }
     }
 

@@ -126,10 +126,10 @@ flowchart TD
 
 ## 4. SSE 长连接超时与生命周期管理
 
-### 4.1 双保险超时控制
+### 4.1 可选超时控制与心跳保活
 
-1. **容器层超时**：在 `streamRun` 中将 `new SseEmitter(0L)` 替换为 `new SseEmitter(maxConnectionDurationMs)`（默认 `1800000` ms，即 30 分钟）。
-2. **业务循环截止时间**：在 `PumpState` 中记录 `deadlineMs = System.currentTimeMillis() + maxConnectionDurationMs`。`runEventLoop` 在每次迭代起始及 `await` 返回后检查 `System.currentTimeMillis() >= state.deadlineMs`。
+1. **容器层与业务循环超时**：`athena.run-stream.max-connection-duration-ms` 默认为 `0`（表示不设连接时长上限，连接由 Run 终态、等待交互或客户端断开结束）；当配置为正值时，容器层 `new SseEmitter(emitterTimeoutMs)`（下限 `1000ms`）与业务循环 `deadlineMs` 同步生效。
+2. **周期性心跳保活**：`athena.run-stream.heartbeat-interval-ms` 默认为 `15000` ms（`0` 表示禁用）。在无事件写入达到该间隔时发送 SSE 注释帧 `: keepalive`，用于探测 TCP 半开断连并及时触发 `IOException` 清理资源。
 
 ### 4.2 到期关闭契约
 
@@ -180,7 +180,8 @@ flowchart TD
 
 | 配置键（`athena.run-stream.*`） | 环境变量 | 默认值 | 校验下限 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `max-connection-duration-ms` | `ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS` | `1800000` | `1000` | 单次 SSE 长连接最大存活时长（毫秒，默认 30 分钟） |
+| `heartbeat-interval-ms` | `ATHENA_RUN_STREAM_HEARTBEAT_INTERVAL_MS` | `15000` | `0`（启用时下限 `1000`） | SSE `: keepalive` 心跳间隔（毫秒，默认 15 秒，`0` 表示禁用） |
+| `max-connection-duration-ms` | `ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS` | `0` | `0`（启用时下限 `1000`） | 单次 SSE 长连接最大存活时长（毫秒，默认 `0` 表示不限制） |
 | `max-connections` | `ATHENA_RUN_STREAM_MAX_CONNECTIONS` | `500` | `1` | 单实例允许的最大并发 SSE 连接数 |
 | `max-connections-per-user` | `ATHENA_RUN_STREAM_MAX_CONNECTIONS_PER_USER` | `10` | `1` | 单用户在该实例上允许的最大并发 SSE 连接数 |
 | `notify-pub-sub-connections` | `ATHENA_RUN_STREAM_NOTIFY_PUB_SUB_CONNECTIONS` | `1` | `1` | 静态订阅的 Redis Pub/Sub 物理连接与分片频道数量 |

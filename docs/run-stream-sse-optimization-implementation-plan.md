@@ -20,12 +20,13 @@
 
 - **目标文件**：`backend/src/main/java/com/athena/config/properties/RunStreamProperties.java`
 - **改动内容**：
-  1. 在 `RunStreamProperties` record 中新增 4 个带 `@DefaultValue` 的配置字段：
-     - `@DefaultValue("1800000") long maxConnectionDurationMs`
+  1. 在 `RunStreamProperties` record 中新增带 `@DefaultValue` 的配置字段：
+     - `@DefaultValue("15000") long heartbeatIntervalMs`
+     - `@DefaultValue("0") long maxConnectionDurationMs`（`0` 表示默认不设连接时长上限，配置正值启用兜底上限）
      - `@DefaultValue("500") int maxConnections`
      - `@DefaultValue("10") int maxConnectionsPerUser`
      - `@DefaultValue("1") int notifyPubSubConnections`
-  2. 同步更新 `RunStreamProperties.defaults()` 工厂方法，传入默认值 `1_800_000L, 500, 10, 1`。
+  2. 同步更新 `RunStreamProperties.defaults()` 工厂方法，传入默认值 `15_000L, 0L, 500, 10, 1`。
 
 #### Task 1.2：补充 `application.yml` 配置映射
 
@@ -33,7 +34,8 @@
 - **改动内容**：在 `athena.run-stream` 节点下新增：
 
 ```yaml
-    max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:1800000}
+    heartbeat-interval-ms: ${ATHENA_RUN_STREAM_HEARTBEAT_INTERVAL_MS:15000}
+    max-connection-duration-ms: ${ATHENA_RUN_STREAM_MAX_CONNECTION_DURATION_MS:0}
     max-connections: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS:500}
     max-connections-per-user: ${ATHENA_RUN_STREAM_MAX_CONNECTIONS_PER_USER:10}
     notify-pub-sub-connections: ${ATHENA_RUN_STREAM_NOTIFY_PUB_SUB_CONNECTIONS:1}
@@ -162,7 +164,8 @@ cd backend && mvn test -Dtest=RedisStreamConfigTest
   1. **构造器与字段调整**：
      - 移除 `BlockingRedisConnectionProvider` 依赖，新增 `@Nullable RunStreamNotificationHub notificationHub` 依赖。
      - 从 `RunStreamProperties` 读取并下限规整：
-       - `maxConnectionDurationMs = Math.max(1_000L, props.maxConnectionDurationMs())`
+       - `heartbeatIntervalMs = props.heartbeatIntervalMs() > 0L ? Math.max(1_000L, props.heartbeatIntervalMs()) : 0L`
+       - `maxConnectionDurationMs = props.maxConnectionDurationMs() > 0L ? Math.max(1_000L, props.maxConnectionDurationMs()) : 0L`
        - `maxConnections = Math.max(1, props.maxConnections())`
        - `maxConnectionsPerUser = Math.max(1, props.maxConnectionsPerUser())`
      - 新增并发配额与停机字段：
@@ -220,7 +223,7 @@ cd backend && mvn test -Dtest=RedisStreamConfigTest
   1. **Pub/Sub 实时低延迟唤醒**：配置较长兜底间隔（如 `readBlockMs = 5000`），建立 SSE 连接后通过 `RunEventPublisher.publishEphemeral` 写入增量，验证客户端在显著低于 `5000ms` 的时间内（如 `< 500ms`）收到 `text_delta`。
   2. **多分片连接路由**：配置 `notifyPubSubConnections = 2`（或 `3`），针对不同 `runId`（覆盖不同哈希分片）建立 SSE 连接并发布增量，验证均能实时唤醒接收。
   3. **无 Pub/Sub 通知兜底拉取**：在 `notificationHub = null` 模式下写入 Redis Stream，验证 SSE 循环在 `readBlockMs` 周期内仍能通过非阻塞 `XRANGE` 兜底拉取并推送事件。
-  4. **SSE 最大连接时长超时与配额回收**：配置短 `maxConnectionDurationMs`（如 `1000ms`），建立 SSE 连接后等待超时触发，验证连接主动结束、服务端日志正常且活跃连接计数归零。
+  4. **SSE 可选最大连接时长超时与心跳保活**：配置正值 `maxConnectionDurationMs`（如 `2500ms`）与短 `heartbeatIntervalMs`（如 `1000ms`），建立 SSE 连接后验证发送 `:keepalive` 心跳帧、到期后连接自动结束且活跃订阅计数归零。
   5. **单用户与全局并发连接上限**：
      - 配置 `maxConnectionsPerUser = 2, maxConnections = 5`：同一用户第 3 条建连抛出 `DomainException`（`HttpStatus.TOO_MANY_REQUESTS`，`"sse_user_connection_limit_exceeded"`）；关闭其中 1 条后可重新建连成功。
      - 配置 `maxConnections = 2, maxConnectionsPerUser = 5`：不同用户累计第 3 条建连抛出 `DomainException`（`HttpStatus.SERVICE_UNAVAILABLE`，`"sse_connection_limit_exceeded"`）；释放后可恢复建连。

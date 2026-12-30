@@ -7,9 +7,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record RunStreamProperties(
         @DefaultValue("1000") long readBlockMs,
         @DefaultValue("100") int readCount,
-        @DefaultValue("1800000") long maxConnectionDurationMs) {
+        @DefaultValue("15000") long heartbeatIntervalMs,
+        @DefaultValue("0") long maxConnectionDurationMs) {
 
     public static RunStreamProperties defaults() {
-        return new RunStreamProperties(1_000L, 100, 1_800_000L);
+        return new RunStreamProperties(1_000L, 100, 15_000L, 0L);
     }
 }

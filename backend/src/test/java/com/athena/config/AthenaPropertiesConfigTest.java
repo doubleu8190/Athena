@@ -83,7 +83,11 @@ class AthenaPropertiesConfigTest {
                             assertThat(context.getBean(HttpClientProperties.class).maxRequests())
                                     .isEqualTo(200);
                             assertThat(context.getBean(SecurityProperties.class)).isNotNull();
-                            assertThat(context.getBean(RunStreamProperties.class)).isNotNull();
+                            RunStreamProperties runStream = context.getBean(RunStreamProperties.class);
+                            assertThat(runStream.readBlockMs()).isEqualTo(1_000L);
+                            assertThat(runStream.readCount()).isEqualTo(100);
+                            assertThat(runStream.heartbeatIntervalMs()).isEqualTo(15_000L);
+                            assertThat(runStream.maxConnectionDurationMs()).isEqualTo(0L);
                             assertThat(context.getBean(EvalProperties.class)).isNotNull();
                             assertThat(context.getBean(ToolProperties.class)).isNotNull();
                             assertThat(context.getBean(RetryProperties.class)).isNotNull();
@@ -201,5 +205,25 @@ class AthenaPropertiesConfigTest {
                                         .hasRootCauseInstanceOf(IllegalArgumentException.class);
                             });
         }
+    }
+
+    @Test
+    void bindsRunStreamHeartbeatAndOptionalMaxDurationProperties() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(PropertiesRootConfig.class)
+                .withPropertyValues(
+                        "athena.run-stream.read-block-ms=500",
+                        "athena.run-stream.read-count=50",
+                        "athena.run-stream.heartbeat-interval-ms=5000",
+                        "athena.run-stream.max-connection-duration-ms=60000")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            RunStreamProperties props = context.getBean(RunStreamProperties.class);
+                            assertThat(props.readBlockMs()).isEqualTo(500L);
+                            assertThat(props.readCount()).isEqualTo(50);
+                            assertThat(props.heartbeatIntervalMs()).isEqualTo(5_000L);
+                            assertThat(props.maxConnectionDurationMs()).isEqualTo(60_000L);
+                        });
     }
 }

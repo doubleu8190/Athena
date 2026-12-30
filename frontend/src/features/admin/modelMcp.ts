@@ -116,10 +116,7 @@ const RESERVED_HTTP_SECRET_NAMES = new Set([
   "last-event-id",
 ]);
 
-function validateSecretName(
-  name: string,
-  _transport: McpTransport,
-): string | null {
+function validateSecretName(name: string): string | null {
   if (!name) {
     return "Secret 名称不能为空。";
   }
@@ -137,7 +134,7 @@ function validateSecretName(
   return null;
 }
 
-function secretDedupeKey(name: string, _transport: McpTransport): string {
+function secretDedupeKey(name: string): string {
   return name.toLowerCase();
 }
 
@@ -182,10 +179,7 @@ function validateBasicMcpFields(
   };
 }
 
-function validateSecretValueCharacters(
-  value: string,
-  _transport: McpTransport,
-): boolean {
+function validateSecretValueCharacters(value: string): boolean {
   if (value.includes("\x00")) {
     return false;
   }
@@ -221,17 +215,17 @@ export function validateMcpServerForm(values: McpServerFormValues): {
       errors.secrets = "Secret 值不能为空。";
       return;
     }
-    const nameError = validateSecretName(secretName, values.transport);
+    const nameError = validateSecretName(secretName);
     if (nameError) {
       errors.secrets = nameError;
       return;
     }
-    const duplicateKey = secretDedupeKey(secretName, values.transport);
+    const duplicateKey = secretDedupeKey(secretName);
     if (normalizedNames.has(duplicateKey)) {
       errors.secrets = "Secret 名称不能重复。";
       return;
     }
-    if (!validateSecretValueCharacters(row.value, values.transport)) {
+    if (!validateSecretValueCharacters(row.value)) {
       errors.secrets = "Secret 值包含不允许的控制字符。";
       return;
     }
@@ -315,7 +309,7 @@ export function validateMcpServerPatchForm(
       return;
     }
     if (row.existing) {
-      const dedupeKey = secretDedupeKey(secretName, values.transport);
+      const dedupeKey = secretDedupeKey(secretName);
       if (normalizedNames.has(dedupeKey)) {
         errors.secrets = "Secret 名称不能重复。";
         return;
@@ -324,7 +318,7 @@ export function validateMcpServerPatchForm(
       keptExistingKeys.add(dedupeKey);
       // 既有秘密留空表示保留原加密凭据；仅当输入非空新值时才纳入 secrets_upsert。
       if (row.value) {
-        if (!validateSecretValueCharacters(row.value, values.transport)) {
+        if (!validateSecretValueCharacters(row.value)) {
           errors.secrets = "Secret 值包含不允许的控制字符。";
           return;
         }
@@ -339,17 +333,17 @@ export function validateMcpServerPatchForm(
       errors.secrets = "新增 Secret 的值不能为空。";
       return;
     }
-    const nameError = validateSecretName(secretName, values.transport);
+    const nameError = validateSecretName(secretName);
     if (nameError) {
       errors.secrets = nameError;
       return;
     }
-    const dedupeKey = secretDedupeKey(secretName, values.transport);
+    const dedupeKey = secretDedupeKey(secretName);
     if (normalizedNames.has(dedupeKey)) {
       errors.secrets = "Secret 名称不能重复。";
       return;
     }
-    if (!validateSecretValueCharacters(row.value, values.transport)) {
+    if (!validateSecretValueCharacters(row.value)) {
       errors.secrets = "Secret 值包含不允许的控制字符。";
       return;
     }
@@ -371,7 +365,7 @@ export function validateMcpServerPatchForm(
   const secretsRemove = server.secrets
     .map((secret) => secret.name)
     .filter((secretName) => {
-      const key = secretDedupeKey(secretName, values.transport);
+      const key = secretDedupeKey(secretName);
       return !keptExistingKeys.has(key) && !upsertDedupeKeys.has(key);
     });
 
@@ -385,11 +379,9 @@ export function validateMcpServerPatchForm(
     hasChanges = true;
   }
 
-  if (server.transport === "streamable_http" && "url" in server.config) {
-    if (trimmedUrl !== server.config.url) {
-      patch.config = { url: trimmedUrl };
-      hasChanges = true;
-    }
+  if (trimmedUrl !== server.config.url) {
+    patch.config = { url: trimmedUrl };
+    hasChanges = true;
   }
 
   if (Object.keys(secretsUpsert).length > 0) {
@@ -472,15 +464,11 @@ export function mcpServerForm(server?: McpServer): McpServerFormValues {
       rediscover: false,
     };
   }
-  const httpConfig =
-    server.transport === "streamable_http" && "url" in server.config
-      ? server.config
-      : null;
   const ownerDeptId = server.owner_department_id ?? "";
   return {
     name: server.name,
     transport: server.transport,
-    url: httpConfig?.url ?? "",
+    url: server.config.url,
     secrets: server.secrets.map((secret, index) => ({
       id: `existing-${index}-${secret.name}`,
       name: secret.name,

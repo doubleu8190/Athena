@@ -28,11 +28,7 @@ public final class ToolResumeSupport {
             return null;
         }
         String interruptId = ToolApprovalGate.interruptIdFor(ctx, toolCallSeq, functionName);
-        Object resumeRaw = ctx.resumePayloadFor(interruptId);
-        if (resumeRaw == null && protocolCallId != null && !protocolCallId.isBlank()) {
-            resumeRaw = ctx.resumePayloadFor(protocolCallId);
-        }
-        return resumeRaw;
+        return ctx.resumePayloadFor(interruptId);
     }
 
     public static ResolvedToolResume resolve(

@@ -289,7 +289,7 @@ public final class ToolEffectLedgerSupport {
             return false;
         }
         if (existing.getArgumentsSha256() == null || existing.getArgumentsSha256().isBlank()) {
-            return true;
+            return false;
         }
         String currentSha =
                 Hashes.sha256Hex(toJson(invocation.arguments()).getBytes(StandardCharsets.UTF_8));
@@ -368,7 +368,8 @@ public final class ToolEffectLedgerSupport {
         } catch (RuntimeException e) {
             if (!ToolSideEffectLevels.isHighRisk(invocation.sideEffectLevel())) {
                 int updated =
-                        markResult(key, executionEpoch, ToolEffectStatus.FAILED, null, Instant.now());
+                        markResult(
+                                key, executionEpoch, ToolEffectStatus.FAILED, null, Instant.now());
                 if (updated == 0) {
                     logMarkResultConflict(entry, key, executionEpoch, ToolEffectStatus.FAILED);
                 }

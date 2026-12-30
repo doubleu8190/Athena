@@ -2,14 +2,13 @@ package com.athena.tool.runtime;
 
 import com.athena.common.execution.ExecutionControl;
 import com.athena.llm.client.LlmToolDefinition;
+
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.Map;
+import java.util.Optional;
 
-/**
- * Run 工具列举、预检与执行桥接接口。
- */
+/** Run 工具列举、预检与执行桥接接口。 */
 public interface ToolExecutionBridge {
 
     record ToolExecutionContext(
@@ -26,51 +25,6 @@ public interface ToolExecutionBridge {
 
         public ToolExecutionContext {
             control = control != null ? control : ExecutionControl.NONE;
-        }
-
-        public ToolExecutionContext(
-                String runId,
-                String sessionId,
-                String ownerId,
-                String protocolToolCallId,
-                String toolName,
-                String argumentsJson,
-                String toolCallRecordId,
-                ToolOptions options,
-                ExecutionControl control) {
-            this(
-                    runId,
-                    sessionId,
-                    ownerId,
-                    protocolToolCallId,
-                    toolName,
-                    argumentsJson,
-                    toolCallRecordId,
-                    options,
-                    control,
-                    null);
-        }
-
-        public ToolExecutionContext(
-                String runId,
-                String sessionId,
-                String ownerId,
-                String protocolToolCallId,
-                String toolName,
-                String argumentsJson,
-                String toolCallRecordId,
-                ToolOptions options) {
-            this(
-                    runId,
-                    sessionId,
-                    ownerId,
-                    protocolToolCallId,
-                    toolName,
-                    argumentsJson,
-                    toolCallRecordId,
-                    options,
-                    ExecutionControl.NONE,
-                    null);
         }
     }
 
@@ -111,7 +65,8 @@ public interface ToolExecutionBridge {
 
     @FunctionalInterface
     interface PreparedToolAction {
-        ToolExecutionResult invoke(ToolExecutionContext executionContext, Duration remainingTimeout);
+        ToolExecutionResult invoke(
+                ToolExecutionContext executionContext, Duration remainingTimeout);
     }
 
     record PreparedToolCall(
@@ -174,7 +129,8 @@ public interface ToolExecutionBridge {
 
     List<LlmToolDefinition> listToolsForRun(ToolRunView run, ToolOptions options);
 
-    default List<ToolProvider.ToolDescriptor> listDescriptorsForRun(ToolRunView run, ToolOptions options) {
+    default List<ToolProvider.ToolDescriptor> listDescriptorsForRun(
+            ToolRunView run, ToolOptions options) {
         return List.of();
     }
 

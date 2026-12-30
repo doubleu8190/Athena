@@ -15,11 +15,6 @@ public record McpProperties(
     @ConstructorBinding
     public McpProperties {}
 
-    public McpProperties(
-            String secretKey, int secretKeyVersion, int deadlineSeconds, int maxResponseBytes) {
-        this(secretKey, secretKeyVersion, deadlineSeconds, maxResponseBytes, null);
-    }
-
     public static McpProperties defaults() {
         return new McpProperties(null, 1, 30, 2 * 1024 * 1024, null);
     }

@@ -139,7 +139,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
     }
 
     private void verifySubmitAndIdempotency(Env env) {
-        RunSubmitRequest req = new RunSubmitRequest("req_1", "你好 Athena", null, null, null, "mp_stub");
+        RunSubmitRequest req = new RunSubmitRequest("req_1", "你好 Athena", null, null, null, "mp_stub", null);
         RunResponse first = env.runService.createRun("s_e2e", "u_e2e", "auth_1", req);
         assertEquals(RunStatus.QUEUED, first.status());
 
@@ -147,14 +147,14 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         assertEquals(first.id(), replay.id());
 
         RunSubmitRequest conflictReq =
-                new RunSubmitRequest("req_1", "不同内容", null, null, null, "mp_stub");
+                new RunSubmitRequest("req_1", "不同内容", null, null, null, "mp_stub", null);
         DomainException idempotencyErr = assertThrows(
                 DomainException.class,
                 () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", conflictReq));
         assertEquals(HttpStatus.CONFLICT, idempotencyErr.getStatus());
 
         RunSubmitRequest activeReq =
-                new RunSubmitRequest("req_2", "第二个并发提交", null, null, null, "mp_stub");
+                new RunSubmitRequest("req_2", "第二个并发提交", null, null, null, "mp_stub", null);
         DomainException activeErr = assertThrows(
                 DomainException.class,
                 () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", activeReq));
@@ -187,7 +187,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 "s_e2e",
                 "u_e2e",
                 "auth_1",
-                new RunSubmitRequest("req_cancel", "会被取消", null, null, null, "mp_stub"));
+                new RunSubmitRequest("req_cancel", "会被取消", null, null, null, "mp_stub", null));
         RunResponse cancelled = env.runService.cancelRun("s_e2e", "u_e2e", queued.id());
         assertEquals(RunStatus.CANCELLED, cancelled.status());
 
@@ -219,7 +219,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 "s_e2e",
                 "u_e2e",
                 "auth_1",
-                new RunSubmitRequest("req_ask", "先询问再回答", null, null, null, "mp_stub"));
+                new RunSubmitRequest("req_ask", "先询问再回答", null, null, null, "mp_stub", null));
 
         GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
         env.scheduler.executeClaimedRun(attempt1);
@@ -485,6 +485,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                         auditMapper,
                         stepMetricMapper,
                         artifactStore),
+                com.athena.graph.timetravel.GraphVersionBindingResolver.fallbackOnly(),
                 Clock.systemUTC());
         env.streamService = new RunStreamService(
                 new com.athena.session.service.SessionAccessService(sessionMapper),

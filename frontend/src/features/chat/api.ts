@@ -147,10 +147,23 @@ export function retryRun(
   });
 }
 
+export interface PendingInteractionSubmitRequest {
+  request_id: string;
+  approvals?: Array<{
+    call_id: string;
+    decision: "approve" | "reject";
+    expected_script_sha256?: string | null;
+  }>;
+  inputs?: Array<{
+    input_request_id: string;
+    text: string;
+  }>;
+}
+
 export async function submitRunInteractions(
   sessionId: string,
   runId: string,
-  body: ApiSchemas["RunInteractionsSubmitRequest"],
+  body: PendingInteractionSubmitRequest,
 ): Promise<Run> {
   const run = await getRun(sessionId, runId);
   const pending = run.pending_interactions ?? [];

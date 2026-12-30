@@ -48,12 +48,7 @@ import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.web.DomainException;
-import java.time.Clock;
-import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +57,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class RunService {
@@ -85,14 +87,12 @@ public class RunService {
             String sessionId,
             RunRequestOperation operation,
             String requestId,
-            String fingerprint) {
-    }
+            String fingerprint) {}
 
     private record RetryTriggerSpec(
             GraphRunTriggerType triggerType,
             String startCheckpointId,
-            Map<String, Object> triggerPayload) {
-    }
+            Map<String, Object> triggerPayload) {}
 
     // 统一维护一次交互提交产生的恢复载荷与命名空间映射，避免在多个方法间传递双 Map 输出参数
     private static final class InteractionBatch {
@@ -136,37 +136,6 @@ public class RunService {
     private final GraphVersionBindingResolver graphVersionBindingResolver;
     private final Clock clock;
 
-    public RunService(
-            SessionAccessService sessionAccessService,
-            ThreadMapper threadMapper,
-            ThreadBranchMapper threadBranchMapper,
-            GraphRunMapper graphRunMapper,
-            InterruptTicketMapper interruptTicketMapper,
-            RunRequestMapper runRequestMapper,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            AutoTitleService autoTitleService,
-            @Nullable StringRedisTemplate redisTemplate,
-            TimeTravelService timeTravelService,
-            RunQueryService runQueryService,
-            Clock clock) {
-        this(
-                sessionAccessService,
-                threadMapper,
-                threadBranchMapper,
-                graphRunMapper,
-                interruptTicketMapper,
-                runRequestMapper,
-                systemPromptSettingMapper,
-                modelProfileService,
-                autoTitleService,
-                redisTemplate,
-                timeTravelService,
-                runQueryService,
-                GraphVersionBindingResolver.fallbackOnly(),
-                clock);
-    }
-
     @Autowired
     public RunService(
             SessionAccessService sessionAccessService,
@@ -201,19 +170,13 @@ public class RunService {
 
     @Transactional(rollbackFor = Exception.class)
     public RunResponse createRun(
-            String sessionId,
-            String ownerId,
-            String authSessionId,
-            RunSubmitRequest req) {
+            String sessionId, String ownerId, String authSessionId, RunSubmitRequest req) {
         return createRunInternal(sessionId, ownerId, req, SessionOrigin.USER, null);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public RunResponse createEvalRun(
-            String sessionId,
-            String ownerId,
-            String evalTrialId,
-            RunSubmitRequest req) {
+            String sessionId, String ownerId, String evalTrialId, RunSubmitRequest req) {
         return createRunInternal(sessionId, ownerId, req, SessionOrigin.EVAL, evalTrialId);
     }
 
@@ -231,12 +194,18 @@ public class RunService {
         if (effectiveBranchId != null) {
             ThreadEntity thread = threadMapper.selectBySessionId(query.sessionId());
             if (thread == null
-                    || threadBranchMapper.selectByIdAndThread(effectiveBranchId, thread.getId()) == null) {
+                    || threadBranchMapper.selectByIdAndThread(effectiveBranchId, thread.getId())
+                            == null) {
                 throw new DomainException(HttpStatus.NOT_FOUND, ERROR_BRANCH_NOT_FOUND);
             }
         }
-        return runQueryService.listRuns(new RunListQuery(
-                query.sessionId(), query.ownerId(), effectiveBranchId, query.cursor(), query.limit()));
+        return runQueryService.listRuns(
+                new RunListQuery(
+                        query.sessionId(),
+                        query.ownerId(),
+                        effectiveBranchId,
+                        query.cursor(),
+                        query.limit()));
     }
 
     public RunResponse getRun(String sessionId, String ownerId, String runId) {
@@ -276,9 +245,11 @@ public class RunService {
         String requestId = requireRequestId(req == null ? null : req.requestId());
         lockActiveSession(sessionId, ownerId);
         GraphRunEntity original = requireVisibleRun(sessionId, ownerId, runId);
-        String fingerprint = Hashes.sha256Hex(sessionId + "|" + ownerId + "|retry|" + original.getId());
-        IdempotencyKey idempotencyKey = new IdempotencyKey(
-                ownerId, sessionId, RunRequestOperation.RETRY, requestId, fingerprint);
+        String fingerprint =
+                Hashes.sha256Hex(sessionId + "|" + ownerId + "|retry|" + original.getId());
+        IdempotencyKey idempotencyKey =
+                new IdempotencyKey(
+                        ownerId, sessionId, RunRequestOperation.RETRY, requestId, fingerprint);
 
         RunResponse existingResponse = checkIdempotentOperation(idempotencyKey);
         if (existingResponse != null) {
@@ -302,9 +273,10 @@ public class RunService {
     private RetryTriggerSpec resolveRetryTrigger(GraphRunEntity original) {
         GraphRunTriggerType triggerType = GraphRunTriggerType.USER_MESSAGE;
         String startCheckpointId = original.getStartCheckpointId();
-        Map<String, Object> triggerPayload = original.getTriggerPayload() == null ? Map.of()
-                : original.getTriggerPayload();
-        if (original.getStatus() == GraphRunStatus.FAILED && original.getStartCheckpointId() == null) {
+        Map<String, Object> triggerPayload =
+                original.getTriggerPayload() == null ? Map.of() : original.getTriggerPayload();
+        if (original.getStatus() == GraphRunStatus.FAILED
+                && original.getStartCheckpointId() == null) {
             ThreadBranchEntity branch = threadBranchMapper.selectById(original.getBranchId());
             if (branch != null && branch.getHeadCheckpointId() != null) {
                 triggerType = GraphRunTriggerType.FORK_RETRY;
@@ -332,9 +304,10 @@ public class RunService {
         retry.setEvalTrialId(original.getEvalTrialId());
         retry.setModelProfileId(original.getModelProfileId());
         retry.setRetryOfRunId(original.getId());
-        retry.setMetadata(original.getMetadata() == null
-                ? Map.of()
-                : new LinkedHashMap<>(original.getMetadata()));
+        retry.setMetadata(
+                original.getMetadata() == null
+                        ? Map.of()
+                        : new LinkedHashMap<>(original.getMetadata()));
         retry.setTriggerType(triggerSpec.triggerType());
         retry.setTriggerPayload(triggerSpec.triggerPayload());
         retry.setStartCheckpointId(triggerSpec.startCheckpointId());
@@ -347,23 +320,24 @@ public class RunService {
         if (timeTravelService == null || original.getStartCheckpointId() == null) {
             return null;
         }
-        ForkResult forked = timeTravelService.forkAndResume(
-                idempotencyKey.ownerId(),
-                false,
-                new ForkRequest(
-                        original.getThreadId(),
-                        original.getStartCheckpointId(),
-                        original.getBranchId(),
-                        null,
-                        ForkReason.USER_RETRY,
-                        Map.of(),
-                        original.getModelProfileId(),
-                        null,
-                        true,
-                        original.getTriggerPayload(),
-                        true,
-                        original.getEvalTrialId(),
-                        original.getMetadata()));
+        ForkResult forked =
+                timeTravelService.forkAndResume(
+                        idempotencyKey.ownerId(),
+                        false,
+                        new ForkRequest(
+                                original.getThreadId(),
+                                original.getStartCheckpointId(),
+                                original.getBranchId(),
+                                null,
+                                ForkReason.USER_RETRY,
+                                Map.of(),
+                                original.getModelProfileId(),
+                                null,
+                                true,
+                                original.getTriggerPayload(),
+                                true,
+                                original.getEvalTrialId(),
+                                original.getMetadata()));
         GraphRunEntity forkedRun = graphRunMapper.selectById(forked.runId());
         if (forkedRun == null) {
             return null;
@@ -376,16 +350,14 @@ public class RunService {
 
     @Transactional(rollbackFor = Exception.class)
     public RunResponse submitInteractions(
-            String sessionId,
-            String ownerId,
-            String runId,
-            RunInteractionsSubmitRequest req) {
+            String sessionId, String ownerId, String runId, RunInteractionsSubmitRequest req) {
         requireRequestId(req == null ? null : req.requestId());
         GraphRunEntity run = requireVisibleRun(sessionId, ownerId, runId);
         if (run.getStatus() != GraphRunStatus.WAITING_FOR_INTERACTION) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_interaction");
         }
-        List<InterruptTicketEntity> pending = interruptTicketMapper.selectPendingByRunIdForUpdate(run.getId());
+        List<InterruptTicketEntity> pending =
+                interruptTicketMapper.selectPendingByRunIdForUpdate(run.getId());
         if (pending.isEmpty()) {
             throw new DomainException(HttpStatus.CONFLICT, "no_pending_interactions");
         }
@@ -399,7 +371,8 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "no_interactions_submitted");
         }
 
-        List<InterruptTicketEntity> remaining = interruptTicketMapper.selectPendingByRunId(run.getId());
+        List<InterruptTicketEntity> remaining =
+                interruptTicketMapper.selectPendingByRunId(run.getId());
         if (remaining.isEmpty()) {
             resumeRunWithAllDecisions(run.getId(), batch, now);
         }
@@ -424,12 +397,18 @@ public class RunService {
             requireActorCanApproveTicket(ticket, ownerId);
             validateSandboxHashIfRequired(ticket, item);
             boolean approve = item.decision() == ApprovalDecision.APPROVE;
-            InterruptTicketStatus status = approve ? InterruptTicketStatus.APPROVED : InterruptTicketStatus.REJECTED;
-            Map<String, Object> decisionPayload = Map.of(
-                    "decision", approve ? "approved" : "rejected",
-                    "approved_by", ownerId,
-                    "resolved_at", now.toString());
-            interruptTicketMapper.resolveTicket(ticket.getId(), status.value(), ownerId, decisionPayload, now);
+            InterruptTicketStatus status =
+                    approve ? InterruptTicketStatus.APPROVED : InterruptTicketStatus.REJECTED;
+            Map<String, Object> decisionPayload =
+                    Map.of(
+                            "decision",
+                            approve ? "approved" : "rejected",
+                            "approved_by",
+                            ownerId,
+                            "resolved_at",
+                            now.toString());
+            interruptTicketMapper.resolveTicket(
+                    ticket.getId(), status.value(), ownerId, decisionPayload, now);
             batch.recordDecision(ticket, decisionPayload);
         }
     }
@@ -467,15 +446,21 @@ public class RunService {
             }
             String text = item.text() == null ? "" : item.text().trim();
             if (text.isEmpty()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_input_answer_empty");
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "user_input_answer_empty");
             }
-            Map<String, Object> decisionPayload = Map.of(
-                    "answer", text,
-                    "text", text,
-                    "resolved_by", ownerId,
-                    "resolved_at", now.toString());
+            Map<String, Object> decisionPayload =
+                    Map.of(
+                            "answer", text,
+                            "text", text,
+                            "resolved_by", ownerId,
+                            "resolved_at", now.toString());
             interruptTicketMapper.resolveTicket(
-                    ticket.getId(), InterruptTicketStatus.APPROVED.value(), ownerId, decisionPayload, now);
+                    ticket.getId(),
+                    InterruptTicketStatus.APPROVED.value(),
+                    ownerId,
+                    decisionPayload,
+                    now);
             batch.recordDecision(ticket, decisionPayload);
         }
     }
@@ -531,12 +516,20 @@ public class RunService {
 
         SessionEntity session = lockActiveSession(sessionId, ownerId);
         String requestedBranchId = normalizeOptionalId(req.branchId());
-        String fingerprint = Hashes.sha256Hex(
-                sessionId + "|" + ownerId + "|" + text + "|"
-                        + Objects.toString(req.modelProfileId(), "") + "|"
-                        + Objects.toString(requestedBranchId, ""));
-        IdempotencyKey idempotencyKey = new IdempotencyKey(
-                ownerId, sessionId, RunRequestOperation.SUBMIT, requestId, fingerprint);
+        String fingerprint =
+                Hashes.sha256Hex(
+                        sessionId
+                                + "|"
+                                + ownerId
+                                + "|"
+                                + text
+                                + "|"
+                                + Objects.toString(req.modelProfileId(), "")
+                                + "|"
+                                + Objects.toString(requestedBranchId, ""));
+        IdempotencyKey idempotencyKey =
+                new IdempotencyKey(
+                        ownerId, sessionId, RunRequestOperation.SUBMIT, requestId, fingerprint);
 
         RunResponse existingResponse = checkIdempotentOperation(idempotencyKey);
         if (existingResponse != null) {
@@ -572,8 +565,9 @@ public class RunService {
         insertIdempotencyRecord(idempotencyKey, run.getId(), now);
 
         if (origin == SessionOrigin.USER && session.getTitle() == null) {
-            CommonUtils.runAfterCommit(
-                    () -> autoTitleService.scheduleAutoTitleIfEmpty(ownerId, sessionId, modelProfileId, text));
+            CommonUtils.runAfterCommit(() ->
+                    autoTitleService.scheduleAutoTitleIfEmpty(
+                            ownerId, sessionId, modelProfileId, text));
         }
         return RunResponse.fromGraphRun(run, List.of());
     }
@@ -589,11 +583,12 @@ public class RunService {
     }
 
     private RunResponse checkIdempotentOperation(IdempotencyKey idempotencyKey) {
-        RunRequestEntity existing = runRequestMapper.selectByScopeKey(
-                idempotencyKey.ownerId(),
-                idempotencyKey.sessionId(),
-                idempotencyKey.operation().value(),
-                idempotencyKey.requestId());
+        RunRequestEntity existing =
+                runRequestMapper.selectByScopeKey(
+                        idempotencyKey.ownerId(),
+                        idempotencyKey.sessionId(),
+                        idempotencyKey.operation().value(),
+                        idempotencyKey.requestId());
         if (existing == null) {
             return null;
         }
@@ -610,8 +605,8 @@ public class RunService {
     }
 
     private Map<String, Object> buildRunMetadata(RunSubmitRequest req) {
-        SystemPromptSettingEntity mainPromptSetting = systemPromptSettingMapper
-                .selectById(SystemPromptKind.MAIN.value());
+        SystemPromptSettingEntity mainPromptSetting =
+                systemPromptSettingMapper.selectById(SystemPromptKind.MAIN.value());
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (mainPromptSetting != null && mainPromptSetting.getCurrentVersionId() != null) {
             metadata.put("main_prompt_version_id", mainPromptSetting.getCurrentVersionId());
@@ -650,7 +645,8 @@ public class RunService {
         thread.setId(Ids.newId(THREAD_ID_PREFIX));
         thread.setSessionId(sessionId);
         thread.setOwnerId(ownerId);
-        thread.setDefaultGraphVersionId(graphVersionBindingResolver.resolveDefaultConversationVersionId());
+        thread.setDefaultGraphVersionId(
+                graphVersionBindingResolver.resolveDefaultConversationVersionId());
         thread.setCreatedAt(now);
         thread.setUpdatedAt(now);
         threadMapper.insert(thread);
@@ -660,8 +656,9 @@ public class RunService {
     private ThreadBranchEntity resolveTargetBranch(
             ThreadEntity thread, @Nullable String requestedBranchId, Instant now) {
         if (requestedBranchId != null) {
-            ThreadBranchEntity target = threadBranchMapper.selectByIdAndThreadForUpdate(
-                    requestedBranchId, thread.getId());
+            ThreadBranchEntity target =
+                    threadBranchMapper.selectByIdAndThreadForUpdate(
+                            requestedBranchId, thread.getId());
             if (target == null) {
                 throw new DomainException(HttpStatus.NOT_FOUND, ERROR_BRANCH_NOT_FOUND);
             }
@@ -671,7 +668,8 @@ public class RunService {
             return target;
         }
         if (thread.getActiveBranchId() != null) {
-            ThreadBranchEntity active = threadBranchMapper.selectByIdForUpdate(thread.getActiveBranchId());
+            ThreadBranchEntity active =
+                    threadBranchMapper.selectByIdForUpdate(thread.getActiveBranchId());
             if (active != null) {
                 return active;
             }
@@ -707,7 +705,8 @@ public class RunService {
     }
 
     private SessionEntity lockActiveSession(String sessionId, String ownerId) {
-        SessionEntity session = sessionAccessService.lockActiveByIdAndOwnerForUpdate(sessionId, ownerId);
+        SessionEntity session =
+                sessionAccessService.lockActiveByIdAndOwnerForUpdate(sessionId, ownerId);
         if (session == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
@@ -716,7 +715,9 @@ public class RunService {
 
     private SessionEntity requireVisibleSession(String sessionId, String ownerId) {
         SessionEntity session = sessionAccessService.findById(sessionId);
-        if (session == null || !ownerId.equals(session.getOwnerId()) || session.getDeletedAt() != null) {
+        if (session == null
+                || !ownerId.equals(session.getOwnerId())
+                || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
         return session;
@@ -725,7 +726,9 @@ public class RunService {
     private GraphRunEntity requireVisibleRun(String sessionId, String ownerId, String runId) {
         requireVisibleSession(sessionId, ownerId);
         GraphRunEntity run = graphRunMapper.selectById(runId);
-        if (run == null || !sessionId.equals(run.getSessionId()) || !ownerId.equals(run.getOwnerId())) {
+        if (run == null
+                || !sessionId.equals(run.getSessionId())
+                || !ownerId.equals(run.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
         return run;
@@ -747,7 +750,10 @@ public class RunService {
             if (Objects.equals(ticket.getId(), callId)) {
                 return ticket;
             }
-            Object protoId = ticket.getPayload() == null ? null : ticket.getPayload().get("protocol_tool_call_id");
+            Object protoId =
+                    ticket.getPayload() == null
+                            ? null
+                            : ticket.getPayload().get("protocol_tool_call_id");
             if (Objects.equals(protoId, callId)) {
                 return ticket;
             }
@@ -775,7 +781,8 @@ public class RunService {
         if (!(expected instanceof String sha) || sha.isBlank()) {
             return;
         }
-        if (item.expectedScriptSha256() == null || !sha.equalsIgnoreCase(item.expectedScriptSha256().trim())) {
+        if (item.expectedScriptSha256() == null
+                || !sha.equalsIgnoreCase(item.expectedScriptSha256().trim())) {
             throw new DomainException(HttpStatus.CONFLICT, "sandbox_script_hash_mismatch");
         }
     }
@@ -786,9 +793,14 @@ public class RunService {
         }
         try {
             redisTemplate.convertAndSend(
-                    RunStreamProtocol.NOTIFY_CHANNEL, RunStreamProtocol.formatCancelNotifyPayload(runId));
+                    RunStreamProtocol.NOTIFY_CHANNEL,
+                    RunStreamProtocol.formatCancelNotifyPayload(runId));
         } catch (Exception ex) {
-            log.warn("run_cancel_signal_publish_failed run_id={} error={}", runId, ex.getMessage(), ex);
+            log.warn(
+                    "run_cancel_signal_publish_failed run_id={} error={}",
+                    runId,
+                    ex.getMessage(),
+                    ex);
         }
     }
 }

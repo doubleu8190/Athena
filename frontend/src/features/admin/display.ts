@@ -1,9 +1,5 @@
 import { formatDateTime } from "../../shared/lib/format";
-import type {
-  McpHttpConfig,
-  McpServer,
-  ModelProfile,
-} from "./model";
+import type { McpServer, ModelProfile } from "./model";
 
 export function protocolLabel(protocol: ModelProfile["protocol"]): string {
   switch (protocol) {
@@ -14,11 +10,15 @@ export function protocolLabel(protocol: ModelProfile["protocol"]): string {
   }
 }
 
-export function syncStatusLabel(syncStatus: ModelProfile["sync_status"]): string {
+export function syncStatusLabel(
+  syncStatus: ModelProfile["sync_status"],
+): string {
   return syncStatus === "missing_upstream" ? "上游已下线" : "正常";
 }
 
-export function syncSourceLabel(syncSource: ModelProfile["sync_source"]): string {
+export function syncSourceLabel(
+  syncSource: ModelProfile["sync_source"],
+): string {
   return syncSource === "synced" ? "目录同步" : "手动添加";
 }
 
@@ -30,10 +30,7 @@ export function modelCapabilities(profile: ModelProfile): string[] {
   if (profile.supports_tools) {
     capabilities.push("工具");
   }
-  if (
-    profile.supports_tools &&
-    profile.supports_parallel_tool_calls
-  ) {
+  if (profile.supports_tools && profile.supports_parallel_tool_calls) {
     capabilities.push("并行工具");
   }
   if (profile.supports_vision) {
@@ -55,10 +52,10 @@ export function formatTokenCount(value: number | null): string {
 }
 
 export function mcpConfigSummary(server: McpServer): string {
-  return (server.config as McpHttpConfig).url;
+  return server.config.url;
 }
 
-export function mcpTransportLabel(_server: McpServer): string {
+export function mcpTransportLabel(): string {
   return "HTTPS";
 }
 
@@ -79,4 +76,3 @@ export function secretMetadataLabel(server: McpServer): string {
     )
     .join("、");
 }
-

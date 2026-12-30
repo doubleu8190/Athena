@@ -1857,26 +1857,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{session_id}/runs/{run_id}/interactions/submit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Submit Interactions
-         * @description 一次性原子提交当前挂起轮次的全部用户交互决策（工具审批与补充输入）。
-         */
-        post: operations["submit_interactions_api_v1_sessions__session_id__runs__run_id__interactions_submit_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{session_id}/runs/{run_id}/retry": {
         parameters: {
             query?: never;
@@ -2831,14 +2811,6 @@ export interface components {
          * McpStdioConfigResponse
          * @description Stdio 类型 MCP Server 的安全连接配置响应。
          */
-        McpStdioConfigResponse: {
-            /** Args */
-            args: string[];
-            /** Command */
-            command: string;
-            /** Cwd */
-            cwd: string | null;
-        };
         MessagePartResponse: components["schemas"]["TextPartResponse"] | components["schemas"]["FileRefPartResponse"] | components["schemas"]["ToolCallPartResponse"] | components["schemas"]["ToolResultPartResponse"];
         /**
          * MessageStatus
@@ -3495,14 +3467,6 @@ export interface components {
             text: string;
         };
         /** RunInteractionsSubmitRequest */
-        RunInteractionsSubmitRequest: {
-            /** Request Id */
-            request_id: string;
-            /** Approvals */
-            approvals?: components["schemas"]["ToolApprovalDecisionItem"][];
-            /** Inputs */
-            inputs?: components["schemas"]["UserInputAnswerItem"][];
-        };
         /** RunAttemptUsageResponse */
         RunAttemptUsageResponse: {
             /** Attempt */
@@ -4450,70 +4414,10 @@ export interface components {
          * StdioServerCreateRequest
          * @description 创建 Stdio MCP Server 的请求。
          */
-        StdioServerCreateRequest: {
-            /** Args */
-            args: string[];
-            /** Command */
-            command: string;
-            /** Cwd */
-            cwd?: string | null;
-            /** Name */
-            name: string;
-            /** Owner Department Id */
-            owner_department_id?: string | null;
-            /** Secrets */
-            secrets?: {
-                [key: string]: string;
-            };
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            transport: "stdio";
-            /** Visibility Grants */
-            visibility_grants?: components["schemas"]["VisibilityGrantRequest"][] | null;
-            /**
-             * Visibility Scope
-             * @default company
-             * @enum {string}
-             */
-            visibility_scope?: "company" | "department" | "restricted";
-        };
         /**
          * StdioServerUpdateRequest
          * @description 替换 Stdio MCP Server 的请求。
          */
-        StdioServerUpdateRequest: {
-            /** Args */
-            args: string[];
-            /** Command */
-            command: string;
-            /** Cwd */
-            cwd?: string | null;
-            /** Expected Config Version */
-            expected_config_version: number;
-            /** Name */
-            name: string;
-            /** Owner Department Id */
-            owner_department_id?: string | null;
-            /** Secrets */
-            secrets: {
-                [key: string]: string;
-            };
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            transport: "stdio";
-            /** Visibility Grants */
-            visibility_grants?: components["schemas"]["VisibilityGrantRequest"][] | null;
-            /**
-             * Visibility Scope
-             * @default company
-             * @enum {string}
-             */
-            visibility_scope?: "company" | "department" | "restricted";
-        };
         /**
          * SubagentAvailableToolsResponse
          * @description Subagent 可选工具目录聚合响应。
@@ -9152,42 +9056,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunEventListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    submit_interactions_api_v1_sessions__session_id__runs__run_id__interactions_submit_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunInteractionsSubmitRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
             /** @description Validation Error */

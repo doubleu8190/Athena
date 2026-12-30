@@ -1,13 +1,16 @@
 package com.athena.session.model;
 
 import com.athena.session.entity.SessionEntity;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+import org.springframework.lang.Nullable;
+
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Iterator;
@@ -15,29 +18,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import org.springframework.lang.Nullable;
-
-/**
- * 会话管理 HTTP DTO 模型。
- */
+/** 会话管理 HTTP DTO 模型。 */
 public final class SessionModels {
 
     private SessionModels() {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record SessionCreateRequest(
-            @Nullable String title,
-            @Nullable String projectId,
-            @Nullable String graphVersionId) {
+            @Nullable String title, @Nullable String projectId, @Nullable String graphVersionId) {}
 
-        public SessionCreateRequest(@Nullable String title, @Nullable String projectId) {
-            this(title, projectId, null);
-        }
-    }
-
-    /**
-     * 修改标题或项目绑定请求：使用 Optional 表达三态语义（未传为 null，显式 null 为 Optional.empty()，非空值为 Optional.of(v)）。
-     */
+    /** 修改标题或项目绑定请求：使用 Optional 表达三态语义（未传为 null，显式 null 为 Optional.empty()，非空值为 Optional.of(v)）。 */
     @JsonDeserialize(using = SessionUpdateRequestDeserializer.class)
     public record SessionUpdateRequest(Optional<String> title, Optional<String> projectId) {
 
@@ -46,7 +36,8 @@ public final class SessionModels {
         }
     }
 
-    static final class SessionUpdateRequestDeserializer extends StdDeserializer<SessionUpdateRequest> {
+    static final class SessionUpdateRequestDeserializer
+            extends StdDeserializer<SessionUpdateRequest> {
 
         private static final List<Object> KNOWN_FIELDS = List.of("title", "project_id");
 
@@ -59,7 +50,8 @@ public final class SessionModels {
                 throws IOException {
             JsonNode root = p.readValueAsTree();
             if (root == null || !root.isObject()) {
-                return (SessionUpdateRequest) ctxt.handleUnexpectedToken(SessionUpdateRequest.class, p);
+                return (SessionUpdateRequest)
+                        ctxt.handleUnexpectedToken(SessionUpdateRequest.class, p);
             }
             Optional<String> title = null;
             Optional<String> projectId = null;
@@ -101,26 +93,6 @@ public final class SessionModels {
             @Nullable String threadId,
             @Nullable String activeBranchId,
             @Nullable SessionWorkflowSummary workflow) {
-
-        public SessionResponse(
-                String id,
-                @Nullable String title,
-                @Nullable String projectId,
-                Instant createdAt,
-                Instant updatedAt) {
-            this(id, title, projectId, createdAt, updatedAt, null, null, null);
-        }
-
-        public SessionResponse(
-                String id,
-                @Nullable String title,
-                @Nullable String projectId,
-                Instant createdAt,
-                Instant updatedAt,
-                @Nullable String threadId,
-                @Nullable String activeBranchId) {
-            this(id, title, projectId, createdAt, updatedAt, threadId, activeBranchId, null);
-        }
 
         public static SessionResponse fromEntity(SessionEntity entity) {
             return new SessionResponse(

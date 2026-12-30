@@ -108,7 +108,6 @@ const SKILL_ERROR_COPY: Record<string, string> = {
     "全公司技能不支持删除，如需下线请将其停用。",
   visibility_scope_invalid: "技能可见范围无效，请选择全公司或部门共享。",
   visibility_scope_unsupported: "当前操作不支持所选可见范围。",
-  owner_department_id_required: "部门技能必须指定归属部门。",
   owner_department_required: "部门技能必须指定归属部门。",
   owner_department_not_found: "所选归属部门不存在或已归档。",
   owner_department_not_allowed: "全公司技能不能指定归属部门。",

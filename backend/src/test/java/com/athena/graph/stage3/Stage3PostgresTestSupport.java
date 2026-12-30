@@ -1,12 +1,16 @@
 package com.athena.graph.stage3;
 
-import com.athena.common.ThrowingConsumer;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.athena.approval.ApprovalTicketService;
+import com.athena.approval.InterruptRoutingResolver;
+import com.athena.approval.InterruptTimeoutScheduler;
+import com.athena.common.ThrowingConsumer;
 import com.athena.config.properties.GraphWorkerProperties;
 import com.athena.config.typehandler.JsonbListMapTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringArrayTypeHandler;
+import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.checkpoint.LeasedCheckpointStore;
 import com.athena.graph.checkpoint.mapper.CheckpointBlobMapper;
 import com.athena.graph.checkpoint.mapper.CheckpointMapper;
@@ -23,11 +27,7 @@ import com.athena.graph.checkpoint.typehandler.ChannelVersionsTypeHandler;
 import com.athena.graph.checkpoint.typehandler.NextFrontierTypeHandler;
 import com.athena.graph.checkpoint.typehandler.VersionsSeenTypeHandler;
 import com.athena.graph.core.StateCodecRegistry;
-import com.athena.approval.ApprovalTicketService;
-import com.athena.approval.InterruptRoutingResolver;
-import com.athena.approval.InterruptTimeoutScheduler;
 import com.athena.graph.projection.ConversationMessageViewMapper;
-import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.graph.projection.RunStepMetricMapper;
 import com.athena.graph.projection.ToolCallAuditMapper;
 import com.athena.graph.runtime.DefaultPregelRunner;
@@ -44,15 +44,7 @@ import com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Clock;
-import java.time.Instant;
-import java.util.Objects;
-import java.util.Properties;
-import java.util.UUID;
+
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.type.TypeHandlerRegistry;
 import org.flywaydb.core.Flyway;
@@ -66,12 +58,21 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.UUID;
+
 final class Stage3PostgresTestSupport {
 
-    private Stage3PostgresTestSupport() {
-    }
+    private Stage3PostgresTestSupport() {}
 
-record Context(
+    record Context(
             JdbcTemplate jdbc,
             TransactionTemplate tx,
             ThreadMapper threadMapper,
@@ -110,8 +111,9 @@ record Context(
         void seedDepartment(String deptId, String parentId, String name, String path) {
             Timestamp now = Timestamp.from(Instant.now());
             jdbc.update(
-                    "INSERT INTO departments (id, external_id, parent_id, name, path, sort_order, status, created_at, updated_at)"
-                            + " VALUES (?, ?, ?, ?, ?, 0, 'active', ?, ?)",
+                    "INSERT INTO departments (id, external_id, parent_id, name, path, sort_order,"
+                        + " status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 'active', ?,"
+                        + " ?)",
                     deptId,
                     deptId,
                     parentId,
@@ -132,8 +134,8 @@ record Context(
         void assignDeptAdmin(String userId, String deptId) {
             Timestamp now = Timestamp.from(Instant.now());
             jdbc.update(
-                    "INSERT INTO dept_admin_scopes (user_id, department_id, include_subdepartments, created_at)"
-                            + " VALUES (?, ?, true, ?)",
+                    "INSERT INTO dept_admin_scopes (user_id, department_id, include_subdepartments,"
+                        + " created_at) VALUES (?, ?, true, ?)",
                     userId,
                     deptId,
                     now);
@@ -142,27 +144,25 @@ record Context(
         void seedThreadAndRootBranch(String threadId, String branchId, String ownerId) {
             Timestamp now = Timestamp.from(Instant.now());
             jdbc.update(
-                    "INSERT INTO threads (id, owner_id, default_graph_version_id, created_at, updated_at)"
-                            + " VALUES (?, ?, 'gv_athena_conversation_v1', ?, ?)",
+                    "INSERT INTO threads (id, owner_id, default_graph_version_id, created_at,"
+                        + " updated_at) VALUES (?, ?, 'gv_athena_conversation_v1', ?, ?)",
                     threadId,
                     ownerId,
                     now,
                     now);
             jdbc.update(
-                    "INSERT INTO thread_branches (id, thread_id, name, fork_reason, status, created_at, updated_at)"
-                            + " VALUES (?, ?, 'main', 'ROOT', 'ACTIVE', ?, ?)",
+                    "INSERT INTO thread_branches (id, thread_id, name, fork_reason, status,"
+                        + " created_at, updated_at) VALUES (?, ?, 'main', 'ROOT', 'ACTIVE', ?, ?)",
                     branchId,
                     threadId,
                     now,
                     now);
-            jdbc.update(
-                    "UPDATE threads SET active_branch_id = ? WHERE id = ?",
-                    branchId,
-                    threadId);
+            jdbc.update("UPDATE threads SET active_branch_id = ? WHERE id = ?", branchId, threadId);
         }
     }
 
-    static void withIsolatedSchema(String prefix, ThrowingConsumer<Context> action) throws Exception {
+    static void withIsolatedSchema(String prefix, ThrowingConsumer<Context> action)
+            throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
         Properties defaults = Objects.requireNonNull(yaml.getObject());
@@ -181,8 +181,9 @@ record Context(
         adminJdbc.execute("CREATE SCHEMA " + schema);
         try {
             String sep = url.contains("?") ? "&" : "?";
-            DriverManagerDataSource ds = new DriverManagerDataSource(
-                    url + sep + "currentSchema=" + schema + ",public", user, pass);
+            DriverManagerDataSource ds =
+                    new DriverManagerDataSource(
+                            url + sep + "currentSchema=" + schema + ",public", user, pass);
             Flyway.configure()
                     .dataSource(ds)
                     .schemas(schema)
@@ -199,87 +200,109 @@ record Context(
             ThreadBranchMapper threadBranchMapper = sqlSession.getMapper(ThreadBranchMapper.class);
             GraphRunMapper graphRunMapper = sqlSession.getMapper(GraphRunMapper.class);
             CheckpointMapper checkpointMapper = sqlSession.getMapper(CheckpointMapper.class);
-            CheckpointBlobMapper checkpointBlobMapper = sqlSession.getMapper(CheckpointBlobMapper.class);
-            CheckpointWriteMapper checkpointWriteMapper = sqlSession.getMapper(CheckpointWriteMapper.class);
-            InterruptTicketMapper interruptTicketMapper = sqlSession.getMapper(InterruptTicketMapper.class);
+            CheckpointBlobMapper checkpointBlobMapper =
+                    sqlSession.getMapper(CheckpointBlobMapper.class);
+            CheckpointWriteMapper checkpointWriteMapper =
+                    sqlSession.getMapper(CheckpointWriteMapper.class);
+            InterruptTicketMapper interruptTicketMapper =
+                    sqlSession.getMapper(InterruptTicketMapper.class);
             InterruptTicketActionMapper interruptTicketActionMapper =
                     sqlSession.getMapper(InterruptTicketActionMapper.class);
             ConversationMessageViewMapper messageViewMapper =
                     sqlSession.getMapper(ConversationMessageViewMapper.class);
-            ToolCallAuditMapper toolCallAuditMapper = sqlSession.getMapper(ToolCallAuditMapper.class);
-            RunStepMetricMapper runStepMetricMapper = sqlSession.getMapper(RunStepMetricMapper.class);
+            ToolCallAuditMapper toolCallAuditMapper =
+                    sqlSession.getMapper(ToolCallAuditMapper.class);
+            RunStepMetricMapper runStepMetricMapper =
+                    sqlSession.getMapper(RunStepMetricMapper.class);
             UserMapper userMapper = sqlSession.getMapper(UserMapper.class);
             DepartmentMapper departmentMapper = sqlSession.getMapper(DepartmentMapper.class);
-            UserDepartmentMapper userDepartmentMapper = sqlSession.getMapper(UserDepartmentMapper.class);
-            DeptAdminScopeMapper deptAdminScopeMapper = sqlSession.getMapper(DeptAdminScopeMapper.class);
+            UserDepartmentMapper userDepartmentMapper =
+                    sqlSession.getMapper(UserDepartmentMapper.class);
+            DeptAdminScopeMapper deptAdminScopeMapper =
+                    sqlSession.getMapper(DeptAdminScopeMapper.class);
 
-            PostgresCqrsProjector projector = new PostgresCqrsProjector(
-                    messageViewMapper, toolCallAuditMapper, runStepMetricMapper, threadBranchMapper);
-            InterruptRoutingResolver routingResolver = new InterruptRoutingResolver(
-                    userDepartmentMapper, departmentMapper, deptAdminScopeMapper, Clock.systemUTC());
-            LeasedCheckpointStore checkpointer = new LeasedCheckpointStore(
-                    graphRunMapper,
-                    threadBranchMapper,
-                    checkpointMapper,
-                    checkpointBlobMapper,
-                    checkpointWriteMapper,
-                    interruptTicketMapper,
-                    tx,
-                    new StateCodecRegistry(),
-                    projector,
-                    threadMapper,
-                    routingResolver);
+            PostgresCqrsProjector projector =
+                    new PostgresCqrsProjector(
+                            messageViewMapper,
+                            toolCallAuditMapper,
+                            runStepMetricMapper,
+                            threadBranchMapper);
+            InterruptRoutingResolver routingResolver =
+                    new InterruptRoutingResolver(
+                            userDepartmentMapper,
+                            departmentMapper,
+                            deptAdminScopeMapper,
+                            Clock.systemUTC());
+            LeasedCheckpointStore checkpointer =
+                    new LeasedCheckpointStore(
+                            graphRunMapper,
+                            threadBranchMapper,
+                            checkpointMapper,
+                            checkpointBlobMapper,
+                            checkpointWriteMapper,
+                            interruptTicketMapper,
+                            tx,
+                            new StateCodecRegistry(),
+                            projector,
+                            threadMapper,
+                            routingResolver);
             DefaultPregelRunner runner = new DefaultPregelRunner(GraphWorkerProperties.defaults());
-            ApprovalTicketService approvalService = new ApprovalTicketService(
-                    interruptTicketMapper,
-                    interruptTicketActionMapper,
-                    graphRunMapper,
-                    routingResolver,
-                    new com.athena.org.service.UserLookupService(userMapper),
-                    null,
-                    Clock.systemUTC());
+            ApprovalTicketService approvalService =
+                    new ApprovalTicketService(
+                            interruptTicketMapper,
+                            interruptTicketActionMapper,
+                            graphRunMapper,
+                            routingResolver,
+                            new com.athena.org.service.UserLookupService(userMapper),
+                            null,
+                            com.athena.config.properties.ApprovalProperties.defaults(),
+                            Clock.systemUTC());
             InterruptTimeoutScheduler timeoutScheduler =
-                    new InterruptTimeoutScheduler(interruptTicketMapper, approvalService, Clock.systemUTC());
-            TimeTravelService timeTravelService = new TimeTravelService(
-                    threadMapper,
-                    threadBranchMapper,
-                    checkpointMapper,
-                    checkpointBlobMapper,
-                    graphRunMapper,
-                    messageViewMapper,
-                    null,
-                    Clock.systemUTC());
+                    new InterruptTimeoutScheduler(
+                            interruptTicketMapper, approvalService, Clock.systemUTC());
+            TimeTravelService timeTravelService =
+                    new TimeTravelService(
+                            threadMapper,
+                            threadBranchMapper,
+                            checkpointMapper,
+                            checkpointBlobMapper,
+                            graphRunMapper,
+                            messageViewMapper,
+                            null,
+                            Clock.systemUTC());
 
-            action.accept(new Context(
-                    jdbc,
-                    tx,
-                    threadMapper,
-                    threadBranchMapper,
-                    graphRunMapper,
-                    checkpointMapper,
-                    checkpointBlobMapper,
-                    interruptTicketMapper,
-                    interruptTicketActionMapper,
-                    messageViewMapper,
-                    toolCallAuditMapper,
-                    runStepMetricMapper,
-                    userMapper,
-                    departmentMapper,
-                    userDepartmentMapper,
-                    deptAdminScopeMapper,
-                    checkpointer,
-                    projector,
-                    runner,
-                    routingResolver,
-                    approvalService,
-                    timeoutScheduler,
-                    timeTravelService));
+            action.accept(
+                    new Context(
+                            jdbc,
+                            tx,
+                            threadMapper,
+                            threadBranchMapper,
+                            graphRunMapper,
+                            checkpointMapper,
+                            checkpointBlobMapper,
+                            interruptTicketMapper,
+                            interruptTicketActionMapper,
+                            messageViewMapper,
+                            toolCallAuditMapper,
+                            runStepMetricMapper,
+                            userMapper,
+                            departmentMapper,
+                            userDepartmentMapper,
+                            deptAdminScopeMapper,
+                            checkpointer,
+                            projector,
+                            runner,
+                            routingResolver,
+                            approvalService,
+                            timeoutScheduler,
+                            timeTravelService));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
     }
 
-    private static SqlSessionTemplate createSqlSession(DriverManagerDataSource ds) throws Exception {
+    private static SqlSessionTemplate createSqlSession(DriverManagerDataSource ds)
+            throws Exception {
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);

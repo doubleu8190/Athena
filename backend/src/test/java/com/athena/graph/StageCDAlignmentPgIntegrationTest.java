@@ -22,7 +22,6 @@ import com.athena.conversation.context.ContextEpisode;
 import com.athena.conversation.context.ContextProjector;
 import com.athena.conversation.context.EpisodeSummarizer;
 import com.athena.conversation.context.WorkingContextView;
-import com.athena.conversation.context.WorkingContextViewV1ToV2Upcaster;
 import com.athena.conversation.context.WorkingStateLedger;
 import com.athena.conversation.projection.PostgresCqrsProjector;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
@@ -198,13 +197,6 @@ class StageCDAlignmentPgIntegrationTest {
         assertThrows(
                 GraphCheckpointException.class,
                 () -> emptyRegistry.decode(v2Channel.codecId(), 1, v1Bytes, v2Channel));
-
-        StateCodecRegistry withUpcaster =
-                new StateCodecRegistry(List.of(new WorkingContextViewV1ToV2Upcaster()));
-        WorkingContextView upgraded =
-                withUpcaster.decode(v2Channel.codecId(), 1, v1Bytes, v2Channel);
-        assertTrue(upgraded.workingLedger().containsKey("goal"));
-        assertTrue(upgraded.workingLedger().containsKey("completed_steps"));
 
         JacksonJsonStateCodec<WorkingContextView> strictCodec =
                 JacksonJsonStateCodec.forClass(WorkingContextView.class, 2);

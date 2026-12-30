@@ -38,13 +38,13 @@ class SessionServiceTest {
 
         assertThatThrownBy(() -> service.create("  ", null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("   ", null)))
+        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("   ", null, null)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_title_invalid");
-        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("bad\ntitle", null)))
+        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("bad\ntitle", null, null)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_title_invalid");
-        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("ok", "   ")))
+        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("ok", "   ", null)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("project_not_found");
 
@@ -108,19 +108,19 @@ class SessionServiceTest {
                                     () ->
                                             service.create(
                                                     "u1",
-                                                    new SessionCreateRequest("ok", "p_missing")))
+                                                    new SessionCreateRequest("ok", "p_missing", null)))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("project_not_found");
 
                     SessionResponse bound =
                             service.create(
-                                    "u1", new SessionCreateRequest("  100%_test\\q Chat  ", "p1"));
+                                    "u1", new SessionCreateRequest("  100%_test\\q Chat  ", "p1", null));
                     assertThat(bound).isNotNull();
                     assertThat(bound.title()).isEqualTo("100%_test\\q Chat");
                     assertThat(bound.projectId()).isEqualTo("p1");
 
                     SessionResponse unbound =
-                            service.create("u1", new SessionCreateRequest("Unbound Chat", null));
+                            service.create("u1", new SessionCreateRequest("Unbound Chat", null, null));
                     assertThat(unbound).isNotNull();
 
                     assertThatThrownBy(() -> service.get("u1", "sess_missing"))
@@ -153,7 +153,7 @@ class SessionServiceTest {
                     SessionPostgresTestSupport.seedProject(ctx, "p2", "u1", "Project 2", NOW);
 
                     SessionResponse created =
-                            service.create("u1", new SessionCreateRequest("Same", "p1"));
+                            service.create("u1", new SessionCreateRequest("Same", "p1", null));
                     assertThat(created).isNotNull();
                     String sid = created.id();
 
@@ -243,7 +243,7 @@ class SessionServiceTest {
                                     + " FOR EACH ROW EXECUTE FUNCTION assert_project_row_share_lock()");
 
                     SessionResponse firstBound =
-                            service.create("u1", new SessionCreateRequest("Locked Insert", "p1"));
+                            service.create("u1", new SessionCreateRequest("Locked Insert", "p1", null));
                     assertThat(firstBound.projectId()).isEqualTo("p1");
 
                     CountDownLatch lockAcquired = new CountDownLatch(1);
@@ -287,7 +287,7 @@ class SessionServiceTest {
                                                 service.create(
                                                         "u1",
                                                         new SessionCreateRequest(
-                                                                "Concurrent Bind", "p1")));
+                                                                "Concurrent Bind", "p1", null)));
 
                         assertThatThrownBy(() -> bindTx.get(200, TimeUnit.MILLISECONDS))
                                 .isInstanceOf(TimeoutException.class);

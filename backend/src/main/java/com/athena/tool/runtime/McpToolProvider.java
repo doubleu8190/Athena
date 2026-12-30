@@ -20,7 +20,6 @@ import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
-import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -103,7 +102,6 @@ public class McpToolProvider implements ToolProvider {
             McpService mcpService,
             McpTransportClient mcpTransportClient,
             AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter, // 保留参数以兼容外部构造签名，未再持有无用字段
             ToolArgumentsValidator argumentsValidator,
             McpIdentityArgumentBinder identityArgumentBinder,
             ToolRetryExecutor retryExecutor) {
@@ -284,8 +282,7 @@ public class McpToolProvider implements ToolProvider {
                                 invocation.tool().getSideEffectLevel());
         boolean effectiveAllowRetry =
                 invocation.allowRetry()
-                        && (readOnlyTool
-                                || (idempotencyKey != null && !idempotencyKey.isBlank()));
+                        && (readOnlyTool || (idempotencyKey != null && !idempotencyKey.isBlank()));
 
         ToolRetryExecutor.RetryOptions retryOptions =
                 new ToolRetryExecutor.RetryOptions(

@@ -11,8 +11,6 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   llm_provider_base_url_required: "该驱动类型必须填写服务端点 Base URL。",
   llm_provider_base_url_invalid:
     "Base URL 格式不合法，仅允许安全的 HTTPS 地址。",
-  llm_provider_credential_invalid:
-    "API Key 无效或超过 16 KiB 安全限制，请检查后重试。",
   llm_provider_catalog_unsupported:
     "当前供应商驱动不支持自动拉取模型目录，请前往「模型与压缩策略」手动添加模型。",
   llm_provider_catalog_auth_failed:
@@ -59,18 +57,15 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   llm_compression_policy_invalid:
     "上下文压缩策略不符合后端约束，请检查比例与模型状态。",
   mcp_request_invalid:
-    "MCP 配置不合法，请检查 transport、地址、命令、参数和 Secret 名称。",
+    "MCP 配置不合法，请检查 transport、地址和 Secret 名称。",
   mcp_config_invalid:
     "MCP 配置未发生变化或参数不合法，请核对后重试。",
-  mcp_conflict:
-    "MCP Server 名称或配置版本发生冲突，请刷新后重新提交。",
   mcp_config_version_conflict:
     "MCP Server 配置已被其他管理员修改，请刷新最新配置后重试。",
   mcp_server_not_found: "目标 MCP Server 不存在或已被删除。",
   mcp_tool_not_found: "目标 MCP 工具不存在或已被移除。",
   visibility_scope_invalid: "可见范围无效，请重新选择。",
   visibility_scope_unsupported: "当前资源不支持所选可见范围，请重新选择。",
-  owner_department_id_required: "部门共享资源必须指定归属部门。",
   owner_department_required: "部门共享资源必须指定归属部门。",
   owner_department_not_allowed: "全公司可见资源不允许指定归属部门。",
   visibility_grants_invalid: "可见性授权配置无效，请检查部门、角色或用户设置。",
@@ -177,8 +172,7 @@ export function isMcpConflict(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.status === 409 &&
-    (error.detail === "mcp_conflict" ||
-      error.detail === "mcp_config_version_conflict")
+    error.detail === "mcp_config_version_conflict"
   );
 }
 

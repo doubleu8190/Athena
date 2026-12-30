@@ -5,8 +5,6 @@ const CHAT_ERROR_COPY: Record<string, string> = {
   run_already_active: "该会话已有运行中的任务，请等待完成或先停止。",
   run_request_id_conflict:
     "请求标识已被另一条内容占用，请检查内容后重新发送。",
-  run_request_conflict:
-    "请求标识已被另一条内容占用，请刷新后重新提交。",
   run_request_id_invalid: "请求标识无效，请刷新页面后重新发送。",
   run_text_invalid: "消息内容为空或超过 32,000 个字符。",
   run_skill_ids_invalid: "技能选择包含重复、空白或无效的技能 ID。",
@@ -14,12 +12,6 @@ const CHAT_ERROR_COPY: Record<string, string> = {
   run_input_file_ids_duplicate: "文件选择包含重复 ID，请刷新后重新选择。",
   run_input_file_unavailable:
     "所选文件已失效或不属于当前会话，请刷新文件列表后重试。",
-  run_interactions_batch_mismatch:
-    "待处理事项已发生变化，请刷新页面后重新提交。",
-  run_interactions_invalid: "交互提交内容无效，请检查后重新提交。",
-  run_interactions_empty: "没有可提交的审批或补充信息。",
-  run_interactions_duplicate_item:
-    "提交内容包含重复的待处理项，请刷新页面后重试。",
   run_not_waiting_for_user_action:
     "当前任务已不在等待处理状态，正在同步最新运行状态。",
   run_not_found: "运行记录不存在或已被删除。",
@@ -48,8 +40,6 @@ const CHAT_ERROR_COPY: Record<string, string> = {
   tool_retry_confirmation_required: "重试可能重复已成功操作，请确认后重试。",
   project_not_found: "指定项目不存在或不可访问。",
   knowledge_base_not_found: "所选知识库不存在或当前无权访问，请重新选择。",
-  run_knowledge_base_ids_invalid:
-    "知识库选择包含无效、重复或超过 20 个上限的项，请重新选择。",
   knowledge_base_ids_invalid: "所选知识库范围无效，请重新选择。",
   run_model_profile_id_invalid: "所选模型标识无效，请重新选择模型后重试。",
   model_profile_unavailable: "所选模型当前不可用，请切换其他模型后重试。",

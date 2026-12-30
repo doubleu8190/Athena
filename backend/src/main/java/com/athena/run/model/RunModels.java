@@ -1,9 +1,9 @@
 package com.athena.run.model;
 
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
-import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.checkpoint.entity.InterruptTicketEntity;
 import com.athena.graph.checkpoint.enums.GraphRunStatus;
+import com.athena.graph.checkpoint.model.GraphRunUsage;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.projection.ToolCallAuditEntity;
 import com.athena.run.enums.ApprovalDecision;
@@ -12,17 +12,19 @@ import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
 import com.athena.web.DomainException;
-import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import jakarta.validation.constraints.Size;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
 
 public final class RunModels {
 
@@ -31,19 +33,15 @@ public final class RunModels {
     public static final int MAX_LLM_REQUESTS_PER_RUN = 50;
     public static final String ERROR_MAX_LLM_REQUESTS_EXCEEDED = "run_max_llm_requests_exceeded";
 
-    private RunModels() {
-    }
+    private RunModels() {}
 
-    /**
-     * 按会话与可选分支分页查询 Run 列表的参数对象。
-     */
+    /** 按会话与可选分支分页查询 Run 列表的参数对象。 */
     public record RunListQuery(
             String sessionId,
             String ownerId,
             @Nullable String branchId,
             @Nullable String cursor,
-            int limit) {
-    }
+            int limit) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunSubmitRequest(
@@ -53,42 +51,23 @@ public final class RunModels {
             List<String> inputFileIds,
             List<String> knowledgeBaseIds,
             String modelProfileId,
-            @Nullable @Size(max = 64) String branchId) {
-
-        public RunSubmitRequest(
-                String requestId,
-                String text,
-                List<String> skillIds,
-                List<String> inputFileIds,
-                List<String> knowledgeBaseIds,
-                String modelProfileId) {
-            this(requestId, text, skillIds, inputFileIds, knowledgeBaseIds, modelProfileId, null);
-        }
-    }
+            @Nullable @Size(max = 64) String branchId) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunRetryRequest(String requestId, Boolean confirmUnknown) {
-    }
+    public record RunRetryRequest(String requestId, Boolean confirmUnknown) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record ToolApprovalDecisionItem(
-            String callId,
-            ApprovalDecision decision,
-            @JsonAlias("expected_script_sha") String expectedScriptSha256) {
-    }
+            String callId, ApprovalDecision decision, String expectedScriptSha256) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record UserInputAnswerItem(
-            String inputRequestId,
-            String text) {
-    }
+    public record UserInputAnswerItem(String inputRequestId, String text) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunInteractionsSubmitRequest(
             String requestId,
             List<ToolApprovalDecisionItem> approvals,
-            List<UserInputAnswerItem> inputs) {
-    }
+            List<UserInputAnswerItem> inputs) {}
 
     public record RunUsageResponse(
             Integer inputTokens,
@@ -132,8 +111,7 @@ public final class RunModels {
             Map<String, Object> editableSchema,
             Map<String, Object> routingPolicy,
             String scriptSha256,
-            Instant createdAt) {
-    }
+            Instant createdAt) {}
 
     public record RunPendingInteractionResponse(
             String id,
@@ -144,7 +122,8 @@ public final class RunModels {
             PendingInputPayload inputPayload) {
 
         public static RunPendingInteractionResponse fromTicket(InterruptTicketEntity ticket) {
-            Map<String, Object> payload = ticket.getPayload() == null ? Map.of() : ticket.getPayload();
+            Map<String, Object> payload =
+                    ticket.getPayload() == null ? Map.of() : ticket.getPayload();
             String protoId = stringOrDefault(payload, "protocol_tool_call_id", ticket.getId());
             if (ticket.getInterruptType() == InterruptType.USER_INPUT) {
                 return userInputInteraction(ticket, payload, protoId);
@@ -155,18 +134,21 @@ public final class RunModels {
         private static RunPendingInteractionResponse userInputInteraction(
                 InterruptTicketEntity ticket, Map<String, Object> payload, String protoId) {
             String question = stringOrDefault(payload, "question", "");
-            List<String> options = payload.get("options") instanceof List<?> list
-                    ? list.stream().map(String::valueOf).toList()
-                    : List.of();
+            List<String> options =
+                    payload.get("options") instanceof List<?> list
+                            ? list.stream().map(String::valueOf).toList()
+                            : List.of();
             boolean allowMultiple = Boolean.TRUE.equals(payload.get("allow_multiple"));
-            Instant createdAt = ticket.getCreatedAt() == null ? Instant.EPOCH : ticket.getCreatedAt();
+            Instant createdAt =
+                    ticket.getCreatedAt() == null ? Instant.EPOCH : ticket.getCreatedAt();
             return new RunPendingInteractionResponse(
                     ticket.getId(),
                     PendingInteractionType.USER_INPUT,
                     protoId,
                     "request_user_input",
                     null,
-                    new PendingInputPayload(ticket.getId(), question, options, allowMultiple, createdAt));
+                    new PendingInputPayload(
+                            ticket.getId(), question, options, allowMultiple, createdAt));
         }
 
         @SuppressWarnings("unchecked")
@@ -174,14 +156,17 @@ public final class RunModels {
                 InterruptTicketEntity ticket, Map<String, Object> payload, String protoId) {
             String fnName = resolveApprovalDisplayName(ticket, payload);
             long ordinal = payload.get("ordinal") instanceof Number n ? n.longValue() : 0L;
-            ToolKind kind = "mcp".equalsIgnoreCase(stringOrDefault(payload, "tool_kind", "builtin"))
-                    ? ToolKind.MCP
-                    : ToolKind.BUILTIN;
-            Map<String, Object> proposed = payload.get("proposed_arguments") instanceof Map<?, ?> m
-                    ? (Map<String, Object>) m
-                    : Map.of();
+            ToolKind kind =
+                    "mcp".equalsIgnoreCase(stringOrDefault(payload, "tool_kind", "builtin"))
+                            ? ToolKind.MCP
+                            : ToolKind.BUILTIN;
+            Map<String, Object> proposed =
+                    payload.get("proposed_arguments") instanceof Map<?, ?> m
+                            ? (Map<String, Object>) m
+                            : Map.of();
             String sha = payload.get("script_sha256") instanceof String s ? s : null;
-            Instant createdAt = ticket.getCreatedAt() == null ? Instant.EPOCH : ticket.getCreatedAt();
+            Instant createdAt =
+                    ticket.getCreatedAt() == null ? Instant.EPOCH : ticket.getCreatedAt();
             return new RunPendingInteractionResponse(
                     ticket.getId(),
                     PendingInteractionType.TOOL_APPROVAL,
@@ -194,8 +179,12 @@ public final class RunModels {
                             fnName,
                             kind,
                             proposed,
-                            ticket.getEditableSchema() == null ? Map.of() : ticket.getEditableSchema(),
-                            ticket.getRoutingPolicy() == null ? Map.of() : ticket.getRoutingPolicy().toMap(),
+                            ticket.getEditableSchema() == null
+                                    ? Map.of()
+                                    : ticket.getEditableSchema(),
+                            ticket.getRoutingPolicy() == null
+                                    ? Map.of()
+                                    : ticket.getRoutingPolicy().toMap(),
                             sha,
                             createdAt),
                     null);
@@ -230,7 +219,8 @@ public final class RunModels {
             return null;
         }
 
-        private static String stringOrDefault(Map<String, Object> map, String key, String fallback) {
+        private static String stringOrDefault(
+                Map<String, Object> map, String key, String fallback) {
             return map.get(key) instanceof String s ? s : fallback;
         }
     }
@@ -257,12 +247,16 @@ public final class RunModels {
         public static RunResponse fromGraphRun(
                 GraphRunEntity entity, List<InterruptTicketEntity> pendingTickets) {
             RunStatus status = mapStatus(entity.getStatus());
-            boolean finalized = status == RunStatus.COMPLETED
-                    || status == RunStatus.FAILED
-                    || status == RunStatus.CANCELLED;
-            List<RunPendingInteractionResponse> interactions = pendingTickets == null
-                    ? List.of()
-                    : pendingTickets.stream().map(RunPendingInteractionResponse::fromTicket).toList();
+            boolean finalized =
+                    status == RunStatus.COMPLETED
+                            || status == RunStatus.FAILED
+                            || status == RunStatus.CANCELLED;
+            List<RunPendingInteractionResponse> interactions =
+                    pendingTickets == null
+                            ? List.of()
+                            : pendingTickets.stream()
+                                    .map(RunPendingInteractionResponse::fromTicket)
+                                    .toList();
             return new RunResponse(
                     entity.getId(),
                     entity.getSessionId(),
@@ -284,8 +278,7 @@ public final class RunModels {
         }
     }
 
-    public record RunListResponse(List<RunResponse> items, String nextCursor) {
-    }
+    public record RunListResponse(List<RunResponse> items, String nextCursor) {}
 
     public record RunEventResponse(
             String id,
@@ -293,11 +286,9 @@ public final class RunModels {
             long sequence,
             String type,
             Map<String, Object> payload,
-            Instant createdAt) {
-    }
+            Instant createdAt) {}
 
-    public record RunEventListResponse(List<RunEventResponse> items, Long nextAfterSequence) {
-    }
+    public record RunEventListResponse(List<RunEventResponse> items, Long nextAfterSequence) {}
 
     public record RunToolCallSummaryResponse(
             String id,
@@ -318,10 +309,14 @@ public final class RunModels {
             return new RunToolCallSummaryResponse(
                     entity.getId(),
                     entity.getRunId(),
-                    entity.getProtocolToolCallId() != null ? entity.getProtocolToolCallId() : entity.getId(),
+                    entity.getProtocolToolCallId() != null
+                            ? entity.getProtocolToolCallId()
+                            : entity.getId(),
                     entity.getOrdinal() == null ? 0L : entity.getOrdinal(),
                     entity.getToolId(),
-                    entity.getFunctionName() != null ? entity.getFunctionName() : entity.getToolId(),
+                    entity.getFunctionName() != null
+                            ? entity.getFunctionName()
+                            : entity.getToolId(),
                     "mcp".equalsIgnoreCase(entity.getToolKind()) ? ToolKind.MCP : ToolKind.BUILTIN,
                     mapToolCallStatus(entity.getStatus()),
                     entity.getSummaryText(),
@@ -350,14 +345,12 @@ public final class RunModels {
             String resultArtifactId,
             String errorCode,
             Long durationMs,
-            Instant createdAt) {
-    }
+            Instant createdAt) {}
 
-    public record RunToolCallListResponse(List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {
-    }
+    public record RunToolCallListResponse(
+            List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {}
 
-    public record DecodedCursor(Instant createdAt, String id) {
-    }
+    public record DecodedCursor(Instant createdAt, String id) {}
 
     public static RunStatus mapStatus(GraphRunStatus status) {
         if (status == null) {
@@ -390,7 +383,9 @@ public final class RunModels {
 
     public static String encodeCursor(Instant createdAt, String id) {
         String raw = createdAt.toString() + "|" + id;
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+        return Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
     public static DecodedCursor decodeCursor(String cursor) {
@@ -398,12 +393,15 @@ public final class RunModels {
             return null;
         }
         try {
-            String decoded = new String(Base64.getUrlDecoder().decode(cursor.trim()), StandardCharsets.UTF_8);
+            String decoded =
+                    new String(
+                            Base64.getUrlDecoder().decode(cursor.trim()), StandardCharsets.UTF_8);
             int sep = decoded.lastIndexOf('|');
             if (sep <= 0 || sep >= decoded.length() - 1) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_cursor_invalid");
             }
-            return new DecodedCursor(Instant.parse(decoded.substring(0, sep)), decoded.substring(sep + 1));
+            return new DecodedCursor(
+                    Instant.parse(decoded.substring(0, sep)), decoded.substring(sep + 1));
         } catch (IllegalArgumentException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_cursor_invalid");
         }

@@ -16,7 +16,6 @@ const KNOWLEDGE_ERROR_COPY: Record<string, string> = {
   admin_required: "当前操作需要对应管理员权限。",
   visibility_scope_invalid: "可见范围无效，请选择个人、部门共享或全公司。",
   visibility_scope_unsupported: "当前资源不支持所选可见范围。",
-  owner_department_id_required: "部门共享知识库必须指定归属部门。",
   owner_department_required: "部门共享知识库必须指定归属部门。",
   owner_department_not_allowed: "当前可见范围不允许指定归属部门。",
   owner_department_not_found: "所选归属部门不存在或已归档。",

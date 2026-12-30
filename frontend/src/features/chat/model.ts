@@ -24,8 +24,7 @@ export type PendingInputPayload = ApiSchemas["PendingInputPayloadResponse"];
 export type RunPendingInteraction = ApiSchemas["RunPendingInteractionResponse"];
 export type ToolApprovalDecisionItem = ApiSchemas["ToolApprovalDecisionItem"];
 export type UserInputAnswerItem = ApiSchemas["UserInputAnswerItem"];
-export type RunInteractionsSubmitRequest =
-  ApiSchemas["RunInteractionsSubmitRequest"];
+export type { PendingInteractionSubmitRequest as RunInteractionsSubmitRequest } from "./api";
 export type RunPendingInput = ApiSchemas["RunInputRequestResponse"];
 export type RunInputInteraction = ApiSchemas["RunInputInteractionResponse"];
 export type FormattedToolArgument = ApiSchemas["FormattedToolArgumentResponse"];

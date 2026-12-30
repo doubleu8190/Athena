@@ -1,25 +1,22 @@
 package com.athena.run.model;
 
-import com.athena.common.CommonUtils;
 import com.athena.access.enums.VisibilityScope;
+import com.athena.common.CommonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+
 import java.util.List;
 import java.util.Map;
 
-/**
- * Run 持久化强类型 JSONB 快照与用量模型（映射 runs.skill_snapshot、tool_snapshot、usage）。
- */
+/** Run 持久化强类型 JSONB 快照与用量模型（映射 runs.skill_snapshot、tool_snapshot、usage）。 */
 public final class RunSnapshotModels {
 
     private RunSnapshotModels() {}
 
-    /**
-     * Run 创建时固化的技能目录与已选技能快照（映射 runs.skill_snapshot）。
-     */
+    /** Run 创建时固化的技能目录与已选技能快照（映射 runs.skill_snapshot）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -32,9 +29,7 @@ public final class RunSnapshotModels {
         }
     }
 
-    /**
-     * 技能快照中的单条技能摘要。
-     */
+    /** 技能快照中的单条技能摘要。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -48,9 +43,7 @@ public final class RunSnapshotModels {
             String versionLabel,
             Boolean requiresApproval) {}
 
-    /**
-     * 子智能体 Run 的工具权限与任务摘要快照（映射 runs.tool_snapshot）。
-     */
+    /** 子智能体 Run 的工具权限与任务摘要快照（映射 runs.tool_snapshot）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -62,9 +55,7 @@ public final class RunSnapshotModels {
         }
     }
 
-    /**
-     * Run 累计 Token 用量记录（映射 runs.usage）。
-     */
+    /** Run 累计 Token 用量记录（映射 runs.usage）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -83,25 +74,6 @@ public final class RunSnapshotModels {
 
         public RunUsage {
             attempts = CommonUtils.copyNullableList(attempts);
-        }
-
-        public RunUsage(
-                Long inputTokens,
-                Long outputTokens,
-                Long totalTokens,
-                Boolean complete,
-                List<Map<String, Object>> attempts,
-                Long answerTokens,
-                Long compressionTokens) {
-            this(
-                    inputTokens,
-                    outputTokens,
-                    totalTokens,
-                    complete,
-                    attempts,
-                    answerTokens,
-                    compressionTokens,
-                    null);
         }
 
         public static RunUsage of(long inputTokens, long outputTokens, boolean complete) {
@@ -133,5 +105,4 @@ public final class RunSnapshotModels {
                     && cachedInputTokens == null;
         }
     }
-
 }

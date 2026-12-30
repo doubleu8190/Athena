@@ -29,7 +29,6 @@ import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
 import { useRunToolCalls } from "./hooks";
 import { useLiveReasoning } from "./LiveReasoningContext";
 import { messageText, type ToolApprovalDecisionItem, type UserInputAnswerItem } from "./model";
-import { chatKeys } from "./queryKeys";
 import {
   SessionComposer,
   type SessionComposerHandle,
@@ -190,30 +189,8 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     if (selectedBranchId !== null || !targetBranchId) {
       return;
     }
-    const branchMessagesKey = chatKeys.messages(sessionId, targetBranchId);
-    if (!queryClient.getQueryData(branchMessagesKey)) {
-      const legacyMessages = queryClient.getQueryData(
-        chatKeys.messages(sessionId),
-      );
-      if (legacyMessages) {
-        queryClient.setQueryData(branchMessagesKey, legacyMessages, {
-          updatedAt: 0,
-        });
-      }
-    }
-    const branchLatestRunKey = chatKeys.latestRun(sessionId, targetBranchId);
-    if (!queryClient.getQueryData(branchLatestRunKey)) {
-      const legacyLatestRun = queryClient.getQueryData(
-        chatKeys.latestRun(sessionId),
-      );
-      if (legacyLatestRun) {
-        queryClient.setQueryData(branchLatestRunKey, legacyLatestRun, {
-          updatedAt: 0,
-        });
-      }
-    }
     setSelectedBranchId(targetBranchId);
-  }, [queryClient, selectedBranchId, session?.active_branch_id, sessionId]);
+  }, [selectedBranchId, session?.active_branch_id]);
 
   const handleBranchResolved = useCallback((branchId: string | null) => {
     setSelectedBranchId(branchId);

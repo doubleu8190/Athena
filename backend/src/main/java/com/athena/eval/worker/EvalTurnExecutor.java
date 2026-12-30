@@ -98,7 +98,8 @@ final class EvalTurnExecutor {
                                     request.contextSetup().defaultSkillIds(),
                                     request.evalInputFileIds(),
                                     request.contextSetup().knowledgeBaseIds(),
-                                    request.overrides().modelProfileId()));
+                                    request.overrides().modelProfileId(),
+                                    null));
             runIds.add(created.id());
             GraphRunEntity finished =
                     driveRunToTerminal(

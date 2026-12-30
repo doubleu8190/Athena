@@ -743,10 +743,7 @@ public final class TestProperties {
 
         public McpProperties build() {
             return new McpProperties(
-                    secretKey,
-                    secretKeyVersion,
-                    deadlineSeconds,
-                    maxResponseBytes);
+                    secretKey, secretKeyVersion, deadlineSeconds, maxResponseBytes, null);
         }
     }
 
@@ -1253,5 +1250,4 @@ public final class TestProperties {
                     toolCallResultMaxLength);
         }
     }
-
 }

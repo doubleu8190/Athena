@@ -63,8 +63,9 @@ export function AdminMcpPage() {
   const page = parsePage(searchParams.get("page"));
   const servers = useMcpServers({ page, pageSize: PAGE_SIZE });
   const hasDepartmentServer =
-    servers.data?.items.some((item) => item.visibility_scope === "department") ??
-    false;
+    servers.data?.items.some(
+      (item) => item.visibility_scope === "department",
+    ) ?? false;
   // 仅当列表实际存在部门共享 Server 时按需查询组织部门目录，避免公司级目录产生多余请求。
   const departmentsQuery = useAdminOrgDepartments(
     superAdmin && hasDepartmentServer,
@@ -86,18 +87,16 @@ export function AdminMcpPage() {
 
   useEffect(() => {
     if (servers.isSuccess && page > lastPage) {
-      setSearchParams(
-        lastPage > 1 ? { page: String(lastPage) } : {},
-        { replace: true },
-      );
+      setSearchParams(lastPage > 1 ? { page: String(lastPage) } : {}, {
+        replace: true,
+      });
     }
   }, [lastPage, page, servers.isSuccess, setSearchParams]);
 
   const goToPage = (nextPage: number) => {
-    setSearchParams(
-      nextPage > 1 ? { page: String(nextPage) } : {},
-      { replace: true },
-    );
+    setSearchParams(nextPage > 1 ? { page: String(nextPage) } : {}, {
+      replace: true,
+    });
   };
 
   const handleToggleEnabled = async (server: McpServer) => {
@@ -145,7 +144,8 @@ export function AdminMcpPage() {
         <div className={PAGE_HEADING_COPY_CLASS}>
           <h1 className={PAGE_TITLE_CLASS}>MCP Server</h1>
           <p className={PAGE_DESC_CLASS}>
-            管理企业 MCP 连接、启停状态、工具重发现与可见范围权限。页面只展示后端安全投影，凭据不回显明文值。
+            管理企业 MCP
+            连接、启停状态、工具重发现与可见范围权限。页面只展示后端安全投影，凭据不回显明文值。
           </p>
         </div>
         <Button
@@ -153,7 +153,12 @@ export function AdminMcpPage() {
           type="button"
           variant="primary"
         >
-          <Plus aria-hidden="true" focusable="false" size={14} strokeWidth={1.7} />
+          <Plus
+            aria-hidden="true"
+            focusable="false"
+            size={14}
+            strokeWidth={1.7}
+          />
           新建 MCP Server
         </Button>
       </header>
@@ -258,7 +263,7 @@ export function AdminMcpPage() {
                       <div className={ADMIN_TITLE_LINE_CLASS}>
                         <h3>{server.name}</h3>
                         <Badge className="rounded-full" variant="brand">
-                          {mcpTransportLabel(server)}
+                          {mcpTransportLabel()}
                         </Badge>
                         <Badge className="rounded-full" variant="neutral">
                           v{server.config_version}
@@ -327,11 +332,7 @@ export function AdminMcpPage() {
                       type="button"
                       variant="outline"
                     >
-                      {toggling
-                        ? "处理中…"
-                        : server.enabled
-                          ? "停用"
-                          : "启用"}
+                      {toggling ? "处理中…" : server.enabled ? "停用" : "启用"}
                     </Button>
                     <Button
                       aria-label={`重新发现工具：${server.name}`}
@@ -401,10 +402,7 @@ export function AdminMcpPage() {
         </section>
       )}
 
-      <McpServerDialog
-        onClose={() => setCreateOpen(false)}
-        open={createOpen}
-      />
+      <McpServerDialog onClose={() => setCreateOpen(false)} open={createOpen} />
       {editServerId ? (
         <McpServerDialog
           onClose={() => setEditServerId(null)}

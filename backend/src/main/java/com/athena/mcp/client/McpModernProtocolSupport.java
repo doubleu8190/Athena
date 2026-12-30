@@ -10,6 +10,7 @@ import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.modern.JsonRpc;
 import io.modelcontextprotocol.modern.McpException;
@@ -21,6 +22,11 @@ import io.modelcontextprotocol.modern.client.McpTimeoutException;
 import io.modelcontextprotocol.modern.client.transport.HttpClientMcpTransport;
 import io.modelcontextprotocol.modern.client.transport.McpClientTransport;
 import io.modelcontextprotocol.modern.client.transport.McpHttpStatusException;
+
+import org.springframework.http.HttpStatus;
+
+import reactor.core.publisher.Mono;
+
 import java.lang.reflect.Field;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -31,21 +37,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
-import javax.net.ssl.SSLContext;
-import org.springframework.http.HttpStatus;
-import reactor.core.publisher.Mono;
 
-/**
- * 封装 MCP Modern (2026-07-28) 无状态协议的客户端构建、工具发现、调用与异常判定。
- */
+import javax.net.ssl.SSLContext;
+
+/** 封装 MCP Modern (2026-07-28) 无状态协议的客户端构建、工具发现、调用与异常判定。 */
 final class McpModernProtocolSupport {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final JacksonMcpJsonMapper MCP_JSON_MAPPER = new JacksonMcpJsonMapper(JSON_MAPPER);
+    private static final JacksonMcpJsonMapper MCP_JSON_MAPPER =
+            new JacksonMcpJsonMapper(JSON_MAPPER);
     private static final Duration CLOSE_TIMEOUT = Duration.ofMillis(500);
 
-    private McpModernProtocolSupport() {
-    }
+    private McpModernProtocolSupport() {}
 
     static ModernBuiltClient buildClient(
             McpServerConfig config,
@@ -57,23 +60,25 @@ final class McpModernProtocolSupport {
         McpClientTransport transport = null;
         try {
             if (config instanceof StreamableHttpConfig httpConfig) {
-                transport = buildHttpTransport(
-                        httpConfig,
-                        secrets,
-                        timeout,
-                        maxResponseBytes,
-                        customSslContext,
-                        globalIdentitySigningSecret);
+                transport =
+                        buildHttpTransport(
+                                httpConfig,
+                                secrets,
+                                timeout,
+                                maxResponseBytes,
+                                customSslContext,
+                                globalIdentitySigningSecret);
             } else {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_transport_unsupported");
             }
-            McpAsyncClient client = McpClient.async(transport)
-                    .jsonMapper(MCP_JSON_MAPPER)
-                    .roundTimeout(timeout)
-                    .callTimeout(timeout)
-                    .maxListPages(McpTransportClient.MAX_DISCOVERY_PAGES)
-                    .build();
+            McpAsyncClient client =
+                    McpClient.async(transport)
+                            .jsonMapper(MCP_JSON_MAPPER)
+                            .roundTimeout(timeout)
+                            .callTimeout(timeout)
+                            .maxListPages(McpTransportClient.MAX_DISCOVERY_PAGES)
+                            .build();
             return new ModernBuiltClient(client, transport);
         } catch (RuntimeException e) {
             if (transport != null) {
@@ -91,41 +96,50 @@ final class McpModernProtocolSupport {
             SSLContext customSslContext,
             String globalIdentitySigningSecret) {
         URI uri = URI.create(httpConfig.url());
-        Duration connectTimeout = timeout.compareTo(Duration.ofSeconds(10)) < 0 ? timeout : Duration.ofSeconds(10);
-        String signingSecret = McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
-        HttpClientMcpTransport.Builder builder = HttpClientMcpTransport.builder(uri)
-                .jsonMapper(MCP_JSON_MAPPER)
-                .maxResponseSize(maxResponseBytes)
-                .connectTimeout(connectTimeout)
-                .customizeClient(
-                        b -> {
+        Duration connectTimeout =
+                timeout.compareTo(Duration.ofSeconds(10)) < 0 ? timeout : Duration.ofSeconds(10);
+        String signingSecret =
+                McpIdentitySigner.resolveSigningSecret(secrets, globalIdentitySigningSecret);
+        HttpClientMcpTransport.Builder builder =
+                HttpClientMcpTransport.builder(uri)
+                        .jsonMapper(MCP_JSON_MAPPER)
+                        .maxResponseSize(maxResponseBytes)
+                        .connectTimeout(connectTimeout)
+                        .customizeClient(b -> {
                             // 强制禁用 HTTP/HTTPS 重定向，避免 3xx 跳转到内网/元数据端点绕过 SSRF 校验
                             b.followRedirects(HttpClient.Redirect.NEVER);
                             if (customSslContext != null) {
                                 b.sslContext(customSslContext);
                             }
                         });
-        builder.requestCustomizer(
-                (req, headers, ctx) -> Mono.deferContextual(reactorCtx -> {
+        builder.requestCustomizer((req, headers, ctx) ->
+                Mono.deferContextual(reactorCtx -> {
                     secrets.forEach((k, v) -> {
                         if (!McpIdentitySigner.isInternalSecretHeader(k)) {
                             headers.set(k, v);
                         }
                     });
-                    String opId = reactorCtx.getOrDefault(
-                            McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY,
-                            McpIdentitySigner.currentOperatorId());
+                    String opId =
+                            reactorCtx.getOrDefault(
+                                    McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY,
+                                    McpIdentitySigner.currentOperatorId());
                     if (opId != null && !opId.isBlank() && signingSecret != null) {
                         String routePath = McpIdentitySigner.normalizeRoutePath(uri);
-                        McpIdentitySigner.SignedHeaders signed = McpIdentitySigner.sign(
-                                signingSecret, opId, "POST", routePath, java.time.Instant.now());
+                        McpIdentitySigner.SignedHeaders signed =
+                                McpIdentitySigner.sign(
+                                        signingSecret,
+                                        opId,
+                                        "POST",
+                                        routePath,
+                                        java.time.Instant.now());
                         headers.set(McpIdentitySigner.HEADER_OPERATOR_ID, signed.operatorId());
                         headers.set(McpIdentitySigner.HEADER_TIMESTAMP, signed.timestamp());
                         headers.set(McpIdentitySigner.HEADER_SIGNATURE, signed.signature());
                     }
-                    String idemKey = reactorCtx.getOrDefault(
-                            McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY,
-                            McpIdentitySigner.currentIdempotencyKey());
+                    String idemKey =
+                            reactorCtx.getOrDefault(
+                                    McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY,
+                                    McpIdentitySigner.currentIdempotencyKey());
                     if (idemKey != null && !idemKey.isBlank()) {
                         headers.set(McpIdentitySigner.HEADER_IDEMPOTENCY_KEY, idemKey);
                     }
@@ -143,14 +157,16 @@ final class McpModernProtocolSupport {
                 spec = spec.cursor(cursor);
             }
             Duration remaining = remainingTimeout(deadlineNanos, true);
-            McpSchema.ListToolsResult pageResult = awaitWithinDeadline(
-                    spec.roundTimeout(remaining).callTimeout(remaining).list(),
-                    deadlineNanos,
-                    true);
+            McpSchema.ListToolsResult pageResult =
+                    awaitWithinDeadline(
+                            spec.roundTimeout(remaining).callTimeout(remaining).list(),
+                            deadlineNanos,
+                            true);
             if (pageResult == null || pageResult.tools() == null) {
                 throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
             }
-            if (collector.size() + pageResult.tools().size() > McpTransportClient.MAX_DISCOVERED_TOOLS) {
+            if (collector.size() + pageResult.tools().size()
+                    > McpTransportClient.MAX_DISCOVERED_TOOLS) {
                 throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_limit");
             }
             for (McpSchema.Tool tool : pageResult.tools()) {
@@ -172,18 +188,23 @@ final class McpModernProtocolSupport {
         Duration remaining = remainingTimeout(deadlineNanos, false);
         String operatorId = McpIdentitySigner.currentOperatorId();
         String idempotencyKey = McpIdentitySigner.currentIdempotencyKey();
-        Mono<McpSchema.CallToolOutcome> callMono = client.tool(remoteName)
-                .arguments(arguments)
-                .roundTimeout(remaining)
-                .callTimeout(remaining)
-                .callOnce();
+        Mono<McpSchema.CallToolOutcome> callMono =
+                client.tool(remoteName)
+                        .arguments(arguments)
+                        .roundTimeout(remaining)
+                        .callTimeout(remaining)
+                        .callOnce();
         if (operatorId != null && !operatorId.isBlank()) {
-            callMono = callMono.contextWrite(
-                    ctx -> ctx.put(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId));
+            callMono =
+                    callMono.contextWrite(ctx ->
+                            ctx.put(McpIdentitySigner.REACTOR_CONTEXT_OPERATOR_KEY, operatorId));
         }
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            callMono = callMono.contextWrite(
-                    ctx -> ctx.put(McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY, idempotencyKey));
+            callMono =
+                    callMono.contextWrite(ctx ->
+                            ctx.put(
+                                    McpIdentitySigner.REACTOR_CONTEXT_IDEMPOTENCY_KEY,
+                                    idempotencyKey));
         }
         McpSchema.CallToolOutcome outcome = awaitWithinDeadline(callMono, deadlineNanos, false);
         if (outcome instanceof McpSchema.CallToolResult result) {
@@ -311,9 +332,11 @@ final class McpModernProtocolSupport {
         if (cleanDesc.length() > McpModels.MAX_TOOL_DESCRIPTION_LENGTH) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
         }
-        Map<String, Object> inputSchema = validateAndConvertSchema(rawInputSchema, "mcp_discovery_tool_invalid", true);
-        Map<String, Object> outputSchema = validateAndConvertSchema(
-                rawOutputSchema, "mcp_discovery_output_schema_invalid", false);
+        Map<String, Object> inputSchema =
+                validateAndConvertSchema(rawInputSchema, "mcp_discovery_tool_invalid", true);
+        Map<String, Object> outputSchema =
+                validateAndConvertSchema(
+                        rawOutputSchema, "mcp_discovery_output_schema_invalid", false);
         return new DiscoveredMcpTool(
                 remoteName,
                 cleanDesc,
@@ -422,9 +445,10 @@ final class McpModernProtocolSupport {
     private static <T> T awaitWithinDeadline(
             Mono<T> operation, long deadlineNanos, boolean discovery) {
         Duration remaining = remainingTimeout(deadlineNanos, discovery);
-        com.athena.common.execution.ExecutionControl control = discovery
-                ? com.athena.common.execution.ExecutionControl.NONE
-                : McpAwaitSupport.currentControl();
+        com.athena.common.execution.ExecutionControl control =
+                discovery
+                        ? com.athena.common.execution.ExecutionControl.NONE
+                        : McpAwaitSupport.currentControl();
         if (control != com.athena.common.execution.ExecutionControl.NONE) {
             return McpAwaitSupport.awaitWithControl(operation, remaining, control, discovery);
         }
@@ -452,6 +476,5 @@ final class McpModernProtocolSupport {
         return sb.toString();
     }
 
-    record ModernBuiltClient(McpAsyncClient client, McpClientTransport transport) {
-    }
+    record ModernBuiltClient(McpAsyncClient client, McpClientTransport transport) {}
 }

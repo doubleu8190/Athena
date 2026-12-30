@@ -760,11 +760,7 @@ public final class ConversationGraphFactory {
     }
 
     private static Object findResumePayload(NodeContext ctx, String interruptId, String callId) {
-        Object resumeRaw = ctx.resumePayloadFor(interruptId);
-        if (resumeRaw == null && callId != null && !callId.isBlank()) {
-            resumeRaw = ctx.resumePayloadFor(callId);
-        }
-        return resumeRaw;
+        return ctx.resumePayloadFor(interruptId);
     }
 
     private static String buildInterruptId(

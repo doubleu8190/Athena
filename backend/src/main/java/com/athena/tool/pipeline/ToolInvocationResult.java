@@ -1,6 +1,7 @@
 package com.athena.tool.pipeline;
 
 import com.athena.graph.artifact.ArtifactRef;
+
 import java.util.Map;
 
 public record ToolInvocationResult(
@@ -11,16 +12,6 @@ public record ToolInvocationResult(
         ArtifactRef artifactRef,
         long durationMs,
         CircuitBreakerDelta circuitBreakerDelta) {
-
-    public ToolInvocationResult(
-            boolean success,
-            String outputText,
-            String errorCode,
-            Map<String, Object> outcome,
-            ArtifactRef artifactRef,
-            long durationMs) {
-        this(success, outputText, errorCode, outcome, artifactRef, durationMs, null);
-    }
 
     public static ToolInvocationResult ok(String outputText, Map<String, Object> outcome) {
         return new ToolInvocationResult(
@@ -52,7 +43,13 @@ public record ToolInvocationResult(
 
     public ToolInvocationResult withDurationMs(long ms) {
         return new ToolInvocationResult(
-                success, outputText, errorCode, outcome, artifactRef, Math.max(0L, ms), circuitBreakerDelta);
+                success,
+                outputText,
+                errorCode,
+                outcome,
+                artifactRef,
+                Math.max(0L, ms),
+                circuitBreakerDelta);
     }
 
     public ToolInvocationResult withCircuitBreakerDelta(CircuitBreakerDelta delta) {

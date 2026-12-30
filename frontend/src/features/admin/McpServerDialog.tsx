@@ -513,9 +513,7 @@ export function McpServerDialog({
                     连接 Secret
                   </h3>
                   <p className="mt-[3px] text-xs text-text-tertiary">
-                    {values.transport === "streamable_http"
-                      ? "名称作为 HTTPS header，值只提交给后端加密存储。"
-                      : "名称作为子进程环境变量，值只提交给后端加密存储。"}
+                    名称作为 HTTPS header，值只提交给后端加密存储。
                   </p>
                 </div>
                 <Button

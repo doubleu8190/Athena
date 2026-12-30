@@ -1,5 +1,9 @@
 package com.athena.approval;
 
+import com.athena.approval.ApprovalModels.ApprovalDecisionRequest;
+import com.athena.approval.ApprovalModels.ApprovalDecisionResponse;
+import com.athena.approval.ApprovalModels.ApprovalInboxResponse;
+import com.athena.approval.ApprovalModels.ApprovalTicketDetail;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.ApprovalProperties;
@@ -12,13 +16,18 @@ import com.athena.graph.checkpoint.mapper.InterruptTicketActionMapper;
 import com.athena.graph.checkpoint.mapper.InterruptTicketMapper;
 import com.athena.graph.core.InterruptType;
 import com.athena.graph.core.RunStreamNotifier;
-import com.athena.approval.ApprovalModels.ApprovalDecisionRequest;
-import com.athena.approval.ApprovalModels.ApprovalDecisionResponse;
-import com.athena.approval.ApprovalModels.ApprovalInboxResponse;
-import com.athena.approval.ApprovalModels.ApprovalTicketDetail;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.service.UserLookupService;
 import com.athena.web.DomainException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,13 +37,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.lang.Nullable;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ApprovalTicketService {
@@ -56,8 +58,7 @@ public class ApprovalTicketService {
             @Nullable Map<String, Object> editedPayload,
             @Nullable String targetActorId,
             @Nullable String comment,
-            Instant createdAt) {
-    }
+            Instant createdAt) {}
 
     private record ApprovalDecisionSpec(
             InterruptTicketEntity ticket,
@@ -65,8 +66,7 @@ public class ApprovalTicketService {
             ApprovalDecisionRequest request,
             boolean edited,
             Map<String, Object> validatedEditedArgs,
-            Instant resolvedAt) {
-    }
+            Instant resolvedAt) {}
 
     private final InterruptTicketMapper ticketMapper;
     private final InterruptTicketActionMapper actionMapper;
@@ -105,25 +105,6 @@ public class ApprovalTicketService {
             InterruptRoutingResolver routingResolver,
             UserLookupService userLookupService,
             RunStreamNotifier runStreamNotifier,
-            Clock clock) {
-        this(
-                ticketMapper,
-                actionMapper,
-                graphRunMapper,
-                routingResolver,
-                userLookupService,
-                runStreamNotifier,
-                ApprovalProperties.defaults(),
-                clock);
-    }
-
-    private ApprovalTicketService(
-            InterruptTicketMapper ticketMapper,
-            InterruptTicketActionMapper actionMapper,
-            GraphRunMapper graphRunMapper,
-            InterruptRoutingResolver routingResolver,
-            UserLookupService userLookupService,
-            RunStreamNotifier runStreamNotifier,
             ApprovalProperties approvalProperties,
             Clock clock) {
         this.ticketMapper = ticketMapper;
@@ -134,12 +115,9 @@ public class ApprovalTicketService {
         this.runStreamNotifier = runStreamNotifier;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.queryHandler = new ApprovalQueryHandler(ticketMapper, actionMapper);
-        this.escalationHandler = new ApprovalEscalationHandler(
-                ticketMapper,
-                actionMapper,
-                routingResolver,
-                approvalProperties,
-                this);
+        this.escalationHandler =
+                new ApprovalEscalationHandler(
+                        ticketMapper, actionMapper, routingResolver, approvalProperties, this);
     }
 
     public ApprovalInboxResponse listInbox(
@@ -149,8 +127,9 @@ public class ApprovalTicketService {
             String status,
             String interruptType,
             int limit) {
-        return queryHandler.listInbox(new ApprovalQueryHandler.InboxQuery(
-                actorId, actorRole, tab, status, interruptType, limit));
+        return queryHandler.listInbox(
+                new ApprovalQueryHandler.InboxQuery(
+                        actorId, actorRole, tab, status, interruptType, limit));
     }
 
     public ApprovalTicketDetail getTicketDetail(String ticketId, String actorId, String actorRole) {
@@ -181,7 +160,9 @@ public class ApprovalTicketService {
             case ACTION_APPROVE -> handleApproveOrEdit(ticket, actorId, request, false, now);
             case ACTION_EDIT_APPROVE -> handleApproveOrEdit(ticket, actorId, request, true, now);
             case ACTION_REJECT -> handleReject(ticket, actorId, request.comment(), now);
-            default -> throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "unsupported_approval_action");
+            default ->
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "unsupported_approval_action");
         };
     }
 
@@ -198,8 +179,12 @@ public class ApprovalTicketService {
     }
 
     private ApprovalDecisionResponse handleReassign(
-            InterruptTicketEntity ticket, String actorId, ApprovalDecisionRequest request, Instant now) {
-        String targetActorId = request.targetActorId() == null ? "" : request.targetActorId().trim();
+            InterruptTicketEntity ticket,
+            String actorId,
+            ApprovalDecisionRequest request,
+            Instant now) {
+        String targetActorId =
+                request.targetActorId() == null ? "" : request.targetActorId().trim();
         if (targetActorId.isEmpty()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "reassign_target_required");
         }
@@ -225,8 +210,15 @@ public class ApprovalTicketService {
                 ticket.getExpiresAt(),
                 ticket.getSummaryForInitiator(),
                 now);
-        insertAction(new TicketActionInput(
-                ticket.getId(), actorId, ACTION_REASSIGN, null, targetActorId, request.comment(), now));
+        insertAction(
+                new TicketActionInput(
+                        ticket.getId(),
+                        actorId,
+                        ACTION_REASSIGN,
+                        null,
+                        targetActorId,
+                        request.comment(),
+                        now));
         return buildPendingResponse(ticket);
     }
 
@@ -239,20 +231,22 @@ public class ApprovalTicketService {
         Map<String, Object> validatedEditedArgs = null;
         if (isEdit) {
             if (request.editedPayload() == null || request.editedPayload().isEmpty()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "edited_payload_required");
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "edited_payload_required");
             }
             validatedEditedArgs = validateAndMergeEditedPayload(ticket, request.editedPayload());
         }
 
         String actionType = isEdit ? ACTION_EDIT_APPROVE : ACTION_APPROVE;
-        insertAction(new TicketActionInput(
-                ticket.getId(),
-                actorId,
-                actionType,
-                isEdit ? request.editedPayload() : null,
-                null,
-                request.comment(),
-                now));
+        insertAction(
+                new TicketActionInput(
+                        ticket.getId(),
+                        actorId,
+                        actionType,
+                        isEdit ? request.editedPayload() : null,
+                        null,
+                        request.comment(),
+                        now));
 
         boolean effectiveEdit = isEdit;
         if (APPROVAL_MODE_ALL.equalsIgnoreCase(ticket.getApprovalMode())) {
@@ -266,12 +260,17 @@ public class ApprovalTicketService {
             }
         }
 
-        InterruptTicketStatus finalStatus = effectiveEdit
-                ? InterruptTicketStatus.EDITED_APPROVED
-                : InterruptTicketStatus.APPROVED;
-        Map<String, Object> decision = buildApprovalDecisionPayload(new ApprovalDecisionSpec(
-                ticket, actorId, request, effectiveEdit, validatedEditedArgs, now));
-        int updated = ticketMapper.resolveTicket(ticket.getId(), finalStatus.value(), actorId, decision, now);
+        InterruptTicketStatus finalStatus =
+                effectiveEdit
+                        ? InterruptTicketStatus.EDITED_APPROVED
+                        : InterruptTicketStatus.APPROVED;
+        Map<String, Object> decision =
+                buildApprovalDecisionPayload(
+                        new ApprovalDecisionSpec(
+                                ticket, actorId, request, effectiveEdit, validatedEditedArgs, now));
+        int updated =
+                ticketMapper.resolveTicket(
+                        ticket.getId(), finalStatus.value(), actorId, decision, now);
         if (updated == 0) {
             throw new DomainException(HttpStatus.CONFLICT, "approval_ticket_already_resolved");
         }
@@ -330,7 +329,9 @@ public class ApprovalTicketService {
 
     private ApprovalDecisionResponse handleReject(
             InterruptTicketEntity ticket, String actorId, String comment, Instant now) {
-        insertAction(new TicketActionInput(ticket.getId(), actorId, ACTION_REJECT, null, null, comment, now));
+        insertAction(
+                new TicketActionInput(
+                        ticket.getId(), actorId, ACTION_REJECT, null, null, comment, now));
         Map<String, Object> decision = new LinkedHashMap<>();
         decision.put("decision", "rejected");
         decision.put("approved_by", actorId);
@@ -339,8 +340,13 @@ public class ApprovalTicketService {
         if (comment != null && !comment.isBlank()) {
             decision.put("comment", comment.trim());
         }
-        int updated = ticketMapper.resolveTicket(
-                ticket.getId(), InterruptTicketStatus.REJECTED.value(), actorId, decision, now);
+        int updated =
+                ticketMapper.resolveTicket(
+                        ticket.getId(),
+                        InterruptTicketStatus.REJECTED.value(),
+                        actorId,
+                        decision,
+                        now);
         if (updated == 0) {
             throw new DomainException(HttpStatus.CONFLICT, "approval_ticket_already_resolved");
         }
@@ -352,12 +358,14 @@ public class ApprovalTicketService {
             InterruptTicketStatus finalStatus,
             @Nullable String resolvedBy,
             Instant now) {
-        List<InterruptTicketEntity> remaining = ticketMapper.selectPendingByRunIdForUpdate(resolvedTicket.getRunId());
+        List<InterruptTicketEntity> remaining =
+                ticketMapper.selectPendingByRunIdForUpdate(resolvedTicket.getRunId());
         int remainingCount = remaining == null ? 0 : remaining.size();
         GraphRunEntity run = graphRunMapper.selectById(resolvedTicket.getRunId());
 
         if (remainingCount == 0 && run != null) {
-            List<InterruptTicketEntity> allRunTickets = ticketMapper.selectByRunId(resolvedTicket.getRunId());
+            List<InterruptTicketEntity> allRunTickets =
+                    ticketMapper.selectByRunId(resolvedTicket.getRunId());
             Map<String, Object> resumePayloads = new LinkedHashMap<>();
             Map<String, String> interruptNamespaces = new LinkedHashMap<>();
             for (InterruptTicketEntity ticket : allRunTickets) {
@@ -407,7 +415,8 @@ public class ApprovalTicketService {
         return allowedKeys;
     }
 
-    private static void validateEditableKeys(Set<String> allowedKeys, Map<String, Object> editedPayload) {
+    private static void validateEditableKeys(
+            Set<String> allowedKeys, Map<String, Object> editedPayload) {
         if (allowedKeys.isEmpty()) {
             String firstKey = editedPayload.keySet().stream().findFirst().orElse("");
             throw new DomainException(
@@ -472,11 +481,17 @@ public class ApprovalTicketService {
             fields.put("mode", "updates");
             fields.put("kind", "interrupt_resolved");
             fields.put("run_id", ticket.getRunId());
-            fields.put("checkpoint_ns", ticket.getCheckpointNs() == null ? "" : ticket.getCheckpointNs());
-            fields.put("payload_json", JacksonConfig.sharedJsonMapper().writeValueAsString(payload));
+            fields.put(
+                    "checkpoint_ns",
+                    ticket.getCheckpointNs() == null ? "" : ticket.getCheckpointNs());
+            fields.put(
+                    "payload_json", JacksonConfig.sharedJsonMapper().writeValueAsString(payload));
             runStreamNotifier.publishInterruptEvent(ticket.getRunId(), fields);
         } catch (Exception ex) {
-            log.debug("interrupt_resolved_emit_failed ticket_id={} err={}", ticket.getId(), ex.getMessage());
+            log.debug(
+                    "interrupt_resolved_emit_failed ticket_id={} err={}",
+                    ticket.getId(),
+                    ex.getMessage());
         }
     }
 

@@ -415,7 +415,7 @@ describe("管理 API 契约", () => {
       adminErrorMessage(new ApiError(403, "unknown_forbidden")),
     ).toBe("管理员权限已失效，正在重新核验账号。");
     expect(
-      adminErrorMessage(new ApiError(409, "mcp_conflict")),
+      adminErrorMessage(new ApiError(409, "mcp_config_version_conflict")),
     ).toContain("刷新");
     expect(
       adminErrorMessage(new ApiError(422, "mcp_request_invalid")),
@@ -455,7 +455,9 @@ describe("管理 API 契约", () => {
     expect(
       adminErrorMessage(new ApiError(422, "raw-secret-value")),
     ).not.toContain("raw-secret-value");
-    expect(isMcpConflict(new ApiError(409, "mcp_conflict"))).toBe(true);
+    expect(
+      isMcpConflict(new ApiError(409, "mcp_config_version_conflict")),
+    ).toBe(true);
     expect(
       adminErrorMessage(
         new ApiError(409, "system_prompt_version_conflict"),

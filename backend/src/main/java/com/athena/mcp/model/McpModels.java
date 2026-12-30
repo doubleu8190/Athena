@@ -11,7 +11,6 @@ import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -65,7 +64,6 @@ public final class McpModels {
     }
 
     /** Streamable HTTP 连接配置（仅允许 HTTPS，拒绝凭据、查询串、片段、控制字符与云元数据 IP）。 */
-    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record StreamableHttpConfig(String url) implements McpServerConfig {
@@ -140,16 +138,13 @@ public final class McpModels {
             String name,
             McpTransport transport,
             String url,
-            String command,
-            List<String> args,
-            String cwd,
             Map<String, String> secrets,
             VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequest> visibilityGrants) {
 
         public McpServerConfig toDomainConfig() {
-            return buildConfig(transport, url, command, args, cwd);
+            return buildConfig(transport, url);
         }
 
         public VisibilityScope parsedVisibilityScope() {
@@ -162,16 +157,13 @@ public final class McpModels {
             String name,
             McpTransport transport,
             String url,
-            String command,
-            List<String> args,
-            String cwd,
             Map<String, String> secrets,
             VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequest> visibilityGrants) {
 
         public McpServerConfig toDomainConfig() {
-            return buildConfig(transport, url, command, args, cwd);
+            return buildConfig(transport, url);
         }
 
         public VisibilityScope parsedVisibilityScope() {
@@ -398,16 +390,11 @@ public final class McpModels {
     private static final Set<String> CLOUD_METADATA_IPS =
             Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254");
 
-    public static McpServerConfig buildConfig(
-            McpTransport transport, String url, String command, List<String> args, String cwd) {
+    public static McpServerConfig buildConfig(McpTransport transport, String url) {
         if (transport == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
-        if (transport != McpTransport.STREAMABLE_HTTP
-                || url == null
-                || command != null
-                || args != null
-                || cwd != null) {
+        if (transport != McpTransport.STREAMABLE_HTTP || url == null) {
             throw invalidConfig();
         }
         return new StreamableHttpConfig(url);

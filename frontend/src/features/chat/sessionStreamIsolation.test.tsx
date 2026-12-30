@@ -98,7 +98,7 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
           return jsonResponse({
             items: [
               makeMessage({
-                id: running.trigger_message_id,
+                id: "msg-user-1",
                 parts: [{ text: "请流式输出一份报告", type: "text" }],
                 role: "user",
                 run_id: running.id,
@@ -160,20 +160,15 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
     });
     const source = FakeSseStream.instances[0];
 
-    // 先发送初始 running 快照，等页面进入稳定流式接收态后再清空渲染计数基线。
+    // 先发送首帧图节点事件建立执行代次，等页面进入稳定流式接收态后再清空渲染计数基线。
     act(() => {
-      source.emit("snapshot", {
-        payload: {
-          event_sequence: 1,
-          events: [],
-          events_after_sequence: null,
-          events_complete: true,
-          messages: [],
-          messages_before_sequence: null,
-          messages_complete: true,
-          response_message_id: null,
-          status: "running",
-        },
+      source.emit("node_started", {
+        execution_epoch: 1,
+        mode: "updates",
+        node_id: "llm",
+        payload: {},
+        run_id: running.id,
+        seq: 1,
       });
     });
 

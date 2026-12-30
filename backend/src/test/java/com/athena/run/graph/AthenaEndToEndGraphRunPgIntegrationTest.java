@@ -140,24 +140,36 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
 
     private void verifySubmitAndIdempotency(Env env) {
         RunSubmitRequest req = new RunSubmitRequest("req_1", "你好 Athena", null, null, null, "mp_stub", null);
-        RunResponse first = env.runService.createRun("s_e2e", "u_e2e", "auth_1", req);
+        RunResponse first = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                req);
         assertEquals(RunStatus.QUEUED, first.status());
 
-        RunResponse replay = env.runService.createRun("s_e2e", "u_e2e", "auth_1", req);
+        RunResponse replay = env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                req);
         assertEquals(first.id(), replay.id());
 
         RunSubmitRequest conflictReq =
                 new RunSubmitRequest("req_1", "不同内容", null, null, null, "mp_stub", null);
         DomainException idempotencyErr = assertThrows(
                 DomainException.class,
-                () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", conflictReq));
+                () -> env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                conflictReq));
         assertEquals(HttpStatus.CONFLICT, idempotencyErr.getStatus());
 
         RunSubmitRequest activeReq =
                 new RunSubmitRequest("req_2", "第二个并发提交", null, null, null, "mp_stub", null);
         DomainException activeErr = assertThrows(
                 DomainException.class,
-                () -> env.runService.createRun("s_e2e", "u_e2e", "auth_1", activeReq));
+                () -> env.runService.createRun(
+                "s_e2e",
+                "u_e2e",
+                activeReq));
         assertEquals(HttpStatus.CONFLICT, activeErr.getStatus());
     }
 
@@ -186,14 +198,13 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunResponse queued = env.runService.createRun(
                 "s_e2e",
                 "u_e2e",
-                "auth_1",
                 new RunSubmitRequest("req_cancel", "会被取消", null, null, null, "mp_stub", null));
         RunResponse cancelled = env.runService.cancelRun("s_e2e", "u_e2e", queued.id());
         assertEquals(RunStatus.CANCELLED, cancelled.status());
 
         RunRetryRequest retryReq = new RunRetryRequest("req_retry_1", false);
-        RunResponse retried1 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), "auth_1", retryReq);
-        RunResponse retried2 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), "auth_1", retryReq);
+        RunResponse retried1 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), retryReq);
+        RunResponse retried2 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), retryReq);
         assertEquals(retried1.id(), retried2.id());
 
         GraphRunEntity claimedRetry = env.graphRunMapper.claimRunById(retried1.id(), "w_e2e", 30, 60);
@@ -218,7 +229,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunResponse submitted = env.runService.createRun(
                 "s_e2e",
                 "u_e2e",
-                "auth_1",
                 new RunSubmitRequest("req_ask", "先询问再回答", null, null, null, "mp_stub", null));
 
         GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
@@ -264,7 +274,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunResponse runOnMain = env.runService.createRun(
                 "s_e2e",
                 "u_e2e",
-                "auth_1",
                 new RunSubmitRequest("req_br_main", "主分支并发提交", null, null, null, "mp_stub", originalActiveBranchId));
         assertEquals(originalActiveBranchId, runOnMain.branchId());
 
@@ -272,17 +281,15 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         DomainException crossBranchConflict = assertThrows(
                 DomainException.class,
                 () -> env.runService.createRun(
-                        "s_e2e",
-                        "u_e2e",
-                        "auth_1",
-                        new RunSubmitRequest("req_br_main", "主分支并发提交", null, null, null, "mp_stub", altBranch.getId())));
+                "s_e2e",
+                "u_e2e",
+                new RunSubmitRequest("req_br_main", "主分支并发提交", null, null, null, "mp_stub", altBranch.getId())));
         assertEquals(HttpStatus.CONFLICT, crossBranchConflict.getStatus());
 
         // 主分支处于 QUEUED 活跃态时，向备选分支显式提交 Run 仍应成功，且不修改 threads.active_branch_id
         RunResponse runOnAlt = env.runService.createRun(
                 "s_e2e",
                 "u_e2e",
-                "auth_1",
                 new RunSubmitRequest("req_br_alt", "备选分支并发提交", null, null, null, "mp_stub", altBranch.getId()));
         assertEquals(altBranch.getId(), runOnAlt.branchId());
         assertEquals(originalActiveBranchId, env.threadMapper.selectBySessionId("s_e2e").getActiveBranchId());
@@ -291,7 +298,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunResponse trimmedReplay = env.runService.createRun(
                 "s_e2e",
                 "u_e2e",
-                "auth_1",
                 new RunSubmitRequest(
                         "req_br_main", "主分支并发提交", null, null, null, "mp_stub", " " + originalActiveBranchId + " "));
         assertEquals(runOnMain.id(), trimmedReplay.id());
@@ -326,10 +332,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         DomainException archivedErr = assertThrows(
                 DomainException.class,
                 () -> env.runService.createRun(
-                        "s_e2e",
-                        "u_e2e",
-                        "auth_1",
-                        new RunSubmitRequest("req_br_archived", "归档分支提交", null, null, null, "mp_stub", archivedBranch.getId())));
+                "s_e2e",
+                "u_e2e",
+                new RunSubmitRequest("req_br_archived", "归档分支提交", null, null, null, "mp_stub", archivedBranch.getId())));
         assertEquals(HttpStatus.CONFLICT, archivedErr.getStatus());
         assertEquals("branch_not_active", archivedErr.getCode());
 
@@ -337,10 +342,9 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         DomainException createNotFound = assertThrows(
                 DomainException.class,
                 () -> env.runService.createRun(
-                        "s_e2e",
-                        "u_e2e",
-                        "auth_1",
-                        new RunSubmitRequest("req_br_missing", "不存在分支", null, null, null, "mp_stub", "br_foreign")));
+                "s_e2e",
+                "u_e2e",
+                new RunSubmitRequest("req_br_missing", "不存在分支", null, null, null, "mp_stub", "br_foreign")));
         assertEquals(HttpStatus.NOT_FOUND, createNotFound.getStatus());
         DomainException listRunsNotFound = assertThrows(
                 DomainException.class,
@@ -483,7 +487,6 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                         threadMapper,
                         ticketMapper,
                         auditMapper,
-                        stepMetricMapper,
                         artifactStore),
                 com.athena.graph.timetravel.GraphVersionBindingResolver.fallbackOnly(),
                 Clock.systemUTC());

@@ -153,7 +153,7 @@ bootstrap 后复核实例、代次和数据库版本；期间发生新代次则�
 | Stream 过期 | 使用数据库历史；没有可恢复缓存时不宣称完整流式历史 |
 | DB 已提交、Stream 未写入 | 最迟下一次成功对账发现状态；无 Outbox，不保证事件进入 Stream |
 
-配置初值建议：terminal_retention=24h、reconcile_interval=10s、heartbeat_interval=10s、read_block=1s、read_count=100、max_payload_bytes_per_run=16MiB。容量初值尚未压测，应按实际 token 大小调整，不需要增加一次产品审批。
+配置初值建议：terminal_retention=24h、reconcile_interval=10s、heartbeat_interval=10s、read_block=1s、read_count=100（单 Run 载荷上限配置 `max_payload_bytes_per_run` 已下线移除）。
 
 16MiB 指记录序列化后的累计 payload 预算，不是 Redis 实际内存硬上限；Redis 对象、索引和 metadata 另有开销。Lua 同时更新预算与记录，防止并发绕过。不要用一个较小的 MAXLEN 不断裁掉活跃增量。
 

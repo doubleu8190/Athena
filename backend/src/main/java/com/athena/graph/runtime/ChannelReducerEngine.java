@@ -13,6 +13,7 @@ import com.athena.graph.core.NodeDefinition;
 import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.Send;
 import com.athena.graph.core.StaticEdge;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -23,8 +24,7 @@ import java.util.Set;
 
 public final class ChannelReducerEngine {
 
-    private ChannelReducerEngine() {
-    }
+    private ChannelReducerEngine() {}
 
     public record ReductionResult(
             Map<String, Object> channelValues,
@@ -33,25 +33,27 @@ public final class ChannelReducerEngine {
             Map<String, Map<String, Long>> versionsSeen,
             NextFrontier nextFrontier,
             List<BubbledInterrupt> interrupts,
-            Command parentCommand) {
-    }
+            Command parentCommand) {}
 
     public record PartialWriteReduction(
             Map<String, Object> channelValues,
             Set<String> changedChannels,
             Map<String, Long> channelVersions,
-            Map<String, Object> ephemeralValues) {
-    }
+            Map<String, Object> ephemeralValues) {}
 
     public static PartialWriteReduction reduceInterruptPartialWrites(
             CompiledGraph graph,
             Map<String, Object> currentValues,
             Map<String, Long> currentVersions,
             List<TaskExecutionOutput> outputs) {
-        List<TaskExecutionOutput> sorted = outputs.stream()
-                .filter(o -> !o.completed() && !o.interrupts().isEmpty() && !o.channelWrites().isEmpty())
-                .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
-                .toList();
+        List<TaskExecutionOutput> sorted =
+                outputs.stream()
+                        .filter(o ->
+                                !o.completed()
+                                        && !o.interrupts().isEmpty()
+                                        && !o.channelWrites().isEmpty())
+                        .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
+                        .toList();
         if (sorted.isEmpty()) {
             return new PartialWriteReduction(
                     new LinkedHashMap<>(currentValues),
@@ -73,7 +75,8 @@ public final class ChannelReducerEngine {
         Map<String, Object> ephemeralValues = new LinkedHashMap<>();
         applyChannelDeltas(
                 graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
-        return new PartialWriteReduction(nextValues, changedChannels, nextVersions, ephemeralValues);
+        return new PartialWriteReduction(
+                nextValues, changedChannels, nextVersions, ephemeralValues);
     }
 
     public static ReductionResult reduce(
@@ -82,9 +85,10 @@ public final class ChannelReducerEngine {
             Map<String, Long> currentVersions,
             Map<String, Map<String, Long>> currentSeen,
             List<TaskExecutionOutput> outputs) {
-        List<TaskExecutionOutput> sorted = outputs.stream()
-                .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
-                .toList();
+        List<TaskExecutionOutput> sorted =
+                outputs.stream()
+                        .sorted(Comparator.comparingInt(o -> o.task().taskOrdinal()))
+                        .toList();
 
         Map<String, List<Object>> deltasByChannel = new LinkedHashMap<>();
         List<Send> nextSends = new ArrayList<>();
@@ -94,7 +98,9 @@ public final class ChannelReducerEngine {
 
         for (TaskExecutionOutput output : sorted) {
             for (Map.Entry<String, Object> write : output.channelWrites().entrySet()) {
-                deltasByChannel.computeIfAbsent(write.getKey(), ignored -> new ArrayList<>()).add(write.getValue());
+                deltasByChannel
+                        .computeIfAbsent(write.getKey(), ignored -> new ArrayList<>())
+                        .add(write.getValue());
             }
             nextSends.addAll(output.sends());
             nextGotos.addAll(output.gotos());
@@ -109,15 +115,18 @@ public final class ChannelReducerEngine {
         Set<String> changedChannels = new LinkedHashSet<>();
         Map<String, Object> ephemeralValues = new LinkedHashMap<>();
 
-        applyChannelDeltas(graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
+        applyChannelDeltas(
+                graph, deltasByChannel, nextValues, nextVersions, changedChannels, ephemeralValues);
 
-        Map<String, Map<String, Long>> nextSeen = updateVersionsSeen(graph, currentSeen, currentVersions, sorted);
+        Map<String, Map<String, Long>> nextSeen =
+                updateVersionsSeen(graph, currentSeen, currentVersions, sorted);
 
         if (allInterrupts.isEmpty() && parentCommand == null) {
             collectNextTargetsFromOutputs(graph, nextValues, nextVersions, sorted, nextGotos);
         }
 
-        NextFrontier nextFrontier = new NextFrontier(nextSends, List.copyOf(nextGotos), ephemeralValues, Map.of());
+        NextFrontier nextFrontier =
+                new NextFrontier(nextSends, List.copyOf(nextGotos), ephemeralValues, Map.of());
         return new ReductionResult(
                 nextValues,
                 changedChannels,
@@ -191,7 +200,8 @@ public final class ChannelReducerEngine {
             if (def == null) {
                 continue;
             }
-            Map<String, Long> nodeSeen = nextSeen.computeIfAbsent(nodeId, ignored -> new LinkedHashMap<>());
+            Map<String, Long> nodeSeen =
+                    nextSeen.computeIfAbsent(nodeId, ignored -> new LinkedHashMap<>());
             for (String channelName : def.triggers()) {
                 nodeSeen.put(channelName, previousVersions.getOrDefault(channelName, 0L));
             }
@@ -200,10 +210,7 @@ public final class ChannelReducerEngine {
     }
 
     private static void collectOutgoingTargets(
-            CompiledGraph graph,
-            String fromNode,
-            NodeStateView stateView,
-            Set<String> targets) {
+            CompiledGraph graph, String fromNode, NodeStateView stateView, Set<String> targets) {
         for (EdgeDefinition edge : graph.outgoingEdges(fromNode)) {
             if (edge instanceof StaticEdge staticEdge) {
                 addIfRunnable(staticEdge.to(), targets);

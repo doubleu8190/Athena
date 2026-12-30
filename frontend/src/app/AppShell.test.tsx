@@ -664,7 +664,7 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
 
     await user.click(adminTrigger);
     const adminGroup = screen.getByRole("group", { name: "管理后台" });
-    expect(within(adminGroup).getAllByRole("link")).toHaveLength(8);
+    expect(within(adminGroup).getAllByRole("link")).toHaveLength(9);
     expect(
       within(adminGroup).getByRole("link", { name: "LLM 供应商" }),
     ).toHaveAttribute("href", "/admin/providers");

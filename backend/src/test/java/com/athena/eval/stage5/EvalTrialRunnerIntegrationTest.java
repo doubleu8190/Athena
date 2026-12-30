@@ -636,7 +636,6 @@ class EvalTrialRunnerIntegrationTest {
                         ctx.mapper(ThreadMapper.class),
                         ctx.mapper(InterruptTicketMapper.class),
                         ctx.mapper(ToolCallAuditMapper.class),
-                        ctx.mapper(RunStepMetricMapper.class),
                         artifactStore);
         RunService runService =
                 new RunService(

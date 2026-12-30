@@ -1,6 +1,5 @@
 package com.athena.run.controller;
 
-import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -8,12 +7,17 @@ import com.athena.run.model.RunModels.RunRetryRequest;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
-import com.athena.security.model.AuthContext;
+import com.athena.run.service.RunReasoningService;
+import com.athena.run.service.RunReasoningService.ReasoningPage;
+import com.athena.run.service.RunService;
+import com.athena.run.service.RunStreamService;
 import com.athena.security.filter.AuthPrecheckFilter;
+import com.athena.security.model.AuthContext;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
-import java.net.URI;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,14 +31,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import com.athena.run.service.RunService;
-import com.athena.run.service.RunReasoningService;
-import com.athena.run.service.RunReasoningService.ReasoningPage;
-import com.athena.run.service.RunStreamService;
 
-/**
- * 异步 Run 生命周期、工具审批与 SSE 流式订阅 HTTP 控制器。
- */
+import java.net.URI;
+
+/** 异步 Run 生命周期、工具调用查询与 SSE 流式订阅 HTTP 控制器。 */
 @RestController
 @RequestMapping("/api/v1/sessions/{session_id}/runs")
 @Validated
@@ -45,7 +45,9 @@ public class RunController {
 
     private final RunReasoningService reasoningService;
 
-    public RunController(RunService runService, RunStreamService runStreamService,
+    public RunController(
+            RunService runService,
+            RunStreamService runStreamService,
             RunReasoningService reasoningService) {
         this.runService = runService;
         this.runStreamService = runStreamService;
@@ -67,9 +69,9 @@ public class RunController {
             @PathVariable("session_id") String sessionId,
             @Valid @RequestBody RunSubmitRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        RunResponse created = runService.createRun(sessionId, ctx.user().id(), ctx.sessionId(), body);
+        RunResponse created = runService.createRun(sessionId, ctx.user().id(), body);
         return ResponseEntity.created(
-                URI.create("/api/v1/sessions/" + sessionId + "/runs/" + created.id()))
+                        URI.create("/api/v1/sessions/" + sessionId + "/runs/" + created.id()))
                 .body(created);
     }
 
@@ -88,11 +90,13 @@ public class RunController {
     public RunListResponse listRuns(
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
-            @RequestParam(value = "branch_id", required = false) @Size(min = 1, max = 64) String branchId,
+            @RequestParam(value = "branch_id", required = false) @Size(min = 1, max = 64)
+                    String branchId,
             @RequestParam(value = "cursor", required = false) String cursor,
             @RequestParam(value = "limit", defaultValue = "20") int limit) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.listRuns(new RunListQuery(sessionId, ctx.user().id(), branchId, cursor, limit));
+        return runService.listRuns(
+                new RunListQuery(sessionId, ctx.user().id(), branchId, cursor, limit));
     }
 
     @GetMapping("/{run_id}")
@@ -131,18 +135,7 @@ public class RunController {
             @PathVariable("run_id") String runId,
             @RequestBody RunRetryRequest body) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.retryRun(sessionId, ctx.user().id(), runId, ctx.sessionId(), body);
-    }
-
-    @GetMapping("/{run_id}/events")
-    public RunEventListResponse listEvents(
-            HttpServletRequest request,
-            @PathVariable("session_id") String sessionId,
-            @PathVariable("run_id") String runId,
-            @RequestParam(value = "after_sequence", defaultValue = "0") long afterSequence,
-            @RequestParam(value = "limit", defaultValue = "50") int limit) {
-        AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
-        return runService.listEvents(sessionId, ctx.user().id(), runId, afterSequence, limit);
+        return runService.retryRun(sessionId, ctx.user().id(), runId, body);
     }
 
     @GetMapping("/{run_id}/tool-calls")
@@ -166,8 +159,6 @@ public class RunController {
         return runService.getToolCall(sessionId, ctx.user().id(), runId, callId);
     }
 
-
-
     @GetMapping(value = "/{run_id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> streamRun(
             HttpServletRequest request,
@@ -178,13 +169,14 @@ public class RunController {
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         String resumeCursor = resolveResumeCursor(afterCursor, lastEventId);
-        SseEmitter emitter = runStreamService.streamRun(
-                sessionId,
-                ctx.user().id(),
-                runId,
-                resumeCursor,
-                modes,
-                ctx.user().role() == com.athena.security.enums.UserRole.SUPER_ADMIN);
+        SseEmitter emitter =
+                runStreamService.streamRun(
+                        sessionId,
+                        ctx.user().id(),
+                        runId,
+                        resumeCursor,
+                        modes,
+                        ctx.user().role() == com.athena.security.enums.UserRole.SUPER_ADMIN);
         HttpHeaders headers = new HttpHeaders();
         headers.setCacheControl("no-cache, no-transform");
         headers.set("X-Accel-Buffering", "no");
@@ -200,5 +192,4 @@ public class RunController {
         }
         return null;
     }
-
 }

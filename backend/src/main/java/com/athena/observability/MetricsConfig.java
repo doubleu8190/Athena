@@ -4,6 +4,7 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.eval.worker.EvalTrialRunner;
 import com.athena.eval.worker.EvalWorkerScheduler;
 import com.athena.memory.service.MemoryIndexService;
+import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.tool.service.ToolEffectReconciliationService;
 import com.athena.tool.worker.ToolEffectReconciliationWorker;
 
@@ -18,6 +19,23 @@ import org.springframework.context.annotation.Configuration;
 /** 将核心运行期只读指标绑定到 Micrometer MeterRegistry，供 /actuator/prometheus 抓取。 */
 @Configuration
 public class MetricsConfig {
+
+    @Bean
+    public MeterBinder runStreamMetricsBinder(
+            ObjectProvider<RunStreamNotificationHub> hubProvider) {
+        return registry -> {
+            RunStreamNotificationHub hub = hubProvider.getIfAvailable();
+            if (hub == null) {
+                return;
+            }
+            Gauge.builder(
+                            "run.stream.subscribers.active",
+                            hub,
+                            RunStreamNotificationHub::activeSubscriberCount)
+                    .description("Current number of active SSE subscribers in RunStreamNotificationHub")
+                    .register(registry);
+        };
+    }
 
     @Bean
     public MeterBinder memoryIndexMetricsBinder(

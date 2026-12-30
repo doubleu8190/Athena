@@ -19,21 +19,15 @@ import {
 import type { FilePreviewTarget } from "../files/model";
 import { listRunReasoning } from "./api";
 import { useRunToolCalls } from "./hooks";
+import { InterleavedRunTimelineCore } from "./InterleavedRunTimelineCore";
 import {
-  InterleavedRunTimeline,
-  isDispatchSubagentsCall,
-} from "./InterleavedRunTimeline";
-import {
-  extractContextCompressionProgress,
   isActiveRunStatus,
   isTerminalRunStatus,
   resolveToolDisplayName,
   type ReasoningRound,
   type Run,
-  type RunEvent,
   type RunStatus,
   type RunToolCallSummary,
-  type SubagentTaskSummary,
 } from "./model";
 import { chatKeys } from "./queryKeys";
 import type { ReasoningDisclosure } from "./ReasoningAccordion";
@@ -42,15 +36,17 @@ import {
   isTerminalToolStatus,
   ToolStepRow,
 } from "./ToolStepRow";
+import type { WorkflowNodeStep } from "./runStream";
 
 export { ToolStepRow };
+export type { WorkflowNodeStep };
 
 function computeRunDurationMs(
   run: Run,
   toolCalls: RunToolCallSummary[],
 ): number | null {
-  if (run.first_started_at && run.finished_at) {
-    const start = Date.parse(run.first_started_at);
+  if (run.started_at && run.finished_at) {
+    const start = Date.parse(run.started_at);
     const end = Date.parse(run.finished_at);
     if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
       return end - start;
@@ -65,142 +61,38 @@ function computeRunDurationMs(
   return durations.reduce((sum, value) => sum + value, 0);
 }
 
-function formatActiveSubagentSummary(
-  subagentTasks: readonly SubagentTaskSummary[],
-): string {
-  const total = subagentTasks.length;
-  if (total === 0) {
-    return "正在协调协作任务…";
-  }
-  let completed = 0;
-  let running = 0;
-  let failed = 0;
-  for (const task of subagentTasks) {
-    if (task.status === "completed") {
-      completed++;
-    } else if (task.status === "failed") {
-      failed++;
-    } else if (isActiveRunStatus(task.status)) {
-      running++;
-    }
-  }
-  const details: string[] = [`已完成 ${completed}/${total}`];
-  if (running > 0) {
-    details.push(`${running} 个运行中`);
-  }
-  if (failed > 0) {
-    details.push(`${failed} 个失败`);
-  }
-  return `正在协调协作任务（${details.join(" · ")}）`;
-}
-
 export interface ExecutionProgressAccordionProps {
   disclosure?: ReasoningDisclosure;
   hasAnswerText?: boolean;
   hasReasoning?: boolean;
   liveReasoningRounds?: readonly ReasoningRound[];
-  onJumpToSubagentInput?: (subRunId: string) => void;
   onPreviewFile?: (target: FilePreviewTarget) => void;
-  onSelectSubagentTask?: (subRunId: string) => void;
   run: Run | null;
-  runEvents?: readonly RunEvent[];
-  selectedSubRunId?: string | null;
   sessionId: string;
   status: RunStatus | null;
-  subagentTasks: SubagentTaskSummary[];
   workflowNodeSteps?: readonly WorkflowNodeStep[];
 }
 
 const EMPTY_REASONING_ROUNDS: readonly ReasoningRound[] = [];
-const EMPTY_RUN_EVENTS: readonly RunEvent[] = [];
-
-const BUILTIN_CONVERSATION_NODE_IDS = new Set([
-  "llm",
-  "tool",
-  "tools",
-  "context_compact",
-  "subagent",
-]);
-
-export type WorkflowNodeStepStatus =
-  | "running"
-  | "completed"
-  | "interrupted"
-  | "failed";
-
-export interface WorkflowNodeStep {
-  durationMs?: number;
-  errorCode?: string;
-  nodeId: string;
-  status: WorkflowNodeStepStatus;
-}
-
-export function extractWorkflowNodeSteps(
-  runEvents: readonly RunEvent[],
-): WorkflowNodeStep[] {
-  const order: string[] = [];
-  const statuses = new Map<string, WorkflowNodeStepStatus>();
-  for (const event of runEvents) {
-    let nextStatus: WorkflowNodeStepStatus | null = null;
-    if (event.type === "node_started") {
-      nextStatus = "running";
-    } else if (event.type === "node_completed") {
-      nextStatus = "completed";
-    } else if (event.type === "node_interrupted") {
-      nextStatus = "interrupted";
-    } else if (event.type === "node_failed") {
-      nextStatus = "failed";
-    }
-    if (!nextStatus) {
-      continue;
-    }
-    const rawNodeId = event.payload.node_id;
-    if (typeof rawNodeId !== "string") {
-      continue;
-    }
-    const nodeId = rawNodeId.trim();
-    if (!nodeId || BUILTIN_CONVERSATION_NODE_IDS.has(nodeId)) {
-      continue;
-    }
-    if (!statuses.has(nodeId)) {
-      order.push(nodeId);
-    }
-    statuses.set(nodeId, nextStatus);
-  }
-  return order.map((nodeId) => ({
-    nodeId,
-    status: statuses.get(nodeId) ?? "running",
-  }));
-}
 
 /**
- * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与按轮次内联归组的协作任务）：
- * - 运行态：品牌绿轻脉冲指示点 + 业务化当前步骤/协作进度文案；
- * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开按轮次交错的时间线；
- * - 所有步骤详情、思考轮次与子智能体详情均按需懒加载，技能工具严格坚守 SafeSkillProjection 安全门禁。
+ * 去工程化的消息内折叠进度与思考时间线：
+ * - 运行态：品牌绿轻脉冲指示点 + 业务化当前步骤文案；
+ * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开按轮次交错的时间线。
  */
 export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordion({
   disclosure,
   hasAnswerText = false,
   hasReasoning = false,
   liveReasoningRounds = EMPTY_REASONING_ROUNDS,
-  onJumpToSubagentInput,
   onPreviewFile,
-  onSelectSubagentTask,
   run,
-  runEvents = EMPTY_RUN_EVENTS,
-  selectedSubRunId = null,
   sessionId,
   status,
-  subagentTasks,
-  workflowNodeSteps,
+  workflowNodeSteps = [],
 }: ExecutionProgressAccordionProps) {
   const isActive = isActiveRunStatus(status);
   const isTerminal = isTerminalRunStatus(status);
-  const compressionProgress = useMemo(
-    () => extractContextCompressionProgress(runEvents),
-    [runEvents],
-  );
 
   const callsQuery = useRunToolCalls(sessionId, run?.id ?? null, Boolean(run?.id));
   const toolCalls = useMemo(() => {
@@ -214,52 +106,21 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
 
   const approvalDisplayNames = useMemo(() => {
     const map = new Map<string, string>();
-    for (const approval of run?.pending_approvals ?? []) {
-      if (approval.display_name?.trim()) {
+    for (const interaction of run?.pending_interactions ?? []) {
+      const approval = interaction.approval_payload;
+      if (approval?.display_name?.trim()) {
         map.set(approval.call_id, approval.display_name.trim());
       }
     }
     return map;
-  }, [run?.pending_approvals]);
+  }, [run?.pending_interactions]);
 
-  const matchedDispatchProtocolIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const task of subagentTasks) {
-      if (task.parent_protocol_tool_call_id) {
-        ids.add(task.parent_protocol_tool_call_id);
-      }
-    }
-    return ids;
-  }, [subagentTasks]);
-
-  const nonSubagentToolCalls = useMemo(
-    () =>
-      toolCalls.filter(
-        (call) =>
-          !(
-            isDispatchSubagentsCall(call) &&
-            matchedDispatchProtocolIds.has(call.protocol_tool_call_id)
-          ),
-      ),
-    [matchedDispatchProtocolIds, toolCalls],
-  );
-
-  const workflowNodes = useMemo(
-    () =>
-      workflowNodeSteps && workflowNodeSteps.length > 0
-        ? workflowNodeSteps
-        : extractWorkflowNodeSteps(runEvents),
-    [runEvents, workflowNodeSteps],
-  );
-  const hasSteps = toolCalls.length > 0 || subagentTasks.length > 0;
-  const effectiveHasReasoning = Boolean(run?.has_reasoning || hasReasoning);
+  const workflowNodes = workflowNodeSteps;
+  const hasSteps = toolCalls.length > 0;
   const hasLiveReasoning = isActive && liveReasoningRounds.length > 0;
 
-  // 活跃协作态或回答正文尚未开始前的活跃思考态默认展开；已完成历史任务默认收起。
   const [manualOpen, setManualOpen] = useState(
-    () =>
-      (isActive && subagentTasks.length > 0) ||
-      (isActive && !hasAnswerText && hasLiveReasoning),
+    () => isActive && !hasAnswerText && hasLiveReasoning,
   );
   const effectiveOpen = disclosure?.open ?? manualOpen;
   const prevStatusRef = useRef<RunStatus | null>(status);
@@ -273,7 +134,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     QueryKey,
     number
   >({
-    enabled: Boolean(run?.id && effectiveHasReasoning && (effectiveOpen || isActive)),
+    enabled: Boolean(run?.id && hasReasoning && (effectiveOpen || isActive)),
     getNextPageParam: (page) => page.next_after_round ?? undefined,
     initialPageParam: 0,
     queryFn: ({ pageParam }) => listRunReasoning(sessionId, run?.id ?? "", pageParam),
@@ -295,7 +156,8 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     return Array.from(map.values()).sort((left, right) => left.round_no - right.round_no);
   }, [isActive, liveReasoningRounds, reasoningQuery.data?.pages]);
 
-  const hasAnyReasoning = effectiveHasReasoning || mergedReasoningRounds.length > 0;
+  const hasAnyReasoning =
+    hasReasoning || mergedReasoningRounds.length > 0;
 
   useEffect(() => {
     const prevRunId = prevRunIdRef.current;
@@ -305,12 +167,8 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     prevStatusRef.current = status;
     prevHasAnswerRef.current = hasAnswerText;
 
-    // 切换到新 Run 时重置折叠态；活跃任务进入终态时自动收起为单行紧凑摘要。
     if (prevRunId !== (run?.id ?? null)) {
-      setManualOpen(
-        (isActive && subagentTasks.length > 0) ||
-          (isActive && !hasAnswerText && hasLiveReasoning),
-      );
+      setManualOpen(isActive && !hasAnswerText && hasLiveReasoning);
       return;
     }
     if (isActiveRunStatus(prevStatus) && isTerminalRunStatus(status)) {
@@ -322,34 +180,28 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
       disclosure?.open === undefined &&
       isActive &&
       !prevHasAnswer &&
-      hasAnswerText &&
-      subagentTasks.length === 0
+      hasAnswerText
     ) {
       setManualOpen(false);
     }
   }, [
-    disclosure?.open,
+    disclosure,
     hasAnswerText,
     hasLiveReasoning,
     isActive,
     run?.id,
     status,
-    subagentTasks.length,
   ]);
 
   useEffect(() => {
-    // 运行中首次派发出子智能体任务，或在回答正文出现前收到流式思考时自动展开。
     if (disclosure?.open !== undefined) {
       return;
     }
-    if (isActive && (subagentTasks.length > 0 || (!hasAnswerText && hasLiveReasoning))) {
+    if (isActive && !hasAnswerText && hasLiveReasoning) {
       setManualOpen(true);
     }
-  }, [disclosure?.open, hasAnswerText, hasLiveReasoning, isActive, subagentTasks.length]);
+  }, [disclosure?.open, hasAnswerText, hasLiveReasoning, isActive]);
 
-  // 无 Run 或非活跃且无任何工具/协作步骤时：
-  // - completed 纯对话交给 ChatMessageRow 内嵌 ReasoningAccordion 处理；
-  // - failed/cancelled 若也无思考内容则静默隐藏。
   if (
     !run ||
     !status ||
@@ -361,10 +213,10 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     return null;
   }
 
-  const stepNames = nonSubagentToolCalls.map((call) =>
+  const stepNames = toolCalls.map((call) =>
     resolveToolDisplayName(call, approvalDisplayNames.get(call.id)),
   );
-  const activeCalls = nonSubagentToolCalls.filter(
+  const activeCalls = toolCalls.filter(
     (call) => !isTerminalToolStatus(call.status),
   );
 
@@ -374,18 +226,12 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
   } else if (isActive) {
     if (status === "cancelling") {
       summaryText = "正在停止当前任务…";
-    } else if (
-      status === "waiting_for_user_action" ||
-      (run.pending_subagent_approvals?.length ?? 0) > 0 ||
-      (run.pending_subagent_inputs?.length ?? 0) > 0
-    ) {
-      const firstApproval =
-        run.pending_approvals?.[0] ?? run.pending_subagent_approvals?.[0];
-      const hasInputs =
-        Boolean(run.pending_input) ||
-        (run.pending_interactions?.some((item) => item.type === "user_input") ??
-          false) ||
-        (run.pending_subagent_inputs?.length ?? 0) > 0;
+    } else if (status === "waiting_for_user_action") {
+      const pending = run.pending_interactions ?? [];
+      const firstApproval = pending.find(
+        (item) => item.type === "tool_approval",
+      )?.approval_payload;
+      const hasInputs = pending.some((item) => item.type === "user_input");
       const approvalName = firstApproval
         ? resolveToolDisplayName(firstApproval)
         : null;
@@ -397,11 +243,6 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
             : hasInputs
               ? "等待补充信息…"
               : "等待处理…";
-    } else if (
-      status === "waiting_for_subagents" ||
-      subagentTasks.some((task) => isActiveRunStatus(task.status))
-    ) {
-      summaryText = formatActiveSubagentSummary(subagentTasks);
     } else if (activeCalls.length === 1) {
       const singleActive = activeCalls[0];
       const activeName = resolveToolDisplayName(
@@ -432,34 +273,20 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
       }
     } else if (status === "queued") {
       summaryText = "任务排队中，即将开始处理…";
-    } else if (compressionProgress?.status === "compressing") {
-      summaryText = "正在整理上下文…";
-    } else if (nonSubagentToolCalls.length > 0) {
-      summaryText = `已执行 ${nonSubagentToolCalls.length} 个步骤，正在整理回复…`;
+    } else if (toolCalls.length > 0) {
+      summaryText = `已执行 ${toolCalls.length} 个步骤，正在整理回复…`;
     } else {
       summaryText = "正在思考与生成回复…";
     }
   } else {
-    const totalSteps = nonSubagentToolCalls.length + subagentTasks.length;
+    const totalSteps = toolCalls.length;
     const previewNames: string[] = [];
     for (const name of stepNames) {
       if (previewNames.length < 3 && !previewNames.includes(name)) {
         previewNames.push(name);
       }
     }
-    if (subagentTasks.length > 0 && previewNames.length < 3) {
-      previewNames.push(`${subagentTasks.length} 个协作任务`);
-    }
     const durationText = formatDurationMs(computeRunDurationMs(run, toolCalls));
-    const compressionSuffix =
-      compressionProgress?.status === "completed"
-        ? compressionProgress.fallbackUsed
-          ? " · 已自动裁剪上下文"
-          : compressionProgress.tokensBefore !== null &&
-              compressionProgress.tokensAfter !== null
-            ? ` · 已压缩上下文（${compressionProgress.tokensBefore.toLocaleString("en-US")} → ${compressionProgress.tokensAfter.toLocaleString("en-US")} tokens）`
-            : " · 已压缩上下文"
-        : "";
     const prefix =
       status === "completed"
         ? `已完成 ${totalSteps} 个步骤`
@@ -473,7 +300,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
         durationText,
       ]
         .filter(Boolean)
-        .join(" · ") + compressionSuffix;
+        .join(" · ");
   }
 
   const canExpand = hasSteps || hasAnyReasoning || callsQuery.isError;
@@ -507,9 +334,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                   aria-hidden="true"
                   className={cn(
                     "h-2 w-2 shrink-0 rounded-full animate-pulse motion-reduce:animate-none",
-                    status === "waiting_for_user_action" ||
-                      (run.pending_subagent_approvals?.length ?? 0) > 0 ||
-                      (run.pending_subagent_inputs?.length ?? 0) > 0
+                    status === "waiting_for_user_action"
                       ? "bg-warning"
                       : "bg-brand-hover",
                   )}
@@ -605,7 +430,7 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
         {canExpand ? (
           <CollapsibleContent>
             <div className="space-y-3 border-t border-border-subtle px-3.5 py-3">
-              <InterleavedRunTimeline
+              <InterleavedRunTimelineCore
                 approvalDisplayNames={approvalDisplayNames}
                 hasNextReasoningPage={Boolean(reasoningQuery.hasNextPage)}
                 hasNextToolCallsPage={Boolean(callsQuery.hasNextPage)}
@@ -613,20 +438,16 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
                 isFetchingNextToolCallsPage={callsQuery.isFetchingNextPage}
                 isFetchingReasoning={reasoningQuery.isFetching}
                 isReasoningError={reasoningQuery.isError}
-                isReasoningPending={effectiveHasReasoning && reasoningQuery.isPending}
+                isReasoningPending={hasReasoning && reasoningQuery.isPending}
                 isToolCallsError={callsQuery.isError}
                 onFetchNextReasoningPage={() => void reasoningQuery.fetchNextPage()}
                 onFetchNextToolCallsPage={() => void callsQuery.fetchNextPage()}
-                onJumpToSubagentInput={onJumpToSubagentInput}
                 onPreviewFile={onPreviewFile}
                 onRefetchReasoning={() => void reasoningQuery.refetch()}
                 onRefetchToolCalls={() => void callsQuery.refetch()}
-                onSelectSubagentTask={onSelectSubagentTask}
                 reasoningRounds={mergedReasoningRounds}
                 runId={run.id}
-                selectedSubRunId={selectedSubRunId}
                 sessionId={sessionId}
-                subagentTasks={subagentTasks}
                 toolCalls={toolCalls}
               />
             </div>

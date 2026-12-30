@@ -5,18 +5,12 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
-/**
- * 运行请求幂等操作类型枚举。
- */
+/** 运行请求幂等操作类型枚举。 */
 public enum RunRequestOperation implements CodedEnum {
     SUBMIT("submit"),
-    ANSWER("answer"),
-    RETRY("retry"),
-    DECIDE_TOOL_APPROVAL("decide_tool_approval"),
-    SUBMIT_INTERACTIONS("submit_interactions");
+    RETRY("retry");
 
-    @EnumValue
-    private final String value;
+    @EnumValue private final String value;
 
     RunRequestOperation(String value) {
         this.value = value;

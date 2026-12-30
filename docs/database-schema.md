@@ -31,13 +31,15 @@
 | V10 | `V10__schema_quick_wins.sql` | 补齐 `knowledge_jobs` 与 `runs` 缺失索引、修复 `session_context_summaries` 索引顺序、补全 `CHECK` 约束、设置 `runs`/`run_tool_calls` `fillfactor=80` | 48 |
 | V11 | `V11__maintenance_indexes_and_cleanup.sql` | 删除 `runs` 冗余索引 `ix_runs_claim`，并补齐周期性清理与评测会话回收索引 | 48 |
 
+> 当前仓库 `backend/src/main/resources/db/migration/` 已收口为单一基线脚本 `V1__initial_schema.sql`，仅支持新基线初始化，不包含旧版增量迁移测试。
+
 ### 1.3 跨存储分工矩阵
 
 | 存储引擎 | 承担职责 | 权威性（Source of Truth） | 核心同步/恢复机制 |
 | --- | --- | --- | --- |
 | **PostgreSQL** | 全部业务实体、状态机、权限规则、消息与审计历史、文档切片正文、配置版本 | **全局主真源**（除实时 token 流与限流临时计数外） | 事务内落库；部分表使用 `FOR UPDATE SKIP LOCKED` 充当任务队列 |
 | **Qdrant** | 知识库切片（`athena_knowledge_<env>`）与长期记忆（`athena_memories_<env>`）的稠密向量 + BM25 混合检索 | **派生检索索引** | 知识库通过 `knowledge_jobs` + `knowledge_index_staging` 保证最终一致；长期记忆通过异步写入 + 查询兜底自愈 |
-| **Redis** | Run 实时增量流（`athena:run:{id}:stream` / `stream-meta` / `stream-epoch`）、登录限流计数 | **易失加速/临时态**（默认 24h / 7d 过期） | 断线重连通过 `XREAD` 续传；过期或丢失时由前端降级回 PG 快照校正 |
+| **Redis** | Run 实时增量流（`athena:run:{id}:stream`）、登录限流计数 | **易失加速/临时态**（默认 24h / 7d 过期） | 断线重连通过 `XREAD` 续传；过期或丢失时由前端降级回 PG 快照校正 |
 | **MinIO (S3)** | 知识库原始文件、会话上传附件/沙盒产物/抽取文本、Skill 压缩包与执行日志 | **二进制大对象主存**（元数据与引用键在 PG） | 知识库通过 `knowledge_jobs(index_cleanup)` 删除；其余孤儿对象依赖离线 CLI `OpsCliRunner` 核对 `findReferencedObjectKeys` 清理 |
 
 ---
@@ -1121,7 +1123,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `owner_id` | `VARCHAR(128)` | NO | - | 复合 FK `(session_id, owner_id)` → `sessions` `ON DELETE CASCADE` |
 | `session_id` | `VARCHAR(64)` | NO | - | 会话 ID |
-| `operation` | `VARCHAR(32)` | NO | - | `submit` / `answer` / `retry` / `decide_tool_approval` / `submit_interactions`（`answer`、`decide_tool_approval` 仅兼容历史记录） |
+| `operation` | `VARCHAR(32)` | NO | - | 当前仅使用 `submit` / `retry`（库表 CHECK 约束兼容保留 `answer` / `decide_tool_approval` / `submit_interactions` 历史记录） |
 | `idempotency_key` | `VARCHAR(128)` | NO | - | 客户端幂等键 |
 | `request_fingerprint` | `VARCHAR(64)` | NO | - | 请求参数指纹 |
 | `result` | `JSONB` | NO | - | 缓存响应体 |
@@ -1138,7 +1140,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `session_id` | `VARCHAR(64)` | NO | - | 复合 FK `(session_id, owner_id)` → `sessions` `ON DELETE CASCADE` |
 | `owner_id` | `VARCHAR(128)` | NO | - | 所有者 ID |
-| `status` | `VARCHAR(32)` | NO | - | `queued` / `running` / `waiting_for_user_action` / `waiting_for_subagents` / `cancelling` / `completed` / `failed` / `cancelled` |
+| `status` | `VARCHAR(32)` | NO | - | `queued` / `running` / `waiting_for_user_action` / `cancelling` / `completed` / `failed` / `cancelled` |
 | `trigger_message_id` | `VARCHAR(64)` | NO | - | 延迟复合 FK → `conversation_messages` |
 | `context_cutoff_sequence` | `BIGINT` | NO | - | 上下文截断序号（>=0） |
 | `retry_of_run_id` | `VARCHAR(128)` | YES | - | 复合 FK `(retry_of_run_id, session_id)` → `runs` `ON DELETE RESTRICT` |

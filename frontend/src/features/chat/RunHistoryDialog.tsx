@@ -56,9 +56,7 @@ export function RunHistoryDialog({
                 <span className="font-medium">{RUN_STATUS_LABELS[run.status]}</span>
                 <time className="text-text-secondary" dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
               </div>
-              {run.has_reasoning ? (
-                <ReasoningAccordion hasReasoning runId={run.id} sessionId={sessionId} />
-              ) : null}
+              <ReasoningAccordion hasReasoning runId={run.id} sessionId={sessionId} />
             </section>
           ))}
           {history.hasNextPage ? (

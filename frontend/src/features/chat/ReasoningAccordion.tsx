@@ -6,7 +6,7 @@ import type { ApiSchemas } from "../../shared/api/client";
 import type { FilePreviewTarget } from "../files/model";
 import { listRunReasoning } from "./api";
 import { useRunToolCalls } from "./hooks";
-import { InterleavedRunTimeline } from "./InterleavedRunTimeline";
+import { InterleavedRunTimelineCore } from "./InterleavedRunTimelineCore";
 import type { ReasoningRound } from "./model";
 import { chatKeys } from "./queryKeys";
 
@@ -84,7 +84,7 @@ export const ReasoningAccordion = memo(function ReasoningAccordion({
       </button>
       <div className="px-3 pb-3" hidden={!open} id={panelId}>
         {open ? (
-          <InterleavedRunTimeline
+          <InterleavedRunTimelineCore
             hasNextReasoningPage={Boolean(query.hasNextPage)}
             hasNextToolCallsPage={Boolean(callsQuery.hasNextPage)}
             isActive={showLive}

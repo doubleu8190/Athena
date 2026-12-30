@@ -73,7 +73,6 @@ export interface RunSnapshotRefValue {
 
 export interface UseSessionChatCommandsOptions {
   branchId?: string | null;
-  currentRunId: string | null;
   flushReconcile: () => void;
   hasPendingInteractions: boolean;
   isActive: boolean;
@@ -203,16 +202,6 @@ function selectNewestCachedRun(candidates: readonly Run[]): Run | null {
     if (!current) {
       return candidate;
     }
-    if (candidate.execution_epoch !== current.execution_epoch) {
-      return candidate.execution_epoch > current.execution_epoch
-        ? candidate
-        : current;
-    }
-    if (candidate.event_sequence !== current.event_sequence) {
-      return candidate.event_sequence > current.event_sequence
-        ? candidate
-        : current;
-    }
     return Date.parse(candidate.updated_at) > Date.parse(current.updated_at)
       ? candidate
       : current;
@@ -226,7 +215,6 @@ function selectNewestCachedRun(candidates: readonly Run[]): Run | null {
  */
 export function useSessionChatCommands({
   branchId = null,
-  currentRunId,
   flushReconcile,
   hasPendingInteractions,
   isActive,
@@ -291,12 +279,6 @@ export function useSessionChatCommands({
   const [mainInteractionsError, setMainInteractionsError] = useState<
     string | null
   >(null);
-  const [busySubagentRunIds, setBusySubagentRunIds] = useState<
-    ReadonlySet<string>
-  >(new Set());
-  const [subagentInteractionsErrors, setSubagentInteractionsErrors] = useState<
-    Record<string, string>
-  >({});
   const [retryOpen, setRetryOpen] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [autoScrollRequest, setAutoScrollRequest] =
@@ -305,8 +287,6 @@ export function useSessionChatCommands({
   const commandLockRef = useRef<ActiveRunCommand | null>(null);
   const commandTokenRef = useRef(0);
   const mainInteractionsRequestRef = useRef<InteractionsRequestCache>({});
-  const busySubagentRunIdsRef = useRef<Set<string>>(new Set());
-  const subagentInteractionsRequestRef = useRef<InteractionsRequestCache>({});
   const retryRequestRef = useRef<{ requestId: string; runId: string } | null>(
     null,
   );
@@ -491,7 +471,6 @@ export function useSessionChatCommands({
           clearSessionHandoff(sessionId);
           setAutoScrollRequest({
             key: `${commandToken}:${requestId}`,
-            messageId: nextRun.trigger_message_id,
           });
           setCommandNotice("消息已提交，正在按服务端最新运行状态同步。");
           return true;
@@ -625,121 +604,6 @@ export function useSessionChatCommands({
     ],
   );
 
-  const handleSubmitSubagentInteractions = useCallback(
-    async (
-      subRunId: string,
-      approvals: ToolApprovalDecisionItem[],
-      inputs: UserInputAnswerItem[],
-    ) => {
-      if (busySubagentRunIdsRef.current.has(subRunId)) {
-        return;
-      }
-      busySubagentRunIdsRef.current.add(subRunId);
-      const fingerprint = buildInteractionsFingerprint(approvals, inputs);
-      const requestId = resolveInteractionsRequestId(
-        subagentInteractionsRequestRef.current,
-        subRunId,
-        fingerprint,
-      );
-      setSubagentInteractionsErrors((current) => {
-        if (!(subRunId in current)) {
-          return current;
-        }
-        const next = { ...current };
-        delete next[subRunId];
-        return next;
-      });
-      setBusySubagentRunIds((current) => new Set([...current, subRunId]));
-      try {
-        const nextSubRun = await submitRunInteractions(sessionId, subRunId, {
-          request_id: requestId,
-          approvals,
-          inputs,
-        });
-        delete subagentInteractionsRequestRef.current[subRunId];
-        const answersByRequestId = new Map(
-          inputs.map((item) => [item.input_request_id, item.text]),
-        );
-        queryClient.setQueryData<Run>(
-          chatKeys.run(sessionId, nextSubRun.id),
-          (existing) => {
-            if (
-              !nextSubRun.input_interactions?.length &&
-              existing?.input_interactions?.length &&
-              answersByRequestId.size > 0
-            ) {
-              return {
-                ...nextSubRun,
-                input_interactions: existing.input_interactions.map((item) => {
-                  const answerText = answersByRequestId.get(
-                    item.input_request_id,
-                  );
-                  return answerText !== undefined
-                    ? {
-                        ...item,
-                        answer_text: answerText,
-                        answered_at:
-                          item.answered_at ?? new Date().toISOString(),
-                        status: "answered",
-                      }
-                    : item;
-                }),
-              };
-            }
-            return nextSubRun;
-          },
-        );
-        void queryClient.invalidateQueries({
-          queryKey: chatKeys.run(sessionId, nextSubRun.id),
-        });
-        void queryClient.invalidateQueries({
-          queryKey: chatKeys.toolCalls(sessionId, nextSubRun.id),
-        });
-        if (currentRunId) {
-          patchCachedRunProjection(
-            queryClient,
-            sessionId,
-            currentRunId,
-            (existing) => ({
-              ...existing,
-              pending_subagent_approvals: (
-                existing.pending_subagent_approvals ?? []
-              ).filter((item) => item.sub_run_id !== subRunId),
-              pending_subagent_inputs: (
-                existing.pending_subagent_inputs ?? []
-              ).filter((item) => item.sub_run_id !== subRunId),
-              subagent_tasks: (existing.subagent_tasks ?? []).map((task) =>
-                task.sub_run_id === subRunId
-                  ? {
-                      ...task,
-                      pending_interactions: [],
-                      status: nextSubRun.status,
-                    }
-                  : task,
-              ),
-            }),
-            branchId,
-          );
-        }
-        flushReconcile();
-      } catch (error) {
-        setSubagentInteractionsErrors((current) => ({
-          ...current,
-          [subRunId]: chatErrorMessage(error),
-        }));
-        flushReconcile();
-      } finally {
-        busySubagentRunIdsRef.current.delete(subRunId);
-        setBusySubagentRunIds((current) => {
-          const next = new Set(current);
-          next.delete(subRunId);
-          return next;
-        });
-      }
-    },
-    [branchId, currentRunId, flushReconcile, queryClient, sessionId],
-  );
-
   const openRetryDialog = useCallback(() => {
     setRetryError(null);
     setRetryOpen(true);
@@ -800,6 +664,7 @@ export function useSessionChatCommands({
     flushReconcile,
     isCurrentRunCommand,
     isLatestRun,
+    queryClient,
     run,
     sessionId,
     setSelectedRunId,
@@ -821,7 +686,6 @@ export function useSessionChatCommands({
 
   return {
     autoScrollRequest,
-    busySubagentRunIds,
     canSendWithoutDraft,
     closeRetryDialog,
     commandError,
@@ -831,7 +695,6 @@ export function useSessionChatCommands({
     handleRetry,
     handleSubmit,
     handleSubmitMainInteractions,
-    handleSubmitSubagentInteractions,
     handoffUploads,
     initialDraft: initialHandoff?.draft ?? "",
     knowledgeBaseIds,
@@ -851,7 +714,6 @@ export function useSessionChatCommands({
     setSelectedFileIds,
     setSelectedSkillIds,
     stopping,
-    subagentInteractionsErrors,
     submittingMainInteractions,
   };
 }

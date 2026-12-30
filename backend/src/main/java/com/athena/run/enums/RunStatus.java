@@ -5,21 +5,17 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
-/**
- * 运行任务状态枚举。
- */
+/** 运行任务状态枚举。 */
 public enum RunStatus implements CodedEnum {
     QUEUED("queued"),
     RUNNING("running"),
     WAITING_FOR_USER_ACTION("waiting_for_user_action"),
-    WAITING_FOR_SUBAGENTS("waiting_for_subagents"),
     CANCELLING("cancelling"),
     COMPLETED("completed"),
     FAILED("failed"),
     CANCELLED("cancelled");
 
-    @EnumValue
-    private final String value;
+    @EnumValue private final String value;
 
     RunStatus(String value) {
         this.value = value;
@@ -29,22 +25,6 @@ public enum RunStatus implements CodedEnum {
     @Override
     public String value() {
         return value;
-    }
-
-    public boolean isTerminal() {
-        return this == COMPLETED || this == FAILED || this == CANCELLED;
-    }
-
-    public boolean isActive() {
-        return this == QUEUED
-                || this == RUNNING
-                || this == WAITING_FOR_USER_ACTION
-                || this == WAITING_FOR_SUBAGENTS
-                || this == CANCELLING;
-    }
-
-    public boolean isTerminalOrWaiting() {
-        return isTerminal() || this == WAITING_FOR_USER_ACTION;
     }
 
     @JsonCreator

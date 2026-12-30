@@ -17,17 +17,17 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+
+import org.springframework.http.HttpStatus;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.http.HttpStatus;
 
-/**
- * LLM 供应商、模型目录、压缩策略与运行时快照 DTO 及领域校验规则。
- */
+/** LLM 供应商、模型目录、压缩策略与运行时快照 DTO 及领域校验规则。 */
 public final class LlmModels {
 
     public static final int MAX_PROVIDER_NAME_LENGTH = 120;
@@ -38,8 +38,7 @@ public final class LlmModels {
     public static final int MAX_SCENARIO_DESCRIPTION_LENGTH = 255;
     public static final long MAX_COMPRESSION_TOKEN_BUDGET = 2_000_000L;
 
-    private LlmModels() {
-    }
+    private LlmModels() {}
 
     // ==================== 供应商驱动与实例 DTO ====================
 
@@ -51,11 +50,9 @@ public final class LlmModels {
             Map<String, String> defaultBaseUrls,
             String defaultCatalogBaseUrl,
             boolean requiresBaseUrl,
-            String authHint) {
-    }
+            String authHint) {}
 
-    public record LlmProviderDriverListResponse(List<LlmProviderDriverResponse> items) {
-    }
+    public record LlmProviderDriverListResponse(List<LlmProviderDriverResponse> items) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record LlmProviderCreateRequest(
@@ -97,8 +94,7 @@ public final class LlmModels {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record LlmProviderEnabledRequest(Boolean enabled) {
-    }
+    public record LlmProviderEnabledRequest(Boolean enabled) {}
 
     public record LlmProviderResponse(
             String id,
@@ -141,8 +137,7 @@ public final class LlmModels {
         }
     }
 
-    public record LlmProviderListResponse(List<LlmProviderResponse> items) {
-    }
+    public record LlmProviderListResponse(List<LlmProviderResponse> items) {}
 
     public record LlmProviderSyncSummary(
             int fetchedCount,
@@ -150,13 +145,10 @@ public final class LlmModels {
             int updatedCount,
             int missingCount,
             LlmProviderSyncStatus status,
-            String error) {
-    }
+            String error) {}
 
     public record LlmProviderCreateResponse(
-            LlmProviderResponse provider,
-            LlmProviderSyncSummary syncSummary) {
-    }
+            LlmProviderResponse provider, LlmProviderSyncSummary syncSummary) {}
 
     public record RemoteModelCatalogItem(
             String id,
@@ -165,8 +157,7 @@ public final class LlmModels {
             Integer contextWindowTokens,
             Integer maxOutputTokens,
             Boolean supportsVision,
-            Boolean supportsTools) {
-    }
+            Boolean supportsTools) {}
 
     public record RemoteModelCatalogResponse(List<RemoteModelCatalogItem> items) {
 
@@ -246,9 +237,7 @@ public final class LlmModels {
         }
     }
 
-    /**
-     * 模型配置原始字段聚合载体（用于创建与局部编辑合并后的统一校验）。
-     */
+    /** 模型配置原始字段聚合载体（用于创建与局部编辑合并后的统一校验）。 */
     public record ProfileFieldValues(
             String name,
             LlmProtocol protocol,
@@ -268,12 +257,9 @@ public final class LlmModels {
             Boolean visibleToUsers,
             String scenarioLabel,
             String scenarioDescription,
-            Boolean supportsVision) {
-    }
+            Boolean supportsVision) {}
 
-    /**
-     * 局部更新补丁：通过 presentFields 集合精确区分「未传」与「显式传 null」。
-     */
+    /** 局部更新补丁：通过 presentFields 集合精确区分「未传」与「显式传 null」。 */
     public record ModelProfileUpdatePatch(
             Integer expectedVersion,
             Set<String> presentFields,
@@ -351,9 +337,10 @@ public final class LlmModels {
                 LlmModelProfileVersionEntity row, LlmProviderEntity provider) {
             String providerName = provider != null ? provider.getName() : null;
             String driverKey = provider != null ? provider.getDriverKey() : null;
-            boolean providerEnabled = provider != null
-                    && provider.getDeletedAt() == null
-                    && Boolean.TRUE.equals(provider.getEnabled());
+            boolean providerEnabled =
+                    provider != null
+                            && provider.getDeletedAt() == null
+                            && Boolean.TRUE.equals(provider.getEnabled());
             return new ModelProfileResponse(
                     row.getId(),
                     row.getProviderId(),
@@ -390,16 +377,13 @@ public final class LlmModels {
     }
 
     public record ModelProfileListResponse(
-            List<ModelProfileResponse> items, String defaultProfileId) {
-    }
+            List<ModelProfileResponse> items, String defaultProfileId) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record ModelProfileEnabledRequest(Boolean enabled) {
-    }
+    public record ModelProfileEnabledRequest(Boolean enabled) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record ModelProfileDefaultRequest(String profileId) {
-    }
+    public record ModelProfileDefaultRequest(String profileId) {}
 
     public record UserModelCatalogItemResponse(
             String id,
@@ -407,12 +391,10 @@ public final class LlmModels {
             String scenarioLabel,
             String scenarioDescription,
             boolean isDefault,
-            boolean supportsVision) {
-    }
+            boolean supportsVision) {}
 
     public record UserModelCatalogResponse(
-            List<UserModelCatalogItemResponse> items, String defaultModelId) {
-    }
+            List<UserModelCatalogItemResponse> items, String defaultModelId) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record CompressionPolicyRequest(
@@ -459,9 +441,7 @@ public final class LlmModels {
                     recentRatio != null ? recentRatio : effective.defaultRecentRatio(),
                     recentTokenCap != null ? recentTokenCap : effective.defaultRecentTokenCap(),
                     summaryRatio != null ? summaryRatio : effective.defaultSummaryRatio(),
-                    summaryTokenCap != null
-                            ? summaryTokenCap
-                            : effective.defaultSummaryTokenCap());
+                    summaryTokenCap != null ? summaryTokenCap : effective.defaultSummaryTokenCap());
         }
     }
 
@@ -488,12 +468,14 @@ public final class LlmModels {
                 return empty();
             }
             LlmProperties effective = defaults != null ? defaults : LlmProperties.defaults();
-            double resolvedTriggerRatio = row.getTriggerRatio() != null
-                    ? row.getTriggerRatio()
-                    : effective.defaultTriggerRatio();
-            double resolvedTargetRatio = row.getTargetRatio() != null
-                    ? row.getTargetRatio()
-                    : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
+            double resolvedTriggerRatio =
+                    row.getTriggerRatio() != null
+                            ? row.getTriggerRatio()
+                            : effective.defaultTriggerRatio();
+            double resolvedTargetRatio =
+                    row.getTargetRatio() != null
+                            ? row.getTargetRatio()
+                            : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyResponse(
                     row.getId(),
                     row.getCompressionModelProfileId(),
@@ -508,9 +490,7 @@ public final class LlmModels {
         }
     }
 
-    /**
-     * Run 创建时固化的脱敏模型快照（存入 runs.model_snapshot_json，绝不含 api_key 或密文）。
-     */
+    /** 模型 Profile 的脱敏快照，不包含 api_key 或密文。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ModelSnapshot(
@@ -559,9 +539,7 @@ public final class LlmModels {
         }
     }
 
-    /**
-     * 运行期解密后的模型配置与明文 API Key（严禁序列化输出或落盘）。
-     */
+    /** 运行期解密后的模型配置与明文 API Key（严禁序列化输出或落盘）。 */
     public record RuntimeModelProfile(
             String id,
             String providerId,
@@ -587,11 +565,16 @@ public final class LlmModels {
 
         @Override
         public String toString() {
-            return "RuntimeModelProfile[id=" + id
-                    + ", providerId=" + providerId
-                    + ", driverKey=" + driverKey
-                    + ", protocol=" + protocol
-                    + ", model=" + model
+            return "RuntimeModelProfile[id="
+                    + id
+                    + ", providerId="
+                    + providerId
+                    + ", driverKey="
+                    + driverKey
+                    + ", protocol="
+                    + protocol
+                    + ", model="
+                    + model
                     + ", apiKey=***]";
         }
     }
@@ -615,52 +598,46 @@ public final class LlmModels {
             boolean visibleToUsers,
             String scenarioLabel,
             String scenarioDescription,
-            boolean supportsVision) {
-    }
+            boolean supportsVision) {}
 
     // ==================== 补丁解析与领域校验 ====================
 
-    private static final Set<String> PROVIDER_PATCH_ALLOWED_FIELDS = Set.of(
-            "expected_version",
-            "name",
-            "base_url",
-            "catalog_base_url",
-            "api_key");
+    private static final Set<String> PROVIDER_PATCH_ALLOWED_FIELDS =
+            Set.of("expected_version", "name", "base_url", "catalog_base_url", "api_key");
 
-    private static final Set<String> PROVIDER_PATCH_NULLABLE_FIELDS = Set.of(
-            "expected_version",
-            "base_url",
-            "catalog_base_url",
-            "api_key");
+    private static final Set<String> PROVIDER_PATCH_NULLABLE_FIELDS =
+            Set.of("expected_version", "base_url", "catalog_base_url", "api_key");
 
-    private static final Set<String> PATCH_ALLOWED_FIELDS = Set.of(
-            "expected_version",
-            "name",
-            "protocol",
-            "model",
-            "context_window_tokens",
-            "tokenizer_encoding",
-            "supports_stream",
-            "supports_tools",
-            "supports_parallel_tool_calls",
-            "max_output_tokens",
-            "request_timeout_seconds",
-            "execution_timeout_seconds",
-            "max_concurrency",
-            "max_rpm",
-            "temperature",
-            "enabled",
-            "visible_to_users",
-            "scenario_label",
-            "scenario_description",
-            "supports_vision");
+    private static final Set<String> PATCH_ALLOWED_FIELDS =
+            Set.of(
+                    "expected_version",
+                    "name",
+                    "protocol",
+                    "model",
+                    "context_window_tokens",
+                    "tokenizer_encoding",
+                    "supports_stream",
+                    "supports_tools",
+                    "supports_parallel_tool_calls",
+                    "max_output_tokens",
+                    "request_timeout_seconds",
+                    "execution_timeout_seconds",
+                    "max_concurrency",
+                    "max_rpm",
+                    "temperature",
+                    "enabled",
+                    "visible_to_users",
+                    "scenario_label",
+                    "scenario_description",
+                    "supports_vision");
 
-    private static final Set<String> PATCH_NULLABLE_FIELDS = Set.of(
-            "expected_version",
-            "max_rpm",
-            "temperature",
-            "scenario_label",
-            "scenario_description");
+    private static final Set<String> PATCH_NULLABLE_FIELDS =
+            Set.of(
+                    "expected_version",
+                    "max_rpm",
+                    "temperature",
+                    "scenario_label",
+                    "scenario_description");
 
     static LlmProviderUpdatePatch parseProviderUpdatePatch(JsonNode node) {
         String err = "llm_provider_invalid";
@@ -671,18 +648,20 @@ public final class LlmModels {
             throw invalidProvider();
         }
         Set<String> present = new LinkedHashSet<>();
-        node.fieldNames().forEachRemaining(k -> {
-            if (!"expected_version".equals(k)) {
-                present.add(k);
-            }
-        });
-        LlmProviderUpdatePatch patch = new LlmProviderUpdatePatch(
-                expectedVersion,
-                present,
-                StrictJsonNodes.optionalText(node.get("name"), err),
-                StrictJsonNodes.optionalText(node.get("base_url"), err),
-                StrictJsonNodes.optionalText(node.get("catalog_base_url"), err),
-                StrictJsonNodes.optionalText(node.get("api_key"), err));
+        node.fieldNames()
+                .forEachRemaining(k -> {
+                    if (!"expected_version".equals(k)) {
+                        present.add(k);
+                    }
+                });
+        LlmProviderUpdatePatch patch =
+                new LlmProviderUpdatePatch(
+                        expectedVersion,
+                        present,
+                        StrictJsonNodes.optionalText(node.get("name"), err),
+                        StrictJsonNodes.optionalText(node.get("base_url"), err),
+                        StrictJsonNodes.optionalText(node.get("catalog_base_url"), err),
+                        StrictJsonNodes.optionalText(node.get("api_key"), err));
         if (!patch.hasUpdates()) {
             throw invalidProvider();
         }
@@ -691,39 +670,43 @@ public final class LlmModels {
 
     static ModelProfileUpdatePatch parseUpdatePatch(JsonNode node) {
         String err = "llm_model_profile_invalid";
-        StrictJsonNodes.validateAllowedFields(node, PATCH_ALLOWED_FIELDS, PATCH_NULLABLE_FIELDS, err);
+        StrictJsonNodes.validateAllowedFields(
+                node, PATCH_ALLOWED_FIELDS, PATCH_NULLABLE_FIELDS, err);
         Integer expectedVersion = StrictJsonNodes.optionalInt(node.get("expected_version"), err);
         if (expectedVersion != null && expectedVersion < 1) {
             throw invalidProfile();
         }
         Set<String> present = new LinkedHashSet<>();
-        node.fieldNames().forEachRemaining(k -> {
-            if (!"expected_version".equals(k)) {
-                present.add(k);
-            }
-        });
-        ModelProfileUpdatePatch patch = new ModelProfileUpdatePatch(
-                expectedVersion,
-                present,
-                StrictJsonNodes.optionalText(node.get("name"), err),
-                StrictJsonNodes.optionalText(node.get("protocol"), "llm_protocol_invalid"),
-                StrictJsonNodes.optionalText(node.get("model"), err),
-                StrictJsonNodes.optionalInt(node.get("context_window_tokens"), err),
-                optionalTokenizerEncoding(node.get("tokenizer_encoding")),
-                StrictJsonNodes.optionalBoolean(node.get("supports_stream"), err),
-                StrictJsonNodes.optionalBoolean(node.get("supports_tools"), err),
-                StrictJsonNodes.optionalBoolean(node.get("supports_parallel_tool_calls"), err),
-                StrictJsonNodes.optionalInt(node.get("max_output_tokens"), err),
-                StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
-                StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
-                StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
-                StrictJsonNodes.optionalInt(node.get("max_rpm"), err),
-                StrictJsonNodes.optionalDouble(node.get("temperature"), err),
-                StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
-                StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
-                StrictJsonNodes.optionalText(node.get("scenario_label"), err),
-                StrictJsonNodes.optionalText(node.get("scenario_description"), err),
-                StrictJsonNodes.optionalBoolean(node.get("supports_vision"), err));
+        node.fieldNames()
+                .forEachRemaining(k -> {
+                    if (!"expected_version".equals(k)) {
+                        present.add(k);
+                    }
+                });
+        ModelProfileUpdatePatch patch =
+                new ModelProfileUpdatePatch(
+                        expectedVersion,
+                        present,
+                        StrictJsonNodes.optionalText(node.get("name"), err),
+                        StrictJsonNodes.optionalText(node.get("protocol"), "llm_protocol_invalid"),
+                        StrictJsonNodes.optionalText(node.get("model"), err),
+                        StrictJsonNodes.optionalInt(node.get("context_window_tokens"), err),
+                        optionalTokenizerEncoding(node.get("tokenizer_encoding")),
+                        StrictJsonNodes.optionalBoolean(node.get("supports_stream"), err),
+                        StrictJsonNodes.optionalBoolean(node.get("supports_tools"), err),
+                        StrictJsonNodes.optionalBoolean(
+                                node.get("supports_parallel_tool_calls"), err),
+                        StrictJsonNodes.optionalInt(node.get("max_output_tokens"), err),
+                        StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
+                        StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
+                        StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
+                        StrictJsonNodes.optionalInt(node.get("max_rpm"), err),
+                        StrictJsonNodes.optionalDouble(node.get("temperature"), err),
+                        StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
+                        StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
+                        StrictJsonNodes.optionalText(node.get("scenario_label"), err),
+                        StrictJsonNodes.optionalText(node.get("scenario_description"), err),
+                        StrictJsonNodes.optionalBoolean(node.get("supports_vision"), err));
         if (!patch.hasUpdates()) {
             throw invalidProfile();
         }
@@ -731,9 +714,7 @@ public final class LlmModels {
     }
 
     public static String validateAndNormalizeProviderName(String rawName) {
-        if (rawName == null
-                || rawName.isBlank()
-                || CommonUtils.containsControlChar(rawName)) {
+        if (rawName == null || rawName.isBlank() || CommonUtils.containsControlChar(rawName)) {
             throw invalidProvider();
         }
         String trimmed = rawName.strip();
@@ -754,9 +735,7 @@ public final class LlmModels {
         }
     }
 
-    /**
-     * 校验全部模型配置领域不变量（用于创建与局部编辑合并后统一复核）。
-     */
+    /** 校验全部模型配置领域不变量（用于创建与局部编辑合并后统一复核）。 */
     public static ValidatedProfileFields validateProfileFields(
             ProfileFieldValues f, boolean requireOutputStrictlyLessThanContext) {
         validateBasicProfileMeta(f.name(), f.protocol(), f.model(), f.tokenizerEncoding());
@@ -780,8 +759,9 @@ public final class LlmModels {
 
         String normalizedLabel =
                 normalizeOptionalScenarioText(f.scenarioLabel(), MAX_SCENARIO_LABEL_LENGTH);
-        String normalizedDesc = normalizeOptionalScenarioText(
-                f.scenarioDescription(), MAX_SCENARIO_DESCRIPTION_LENGTH);
+        String normalizedDesc =
+                normalizeOptionalScenarioText(
+                        f.scenarioDescription(), MAX_SCENARIO_DESCRIPTION_LENGTH);
 
         return new ValidatedProfileFields(
                 f.name().strip(),
@@ -805,15 +785,14 @@ public final class LlmModels {
                 f.supportsVision());
     }
 
-    /**
-     * 校验 API Key 非空白、无 NUL 且序列化后不超过加密信封上限。
-     */
+    /** 校验 API Key 非空白、无 NUL 且序列化后不超过加密信封上限。 */
     public static void validateApiKey(String apiKey) {
         if (apiKey == null || apiKey.isBlank() || apiKey.indexOf('\0') >= 0) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
         }
-        int approxBytes = "{\"api_key\":\"\"}".length() + apiKey.getBytes(StandardCharsets.UTF_8).length;
+        int approxBytes =
+                "{\"api_key\":\"\"}".length() + apiKey.getBytes(StandardCharsets.UTF_8).length;
         if (approxBytes > SecretCipher.MAX_SECRET_BYTES) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
@@ -862,7 +841,10 @@ public final class LlmModels {
 
     private static void validateBasicProfileMeta(
             String name, LlmProtocol protocol, String model, TokenizerEncoding tokenizerEncoding) {
-        if (name == null || name.isBlank() || name.length() > 120 || CommonUtils.containsControlChar(name)) {
+        if (name == null
+                || name.isBlank()
+                || name.length() > 120
+                || CommonUtils.containsControlChar(name)) {
             throw invalidProfile();
         }
         if (protocol == null) {
@@ -912,9 +894,10 @@ public final class LlmModels {
         if (!isInRange(contextWindowTokens, 1, MAX_CONTEXT_WINDOW_TOKENS)) {
             throw invalidProfile();
         }
-        int outputUpper = requireOutputStrictlyLessThanContext
-                ? Math.min(contextWindowTokens - 1, MAX_OUTPUT_TOKENS)
-                : Math.min(contextWindowTokens, MAX_OUTPUT_TOKENS);
+        int outputUpper =
+                requireOutputStrictlyLessThanContext
+                        ? Math.min(contextWindowTokens - 1, MAX_OUTPUT_TOKENS)
+                        : Math.min(contextWindowTokens, MAX_OUTPUT_TOKENS);
         if (!isInRange(maxOutputTokens, 1, outputUpper)) {
             throw invalidProfile();
         }

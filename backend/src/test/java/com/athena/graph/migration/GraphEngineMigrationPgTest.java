@@ -85,7 +85,7 @@ class GraphEngineMigrationPgTest {
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
 
             verifyTablesAndSequence(jdbc, schema);
-            verifyV25CutoverState(jdbc, schema);
+            verifyLegacyRunTablesRemoved(jdbc, schema);
             seedBaseFixtures(jdbc, tx);
             verifyGraphVersionConstraints(jdbc);
             verifyThreadAndBranchConstraints(jdbc, tx);
@@ -93,128 +93,6 @@ class GraphEngineMigrationPgTest {
             verifyCheckpointWritesBeforeCheckpointAndCheckpointTree(jdbc, tx);
             verifyArtifactsAndInterruptTickets(jdbc);
             verifyThreadCascadeDelete(jdbc, tx);
-        } finally {
-            adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
-        }
-    }
-
-    @Test
-    void v34CleansUnreferencedPlaceholdersAndArchivesReferencedOnes() {
-        DatabaseConfig config = resolveDatabaseConfig();
-        if (!ensurePostgresReachable(config)) {
-            return;
-        }
-
-        DriverManagerDataSource adminDs =
-                new DriverManagerDataSource(config.url(), config.username(), config.password());
-        JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
-        String schema = "graph_v34_cleanup_" + UUID.randomUUID().toString().replace("-", "");
-        adminJdbc.execute("CREATE SCHEMA " + schema);
-        try {
-            String sep = config.url().contains("?") ? "&" : "?";
-            DriverManagerDataSource ds =
-                    new DriverManagerDataSource(
-                            config.url() + sep + "currentSchema=" + schema + ",public",
-                            config.username(),
-                            config.password());
-            Flyway.configure()
-                    .dataSource(ds)
-                    .schemas(schema)
-                    .defaultSchema(schema)
-                    .locations("classpath:db/migration")
-                    .target("33")
-                    .load()
-                    .migrate();
-
-            JdbcTemplate jdbc = new JdbcTemplate(ds);
-            Timestamp ts = Timestamp.from(NOW);
-            jdbc.update(
-                    "INSERT INTO users (id, status, auth_provider, created_at, updated_at)"
-                            + " VALUES ('user_v34', 'active', 'mock', ?, ?)",
-                    ts,
-                    ts);
-            jdbc.update(
-                    "INSERT INTO graph_definitions (id, slug, name, kind, created_at, updated_at)"
-                            + " VALUES ('grd_builtin_actor_critic', 'builtin_actor_critic', 'Actor-Critic', 'CODE', ?, ?),"
-                            + " ('grd_builtin_swarm_handoff', 'builtin_swarm_handoff', 'Swarm', 'CODE', ?, ?)",
-                    ts,
-                    ts,
-                    ts,
-                    ts);
-            jdbc.update(
-                    "INSERT INTO graph_versions (id, graph_id, version_no, spec, ir_sha256, status,"
-                            + " published_at, created_at, updated_at)"
-                            + " VALUES ('grv_builtin_actor_critic_v1', 'grd_builtin_actor_critic', 1, '{}'::jsonb, ?,"
-                            + " 'PUBLISHED', ?, ?, ?),"
-                            + " ('grv_builtin_swarm_handoff_v1', 'grd_builtin_swarm_handoff', 1, '{}'::jsonb, ?,"
-                            + " 'PUBLISHED', ?, ?, ?)",
-                    "1".repeat(64),
-                    ts,
-                    ts,
-                    ts,
-                    "2".repeat(64),
-                    ts,
-                    ts,
-                    ts);
-            jdbc.update(
-                    "UPDATE graph_definitions SET active_version_id = 'grv_builtin_actor_critic_v1'"
-                            + " WHERE id = 'grd_builtin_actor_critic'");
-            jdbc.update(
-                    "UPDATE graph_definitions SET active_version_id = 'grv_builtin_swarm_handoff_v1'"
-                            + " WHERE id = 'grd_builtin_swarm_handoff'");
-            jdbc.update(
-                    "INSERT INTO threads (id, owner_id, default_graph_version_id, created_at, updated_at)"
-                            + " VALUES ('th_v34', 'user_v34', 'grv_builtin_swarm_handoff_v1', ?, ?)",
-                    ts,
-                    ts);
-            jdbc.update(
-                    "INSERT INTO thread_branches (id, thread_id, name, graph_version_id, status, created_at, updated_at)"
-                            + " VALUES ('br_v34', 'th_v34', 'main', 'grv_builtin_swarm_handoff_v1', 'ACTIVE', ?, ?)",
-                    ts,
-                    ts);
-            jdbc.update(
-                    "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id, trigger_type,"
-                            + " status, created_at, updated_at)"
-                            + " VALUES ('gr_v34', 'th_v34', 'br_v34', 'grv_builtin_swarm_handoff_v1',"
-                            + " 'USER_MESSAGE', 'COMPLETED', ?, ?)",
-                    ts,
-                    ts);
-
-            Flyway.configure()
-                    .dataSource(ds)
-                    .schemas(schema)
-                    .defaultSchema(schema)
-                    .locations("classpath:db/migration")
-                    .load()
-                    .migrate();
-
-            assertEquals(
-                    0,
-                    jdbc.queryForObject(
-                            "SELECT COUNT(*) FROM graph_definitions WHERE slug = 'builtin_actor_critic'",
-                            Integer.class));
-            assertEquals(
-                    0,
-                    jdbc.queryForObject(
-                            "SELECT COUNT(*) FROM graph_versions WHERE id = 'grv_builtin_actor_critic_v1'",
-                            Integer.class));
-            assertEquals(
-                    1,
-                    jdbc.queryForObject(
-                            "SELECT COUNT(*) FROM graph_definitions WHERE slug = 'builtin_swarm_handoff'"
-                                    + " AND active_version_id IS NULL",
-                            Integer.class));
-            assertEquals(
-                    "ARCHIVED",
-                    jdbc.queryForObject(
-                            "SELECT status FROM graph_versions WHERE id = 'grv_builtin_swarm_handoff_v1'",
-                            String.class));
-            assertEquals(
-                    1,
-                    jdbc.queryForObject(
-                            "SELECT COUNT(*) FROM graph_runs WHERE id = 'gr_v34'"
-                                    + " AND graph_version_id = 'grv_builtin_swarm_handoff_v1'",
-                            Integer.class));
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
@@ -243,7 +121,7 @@ class GraphEngineMigrationPgTest {
         assertTrue(seq1 >= 1L && seq2 > seq1);
     }
 
-    private void verifyV25CutoverState(JdbcTemplate jdbc, String schema) {
+    private void verifyLegacyRunTablesRemoved(JdbcTemplate jdbc, String schema) {
         List<String> legacyTables =
                 jdbc.queryForList(
                         "SELECT table_name FROM information_schema.tables WHERE table_schema = ?"

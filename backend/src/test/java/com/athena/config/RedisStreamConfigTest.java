@@ -80,7 +80,7 @@ class RedisStreamConfigTest {
 
             // 事件唤醒置位 eventPending，且后续普通唤醒不会覆盖它，消费后幂等复位
             registrar.handleRunNotify(
-                    RunStreamProtocol.formatEventNotifyPayload("run_1").getBytes(StandardCharsets.UTF_8));
+                    (RunStreamProtocol.EVENT_NOTIFY_PREFIX + "run_1").getBytes(StandardCharsets.UTF_8));
             registrar.handleRunNotify("run_1".getBytes(StandardCharsets.UTF_8));
             assertThat(sub.await(100L)).isTrue();
             assertThat(sub.consumeEventPending()).isTrue();

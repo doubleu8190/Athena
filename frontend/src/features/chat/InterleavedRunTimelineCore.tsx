@@ -206,6 +206,15 @@ export function InterleavedRunTimelineCore({
 
       {renderTrailingExtension?.()}
 
+      {!isActive &&
+      !isReasoningPending &&
+      !isReasoningError &&
+      !isToolCallsError &&
+      interleavedRounds.length === 0 &&
+      !renderTrailingExtension ? (
+        <p className="text-xs text-text-secondary">暂无思考过程或执行步骤。</p>
+      ) : null}
+
       {isReasoningPending && reasoningRounds.length === 0 && !isReasoningError ? (
         <p className="text-xs text-text-secondary">正在加载思考过程…</p>
       ) : null}

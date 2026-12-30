@@ -91,15 +91,6 @@ export const FailedRunCard = memo(function FailedRunCard({
         ) : null}
       </div>
 
-      {run.retry_warning?.trim() ? (
-        <p
-          aria-label="服务端重试警告"
-          className="mt-3 rounded-lg border border-warning-border bg-warning-bg/70 px-3 py-2 text-xs leading-relaxed text-warning"
-          role="note"
-        >
-          {run.retry_warning.trim()}
-        </p>
-      ) : null}
     </section>
   );
 });
@@ -111,7 +102,6 @@ interface RetryRunAlertDialogProps {
   open: boolean;
   retryError: string | null;
   retrying: boolean;
-  serverRetryWarning: string | null;
 }
 
 /**
@@ -126,14 +116,7 @@ export const RetryRunAlertDialog = memo(function RetryRunAlertDialog({
   open,
   retryError,
   retrying,
-  serverRetryWarning,
 }: RetryRunAlertDialogProps) {
-  const normalizedServerWarning = serverRetryWarning?.trim() ?? "";
-  const distinctServerWarning =
-    normalizedServerWarning && normalizedServerWarning !== RETRY_RISK_WARNING
-      ? normalizedServerWarning
-      : null;
-
   return (
     <AlertDialog
       onOpenChange={(nextOpen) => {
@@ -153,35 +136,12 @@ export const RetryRunAlertDialog = memo(function RetryRunAlertDialog({
 
         <AlertDialogBody className="space-y-3">
           <div className="space-y-2 rounded-lg border border-warning-border bg-warning-bg/60 p-3.5 text-xs leading-relaxed text-text-primary">
-            <p
-              aria-label={
-                normalizedServerWarning === RETRY_RISK_WARNING
-                  ? "服务端重试警告"
-                  : undefined
-              }
-              className="font-medium text-warning"
-              role={
-                normalizedServerWarning === RETRY_RISK_WARNING
-                  ? "note"
-                  : undefined
-              }
-            >
-              {RETRY_RISK_WARNING}
-            </p>
+            <p className="font-medium text-warning">{RETRY_RISK_WARNING}</p>
             <ul className="list-disc space-y-1 pl-4 text-text-secondary">
               <li>此前已触发的业务写入、通知发送等外部操作可能会再次执行。</li>
               <li>若原操作结果尚未确认，建议先在目标业务系统中核对状态。</li>
               <li>系统不会自动撤销或回滚此前已产生的外部变更。</li>
             </ul>
-            {distinctServerWarning ? (
-              <p
-                aria-label="服务端重试警告"
-                className="rounded-md border border-warning-border bg-canvas/85 px-2.5 py-2 text-warning"
-                role="note"
-              >
-                {distinctServerWarning}
-              </p>
-            ) : null}
           </div>
 
           {retryError ? (

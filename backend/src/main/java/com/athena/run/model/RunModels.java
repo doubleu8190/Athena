@@ -280,16 +280,6 @@ public final class RunModels {
 
     public record RunListResponse(List<RunResponse> items, String nextCursor) {}
 
-    public record RunEventResponse(
-            String id,
-            String runId,
-            long sequence,
-            String type,
-            Map<String, Object> payload,
-            Instant createdAt) {}
-
-    public record RunEventListResponse(List<RunEventResponse> items, Long nextAfterSequence) {}
-
     public record RunToolCallSummaryResponse(
             String id,
             String runId,

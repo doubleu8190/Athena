@@ -30,7 +30,6 @@ import com.athena.run.enums.ApprovalDecision;
 import com.athena.run.enums.RunRequestOperation;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.model.RunModels;
-import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunInteractionsSubmitRequest;
 import com.athena.run.model.RunModels.RunListQuery;
 import com.athena.run.model.RunModels.RunListResponse;
@@ -169,8 +168,7 @@ public class RunService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public RunResponse createRun(
-            String sessionId, String ownerId, String authSessionId, RunSubmitRequest req) {
+    public RunResponse createRun(String sessionId, String ownerId, RunSubmitRequest req) {
         return createRunInternal(sessionId, ownerId, req, SessionOrigin.USER, null);
     }
 
@@ -178,11 +176,6 @@ public class RunService {
     public RunResponse createEvalRun(
             String sessionId, String ownerId, String evalTrialId, RunSubmitRequest req) {
         return createRunInternal(sessionId, ownerId, req, SessionOrigin.EVAL, evalTrialId);
-    }
-
-    public RunListResponse listRuns(
-            String sessionId, String ownerId, @Nullable String cursor, int limit) {
-        return listRuns(new RunListQuery(sessionId, ownerId, null, cursor, limit));
     }
 
     public RunListResponse listRuns(RunListQuery query) {
@@ -237,11 +230,7 @@ public class RunService {
 
     @Transactional(rollbackFor = Exception.class)
     public RunResponse retryRun(
-            String sessionId,
-            String ownerId,
-            String runId,
-            String authSessionId,
-            RunRetryRequest req) {
+            String sessionId, String ownerId, String runId, RunRetryRequest req) {
         String requestId = requireRequestId(req == null ? null : req.requestId());
         lockActiveSession(sessionId, ownerId);
         GraphRunEntity original = requireVisibleRun(sessionId, ownerId, runId);
@@ -482,12 +471,6 @@ public class RunService {
         triggerPayload.put("resume_payloads", allResumePayloads);
         triggerPayload.put("interrupt_namespaces", allInterruptNamespaces);
         graphRunMapper.resumeWaitingRun(runId, triggerPayload, now);
-    }
-
-    public RunEventListResponse listEvents(
-            String sessionId, String ownerId, String runId, long afterSequence, int limit) {
-        requireVisibleRun(sessionId, ownerId, runId);
-        return runQueryService.listEvents(runId, afterSequence, limit);
     }
 
     public RunToolCallListResponse listToolCalls(

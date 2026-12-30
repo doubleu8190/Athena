@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 评测独立并发调度器：使用虚拟线程与双独立信号量分别抢占执行 PENDING（阶段一）与 AWAITING_GRADING（阶段二）Trial， 互不阻塞且不挤占线上
- * RunWorkerScheduler。领取时写入租约并由心跳续租，过期租约在回收任务中置为失败。
+ * GraphRunScheduler。领取时写入租约并由心跳续租，过期租约在回收任务中置为失败。
  */
 @Component
 @ConditionalOnProperty(

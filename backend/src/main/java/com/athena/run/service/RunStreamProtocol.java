@@ -3,23 +3,15 @@ package com.athena.run.service;
 import java.util.Optional;
 
 /**
- * Run Redis Streams 键名、元数据字段与版本化游标协议工具类。
- * 所有涉及同一 Run 的键均使用 {run_id} hash tag，确保在 Redis Cluster 中落入同一 slot 以支持多键 Lua 脚本。
+ * Run Redis Streams 键名、通知前缀与版本化游标协议工具类。所有涉及同一 Run 的键均使用 {run_id} hash tag，确保在 Redis Cluster 中落入同一
+ * slot。
  */
 public final class RunStreamProtocol {
 
     public static final String CURSOR_VERSION = "v1";
 
-    public static final String FIELD_STREAM_INSTANCE_ID = "stream_instance_id";
-    public static final String FIELD_EXECUTION_EPOCH = "execution_epoch";
-    public static final String FIELD_EPOCH_START_ID = "epoch_start_id";
-    public static final String FIELD_COMPLETENESS = "completeness";
-    public static final String FIELD_INCOMPLETE_REASON = "incomplete_reason";
-    public static final String COMPLETENESS_COMPLETE = "complete";
-    public static final String KIND_EPOCH_STARTED = "epoch_started";
-    public static final String KIND_TEXT_DELTA = "text_delta";
-    public static final String KIND_REASONING_DELTA = "reasoning_delta";
     public static final String NOTIFY_CHANNEL = "athena:run:stream-notify";
+    /** 兼容 RedisStreamConfig 订阅解析的事件唤醒通知前缀。 */
     public static final String EVENT_NOTIFY_PREFIX = "ev:";
     public static final String CANCEL_NOTIFY_PREFIX = "cancel:";
 
@@ -27,14 +19,6 @@ public final class RunStreamProtocol {
 
     public static String streamKey(String runId) {
         return "athena:run:{" + runId + "}:stream";
-    }
-
-    public static String metaKey(String runId) {
-        return "athena:run:{" + runId + "}:stream-meta";
-    }
-
-    public static String formatEventNotifyPayload(String runId) {
-        return EVENT_NOTIFY_PREFIX + runId;
     }
 
     public static String formatCancelNotifyPayload(String runId) {

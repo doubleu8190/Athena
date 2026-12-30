@@ -679,7 +679,9 @@ describe("Session branching UI", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    expect(await screen.findByText("分支一运行中消息")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("分支一运行中消息")).toBeInTheDocument();
+    });
     await waitFor(() => {
       expect(messageBranchQueries).toContain(BRANCH_MAIN);
       expect(runBranchQueries).toContain(BRANCH_MAIN);

@@ -1821,26 +1821,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{session_id}/runs/{run_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Run Events
-         * @description 按 Run 内事件序号正序读取一页。
-         */
-        get: operations["list_run_events_api_v1_sessions__session_id__runs__run_id__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{session_id}/runs/{run_id}/reasoning": {
         parameters: {
             query?: never;
@@ -3279,71 +3259,6 @@ export interface components {
              */
             updated_at: string;
         };
-        /** PendingSubagentApprovalResponse */
-        PendingSubagentApprovalResponse: {
-            /** Approval Summary */
-            approval_summary: string | null;
-            /** Batch Message Id */
-            batch_message_id: string;
-            /** Call Id */
-            call_id: string;
-            /** Display Name */
-            display_name: string | null;
-            /** Formatted Arguments */
-            formatted_arguments: components["schemas"]["FormattedToolArgumentResponse"][];
-            /** Hidden Argument Count */
-            hidden_argument_count: number;
-            /** Model Name */
-            function_name: string;
-            /** Ordinal */
-            ordinal: number;
-            /**
-             * Requested At
-             * Format: date-time
-             */
-            approval_requested_at: string;
-            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
-            safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
-            /** Sub Run Id */
-            sub_run_id: string;
-            /** Subagent Name */
-            subagent_name: string;
-            /** Subagent Slug */
-            subagent_slug: string;
-            /** Task Index */
-            task_index: number;
-            /** Task Summary */
-            task_summary: string;
-            tool_kind: components["schemas"]["ToolKind"] | null;
-        };
-        /** PendingSubagentInputResponse */
-        PendingSubagentInputResponse: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Input Request Id */
-            input_request_id: string;
-            /** Options */
-            options?: string[];
-            /** Allow Multiple */
-            allow_multiple?: boolean;
-            /** Question Message Id */
-            question_message_id: string;
-            /** Question Text */
-            question_text: string;
-            /** Sub Run Id */
-            sub_run_id: string;
-            /** Subagent Name */
-            subagent_name: string;
-            /** Subagent Slug */
-            subagent_slug: string;
-            /** Task Index */
-            task_index: number;
-            /** Task Summary */
-            task_summary: string;
-        };
         /**
          * ProjectCreateRequest
          * @description 创建项目请求；兼容仅传 name，可选携带简介、背景指令与默认技能列表。
@@ -3467,115 +3382,12 @@ export interface components {
             text: string;
         };
         /** RunInteractionsSubmitRequest */
-        /** RunAttemptUsageResponse */
-        RunAttemptUsageResponse: {
-            /** Attempt */
-            attempt: number;
-            /** Batch Index */
-            batch_index: number;
-            /** Complete */
-            complete: boolean;
-            /** Duration Ms */
-            duration_ms: number | null;
-            /** Execution Epoch */
-            execution_epoch: number;
-            /** Input Tokens */
-            input_tokens: number | null;
-            /** Model Profile Id */
-            model_profile_id: string | null;
-            /** Operation Id */
-            operation_id: string | null;
-            /** Output Tokens */
-            output_tokens: number | null;
-            /**
-             * Purpose
-             * @enum {string}
-             */
-            purpose: "answer" | "compression";
-            /** Total Tokens */
-            total_tokens: number | null;
-        };
-        /** RunEventListResponse */
-        RunEventListResponse: {
-            /** Items */
-            items: components["schemas"]["RunEventResponse"][];
-            /** Next After Sequence */
-            next_after_sequence: number | null;
-        };
-        /** RunEventResponse */
-        RunEventResponse: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Id */
-            id: string;
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Run Id */
-            run_id: string;
-            /** Sequence */
-            sequence: number;
-            /** Type */
-            type: string;
-        };
-        /** RunInputInteractionResponse */
-        RunInputInteractionResponse: {
-            /** Answer Text */
-            answer_text: string | null;
-            /** Answered At */
-            answered_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Input Request Id */
-            input_request_id: string;
-            /** Question Text */
-            question_text: string;
-            status: components["schemas"]["InputRequestStatus"];
-        };
-        /** RunInputRequestResponse */
-        RunInputRequestResponse: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Id */
-            id: string;
-            /** Question Message Id */
-            question_message_id: string;
-            status: components["schemas"]["InputRequestStatus"];
-        };
         /** RunListResponse */
         RunListResponse: {
             /** Items */
             items: components["schemas"]["RunResponse"][];
             /** Next Cursor */
             next_cursor: string | null;
-        };
-        /**
-         * RunModelSnapshotResponse
-         * @description Run 创建时固化的安全模型元数据只读投影，严禁暴露供应商地址与凭据信息。
-         */
-        RunModelSnapshotResponse: {
-            /** Id */
-            id: string;
-            /** Model */
-            model: string;
-            /** Name */
-            name: string;
-            /** Scenario Label */
-            scenario_label: string | null;
-            /** Supports Vision */
-            supports_vision: boolean;
-            /** Version */
-            version: number;
         };
         /** RunPendingToolApprovalResponse */
         RunPendingToolApprovalResponse: {
@@ -3614,89 +3426,47 @@ export interface components {
             next_after_round: number | null;
         };
         RunResponse: {
-            /** Assistant Message Id */
-            assistant_message_id: string | null;
             /** Branch Id */
-            branch_id?: string | null;
-            /** Cancel Requested At */
-            cancel_requested_at: string | null;
-            /** Context Cutoff Sequence */
-            context_cutoff_sequence: number;
+            branch_id: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            /** Depth */
-            depth: number;
-            /** Event Sequence */
-            event_sequence: number;
-            /** Execution Epoch */
-            execution_epoch: number;
-            /** Final Output Text */
-            final_output_text?: string | null;
-            /** Finished At */
+            /** Error Code */
+            error_code: string | null;
+            /**
+             * Finished At
+             * Format: date-time
+             */
             finished_at: string | null;
-            /** First Started At */
-            first_started_at: string | null;
-            has_reasoning?: boolean;
+            /** Graph Version Id */
+            graph_version_id: string;
+            /** Head Checkpoint Id */
+            head_checkpoint_id: string | null;
             /** Id */
             id: string;
-            /** Input File Ids */
-            input_file_ids: string[];
-            /** Input Interactions */
-            input_interactions: components["schemas"]["RunInputInteractionResponse"][];
-            /** Knowledge Base Ids */
-            knowledge_base_ids: string[] | null;
-            /** Model Config Version Id */
-            model_profile_id: string;
-            model_snapshot: components["schemas"]["RunModelSnapshotResponse"];
-            /** Parent Run Id */
-            parent_run_id: string | null;
-            /** Parent Protocol Tool Call Id */
-            parent_protocol_tool_call_id: string | null;
+            /** Model Profile Id */
+            model_profile_id: string | null;
             /** Pending Interactions */
             pending_interactions: components["schemas"]["RunPendingInteractionResponse"][];
-            /** Pending Approvals */
-            pending_approvals: components["schemas"]["RunPendingToolApprovalResponse"][];
-            pending_input: components["schemas"]["RunInputRequestResponse"] | null;
-            /** Pending Subagent Approvals */
-            pending_subagent_approvals: components["schemas"]["PendingSubagentApprovalResponse"][];
-            /** Pending Subagent Inputs */
-            pending_subagent_inputs: components["schemas"]["PendingSubagentInputResponse"][];
             /**
              * Queued At
              * Format: date-time
              */
             queued_at: string;
-            /** Thread Id */
-            thread_id?: string | null;
-            /** Replayed */
-            replayed: boolean;
-            /** Report Message Id */
-            response_message_id: string | null;
-            /** Retry Of Run Id */
-            retry_of_run_id: string | null;
-            /** Retry Warning */
-            retry_warning: string | null;
-            /** Root Run Id */
-            root_run_id: string | null;
-            /** Error Code */
-            error_code: string | null;
             /** Session Id */
             session_id: string;
-            skill_snapshot: components["schemas"]["RunSkillSnapshotResponse"] | null;
+            /** Start Checkpoint Id */
+            start_checkpoint_id: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string | null;
             status: components["schemas"]["RunStatus"];
-            /** Subagent Name */
-            subagent_name: string | null;
-            /** Subagent Profile Id */
-            subagent_profile_id: string | null;
-            /** Subagent Slug */
-            subagent_slug: string | null;
-            /** Subagent Tasks */
-            subagent_tasks: components["schemas"]["SubagentTaskResponse"][];
-            /** Trigger Message Id */
-            trigger_message_id: string;
+            /** Thread Id */
+            thread_id: string;
             /**
              * Updated At
              * Format: date-time
@@ -3714,43 +3484,12 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
-        /** RunSkillEntryResponse */
-        RunSkillEntryResponse: {
-            /** Description */
-            description: string;
-            /** Name */
-            name: string;
-            /** Requires Approval */
-            requires_approval: boolean;
-            /**
-             * Scope
-             * @enum {string}
-             */
-            scope: "company" | "department" | "personal" | "restricted";
-            /** Skill Id */
-            skill_id: string;
-            /** Slug */
-            slug: string;
-            /** Version Id */
-            version_id: string;
-            /** Version Label */
-            version_label: string;
-        };
-        /** RunSkillSnapshotResponse */
-        RunSkillSnapshotResponse: {
-            /** Selected Skill Ids */
-            selected_skill_ids: string[];
-            /** Skills */
-            skills: components["schemas"]["RunSkillEntryResponse"][];
-            /** Version */
-            version: number;
-        };
         /**
          * RunStatus
          * @description Run 生命周期状态。
          * @enum {string}
          */
-        RunStatus: "queued" | "running" | "waiting_for_user_action" | "waiting_for_subagents" | "cancelling" | "completed" | "failed" | "cancelled";
+        RunStatus: "queued" | "running" | "waiting_for_user_action" | "cancelling" | "completed" | "failed" | "cancelled";
         /** RunSubmitRequest */
         RunSubmitRequest: {
             /** Branch Id */
@@ -3879,14 +3618,10 @@ export interface components {
         };
         /** RunUsageResponse */
         RunUsageResponse: {
-            /** Answer Tokens */
-            answer_tokens: number | null;
-            /** Attempts */
-            attempts: components["schemas"]["RunAttemptUsageResponse"][];
+            /** Cached Input Tokens */
+            cached_input_tokens: number | null;
             /** Complete */
             complete: boolean;
-            /** Compression Tokens */
-            compression_tokens: number | null;
             /** Input Tokens */
             input_tokens: number | null;
             /** Output Tokens */
@@ -4533,47 +4268,6 @@ export interface components {
              * @enum {string}
              */
             visibility_scope: "company" | "department" | "restricted";
-        };
-        /** SubagentTaskResponse */
-        SubagentTaskResponse: {
-            /** Active Tool Count */
-            active_tool_count?: number;
-            /** Active Tool Display Name */
-            active_tool_display_name?: string | null;
-            /** Completed Tool Count */
-            completed_tool_count?: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Finished At */
-            finished_at: string | null;
-            /** First Started At */
-            first_started_at: string | null;
-            /** Has Reasoning */
-            has_reasoning?: boolean;
-            /** Parent Tool Call Id */
-            parent_protocol_tool_call_id: string;
-            /** Error Code */
-            error_code: string | null;
-            status: components["schemas"]["RunStatus"];
-            /** Sub Run Id */
-            sub_run_id: string;
-            /** Subagent Name */
-            subagent_name: string;
-            /** Subagent Profile Id */
-            subagent_profile_id: string | null;
-            /** Subagent Slug */
-            subagent_slug: string;
-            /** Task Index */
-            task_index: number;
-            /** Task Summary */
-            task_summary: string;
-            /** Total Tool Count */
-            total_tool_count?: number;
-            /** Pending Interactions */
-            pending_interactions?: components["schemas"]["RunPendingInteractionResponse"][];
         };
         /**
          * SubagentUpdateRequest
@@ -9030,41 +8724,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReasoningPage"];
-                };
-            };
-        };
-    };
-    list_run_events_api_v1_sessions__session_id__runs__run_id__events_get: {
-        parameters: {
-            query?: {
-                after_sequence?: number;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                run_id: string;
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunEventListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

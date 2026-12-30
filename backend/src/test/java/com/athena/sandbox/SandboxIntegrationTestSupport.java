@@ -364,9 +364,8 @@ public final class SandboxIntegrationTestSupport {
             String toolCallId,
             Instant now) {
         Timestamp ts = Timestamp.from(now);
-        String modelProfileId = "mp_sbx_test";
-        String triggerMsgId = "cmsg_" + toolCallId;
-        String callMsgId = "emsg_" + toolCallId;
+        String threadId = "thr_" + sessionId;
+        String branchId = "br_" + sessionId;
         TransactionTemplate tx =
                 new TransactionTemplate(
                         new DataSourceTransactionManager(
@@ -374,78 +373,64 @@ public final class SandboxIntegrationTestSupport {
         tx.executeWithoutResult(
                 status -> {
                     jdbc.update(
-                            "INSERT INTO llm_providers (id, name, driver_key, base_url,"
-                                    + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
-                                    + " enabled, created_at, updated_at)"
-                                    + " VALUES ('llmprov_' || ?, 'Sandbox Test Provider', 'standard_openai',"
-                                    + " 'http://localhost', ?::bytea, ?::bytea, 1, true, ?, ?)"
+                            "INSERT INTO sessions (id, owner_id, title, created_at, updated_at)"
+                                    + " VALUES (?, ?, 'Test Session', ?, ?)"
                                     + " ON CONFLICT (id) DO NOTHING",
-                            modelProfileId,
-                            new byte[] {1},
-                            new byte[] {2},
-                            ts,
-                            ts);
-                    jdbc.update(
-                            "INSERT INTO llm_model_profile_versions (id, provider_id, name, protocol,"
-                                    + " base_url, model, context_window_tokens,"
-                                    + " tokenizer_encoding, max_output_tokens,"
-                                    + " request_timeout_seconds, execution_timeout_seconds,"
-                                    + " max_concurrency, created_at, updated_at)"
-                                    + " VALUES (?, 'llmprov_' || ?, 'Sandbox Test Model', 'chat_completions',"
-                                    + " 'http://localhost', 'test-model',"
-                                    + " 8192, 'cl100k_base', 2048, 30, 60, 4, ?, ?)"
-                                    + " ON CONFLICT (id) DO NOTHING",
-                            modelProfileId,
-                            modelProfileId,
-                            ts,
-                            ts);
-                    jdbc.update(
-                            "INSERT INTO conversation_messages (id, session_id, role, status,"
-                                    + " sequence, parts, run_id, context_turn_id, created_at,"
-                                    + " metadata)"
-                                    + " VALUES (?, ?, 'user', 'completed', 1, '[]'::jsonb, ?,"
-                                    + " 'turn_1', ?, '{}'::jsonb)",
-                            triggerMsgId,
-                            sessionId,
-                            runId,
-                            ts);
-                    jdbc.update(
-                            "INSERT INTO runs (id, session_id, owner_id, status,"
-                                    + " trigger_message_id, context_cutoff_sequence,"
-                                    + " model_profile_id, main_prompt_version_id,"
-                                    + " queued_at, created_at,"
-                                    + " updated_at)"
-                                    + " VALUES (?, ?, ?, 'running', ?, 1, ?,"
-                                    + " 'sysprompt_main_initial', ?, ?, ?)",
-                            runId,
                             sessionId,
                             userId,
-                            triggerMsgId,
-                            modelProfileId,
-                            ts,
                             ts,
                             ts);
                     jdbc.update(
-                            "INSERT INTO execution_messages (id, session_id, run_id, thread_id,"
-                                    + " sequence, role, parts, created_at, metadata)"
-                                    + " VALUES (?, ?, ?, ?, 1, 'assistant', '[]'::jsonb, ?,"
-                                    + " '{}'::jsonb)",
-                            callMsgId,
+                            "INSERT INTO threads (id, session_id, owner_id, active_branch_id,"
+                                    + " default_graph_version_id, created_at, updated_at)"
+                                    + " VALUES (?, ?, ?, ?, 'gv_athena_conversation_v1', ?, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
+                            threadId,
                             sessionId,
-                            runId,
-                            runId,
+                            userId,
+                            branchId,
+                            ts,
                             ts);
                     jdbc.update(
-                            "INSERT INTO run_tool_calls (id, run_id, session_id,"
-                                    + " protocol_tool_call_id, ordinal, tool_id, tool_kind,"
-                                    + " function_name, execution_epoch, status, call_message_id)"
-                                    + " VALUES (?, ?, ?, ?, 1, 'sandbox_execute', 'builtin',"
-                                    + " 'sandbox_execute', 1, 'executing', ?)",
+                            "INSERT INTO thread_branches (id, thread_id, name, status,"
+                                    + " fork_reason, graph_version_id, created_at, updated_at)"
+                                    + " VALUES (?, ?, 'main', 'ACTIVE', 'ROOT',"
+                                    + " 'gv_athena_conversation_v1', ?, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
+                            branchId,
+                            threadId,
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id,"
+                                    + " trigger_type, status, session_id, owner_id, queued_at,"
+                                    + " created_at, updated_at)"
+                                    + " VALUES (?, ?, ?, 'gv_athena_conversation_v1', 'USER_MESSAGE',"
+                                    + " 'COMPLETED', ?, ?, ?, ?, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
+                            runId,
+                            threadId,
+                            branchId,
+                            sessionId,
+                            userId,
+                            ts,
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "INSERT INTO tool_call_audit (id, thread_id, branch_id, run_id,"
+                                    + " checkpoint_ns, checkpoint_id, tool_id, proposed_arguments,"
+                                    + " status, session_id, protocol_tool_call_id, function_name,"
+                                    + " tool_kind, ordinal, created_at)"
+                                    + " VALUES (?, ?, ?, ?, '', 'cp_seed', 'sandbox_execute', '{}'::jsonb,"
+                                    + " 'EXECUTING', ?, ?, 'sandbox_execute', 'builtin', 1, ?)"
+                                    + " ON CONFLICT (id) DO NOTHING",
                             toolCallId,
+                            threadId,
+                            branchId,
                             runId,
                             sessionId,
                             "proto_" + toolCallId,
-                            callMsgId);
+                            ts);
                 });
     }
 

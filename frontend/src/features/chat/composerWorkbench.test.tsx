@@ -177,8 +177,6 @@ function installWorkbenchFetch(options: WorkbenchFetchOptions = {}) {
           jsonResponse(
             makeRun({
               id: `run-${submittedRuns.length}`,
-              knowledge_base_ids:
-                (body.knowledge_base_ids as string[] | null | undefined) ?? null,
               session_id: SESSION.id,
               status: "completed",
             }),
@@ -681,7 +679,7 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
   it("草稿提交失败移交会话页时完整保留已选模型与知识库范围，切换范围后刷新 request_id 避免幂等冲突", async () => {
     let failFirstSubmit = true;
     const { submittedRuns } = installWorkbenchFetch({
-      onSubmitRun: (body) => {
+      onSubmitRun: () => {
         if (failFirstSubmit) {
           failFirstSubmit = false;
           return jsonResponse({ detail: "network_error" }, 503);
@@ -689,8 +687,6 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
         return jsonResponse(
           makeRun({
             id: "run-recovered",
-            knowledge_base_ids:
-              (body.knowledge_base_ids as string[] | null | undefined) ?? null,
             session_id: SESSION.id,
             status: "completed",
           }),

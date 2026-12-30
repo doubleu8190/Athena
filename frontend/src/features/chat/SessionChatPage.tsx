@@ -43,7 +43,6 @@ import {
   SessionInterruptOverlayDock,
 } from "./SessionGraphControls";
 import { SessionFilesDrawer } from "./SessionFilesDrawer";
-import { SubagentDetailDrawer } from "./SubagentDetailDrawer";
 import { useSessionBranches } from "./useSessionBranches";
 import { useSessionChatController } from "./useSessionChatController";
 
@@ -75,7 +74,6 @@ const ExecutionProgressSlot = memo(function ExecutionProgressSlot(
 function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   const queryClient = useQueryClient();
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false);
-  const [selectedSubRunId, setSelectedSubRunId] = useState<string | null>(null);
   // 统一提升至会话工作台顶层挂载单个 FilePreviewDialog，由消息流、执行进度、输入器与右侧文件抽屉共用；
   // 预览打开期间文件抽屉以 open={filesDrawerOpen && !previewTarget} 主动让位卸载，彻底消除两个兄弟 Radix
   // 模态层同时挂载引发的 DismissableLayer / Escape 竞态与 FocusScope 争抢。
@@ -104,7 +102,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
 
   const handleOpenFilesDrawer = useCallback(() => {
     setDrawerRestoreFocusFileId(null);
-    setSelectedSubRunId(null);
     setFilesDrawerOpen(true);
   }, []);
 
@@ -117,20 +114,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       setDrawerRestoreFocusFileId(null);
     }
     setFilesDrawerOpen(nextOpen);
-  }, []);
-
-  const handleSelectSubagentTask = useCallback((subRunId: string) => {
-    setFilesDrawerOpen(false);
-    setSelectedSubRunId(subRunId);
-  }, []);
-
-  const handleSubagentDrawerOpenChange = useCallback((nextOpen: boolean) => {
-    if (previewTargetRef.current) {
-      return;
-    }
-    if (!nextOpen) {
-      setSelectedSubRunId(null);
-    }
   }, []);
 
   const handleDrawerFocusRestored = useCallback(() => {
@@ -212,21 +195,18 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     commandPending,
     currentRunId,
     currentRunModelLabel,
-    focusedDockRunId,
     handleCancel,
     handleLoadMoreMessages,
     handleRetry,
     handleRetryMessages,
     handleSubmit,
     handleSubmitMainInteractions,
-    handleSubmitSubagentInteractions,
     handoffUploads,
     hasPendingInteractions,
     initialDraft,
     interactionDockGroups,
     isActive,
     isLatestRun,
-    isWaitingSubagents,
     knowledgeBaseIds,
     latestRunsIsError,
     liveAnnouncement,
@@ -246,7 +226,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     selectedFileIds,
     selectedSkillIds,
     sending,
-    setFocusedDockRunId,
     setHasBlockingUploads,
     setHandoffUploads,
     setKnowledgeBaseIds,
@@ -255,10 +234,8 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     setSelectedSkillIds,
     status,
     stopping,
-    streamEvents,
     streamNotice,
     streamWorkflowNodeSteps,
-    subagentTasks,
     terminalMessageFailure,
     transientText,
     transientUnfinished,
@@ -352,43 +329,27 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   );
 
   const triggerMessageText = useMemo(() => {
-    if (!run?.trigger_message_id) {
+    if (!run) {
       return null;
     }
-    const triggerMessage = messages.find(
-      (message) => message.id === run.trigger_message_id,
-    );
+    const triggerMessage = [...messages]
+      .reverse()
+      .find((message) => message.role === "user" && message.run_id === run.id);
     return triggerMessage ? messageText(triggerMessage).trim() || null : null;
-  }, [messages, run?.trigger_message_id]);
+  }, [messages, run]);
 
   // 稳定回调保证 ChatMessageList、InteractionDockCard 与历史 MessageRow 保持记忆化隔离。
   const handleEditResend = useCallback((text: string) => {
     composerRef.current?.fillDraft(text);
   }, []);
 
-  const handleJumpToSubagentInput = useCallback(
-    (subRunId: string) => {
-      setFocusedDockRunId(subRunId);
-    },
-    [setFocusedDockRunId],
-  );
-
-  const handleDockFocusConsumed = useCallback(() => {
-    setFocusedDockRunId(null);
-  }, [setFocusedDockRunId]);
-
   const handleSubmitDockGroup = useCallback(
     (
-      group: InteractionDockGroup,
+      _group: InteractionDockGroup,
       approvals: ToolApprovalDecisionItem[],
       inputs: UserInputAnswerItem[],
-    ) => {
-      if (group.sourceKind === "main") {
-        return handleSubmitMainInteractions(approvals, inputs);
-      }
-      return handleSubmitSubagentInteractions(group.runId, approvals, inputs);
-    },
-    [handleSubmitMainInteractions, handleSubmitSubagentInteractions],
+    ) => handleSubmitMainInteractions(approvals, inputs),
+    [handleSubmitMainInteractions],
   );
 
   // 仅当最新一轮失败，或已取消且当前消息分页包含触发提问文本时，助手消息才展示「重新执行」快捷操作。
@@ -421,10 +382,10 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   );
   const currentRunHasSteps = useMemo(
     () =>
-      (currentRunToolCallsQuery.data?.pages.some((page) => page.items.length > 0) ??
-        false) ||
-      subagentTasks.length > 0,
-    [currentRunToolCallsQuery.data?.pages, subagentTasks.length],
+      currentRunToolCallsQuery.data?.pages.some(
+        (page) => page.items.length > 0,
+      ) ?? false,
+    [currentRunToolCallsQuery.data?.pages],
   );
 
   const hasAnswerText = Boolean(transientText);
@@ -437,32 +398,23 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       <ExecutionProgressSlot
         disclosure={reasoningDisclosure}
         hasAnswerText={hasAnswerText}
-        hasReasoning={run.has_reasoning}
-        onJumpToSubagentInput={handleJumpToSubagentInput}
+        hasReasoning={messages.some((message) => message.has_reasoning)}
         onPreviewFile={handlePreviewFile}
-        onSelectSubagentTask={handleSelectSubagentTask}
         run={run}
-        runEvents={streamEvents}
-        selectedSubRunId={selectedSubRunId}
         sessionId={sessionId}
         status={status}
-        subagentTasks={subagentTasks}
         workflowNodeSteps={streamWorkflowNodeSteps}
       />
     );
   }, [
-    handleJumpToSubagentInput,
     handlePreviewFile,
-    handleSelectSubagentTask,
     hasAnswerText,
+    messages,
     reasoningDisclosure,
     run,
-    selectedSubRunId,
     sessionId,
     status,
-    streamEvents,
     streamWorkflowNodeSteps,
-    subagentTasks,
   ]);
 
   const topAlertSlot = useMemo(() => {
@@ -569,24 +521,13 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
   const footerSlot = useMemo(() => {
     const showFailedCard = status === "failed" && Boolean(run);
     const showCancelledCard = status === "cancelled" && Boolean(run);
-    const showActiveRetryWarning =
-      !showFailedCard && Boolean(run?.retry_warning?.trim());
 
-    if (!showFailedCard && !showCancelledCard && !showActiveRetryWarning) {
+    if (!showFailedCard && !showCancelledCard) {
       return null;
     }
 
     return (
       <div className="space-y-4">
-        {showActiveRetryWarning && run?.retry_warning ? (
-          <InlineAlert
-            aria-label="服务端重试警告"
-            description={run.retry_warning.trim()}
-            role="note"
-            variant="warning"
-          />
-        ) : null}
-
         {showFailedCard && run ? (
           <FailedRunCard
             canRetry={isLatestRun}
@@ -710,9 +651,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
           />
 
           <InteractionDockCard
-            focusedRunId={focusedDockRunId}
             groups={visibleDockGroups}
-            onFocusConsumed={handleDockFocusConsumed}
             onSubmitGroup={handleSubmitDockGroup}
             sessionId={sessionId}
           />
@@ -738,7 +677,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
             initialDraft={initialDraft}
             initialPendingUploads={handoffUploads}
             isActive={isActive}
-            isWaitingSubagents={isWaitingSubagents}
             knowledgeBaseIds={knowledgeBaseIds}
             modelProfileId={modelProfileId}
             onBlockingUploadsChange={setHasBlockingUploads}
@@ -771,18 +709,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         sessionId={sessionId}
       />
 
-      <SubagentDetailDrawer
-        onJumpToSubagentInput={handleJumpToSubagentInput}
-        onOpenChange={handleSubagentDrawerOpenChange}
-        onPreviewFile={handlePreviewFile}
-        onSelectSubRun={handleSelectSubagentTask}
-        open={Boolean(selectedSubRunId) && !previewTarget}
-        parentRunId={currentRunId}
-        selectedSubRunId={selectedSubRunId}
-        sessionId={sessionId}
-        tasks={subagentTasks}
-      />
-
       <FilePreviewDialog
         file={previewTarget}
         onExtractionFailed={handlePreviewExtractionFailed}
@@ -799,7 +725,6 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         open={retryOpen && Boolean(run && isLatestRun && status === "failed")}
         retryError={retryError}
         retrying={retrying}
-        serverRetryWarning={run?.retry_warning ?? null}
       />
     </div>
   );

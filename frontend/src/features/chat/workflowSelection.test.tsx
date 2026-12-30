@@ -5,18 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "../../shared/ui";
 import { ChatHeader } from "./ChatHeader";
-import {
-  ExecutionProgressAccordion,
-  extractWorkflowNodeSteps,
-} from "./ExecutionProgressAccordion";
+import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import {
   INITIAL_RUN_STREAM_STATE,
-  MAX_RUN_STREAM_EVENTS,
   runStreamReducer,
   type RunStreamState,
 } from "./runStream";
 import { WorkflowSelectorPopover } from "./WorkflowSelectorPopover";
-import type { Run, RunEvent } from "./model";
+import type { Run } from "./model";
 
 const mockUsePublishedWorkflows = vi.fn();
 
@@ -128,48 +124,6 @@ describe("Workflow selection and chat integration", () => {
     expect(screen.getByLabelText("当前工作流：计划执行工作流")).toBeInTheDocument();
   });
 
-  it("extractWorkflowNodeSteps aggregates node status and filters built-in nodes", () => {
-    const events: RunEvent[] = [
-      {
-        id: "e0",
-        run_id: "run_1",
-        sequence: 1000000001,
-        type: "node_started",
-        payload: { node_id: "llm" },
-        created_at: "",
-      },
-      {
-        id: "e1",
-        run_id: "run_1",
-        sequence: 1000000002,
-        type: "node_started",
-        payload: { node_id: "planner" },
-        created_at: "",
-      },
-      {
-        id: "e2",
-        run_id: "run_1",
-        sequence: 1000000003,
-        type: "node_completed",
-        payload: { node_id: "planner" },
-        created_at: "",
-      },
-      {
-        id: "e3",
-        run_id: "run_1",
-        sequence: 1000000004,
-        type: "node_interrupted",
-        payload: { node_id: "plan_review" },
-        created_at: "",
-      },
-    ];
-
-    expect(extractWorkflowNodeSteps(events)).toEqual([
-      { nodeId: "planner", status: "completed" },
-      { nodeId: "plan_review", status: "interrupted" },
-    ]);
-  });
-
   it("ExecutionProgressAccordion renders compact workflow node bar", () => {
     const queryClient = new QueryClient();
     const run = {
@@ -186,27 +140,12 @@ describe("Workflow selection and chat integration", () => {
       <QueryClientProvider client={queryClient}>
         <ExecutionProgressAccordion
           run={run}
-          runEvents={[
-            {
-              id: "e1",
-              run_id: "run_1",
-              sequence: 1000000001,
-              type: "node_completed",
-              payload: { node_id: "planner" },
-              created_at: "",
-            },
-            {
-              id: "e2",
-              run_id: "run_1",
-              sequence: 1000000002,
-              type: "node_interrupted",
-              payload: { node_id: "plan_review" },
-              created_at: "",
-            },
-          ]}
           sessionId="sess_1"
           status="waiting_for_user_action"
-          subagentTasks={[]}
+          workflowNodeSteps={[
+            { nodeId: "planner", status: "completed" },
+            { nodeId: "plan_review", status: "interrupted" },
+          ]}
         />
       </QueryClientProvider>,
     );
@@ -276,14 +215,6 @@ describe("Workflow selection and chat integration", () => {
     let state: RunStreamState = {
       ...INITIAL_RUN_STREAM_STATE,
       runId: "run_1",
-      events: Array.from({ length: MAX_RUN_STREAM_EVENTS }, (_, idx) => ({
-        id: `ev_${idx + 1}`,
-        run_id: "run_1",
-        sequence: idx + 1,
-        type: "started",
-        payload: {},
-        created_at: "",
-      })),
     };
 
     state = runStreamReducer(state, {
@@ -305,8 +236,6 @@ describe("Workflow selection and chat integration", () => {
       nodeId: "executor",
       type: "workflow_node_event",
     });
-    expect(state.events).toHaveLength(MAX_RUN_STREAM_EVENTS);
-    expect(state.events[0].id).toBe("ev_1");
     expect(state.workflowNodeSteps).toEqual([
       { durationMs: undefined, errorCode: undefined, nodeId: "planner", status: "running" },
       { durationMs: 120, errorCode: "timeout", nodeId: "executor", status: "failed" },
@@ -331,7 +260,6 @@ describe("Workflow selection and chat integration", () => {
           run={run}
           sessionId="sess_1"
           status="running"
-          subagentTasks={[]}
           workflowNodeSteps={[
             { nodeId: "planner", status: "running" },
             { nodeId: "executor", status: "failed", errorCode: "timeout" },

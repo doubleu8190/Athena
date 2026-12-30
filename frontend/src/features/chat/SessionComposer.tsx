@@ -70,9 +70,6 @@ function resolveComposerHint({
   if (status === "running") {
     return "正在处理中，可先编辑下一条消息。";
   }
-  if (status === "waiting_for_subagents") {
-    return "正在等待子智能体完成任务，完成后将自动继续回复；您可随时点击停止以取消任务";
-  }
   if (status === "cancelling") {
     return "正在停止当前任务，请稍候…";
   }
@@ -93,7 +90,6 @@ export interface SessionComposerProps {
   initialDraft: string;
   initialPendingUploads?: PendingSessionUpload[];
   isActive: boolean;
-  isWaitingSubagents: boolean;
   knowledgeBaseIds: string[] | null;
   modelProfileId: string | null;
   onBlockingUploadsChange?: (hasBlockingUploads: boolean) => void;
@@ -134,7 +130,6 @@ export const SessionComposer = memo(
         initialDraft,
         initialPendingUploads = [],
         isActive,
-        isWaitingSubagents,
         knowledgeBaseIds,
         modelProfileId,
         onBlockingUploadsChange,
@@ -479,19 +474,15 @@ export const SessionComposer = memo(
 
       const placeholder = hasPendingInteractions
         ? "请先完成上方的待处理事项…"
-        : isWaitingSubagents
-          ? "正在等待子任务完成…"
-          : "继续提问、粘贴截图或拖入资料…";
+        : "继续提问、粘贴截图或拖入资料…";
 
       const submitButtonLabel = sending
         ? "正在发送…"
         : hasPendingInteractions
           ? "请先完成待处理项"
-          : isWaitingSubagents
-            ? "等待子智能体完成…"
-            : isActive
-              ? "运行中，暂不可发送"
-              : "发送消息";
+          : isActive
+            ? "运行中，暂不可发送"
+            : "发送消息";
 
       const cancelButtonLabel = stopping
         ? "正在停止…"

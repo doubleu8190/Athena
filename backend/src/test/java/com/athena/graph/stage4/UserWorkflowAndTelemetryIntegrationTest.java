@@ -21,6 +21,7 @@ import com.athena.graph.checkpoint.enums.GraphVersionStatus;
 import com.athena.graph.core.ActionNodeDefinition;
 import com.athena.graph.core.GraphCancelledException;
 import com.athena.graph.core.GraphExecutionException;
+import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.core.InterruptSignal;
 import com.athena.graph.core.InterruptSpec;
 import com.athena.graph.core.InterruptType;
@@ -30,7 +31,9 @@ import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.CelExpressionEngine;
 import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.graph.middleware.NodeInvocation;
-import com.athena.graph.middleware.TelemetryTraceInterceptor;
+import com.athena.graph.middleware.NodeStepMetricRecord;
+import com.athena.graph.middleware.NodeTelemetryTracer;
+import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.runtime.ExecutionObservability;
 import com.athena.graph.runtime.ExecutionResources;
@@ -236,7 +239,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
         GraphStreamSink sink =
                 (mode, event, checkpointNs, superstep, nodeId, payload) ->
                         emitted.add(new EmittedEvent(mode, event, payload));
-        TelemetryTraceInterceptor interceptor = new TelemetryTraceInterceptor();
+        NodeTelemetryTracer tracer = new NodeTelemetryTracer();
         ActionNodeDefinition nodeDef =
                 new ActionNodeDefinition("step_a", (s, c) -> StateUpdate.empty(), null, null);
         NodeContext nodeCtx =
@@ -250,7 +253,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
                         Map.of());
         NodeInvocation invocation = new NodeInvocation(null, nodeDef, null, null, nodeCtx);
 
-        interceptor.intercept(invocation, inv -> StateUpdate.empty());
+        tracer.trace(invocation, StateUpdate::empty);
         assertEquals(2, emitted.size());
         assertTrue(emitted.stream().allMatch(e -> e.mode() == StreamMode.TRACE));
         assertEquals("node_started", emitted.get(0).event());
@@ -261,7 +264,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
         emitted.clear();
         InterruptSpec spec =
                 new InterruptSpec("int_1", InterruptType.HUMAN_TASK, Map.of(), Map.of(), Map.of());
-        interceptor.intercept(invocation, inv -> InterruptSignal.of(spec, Map.of()));
+        tracer.trace(invocation, () -> InterruptSignal.of(spec, Map.of()));
         assertEquals(2, emitted.size());
         assertTrue(emitted.stream().allMatch(e -> e.mode() == StreamMode.TRACE));
         assertEquals("node_interrupted", emitted.get(1).event());
@@ -269,7 +272,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
         emitted.clear();
         assertThrows(
                 GraphCancelledException.class,
-                () -> interceptor.intercept(invocation, inv -> {
+                () -> tracer.trace(invocation, () -> {
                     throw new GraphCancelledException("cancelled");
                 }));
         assertEquals(2, emitted.size());
@@ -281,7 +284,7 @@ class UserWorkflowAndTelemetryIntegrationTest {
         emitted.clear();
         assertThrows(
                 GraphExecutionException.class,
-                () -> interceptor.intercept(invocation, inv -> {
+                () -> tracer.trace(invocation, () -> {
                     throw new GraphExecutionException("boom_code", "boom");
                 }));
         assertEquals(2, emitted.size());
@@ -289,6 +292,56 @@ class UserWorkflowAndTelemetryIntegrationTest {
         assertEquals("node_failed", emitted.get(1).event());
         assertEquals("FAILED", emitted.get(1).payload().get("status"));
         assertEquals("boom_code", emitted.get(1).payload().get("error_code"));
+
+        emitted.clear();
+        StepTelemetryCollector collector = new StepTelemetryCollector();
+        NodeContext metricsCtx =
+                new NodeContext(
+                        new NodeTaskAddress("t", "r", "", "cp", "task_2", 1),
+                        Map.of(),
+                        () -> false,
+                        ExecutionSecurity.DEFAULT,
+                        new ExecutionResources(null, null, IdempotencyScope.root("t", "r")),
+                        new ExecutionObservability(sink, collector),
+                        Map.of());
+        NodeInvocation metricsInvocation =
+                new NodeInvocation(null, nodeDef, null, null, metricsCtx);
+        assertThrows(
+                GraphShutdownException.class,
+                () ->
+                        tracer.trace(
+                                metricsInvocation,
+                                () -> {
+                                    throw new GraphShutdownException("r", "w", 1L);
+                                }));
+        assertEquals(2, emitted.size());
+        assertTrue(emitted.stream().allMatch(e -> e.mode() == StreamMode.TRACE));
+        assertEquals("node_interrupted", emitted.get(1).event());
+        assertEquals("INTERRUPTED", emitted.get(1).payload().get("status"));
+        assertEquals("worker_shutdown", emitted.get(1).payload().get("error_code"));
+        List<NodeStepMetricRecord> shutdownMetrics = collector.drainStepMetrics();
+        assertEquals(1, shutdownMetrics.size());
+        assertEquals("INTERRUPTED", shutdownMetrics.get(0).status());
+        assertEquals("worker_shutdown", shutdownMetrics.get(0).errorCode());
+
+        emitted.clear();
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        tracer.trace(
+                                metricsInvocation,
+                                () -> {
+                                    throw new IllegalStateException("unexpected");
+                                }));
+        assertEquals(2, emitted.size());
+        assertTrue(emitted.stream().allMatch(e -> e.mode() == StreamMode.TRACE));
+        assertEquals("node_failed", emitted.get(1).event());
+        assertEquals("FAILED", emitted.get(1).payload().get("status"));
+        assertEquals("node_failed", emitted.get(1).payload().get("error_code"));
+        List<NodeStepMetricRecord> runtimeMetrics = collector.drainStepMetrics();
+        assertEquals(1, runtimeMetrics.size());
+        assertEquals("FAILED", runtimeMetrics.get(0).status());
+        assertEquals("node_failed", runtimeMetrics.get(0).errorCode());
     }
 
     private record EmittedEvent(StreamMode mode, String event, Map<String, Object> payload) {}

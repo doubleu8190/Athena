@@ -12,8 +12,7 @@ import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.GraphRecursionLimitException;
 import com.athena.graph.core.Send;
-import com.athena.graph.middleware.NodeInterceptor;
-import com.athena.graph.middleware.NodeInterceptorChain;
+import com.athena.graph.middleware.NodeExecutionPipeline;
 import com.athena.graph.middleware.NodeStepMetricRecord;
 import com.athena.graph.middleware.StepTelemetryCollector;
 import com.athena.graph.middleware.ToolAuditRecord;
@@ -32,28 +31,27 @@ public class DefaultPregelRunner implements PregelRunner {
     private final Executor afterCommitExecutor;
 
     public DefaultPregelRunner(GraphWorkerProperties properties) {
-        this(properties, NodeInterceptorChain.defaults(), IMMEDIATE_EXECUTOR);
+        this(
+                properties,
+                NodeExecutionPipeline.fromProperties(
+                        properties != null ? properties : GraphWorkerProperties.defaults()),
+                IMMEDIATE_EXECUTOR);
     }
 
     public DefaultPregelRunner(
-            GraphWorkerProperties properties, List<NodeInterceptor> interceptors) {
-        this(properties, new NodeInterceptorChain(interceptors), IMMEDIATE_EXECUTOR);
-    }
-
-    public DefaultPregelRunner(
-            GraphWorkerProperties properties, NodeInterceptorChain interceptorChain) {
-        this(properties, interceptorChain, IMMEDIATE_EXECUTOR);
+            GraphWorkerProperties properties, NodeExecutionPipeline nodeExecutionPipeline) {
+        this(properties, nodeExecutionPipeline, IMMEDIATE_EXECUTOR);
     }
 
     public DefaultPregelRunner(
             GraphWorkerProperties properties,
-            NodeInterceptorChain interceptorChain,
+            NodeExecutionPipeline nodeExecutionPipeline,
             Executor afterCommitExecutor) {
         long graceMillis =
                 properties != null
                         ? properties.interruptGraceMillis()
                         : GraphWorkerProperties.defaults().interruptGraceMillis();
-        this.taskExecutor = new SuperstepTaskExecutor(this, graceMillis, interceptorChain);
+        this.taskExecutor = new SuperstepTaskExecutor(this, graceMillis, nodeExecutionPipeline);
         this.afterCommitExecutor =
                 afterCommitExecutor != null ? afterCommitExecutor : IMMEDIATE_EXECUTOR;
     }

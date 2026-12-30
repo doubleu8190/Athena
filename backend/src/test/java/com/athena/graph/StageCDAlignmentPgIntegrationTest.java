@@ -58,7 +58,7 @@ import com.athena.graph.declarative.GraphSpecModels.EdgeSpec;
 import com.athena.graph.declarative.GraphSpecModels.GraphSpec;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
 import com.athena.graph.dsl.StateGraphBuilder;
-import com.athena.graph.middleware.NodeInterceptorChain;
+import com.athena.graph.middleware.NodeExecutionPipeline;
 import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.runtime.CancellationToken;
@@ -483,7 +483,12 @@ class StageCDAlignmentPgIntegrationTest {
                                                 true)
                                         .valid()));
 
-        assertNotNull(NodeInterceptorChain.defaults());
+        NodeExecutionPipeline defaultPipeline = NodeExecutionPipeline.defaults();
+        assertNotNull(defaultPipeline.budgetGuard());
+        assertNotNull(defaultPipeline.retryExecutor());
+        assertNotNull(defaultPipeline.telemetryTracer());
+        assertEquals(2, defaultPipeline.retryExecutor().maxRetries());
+        assertEquals(200L, defaultPipeline.retryExecutor().initialBackoffMillis());
 
         ExecutionOverrides isolated =
                 new ExecutionOverrides(

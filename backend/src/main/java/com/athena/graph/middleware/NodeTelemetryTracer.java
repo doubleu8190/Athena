@@ -11,12 +11,17 @@ import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.runtime.StreamMode;
 
+import org.springframework.lang.Nullable;
+
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
-public final class TelemetryTraceInterceptor implements NodeInterceptor {
+/** 节点遥测与追踪器，在每次节点尝试及降级执行期间采集耗时、LLM 用量并向 {@link StreamMode#TRACE} 流发射事件。 */
+public final class NodeTelemetryTracer {
 
     private static final String EVENT_NODE_STARTED = "node_started";
+    private static final String EVENT_NODE_FALLBACK_STARTED = "node_fallback_started";
     private static final String EVENT_NODE_COMPLETED = "node_completed";
     private static final String EVENT_NODE_INTERRUPTED = "node_interrupted";
     private static final String EVENT_NODE_FAILED = "node_failed";
@@ -27,30 +32,64 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
     private static final String STATUS_INTERRUPTED = "INTERRUPTED";
     private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String STATUS_FAILED = "FAILED";
+    private static final String STATUS_FALLBACK_SUCCEEDED = "FALLBACK_SUCCEEDED";
+    private static final String STATUS_FALLBACK_FAILED = "FALLBACK_FAILED";
     private static final String ERROR_WORKER_SHUTDOWN = "worker_shutdown";
     private static final String ERROR_RUN_CANCELLED = "run_cancelled";
     private static final String ERROR_NODE_FAILED = "node_failed";
 
-    @Override
-    public NodeOutcome intercept(NodeInvocation invocation, NodeInvocationChain next) {
+    /**
+     * 追踪常规节点执行并记录步骤指标与 {@link StreamMode#TRACE} 事件。
+     *
+     * @param invocation 当前节点调用上下文
+     * @param action 单次节点执行动作
+     * @return 节点执行结果
+     */
+    public NodeOutcome trace(NodeInvocation invocation, Supplier<NodeOutcome> action) {
+        return traceInternal(
+                invocation, action, EVENT_NODE_STARTED, STATUS_SUCCEEDED, STATUS_FAILED);
+    }
+
+    /**
+     * 追踪降级回调执行并记录步骤指标与 {@link StreamMode#TRACE} 事件。
+     *
+     * @param invocation 当前节点调用上下文
+     * @param action 降级执行动作
+     * @return 降级执行结果
+     */
+    public NodeOutcome traceFallback(NodeInvocation invocation, Supplier<NodeOutcome> action) {
+        return traceInternal(
+                invocation,
+                action,
+                EVENT_NODE_FALLBACK_STARTED,
+                STATUS_FALLBACK_SUCCEEDED,
+                STATUS_FALLBACK_FAILED);
+    }
+
+    private NodeOutcome traceInternal(
+            NodeInvocation invocation,
+            Supplier<NodeOutcome> action,
+            String startEvent,
+            String successStatus,
+            String failureStatus) {
         NodeContext ctx = invocation.context();
         String nodeId = invocation.node().id();
         GraphStreamSink sink = resolveSink(ctx);
         long startNs = System.nanoTime();
         sink.emit(
                 StreamMode.TRACE,
-                EVENT_NODE_STARTED,
+                startEvent,
                 ctx.checkpointNs(),
                 ctx.superstep(),
                 nodeId,
                 Map.of());
 
         try {
-            NodeOutcome outcome = next.proceed(invocation);
+            NodeOutcome outcome = action.get();
             long durationMs = elapsedMs(startNs);
             boolean interrupted = outcome instanceof InterruptSignal;
-            String status = interrupted ? STATUS_INTERRUPTED : STATUS_SUCCEEDED;
-            recordMetric(ctx, nodeId, durationMs, status, null);
+            String status = interrupted ? STATUS_INTERRUPTED : successStatus;
+            recordMetric(ctx, new StepOutcome(nodeId, durationMs, status, null));
             String event = interrupted ? EVENT_NODE_INTERRUPTED : EVENT_NODE_COMPLETED;
             sink.emit(
                     StreamMode.TRACE,
@@ -61,50 +100,48 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
                     Map.of(KEY_DURATION_MS, durationMs, KEY_STATUS, status));
             return outcome;
         } catch (GraphShutdownException e) {
-            long durationMs = elapsedMs(startNs);
-            recordMetric(ctx, nodeId, durationMs, STATUS_INTERRUPTED, ERROR_WORKER_SHUTDOWN);
+            StepOutcome stepOutcome =
+                    new StepOutcome(
+                            nodeId, elapsedMs(startNs), STATUS_INTERRUPTED, ERROR_WORKER_SHUTDOWN);
+            recordMetric(ctx, stepOutcome);
+            emitTerminalWithError(sink, ctx, EVENT_NODE_INTERRUPTED, stepOutcome);
             throw e;
         } catch (GraphCancelledException e) {
-            long durationMs = elapsedMs(startNs);
-            recordMetric(ctx, nodeId, durationMs, STATUS_CANCELLED, ERROR_RUN_CANCELLED);
-            sink.emit(
-                    StreamMode.TRACE,
-                    EVENT_NODE_FAILED,
-                    ctx.checkpointNs(),
-                    ctx.superstep(),
-                    nodeId,
-                    Map.of(
-                            KEY_DURATION_MS,
-                            durationMs,
-                            KEY_STATUS,
-                            STATUS_CANCELLED,
-                            KEY_ERROR_CODE,
-                            ERROR_RUN_CANCELLED));
+            StepOutcome stepOutcome =
+                    new StepOutcome(
+                            nodeId, elapsedMs(startNs), STATUS_CANCELLED, ERROR_RUN_CANCELLED);
+            recordMetric(ctx, stepOutcome);
+            emitTerminalWithError(sink, ctx, EVENT_NODE_FAILED, stepOutcome);
             throw e;
         } catch (RuntimeException e) {
-            long durationMs = elapsedMs(startNs);
             String errorCode =
                     e instanceof GraphExecutionException gee ? gee.errorCode() : ERROR_NODE_FAILED;
-            recordMetric(ctx, nodeId, durationMs, STATUS_FAILED, errorCode);
-            sink.emit(
-                    StreamMode.TRACE,
-                    EVENT_NODE_FAILED,
-                    ctx.checkpointNs(),
-                    ctx.superstep(),
-                    nodeId,
-                    Map.of(
-                            KEY_DURATION_MS,
-                            durationMs,
-                            KEY_STATUS,
-                            STATUS_FAILED,
-                            KEY_ERROR_CODE,
-                            errorCode));
+            StepOutcome stepOutcome =
+                    new StepOutcome(nodeId, elapsedMs(startNs), failureStatus, errorCode);
+            recordMetric(ctx, stepOutcome);
+            emitTerminalWithError(sink, ctx, EVENT_NODE_FAILED, stepOutcome);
             throw e;
         }
     }
 
-    private void recordMetric(
-            NodeContext ctx, String nodeId, long durationMs, String status, String errorCode) {
+    private void emitTerminalWithError(
+            GraphStreamSink sink, NodeContext ctx, String event, StepOutcome outcome) {
+        sink.emit(
+                StreamMode.TRACE,
+                event,
+                ctx.checkpointNs(),
+                ctx.superstep(),
+                outcome.nodeId(),
+                Map.of(
+                        KEY_DURATION_MS,
+                        outcome.durationMs(),
+                        KEY_STATUS,
+                        outcome.status(),
+                        KEY_ERROR_CODE,
+                        outcome.errorCode()));
+    }
+
+    private void recordMetric(NodeContext ctx, StepOutcome outcome) {
         StepTelemetryCollector collector = ctx.telemetryCollector();
         if (collector == null) {
             return;
@@ -113,15 +150,15 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
         collector.recordStepMetric(
                 new NodeStepMetricRecord(
                         ctx.checkpointNs(),
-                        nodeId,
+                        outcome.nodeId(),
                         ctx.superstep(),
-                        durationMs,
+                        outcome.durationMs(),
                         usage.ttftMs(),
                         usage.inputTokens(),
                         usage.cachedInputTokens(),
                         usage.outputTokens(),
-                        status,
-                        errorCode,
+                        outcome.status(),
+                        outcome.errorCode(),
                         usage.reasoningText()));
     }
 
@@ -137,4 +174,7 @@ public final class TelemetryTraceInterceptor implements NodeInterceptor {
     private static long elapsedMs(long startNs) {
         return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs));
     }
+
+    private record StepOutcome(
+            String nodeId, long durationMs, String status, @Nullable String errorCode) {}
 }

@@ -637,7 +637,7 @@ $$\text{EffectivePolicy}(\text{Node}) = \text{GraphPolicy} \cap \text{SubgraphPo
 
 ### 8.2 统一拦截器洋葱管线
 
-- **Node 级拦截器**：`BudgetGuardInterceptor`（步数与 Token 预算）→ `TelemetryTraceInterceptor`（采集耗时、TTFT、Token 并发射 `trace` 流）→ `RetryAndFallbackInterceptor`（空响应/瞬态错误重试与备用模型降级）。
+- **Node 级流水线**：`NodeExecutionPipeline`（`NodeBudgetGuard` 前置步数与 Token 预算 → `NodeRetryExecutor` 瞬态错误重试与降级 → `NodeTelemetryTracer` 采集耗时、TTFT、Token 并发射 `trace` 流 → `NodeBudgetGuard` 后置扇出预算）。
 - **Tool 级拦截器**：`PolicyIntersectionInterceptor`（策略与 RBAC 校验）→ `IdentityParamBindingInterceptor`（强制绑定并锁定身份字段）→ `ApprovalRoutingInterceptor`（命中风控规则抛出 `InterruptSignal`）→ `PostEditRevalidationInterceptor`（改参恢复后二次执行 Schema 与资源权限校验）→ `CircuitBreakerInterceptor`（工具故障熔断）→ `ArtifactOffloadInterceptor`（超大输出转存 `graph_artifacts` 并返回精简引用）。
 
 ---

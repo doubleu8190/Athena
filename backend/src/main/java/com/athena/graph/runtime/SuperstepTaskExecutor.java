@@ -21,7 +21,7 @@ import com.athena.graph.core.NodeTaskAddress;
 import com.athena.graph.core.SendBatch;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.core.SubgraphNodeDefinition;
-import com.athena.graph.middleware.NodeInterceptorChain;
+import com.athena.graph.middleware.NodeExecutionPipeline;
 import com.athena.graph.middleware.NodeInvocation;
 
 import java.time.Duration;
@@ -59,7 +59,7 @@ final class SuperstepTaskExecutor {
 
     private final PregelRunner runner;
     private final long interruptGraceMillis;
-    private final NodeInterceptorChain nodeInterceptorChain;
+    private final NodeExecutionPipeline nodeExecutionPipeline;
 
     private record BatchExecutionContext(
             CompiledGraph graph,
@@ -138,13 +138,13 @@ final class SuperstepTaskExecutor {
     SuperstepTaskExecutor(
             PregelRunner runner,
             long interruptGraceMillis,
-            NodeInterceptorChain nodeInterceptorChain) {
+            NodeExecutionPipeline nodeExecutionPipeline) {
         this.runner = runner;
         this.interruptGraceMillis = Math.max(MIN_INTERRUPT_GRACE_MILLIS, interruptGraceMillis);
-        this.nodeInterceptorChain =
-                nodeInterceptorChain == null
-                        ? NodeInterceptorChain.defaults()
-                        : nodeInterceptorChain;
+        this.nodeExecutionPipeline =
+                nodeExecutionPipeline == null
+                        ? NodeExecutionPipeline.defaults()
+                        : nodeExecutionPipeline;
     }
 
     List<TaskExecutionOutput> executeBatch(
@@ -218,8 +218,7 @@ final class SuperstepTaskExecutor {
             BatchExecutionContext batchContext, List<ScheduledTask> pendingTasks) {
         Map<String, TaskExecutionOutput> completedInScope = new ConcurrentHashMap<>();
         Duration scopeTimeout =
-                resolveScopeTimeout(
-                        batchContext.graph(), pendingTasks, batchContext.basePolicy());
+                resolveScopeTimeout(batchContext.graph(), pendingTasks, batchContext.basePolicy());
         Thread ownerThread = Thread.currentThread();
         InterruptGraceController graceController =
                 new InterruptGraceController(
@@ -370,11 +369,7 @@ final class SuperstepTaskExecutor {
                 switch (nodeDefinition) {
                     case ActionNodeDefinition actionNode ->
                             executeActionNode(
-                                    batchContext,
-                                    task,
-                                    actionNode,
-                                    stateView,
-                                    basePolicy);
+                                    batchContext, task, actionNode, stateView, basePolicy);
                     case SubgraphNodeDefinition subgraphNode ->
                             SubgraphExecutor.execute(
                                     runner,
@@ -447,7 +442,7 @@ final class SuperstepTaskExecutor {
         NodeInvocation invocation =
                 new NodeInvocation(
                         batchContext.graph(), actionNode, effectivePolicy, stateView, nodeContext);
-        NodeOutcome outcome = nodeInterceptorChain.execute(invocation);
+        NodeOutcome outcome = nodeExecutionPipeline.execute(invocation);
         return toTaskOutput(
                 batchContext.checkpointNs(), batchContext.targetCheckpointId(), task, outcome);
     }

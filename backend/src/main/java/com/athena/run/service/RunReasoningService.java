@@ -6,6 +6,7 @@ import com.athena.graph.projection.RunStepMetricEntity;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.service.SessionAccessService;
 import com.athena.web.DomainException;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -41,10 +42,11 @@ public class RunReasoningService {
         List<RunStepMetricEntity> fetched = workflowQueryFacade.listReasoningRounds(runId, afterRound, limit + 1);
         boolean hasMore = fetched.size() > limit;
         List<RunStepMetricEntity> page = hasMore ? fetched.subList(0, limit) : fetched;
-        List<ReasoningRound> items = page.stream()
-                .map(row -> new ReasoningRound(row.getSuperstep(), row.getReasoningText()))
-                .toList();
-        Integer nextAfter = hasMore && !page.isEmpty() ? page.getLast().getSuperstep() : null;
+        List<ReasoningRound> items = new ArrayList<>(page.size());
+        for (int index = 0; index < page.size(); index++) {
+            items.add(new ReasoningRound(afterRound + index + 1, page.get(index).getReasoningText()));
+        }
+        Integer nextAfter = hasMore && !page.isEmpty() ? afterRound + page.size() : null;
         return new ReasoningPage(items, nextAfter);
     }
 

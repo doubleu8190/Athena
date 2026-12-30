@@ -358,6 +358,13 @@ export function useRunStream({
     epoch: null,
     runId: null,
   });
+  const reasoningSuperstepToRoundRef = useRef<{
+    runId: string | null;
+    map: Map<number, number>;
+  }>({
+    map: new Map(),
+    runId: null,
+  });
   const textFlushHandleRef = useRef<{
     id: number;
     kind: "raf" | "timeout";
@@ -488,6 +495,7 @@ export function useRunStream({
       lastConfirmedEventIdRef.current = { runId, id: null };
       handledWaitingEpochRef.current = { runId, epoch: null };
       lastAppliedDeltaSeqRef.current = 0;
+      reasoningSuperstepToRoundRef.current = { runId, map: new Map() };
       clearLiveReasoning(sessionId, runId);
     }
     activeRunIdRef.current = runId;
@@ -713,16 +721,30 @@ export function useRunStream({
         ) {
           const payloadObj = isRecord(data.payload) ? data.payload : {};
           const rawRound = payloadObj.round_no;
-          const round =
+          let round = 1;
+          if (
             typeof rawRound === "number" &&
             Number.isSafeInteger(rawRound) &&
             rawRound > 0
-              ? rawRound
-              : typeof data.superstep === "number" &&
-                  Number.isSafeInteger(data.superstep) &&
-                  data.superstep >= 0
-                ? data.superstep + 1
-                : 1;
+          ) {
+            round = rawRound;
+          } else if (
+            typeof data.superstep === "number" &&
+            Number.isSafeInteger(data.superstep) &&
+            data.superstep >= 0
+          ) {
+            if (reasoningSuperstepToRoundRef.current.runId !== runId) {
+              reasoningSuperstepToRoundRef.current = { runId, map: new Map() };
+            }
+            const roundMap = reasoningSuperstepToRoundRef.current.map;
+            const existingRound = roundMap.get(data.superstep);
+            if (existingRound !== undefined) {
+              round = existingRound;
+            } else {
+              round = roundMap.size + 1;
+              roundMap.set(data.superstep, round);
+            }
+          }
           const text =
             typeof payloadObj.text === "string"
               ? payloadObj.text

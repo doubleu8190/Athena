@@ -388,6 +388,26 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     [currentRunToolCallsQuery.data?.pages],
   );
 
+  const currentRunHasReasoning = useMemo(
+    () =>
+      Boolean(currentRunId) &&
+      messages.some(
+        (message) =>
+          message.run_id === currentRunId && Boolean(message.has_reasoning),
+      ),
+    [currentRunId, messages],
+  );
+
+  const suppressCurrentRunReasoning = Boolean(
+    run &&
+      status &&
+      currentRunId &&
+      (isActive ||
+        currentRunHasSteps ||
+        streamWorkflowNodeSteps.length > 0 ||
+        (status !== "completed" && currentRunHasReasoning)),
+  );
+
   const hasAnswerText = Boolean(transientText);
   const progressSlot = useMemo(() => {
     // 零 Run 空会话必须返回 null，确保 ChatMessageList 正常渲染「开始这段对话」空态。
@@ -398,7 +418,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       <ExecutionProgressSlot
         disclosure={reasoningDisclosure}
         hasAnswerText={hasAnswerText}
-        hasReasoning={messages.some((message) => message.has_reasoning)}
+        hasReasoning={currentRunHasReasoning}
         onPreviewFile={handlePreviewFile}
         run={run}
         sessionId={sessionId}
@@ -407,9 +427,9 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       />
     );
   }, [
+    currentRunHasReasoning,
     handlePreviewFile,
     hasAnswerText,
-    messages,
     reasoningDisclosure,
     run,
     sessionId,
@@ -622,7 +642,9 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         onSelectBranch={handleSelectBranch}
         sessionFilesById={sessionFilesById}
         sessionId={sessionId}
-        suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
+        suppressReasoningRunId={
+          suppressCurrentRunReasoning ? currentRunId : null
+        }
         topAlertSlot={topAlertSlot}
         transientText={transientText}
         transientUnfinished={transientUnfinished}

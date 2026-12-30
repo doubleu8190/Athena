@@ -19,7 +19,6 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
                         + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
-                        + "execution_deadline_at = COALESCE(execution_deadline_at, statement_timestamp() + make_interval(secs => #{executionSeconds})), "
                         + "started_at = COALESCE(started_at, statement_timestamp()), "
                         + "updated_at = statement_timestamp() "
                         + "WHERE graph_runs.id = ("
@@ -33,15 +32,13 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
         @ResultMap("mybatis-plus_GraphRunEntity")
         GraphRunEntity claimNextQueuedRun(
                         @Param("workerId") String workerId,
-                        @Param("leaseSeconds") int leaseSeconds,
-                        @Param("executionSeconds") int executionSeconds);
+                        @Param("leaseSeconds") int leaseSeconds);
 
         @Select("UPDATE graph_runs SET "
                         + "status = 'RUNNING', "
                         + "execution_epoch = execution_epoch + 1, "
                         + "worker_id = #{workerId}, "
                         + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
-                        + "execution_deadline_at = COALESCE(execution_deadline_at, statement_timestamp() + make_interval(secs => #{executionSeconds})), "
                         + "started_at = COALESCE(started_at, statement_timestamp()), "
                         + "updated_at = statement_timestamp() "
                         + "WHERE graph_runs.id = #{runId} AND graph_runs.status = 'QUEUED' "
@@ -50,8 +47,7 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
         GraphRunEntity claimRunById(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
-                        @Param("leaseSeconds") int leaseSeconds,
-                        @Param("executionSeconds") int executionSeconds);
+                        @Param("leaseSeconds") int leaseSeconds);
 
         @Select("UPDATE graph_runs SET "
                         + "lease_expires_at = statement_timestamp() + make_interval(secs => #{leaseSeconds}), "
@@ -135,20 +131,6 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
                         + "RETURNING *")
         @ResultMap("mybatis-plus_GraphRunEntity")
         List<GraphRunEntity> failExhaustedLeaseRuns();
-
-        @Select("UPDATE graph_runs SET "
-                        + "status = 'FAILED', "
-                        + "error_code = 'execution_timeout', "
-                        + "worker_id = NULL, "
-                        + "lease_expires_at = NULL, "
-                        + "finished_at = clock_timestamp(), "
-                        + "updated_at = clock_timestamp() "
-                        + "WHERE status IN ('RUNNING', 'CANCELLING') "
-                        + "AND execution_deadline_at IS NOT NULL "
-                        + "AND execution_deadline_at < clock_timestamp() "
-                        + "RETURNING *")
-        @ResultMap("mybatis-plus_GraphRunEntity")
-        List<GraphRunEntity> failDeadlineExceededRuns();
 
         @Select("UPDATE graph_runs SET "
                         + "status = 'CANCELLED', "

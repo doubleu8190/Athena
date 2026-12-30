@@ -18,9 +18,8 @@ public interface RunStepMetricMapper extends BaseMapper<RunStepMetricEntity> {
 
     @Select("SELECT * FROM run_step_metrics "
             + "WHERE run_id = #{runId} AND reasoning_text IS NOT NULL AND reasoning_text <> '' "
-            + "AND superstep > #{afterRound} "
             + "ORDER BY superstep ASC, created_at ASC, id ASC "
-            + "LIMIT #{limitPlusOne}")
+            + "LIMIT #{limitPlusOne} OFFSET #{afterRound}")
     @ResultMap("mybatis-plus_RunStepMetricEntity")
     List<RunStepMetricEntity> listReasoningRounds(
             @Param("runId") String runId,

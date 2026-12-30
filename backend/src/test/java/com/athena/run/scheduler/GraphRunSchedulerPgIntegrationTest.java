@@ -1,6 +1,7 @@
 package com.athena.run.scheduler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.properties.GraphWorkerProperties;
@@ -26,7 +27,7 @@ class GraphRunSchedulerPgIntegrationTest {
     @Test
     void claimsRunRequeuesExpiredLeaseAndFailsAfterMaxAttempts() throws Exception {
         GraphWorkerProperties props =
-                new GraphWorkerProperties(false, 2, 10, 1, 60, 100L, 1, 5, 1000L);
+                new GraphWorkerProperties(false, 2, 10, 1, 100L, 1, 5, 1000L);
         GraphPostgresTestSupport.withIsolatedSchema(
                 "graph_scheduler",
                 props,
@@ -53,7 +54,7 @@ class GraphRunSchedulerPgIntegrationTest {
                                     2);
 
                     GraphRunEntity claimed1 =
-                            ctx.graphRunMapper().claimRunById(r1.getId(), "dead_wrk", 10, 60);
+                            ctx.graphRunMapper().claimRunById(r1.getId(), "dead_wrk", 10);
                     assertEquals(1L, claimed1.getExecutionEpoch());
                     ctx.jdbc()
                             .update(
@@ -88,7 +89,7 @@ class GraphRunSchedulerPgIntegrationTest {
                                     null,
                                     Map.of(),
                                     1);
-                    ctx.graphRunMapper().claimRunById(r2.getId(), "dead_wrk_2", 10, 60);
+                    ctx.graphRunMapper().claimRunById(r2.getId(), "dead_wrk_2", 10);
                     ctx.jdbc()
                             .update(
                                     "UPDATE graph_runs SET lease_expires_at = clock_timestamp() - interval '1 second'"
@@ -105,7 +106,7 @@ class GraphRunSchedulerPgIntegrationTest {
     @Test
     void executeClaimedRunPassesDispatchOptionsSessionIdAndNodeExtensions() throws Exception {
         GraphWorkerProperties props =
-                new GraphWorkerProperties(false, 2, 10, 1, 60, 100L, 1, 5, 1000L);
+                new GraphWorkerProperties(false, 2, 10, 1, 100L, 1, 5, 1000L);
         GraphPostgresTestSupport.withIsolatedSchema(
                 "graph_sched_opts",
                 props,
@@ -205,7 +206,7 @@ class GraphRunSchedulerPgIntegrationTest {
                                     sessionId,
                                     r1.getId());
                     GraphRunEntity claimed1 =
-                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_opts", 10, 60);
+                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_opts", 10);
 
                     RunDispatchOptions explicitOpts =
                             new RunDispatchOptions(RunExecutionOptions.DEFAULT, true);
@@ -231,7 +232,7 @@ class GraphRunSchedulerPgIntegrationTest {
                                     Map.of(),
                                     2);
                     GraphRunEntity claimed2 =
-                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_default", 10, 60);
+                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_default", 10);
                     explicitScheduler.executeClaimedRun(claimed2, null);
 
                     GraphRunEntity done2 = ctx.graphRunMapper().selectById(r2.getId());
@@ -244,7 +245,7 @@ class GraphRunSchedulerPgIntegrationTest {
     @Test
     void realRuntimeFactoryResolvesDispatchOptionsAndExecutesClaimedRun() throws Exception {
         GraphWorkerProperties props =
-                new GraphWorkerProperties(false, 2, 10, 1, 60, 100L, 1, 5, 1000L);
+                new GraphWorkerProperties(false, 2, 10, 1, 100L, 1, 5, 1000L);
         GraphPostgresTestSupport.withIsolatedSchema(
                 "graph_scheduler_real_factory",
                 props,
@@ -318,7 +319,7 @@ class GraphRunSchedulerPgIntegrationTest {
                                     sessionId,
                                     r1.getId());
                     GraphRunEntity claimed1 =
-                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_real", 10, 60);
+                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_real", 10);
 
                     RunDispatchOptions explicitOpts =
                             new RunDispatchOptions(RunExecutionOptions.DEFAULT, true);
@@ -348,6 +349,52 @@ class GraphRunSchedulerPgIntegrationTest {
                     GraphRunEntity done = ctx.graphRunMapper().selectById(r1.getId());
                     assertEquals(GraphRunStatus.COMPLETED, done.getStatus());
                     assertTrue(done.getHeadCheckpointId() != null);
+                });
+    }
+
+    @Test
+    void reclaimExpiredLeasesPreservesLongRunningActiveLease() throws Exception {
+        GraphWorkerProperties props =
+                new GraphWorkerProperties(false, 2, 60, 1, 100L, 1, 5, 1000L);
+        GraphPostgresTestSupport.withIsolatedSchema(
+                "graph_sched_long_running",
+                props,
+                ctx -> {
+                    ctx.seedUser("u1");
+                    CompiledGraph graph =
+                            new StateGraphBuilder()
+                                    .channel(LastValueChannel.of("msg", String.class, ""))
+                                    .addNode("step", (s, c) -> StateUpdate.of(Map.of("msg", "ok")))
+                                    .addEdge("step", GraphConstants.END)
+                                    .entryPoint("step")
+                                    .compile("gv_sched_long_1");
+                    ctx.seedGraphVersion(graph, "u1");
+
+                    ThreadSeed seed = ctx.seedThreadAndBranch("u1", graph.graphVersionId());
+                    GraphRunEntity run =
+                            ctx.enqueueRun(
+                                    seed.threadId(),
+                                    seed.branchId(),
+                                    graph.graphVersionId(),
+                                    GraphRunTriggerType.USER_MESSAGE,
+                                    null,
+                                    Map.of(),
+                                    2);
+                    ctx.graphRunMapper().claimRunById(run.getId(), "active_wrk", 60);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE graph_runs"
+                                            + " SET started_at = clock_timestamp() - interval '2 days',"
+                                            + " created_at = clock_timestamp() - interval '2 days'"
+                                            + " WHERE id = ?",
+                                    run.getId());
+
+                    ctx.scheduler().reclaimExpiredLeases();
+
+                    GraphRunEntity after = ctx.graphRunMapper().selectById(run.getId());
+                    assertEquals(GraphRunStatus.RUNNING, after.getStatus());
+                    assertEquals("active_wrk", after.getWorkerId());
+                    assertNull(after.getErrorCode());
                 });
     }
 }

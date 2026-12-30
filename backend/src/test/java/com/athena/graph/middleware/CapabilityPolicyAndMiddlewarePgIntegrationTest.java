@@ -88,14 +88,13 @@ class CapabilityPolicyAndMiddlewarePgIntegrationTest {
                             null,
                             Map.of(),
                             3);
-                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30, 60);
+                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30);
                     ExecutionRuntimeContext rt = ExecutionRuntimeContexts.minimal(
                             claimed.getId(),
                             claimed.getThreadId(),
                             claimed.getBranchId(),
                             "wrk_1",
                             claimed.getExecutionEpoch(),
-                            null,
                             null,
                             null);
                     GraphExecutionException ex = assertThrows(

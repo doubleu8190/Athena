@@ -156,7 +156,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed1 =
-                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed1);
                     assertEquals(
                             GraphRunStatus.COMPLETED,
@@ -187,7 +187,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed2 =
-                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_1", 30);
                     assertThrows(
                             GraphRecursionLimitException.class,
                             () -> {
@@ -198,7 +198,6 @@ class PregelKernelPgIntegrationTest {
                                                 claimed2.getBranchId(),
                                                 "wrk_1",
                                                 claimed2.getExecutionEpoch(),
-                                                null,
                                                 null,
                                                 null);
                                 ExecutionRuntimeScope.callWith(
@@ -271,7 +270,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed =
-                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(r1.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed);
                     assertEquals(3, reducedCount.get());
                     assertEquals(
@@ -312,7 +311,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed2 =
-                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(r2.getId(), "wrk_1", 30);
                     assertThrows(
                             InvalidConcurrentUpdateException.class,
                             () -> {
@@ -323,7 +322,6 @@ class PregelKernelPgIntegrationTest {
                                                 claimed2.getBranchId(),
                                                 "wrk_1",
                                                 claimed2.getExecutionEpoch(),
-                                                null,
                                                 null,
                                                 null);
                                 ExecutionRuntimeScope.callWith(
@@ -431,7 +429,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed =
-                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed);
 
                     assertTrue(recoverRan.get());
@@ -526,7 +524,7 @@ class PregelKernelPgIntegrationTest {
                                     3);
 
                     GraphRunEntity attempt1 =
-                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_old", 30, 60);
+                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_old", 30);
                     ctx.scheduler().executeClaimedRun(attempt1);
                     assertEquals(1, t1Calls.get());
                     assertEquals(1, t2Calls.get());
@@ -538,7 +536,7 @@ class PregelKernelPgIntegrationTest {
                                             + " lease_expires_at = NULL WHERE id = ?",
                                     run.getId());
                     GraphRunEntity attempt2 =
-                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_new", 30, 60);
+                            ctx.graphRunMapper().claimRunById(run.getId(), "wrk_new", 30);
                     assertEquals(2L, attempt2.getExecutionEpoch());
                     ctx.scheduler().executeClaimedRun(attempt2);
 
@@ -551,7 +549,7 @@ class PregelKernelPgIntegrationTest {
 
                     ExecutionRuntimeContext staleCtx =
                             ExecutionRuntimeContexts.minimal(
-                                    run.getId(), seed.threadId(), seed.branchId(), "wrk_old", 1L, null, null, null);
+                                    run.getId(), seed.threadId(), seed.branchId(), "wrk_old", 1L, null, null);
                     assertThrows(
                             GraphLeaseLostException.class,
                             () ->
@@ -652,7 +650,7 @@ class PregelKernelPgIntegrationTest {
                                     Map.of(),
                                     3);
                     GraphRunEntity claimed1 =
-                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_1", 30, 60);
+                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed1);
 
                     GraphRunEntity afterPause = ctx.graphRunMapper().selectById(run1.getId());
@@ -683,7 +681,7 @@ class PregelKernelPgIntegrationTest {
                     assertEquals(1, resumed);
 
                     GraphRunEntity claimed2 =
-                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_2", 30, 60);
+                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_2", 30);
                     assertEquals(2L, claimed2.getExecutionEpoch());
                     ctx.scheduler().executeClaimedRun(claimed2);
 

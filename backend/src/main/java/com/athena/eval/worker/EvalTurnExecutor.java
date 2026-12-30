@@ -159,7 +159,6 @@ final class EvalTurnExecutor {
                             .claimRunById(
                                     runId,
                                     "eval-" + runId,
-                                    Math.max(30, timeoutSeconds),
                                     Math.max(30, timeoutSeconds))
                             .orElse(null);
             if (claimed != null && graphRunScheduler != null) {

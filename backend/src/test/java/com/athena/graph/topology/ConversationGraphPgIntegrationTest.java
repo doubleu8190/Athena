@@ -139,7 +139,7 @@ class ConversationGraphPgIntegrationTest {
                             Map.of("user_text", "请同时查询并执行写操作"),
                             3);
 
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run1.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run1.getId(), "w1", 30));
                     GraphRunEntity waiting = ctx.graphRunMapper().selectById(run1.getId());
                     assertEquals(GraphRunStatus.WAITING_FOR_INTERACTION, waiting.getStatus());
                     assertEquals(1, readToolCalls.get());
@@ -160,7 +160,7 @@ class ConversationGraphPgIntegrationTest {
                                                     "approved_by", "u1")),
                                     "interrupt_namespaces", Map.of(ticket.getId(), ticket.getCheckpointNs())),
                             Instant.now());
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run1.getId(), "w2", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run1.getId(), "w2", 30));
 
                     GraphRunEntity done1 = ctx.graphRunMapper().selectById(run1.getId());
                     assertEquals(GraphRunStatus.COMPLETED, done1.getStatus());
@@ -176,7 +176,7 @@ class ConversationGraphPgIntegrationTest {
                             done1.getHeadCheckpointId(),
                             Map.of("user_text", "继续第二轮"),
                             3);
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run2.getId(), "w3", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run2.getId(), "w3", 30));
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(run2.getId()).getStatus());
 
                     List<ConversationMessageViewEntity> messages =

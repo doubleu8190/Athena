@@ -6,7 +6,6 @@ import com.athena.common.store.StoreAccessContext;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.middleware.StepTelemetryCollector;
 
-import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -24,15 +23,14 @@ public final class ExecutionRuntimeContexts {
             String workerId,
             long executionEpoch,
             CancellationToken cancellationToken,
-            GraphStreamSink streamSink,
-            Instant deadlineAt) {
+            GraphStreamSink streamSink) {
         ExecutionIdentity identity =
                 new ExecutionIdentity(runId, threadId, branchId, workerId, executionEpoch, null, null);
         CancellationToken token =
                 cancellationToken != null
                         ? cancellationToken
                         : new CancellationToken(runId, workerId, executionEpoch);
-        ExecutionLifecycle lifecycle = new ExecutionLifecycle(token, deadlineAt);
+        ExecutionLifecycle lifecycle = new ExecutionLifecycle(token);
         ExecutionObservability observability =
                 new ExecutionObservability(streamSink, new StepTelemetryCollector());
         return new ExecutionRuntimeContext(
@@ -52,7 +50,6 @@ public final class ExecutionRuntimeContexts {
             long executionEpoch,
             CancellationToken cancellationToken,
             GraphStreamSink streamSink,
-            Instant deadlineAt,
             GraphStore graphStore,
             StoreAccessContext storeAccessContext,
             GraphArtifactStore artifactStore,
@@ -66,7 +63,6 @@ public final class ExecutionRuntimeContexts {
                 executionEpoch,
                 cancellationToken,
                 streamSink,
-                deadlineAt,
                 graphStore,
                 storeAccessContext,
                 artifactStore,
@@ -84,7 +80,6 @@ public final class ExecutionRuntimeContexts {
             long executionEpoch,
             CancellationToken cancellationToken,
             GraphStreamSink streamSink,
-            Instant deadlineAt,
             GraphStore graphStore,
             StoreAccessContext storeAccessContext,
             GraphArtifactStore artifactStore,
@@ -105,7 +100,7 @@ public final class ExecutionRuntimeContexts {
                 cancellationToken != null
                         ? cancellationToken
                         : new CancellationToken(runId, workerId, executionEpoch);
-        ExecutionLifecycle lifecycle = new ExecutionLifecycle(token, deadlineAt);
+        ExecutionLifecycle lifecycle = new ExecutionLifecycle(token);
         ExecutionSecurity security = new ExecutionSecurity(rootPolicy, storeAccessContext);
         ExecutionResources resources =
                 new ExecutionResources(

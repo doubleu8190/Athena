@@ -74,11 +74,10 @@ public interface WorkflowCommandFacade {
      * @param runId            运行标识。
      * @param workerId         执行器标识。
      * @param leaseSeconds     租约时长（秒）。
-     * @param executionSeconds 最大执行时长（秒）。
      * @return 抢占成功后的运行实体；未抢占到则返回空。
      */
     Optional<GraphRunEntity> claimRunById(
-            String runId, String workerId, int leaseSeconds, int executionSeconds);
+            String runId, String workerId, int leaseSeconds);
 
     /**
      * 终止指定评测试验下所有未完成的图运行。

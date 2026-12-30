@@ -58,6 +58,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class GraphRunScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(GraphRunScheduler.class);
+    // 移除全局执行截止时间后，按小时间隔输出只读告警以保留长耗时或卡死任务的排查信号
+    private static final long LONG_RUNNING_WARN_INTERVAL_SECONDS = 3600L;
 
     private final GraphRunMapper graphRunMapper;
     private final Checkpointer checkpointer;
@@ -163,7 +165,7 @@ public class GraphRunScheduler {
         try {
             GraphRunEntity claimed =
                     graphRunMapper.claimNextQueuedRun(
-                            workerId, props.leaseSeconds(), props.executionSeconds());
+                            workerId, props.leaseSeconds());
             if (claimed == null) {
                 return false;
             }
@@ -248,7 +250,7 @@ public class GraphRunScheduler {
                         run.getSessionId(),
                         run.getGraphVersionId());
         ExecutionLifecycle lifecycle =
-                new ExecutionLifecycle(lease.cancellationToken(), run.getExecutionDeadlineAt());
+                new ExecutionLifecycle(lease.cancellationToken());
         ExecutionSecurity security =
                 new ExecutionSecurity(
                         resolvedExecution.rootPolicy(), resolvedExecution.storeAccessContext());
@@ -378,24 +380,23 @@ public class GraphRunScheduler {
 
     public void reclaimExpiredLeases() {
         List<GraphRunEntity> cancelled = graphRunMapper.reclaimCancellingRuns();
-        List<GraphRunEntity> timedOut = graphRunMapper.failDeadlineExceededRuns();
         int requeued = graphRunMapper.requeueLeaseExpiredRuns();
         List<GraphRunEntity> exhausted = graphRunMapper.failExhaustedLeaseRuns();
         if (requeued > 0
                 || (cancelled != null && !cancelled.isEmpty())
-                || (timedOut != null && !timedOut.isEmpty())
                 || (exhausted != null && !exhausted.isEmpty())) {
             log.info(
-                    "graph_run_reclaim_summary requeued={} cancelled={} timed_out={} exhausted={}",
+                    "graph_run_reclaim_summary requeued={} cancelled={} exhausted={}",
                     requeued,
                     cancelled == null ? 0 : cancelled.size(),
-                    timedOut == null ? 0 : timedOut.size(),
                     exhausted == null ? 0 : exhausted.size());
         }
     }
 
     private void runHeartbeatLoop(RunLease lease, AtomicBoolean active) {
         long intervalMs = Math.max(1000L, props.heartbeatSeconds() * 1000L);
+        long startedNanos = System.nanoTime();
+        long nextWarnSeconds = LONG_RUNNING_WARN_INTERVAL_SECONDS;
         while (active.get()) {
             try {
                 Thread.sleep(intervalMs);
@@ -413,6 +414,20 @@ public class GraphRunScheduler {
                 } else if (status == null && active.get()) {
                     lease.cancellationToken().trigger(ExecutionStopReason.LEASE_LOST);
                     return;
+                }
+                long elapsedSeconds =
+                        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedNanos);
+                if (elapsedSeconds >= nextWarnSeconds) {
+                    log.warn(
+                            "graph_run_long_running run_id={} worker_id={} execution_epoch={} status={} elapsed_seconds={}",
+                            lease.runId(),
+                            lease.workerId(),
+                            lease.executionEpoch(),
+                            status,
+                            elapsedSeconds);
+                    nextWarnSeconds =
+                            ((elapsedSeconds / LONG_RUNNING_WARN_INTERVAL_SECONDS) + 1)
+                                    * LONG_RUNNING_WARN_INTERVAL_SECONDS;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

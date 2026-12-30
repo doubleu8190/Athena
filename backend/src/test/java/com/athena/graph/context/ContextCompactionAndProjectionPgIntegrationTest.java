@@ -86,7 +86,7 @@ class ContextCompactionAndProjectionPgIntegrationTest {
                             null,
                             Map.of(),
                             3);
-                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30, 60);
+                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed);
 
                     GraphRunEntity done = ctx.graphRunMapper().selectById(run.getId());

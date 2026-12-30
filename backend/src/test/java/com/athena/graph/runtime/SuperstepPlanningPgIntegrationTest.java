@@ -205,7 +205,7 @@ class SuperstepPlanningPgIntegrationTest {
                             GraphRunStatus.QUEUED.name(),
                             run1.getId());
                     GraphRunEntity claimedResume =
-                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_plan_test", 60, 300);
+                            ctx.graphRunMapper().claimRunById(run1.getId(), "wrk_plan_test", 60);
                     RunExecutionResult resumed = executeWithContext(
                             ctx,
                             claimedResume,
@@ -399,7 +399,7 @@ class SuperstepPlanningPgIntegrationTest {
                 startCheckpointId,
                 payload,
                 3);
-        return ctx.graphRunMapper().claimRunById(run.getId(), "wrk_plan_test", 60, 300);
+        return ctx.graphRunMapper().claimRunById(run.getId(), "wrk_plan_test", 60);
     }
 
     private RunExecutionResult executeWithContext(
@@ -414,8 +414,7 @@ class SuperstepPlanningPgIntegrationTest {
                 "wrk_plan_test",
                 claimed.getExecutionEpoch(),
                 new CancellationToken(claimed.getId(), "wrk_plan_test", claimed.getExecutionEpoch()),
-                GraphStreamSink.NOOP,
-                claimed.getExecutionDeadlineAt());
+                GraphStreamSink.NOOP);
         RunExecutionResult result = ExecutionRuntimeScope.callWith(
                 rtCtx, () -> ctx.runner().execute(graph, trigger, ctx.checkpointer()));
         ctx.jdbc().update(

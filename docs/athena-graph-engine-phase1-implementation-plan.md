@@ -105,7 +105,7 @@ flowchart LR
 
 | 序号 | 变更对象 | 补全内容 | 动因 |
 | :--- | :--- | :--- | :--- |
-| 1 | `graph_runs` | 独立命名为 `graph_runs`；增加 `trigger_payload`、`max_attempts`、`execution_deadline_at`、`cancel_requested_at`、`queued_at` 与 `fillfactor=80`；增加 `(branch_id, thread_id)` 复合外键与 `uq_graph_runs_active_branch` | 隔离旧 `runs` 表；支撑崩溃重试上限、超时回收、分支级并发控制与降低热点更新页裂 |
+| 1 | `graph_runs` | 独立命名为 `graph_runs`；增加 `trigger_payload`、`max_attempts`、`cancel_requested_at`、`queued_at` 与 `fillfactor=80`；增加 `(branch_id, thread_id)` 复合外键与 `uq_graph_runs_active_branch` | 隔离旧 `runs` 表；支撑崩溃重试上限、租约回收、分支级并发控制与降低热点更新页裂 |
 | 2 | `threads` | `session_id` 改为可空并配 `WHERE session_id IS NOT NULL` 部分唯一索引 | 同时支持对话会话 1:1 绑定与独立图任务执行 |
 | 3 | `checkpoints` | 增加 `status`（`COMMITTED`/`INTERRUPTED`）、`versions_seen`、`next_frontier` | 完整保存节点已见水位与跨超步 `sends`/`gotos`/`EphemeralChannel` 瞬态前沿，支撑确定性崩溃续跑与时间旅行 |
 | 4 | `checkpoint_blobs` | 增加全局序列 `seq_checkpoint_blob_version`、`payload_sha256`、`byte_size` | 避免多分支并发写同一 Channel 触发主键冲突，同时保留未变更 Channel 复用旧版本的去重能力 |
@@ -187,11 +187,11 @@ flowchart LR
 
 | Mapper | 方法 | 核心 SQL 语义 |
 | :--- | :--- | :--- |
-| `GraphRunMapper` | `claimNextQueuedRun(workerId, leaseSeconds, executionSeconds)` | `clock_timestamp()` + `FOR UPDATE SKIP LOCKED` 抢占 `QUEUED` 行，`execution_epoch = execution_epoch + 1`，设置 `worker_id`、`lease_expires_at`、`execution_deadline_at` |
+| `GraphRunMapper` | `claimNextQueuedRun(workerId, leaseSeconds)` | `clock_timestamp()` + `FOR UPDATE SKIP LOCKED` 抢占 `QUEUED` 行，`execution_epoch = execution_epoch + 1`，设置 `worker_id`、`lease_expires_at` |
 | `GraphRunMapper` | `renewLeaseAndGetStatus(runId, workerId, epoch, leaseSeconds)` | Fencing 条件 `WHERE id = ? AND worker_id = ? AND execution_epoch = ? AND status IN ('RUNNING', 'CANCELLING')`，续期并返回当前 `status`；未命中返回 `null` |
 | `GraphRunMapper` | `lockActiveLeaseOwner(runId, workerId, epoch)` | `SELECT id FROM graph_runs WHERE id = ? AND worker_id = ? AND execution_epoch = ? AND status IN ('RUNNING', 'CANCELLING') FOR UPDATE` |
 | `GraphRunMapper` | `requeueLeaseExpiredRuns(now)` | 对 `status = 'RUNNING' AND lease_expires_at < clock_timestamp() AND execution_epoch < max_attempts` 置回 `QUEUED`、清空 `worker_id` 与 `lease_expires_at`（保留 `execution_epoch`） |
-| `GraphRunMapper` | `failDeadlineExceededRuns(now)` / `failExhaustedLeaseRuns(now)` | 对超截止时间或 `execution_epoch >= max_attempts` 的失联 Run 置 `FAILED` 并写入对应 `error_code` |
+| `GraphRunMapper` | `failExhaustedLeaseRuns(now)` | 对 `execution_epoch >= max_attempts` 的失联 Run 置 `FAILED` 并写入 `lease_attempts_exhausted` |
 | `GraphRunMapper` | `markCompletedFenced(...)` / `markWaitingFenced(...)` / `markCancelledFenced(...)` / `markFailedFenced(...)` | 携带 `worker_id` 与 `execution_epoch` Fencing 校验更新终态或挂起态 |
 | `CheckpointBlobMapper` | `nextBlobVersion()` | `SELECT nextval('seq_checkpoint_blob_version')` |
 | `CheckpointBlobMapper` | `selectBlobsByKeys(threadId, ns, pairs)` | 批量点查指定 `(channel_name, version)` 集合对应的 Blob 行 |
@@ -231,7 +231,7 @@ flowchart LR
 
 ### 6.2 `ScopedValue` 作用域下沉
 
-- `ExecutionRuntimeContext(String runId, String threadId, String branchId, String workerId, long executionEpoch, CancellationToken cancellationToken, Instant deadlineAt)`。
+- `ExecutionRuntimeContext(ExecutionIdentity identity, ExecutionLifecycle lifecycle, ExecutionSecurity security, ExecutionResources resources, ExecutionObservability observability, Map<Class<?>, Object> nodeExtensions)`（其中 `ExecutionLifecycle` 仅持有 `CancellationToken`，不含全局截止时间）。
 - `ExecutionRuntimeScope` 持有 `private static final ScopedValue<ExecutionRuntimeContext> CURRENT = ScopedValue.newInstance();`，暴露 `runWith(ctx, callable)` 与 `current()`。
 - `CancellationToken` 内部基于 `AtomicReference<ExecutionStopReason>` 复用 [ExecutionStopReason.java](file:///Users/udouble/Documents/code/Athena_Java/backend/src/main/java/com/athena/common/execution/ExecutionStopReason.java)（`NONE`、`USER_CANCELLED`、`LEASE_LOST`、`SHUTDOWN`）与线程中断回调集合，支持租约丢失、用户取消与停机排空向所有派生子线程协同传播。
 
@@ -268,12 +268,13 @@ flowchart LR
 
 ## 7. Stage 1.5 — `com.athena.graph.scheduler` 分布式调度与租约恢复
 
-- **`GraphWorkerProperties`**：绑定前缀 `athena.workers.graph`，包含 `enabled`（阶段 1 默认 `false`，避免影响未切换的线上链路）、`workerConcurrency`（默认 `4`）、`leaseSeconds`（默认 `30`）、`heartbeatSeconds`（默认 `5`）、`executionSeconds`（默认 `300`）、`queuePollMillis`（默认 `500`）、`reclaimSeconds`（默认 `5`）、`shutdownDrainSeconds`（默认 `30`）、`interruptGraceSeconds`（默认 `10`）。
+- **`GraphWorkerProperties`**：绑定前缀 `athena.workers.graph`，包含 `enabled`（阶段 1 默认 `false`，避免影响未切换的线上链路）、`workerConcurrency`（默认 `4`）、`leaseSeconds`（默认 `30`）、`heartbeatSeconds`（默认 `5`）、`queuePollMillis`（默认 `500`）、`reclaimSeconds`（默认 `5`）、`shutdownDrainSeconds`（默认 `30`）、`interruptGraceSeconds`（默认 `10`）。已移除 `athena.workers.graph.execution-seconds`（`ATHENA_GRAPH_EXECUTION_SECONDS`）配置项，部署清单同步清理。
 - **`GraphRegistry`**：按 `graphVersionId` 注册与查询不可变 `CompiledGraph` 实例。
 - **`GraphRunScheduler`**：
   - 使用并发 `Semaphore` 控制执行上限，每个被抢占的 `graph_runs` 任务在独立虚拟线程中绑定 `ExecutionRuntimeScope` 并启动配套心跳虚拟线程。
   - 心跳线程定期调用 `renewLeaseAndGetStatus`；命中 `CANCELLING` 时触发 `USER_CANCELLED`，返回 `null` 时触发 `LEASE_LOST` 并中断执行线程。
-  - 定时回收任务执行 `requeueLeaseExpiredRuns`（未超 `max_attempts` 时重入 `QUEUED` 等待其他 Worker 从最近一次 Checkpoint 与 `checkpoint_writes` 续跑）、`failExhaustedLeaseRuns` 与 `failDeadlineExceededRuns`。
+  - 定时回收任务执行 `requeueLeaseExpiredRuns`（未超 `max_attempts` 时重入 `QUEUED` 等待其他 Worker 从最近一次 Checkpoint 与 `checkpoint_writes` 续跑）与 `failExhaustedLeaseRuns`。
+  - 不设置全局 `execution_deadline_at` 硬超时，长任务与 `WAITING_FOR_INTERACTION` 挂起不受总墙钟时间限制，由单超步 `nodeTimeout`、`recursionLimit` 与人工取消协同兜底；心跳循环对超过 1 小时的在途任务按小时间隔输出只读 `graph_run_long_running` 告警日志用于排查。
   - 优雅停机按 `shutdownDrainSeconds` 排空在途任务，超时后广播 `SHUTDOWN` 并释放资源。
 
 ---

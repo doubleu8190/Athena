@@ -373,8 +373,7 @@ class EvalForkReplayAndAbIntegrationTest {
                                     claimed.getExecutionEpoch(),
                                     new CancellationToken(
                                             claimed.getId(), claimed.getWorkerId(), claimed.getExecutionEpoch()),
-                                    GraphStreamSink.NOOP,
-                                    Instant.now().plusSeconds(60));
+                                    GraphStreamSink.NOOP);
                             RunExecutionResult res;
                             try {
                                 res = ExecutionRuntimeScope.callWith(

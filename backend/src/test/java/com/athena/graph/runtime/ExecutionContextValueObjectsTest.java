@@ -17,7 +17,6 @@ import com.athena.graph.middleware.StepTelemetryCollector;
 
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -65,10 +64,8 @@ class ExecutionContextValueObjectsTest {
         assertEquals("ses-1", identity.sessionId());
         assertEquals("gv-1", identity.rootGraphVersionId());
 
-        assertThrows(NullPointerException.class, () -> new ExecutionLifecycle(null, null));
-        Instant deadline = Instant.parse("2026-12-29T10:00:00Z");
-        ExecutionLifecycle lifecycle = ExecutionLifecycle.forIdentity(identity, deadline);
-        assertEquals(deadline, lifecycle.deadlineAt());
+        assertThrows(NullPointerException.class, () -> new ExecutionLifecycle(null));
+        ExecutionLifecycle lifecycle = ExecutionLifecycle.forIdentity(identity);
         assertTrue(!lifecycle.cancellationToken().isCancelled());
         assertEquals(ExecutionStopReason.NONE, lifecycle.cancellationToken().stopReason());
 
@@ -161,7 +158,7 @@ class ExecutionContextValueObjectsTest {
         ExecutionRuntimeContext runtime =
                 new ExecutionRuntimeContext(
                         identity,
-                        ExecutionLifecycle.forIdentity(identity, null),
+                        ExecutionLifecycle.forIdentity(identity),
                         new ExecutionSecurity(CapabilityPolicy.defaults(), storeAccess),
                         ExecutionResources.empty(identity),
                         new ExecutionObservability(GraphStreamSink.NOOP, collector),

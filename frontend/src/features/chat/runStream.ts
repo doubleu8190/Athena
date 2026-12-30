@@ -39,6 +39,12 @@ const BUILTIN_CONVERSATION_NODE_IDS = new Set([
   "tools",
   "context_compact",
   "subagent",
+  "ingest_input",
+  "compact_context",
+  "llm_node",
+  "tool_exec",
+  "human_input",
+  "dispatch_subagent",
 ]);
 
 function workflowNodeStatusForEvent(

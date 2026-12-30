@@ -127,7 +127,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 "athena_e2e_graph",
                 (jdbc, tx, sqlSession) -> {
                     seedUserAndSession(jdbc, "u_e2e", "s_e2e");
-                    Env env = buildEnv(tx, sqlSession);
+                    Env env = buildEnv(jdbc, tx, sqlSession);
 
                     verifySubmitAndIdempotency(env);
                     verifyRunCompletesAndRecalls(env);
@@ -175,7 +175,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
 
     private void verifyRunCompletesAndRecalls(Env env) {
         env.llmStep.set(0);
-        GraphRunEntity claimed = env.graphRunMapper.claimNextQueuedRun("w_e2e", 30, 60);
+        GraphRunEntity claimed = env.graphRunMapper.claimNextQueuedRun("w_e2e", 30);
         assertNotNull(claimed);
         env.scheduler.executeClaimedRun(claimed);
 
@@ -207,7 +207,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         RunResponse retried2 = env.runService.retryRun("s_e2e", "u_e2e", queued.id(), retryReq);
         assertEquals(retried1.id(), retried2.id());
 
-        GraphRunEntity claimedRetry = env.graphRunMapper.claimRunById(retried1.id(), "w_e2e", 30, 60);
+        GraphRunEntity claimedRetry = env.graphRunMapper.claimRunById(retried1.id(), "w_e2e", 30);
         env.scheduler.executeClaimedRun(claimedRetry);
         assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(retried1.id()).getStatus());
     }
@@ -231,11 +231,20 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                 "u_e2e",
                 new RunSubmitRequest("req_ask", "先询问再回答", null, null, null, "mp_stub", null));
 
-        GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
+        GraphRunEntity attempt1 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30);
         env.scheduler.executeClaimedRun(attempt1);
         RunResponse waiting = env.runService.getRun("s_e2e", "u_e2e", submitted.id());
         assertEquals(RunStatus.WAITING_FOR_USER_ACTION, waiting.status());
         assertEquals(1, waiting.pendingInteractions().size());
+
+        env.jdbc.update(
+                "UPDATE graph_runs SET created_at = created_at - interval '2 days',"
+                        + " started_at = started_at - interval '2 days',"
+                        + " updated_at = updated_at - interval '2 days' WHERE id = ?",
+                submitted.id());
+        env.scheduler.reclaimExpiredLeases();
+        RunResponse stillWaiting = env.runService.getRun("s_e2e", "u_e2e", submitted.id());
+        assertEquals(RunStatus.WAITING_FOR_USER_ACTION, stillWaiting.status());
 
         String ticketId = waiting.pendingInteractions().getFirst().id();
         env.runService.submitInteractions(
@@ -247,7 +256,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
                         List.of(),
                         List.of(new UserInputAnswerItem(ticketId, "选方案B"))));
 
-        GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30, 60);
+        GraphRunEntity attempt2 = env.graphRunMapper.claimRunById(submitted.id(), "w_e2e", 30);
         env.scheduler.executeClaimedRun(attempt2);
         assertEquals(GraphRunStatus.COMPLETED, env.graphRunMapper.selectById(submitted.id()).getStatus());
     }
@@ -312,7 +321,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         assertTrue(defaultRuns.items().stream().allMatch(r -> originalActiveBranchId.equals(r.branchId())));
 
         // 执行备选分支 Run 并验证按 branch_id 查询消息隔离
-        GraphRunEntity claimedAlt = env.graphRunMapper.claimRunById(runOnAlt.id(), "w_e2e", 30, 60);
+        GraphRunEntity claimedAlt = env.graphRunMapper.claimRunById(runOnAlt.id(), "w_e2e", 30);
         env.scheduler.executeClaimedRun(claimedAlt);
         var altMessages = env.messageService.listConversation(
                 new ConversationListQuery("s_e2e", "u_e2e", altBranch.getId(), null, 20));
@@ -360,7 +369,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         env.runService.cancelRun("s_e2e", "u_e2e", runOnMain.id());
     }
 
-    private static Env buildEnv(TransactionTemplate tx, SqlSessionTemplate sqlSession) {
+    private static Env buildEnv(JdbcTemplate jdbc, TransactionTemplate tx, SqlSessionTemplate sqlSession) {
         SessionMapper sessionMapper = sqlSession.getMapper(SessionMapper.class);
         ThreadMapper threadMapper = sqlSession.getMapper(ThreadMapper.class);
         ThreadBranchMapper threadBranchMapper = sqlSession.getMapper(ThreadBranchMapper.class);
@@ -511,6 +520,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         env.messageViewMapper = messageViewMapper;
         env.stepMetricMapper = stepMetricMapper;
         env.scheduler = scheduler;
+        env.jdbc = jdbc;
         env.llmStep = llmStep;
         return env;
     }
@@ -526,6 +536,7 @@ class AthenaEndToEndGraphRunPgIntegrationTest {
         ConversationMessageViewMapper messageViewMapper;
         RunStepMetricMapper stepMetricMapper;
         GraphRunScheduler scheduler;
+        JdbcTemplate jdbc;
         AtomicInteger llmStep;
         String mode = "direct";
     }

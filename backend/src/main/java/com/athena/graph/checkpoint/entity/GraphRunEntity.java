@@ -37,7 +37,6 @@ public class GraphRunEntity {
     private Long executionEpoch;
     private Integer maxAttempts;
     private Instant leaseExpiresAt;
-    private Instant executionDeadlineAt;
     private Instant cancelRequestedAt;
     @TableField(typeHandler = JsonbTypeHandler.class)
     private GraphRunUsage usage;
@@ -206,14 +205,6 @@ public class GraphRunEntity {
 
     public void setLeaseExpiresAt(Instant leaseExpiresAt) {
         this.leaseExpiresAt = leaseExpiresAt;
-    }
-
-    public Instant getExecutionDeadlineAt() {
-        return executionDeadlineAt;
-    }
-
-    public void setExecutionDeadlineAt(Instant executionDeadlineAt) {
-        this.executionDeadlineAt = executionDeadlineAt;
     }
 
     public Instant getCancelRequestedAt() {

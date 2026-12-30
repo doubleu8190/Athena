@@ -122,7 +122,6 @@ athena:
       worker-concurrency: ${ATHENA_GRAPH_WORKER_CONCURRENCY:4}
       lease-seconds: ${ATHENA_GRAPH_LEASE_SECONDS:30}
       heartbeat-seconds: ${ATHENA_GRAPH_HEARTBEAT_SECONDS:5}
-      execution-seconds: ${ATHENA_GRAPH_EXECUTION_SECONDS:300}
       queue-poll-millis: ${ATHENA_GRAPH_QUEUE_POLL_MILLIS:500}
       reclaim-seconds: ${ATHENA_GRAPH_RECLAIM_SECONDS:5}
       shutdown-drain-seconds: ${ATHENA_GRAPH_SHUTDOWN_DRAIN_SECONDS:30}

@@ -76,7 +76,6 @@ import com.athena.memory.store.QdrantGraphStoreVectorIndex;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -130,7 +129,7 @@ class StageCDAlignmentPgIntegrationTest {
                                     null,
                                     Map.of(),
                                     3);
-                    pg.graphRunMapper().claimNextQueuedRun("worker-1", 60, 300);
+                    pg.graphRunMapper().claimNextQueuedRun("worker-1", 60);
 
                     ExecutionRuntimeContext ctx =
                             ExecutionRuntimeContexts.minimal(
@@ -140,8 +139,7 @@ class StageCDAlignmentPgIntegrationTest {
                                     "worker-1",
                                     1L,
                                     new CancellationToken(run.getId(), "worker-1", 1L),
-                                    GraphStreamSink.NOOP,
-                                    Instant.now().plusSeconds(60));
+                                    GraphStreamSink.NOOP);
                     assertNotNull(ctx.resources().idempotencyScope());
                     assertNotEquals(
                             ctx.resources().idempotencyScope().deriveKey("op1"),
@@ -558,7 +556,6 @@ class StageCDAlignmentPgIntegrationTest {
                                     1L,
                                     new CancellationToken(run.getId(), "worker-1", 1L),
                                     GraphStreamSink.NOOP,
-                                    Instant.now().plusSeconds(60),
                                     null,
                                     null,
                                     null,

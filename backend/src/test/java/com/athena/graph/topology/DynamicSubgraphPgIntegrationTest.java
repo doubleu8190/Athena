@@ -148,7 +148,7 @@ class DynamicSubgraphPgIntegrationTest {
                             Map.of("user_text", "启动两个子智能体"),
                             3);
 
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run.getId(), "w1", 30));
                     assertEquals(
                             GraphRunStatus.WAITING_FOR_INTERACTION,
                             ctx.graphRunMapper().selectById(run.getId()).getStatus());
@@ -166,7 +166,7 @@ class DynamicSubgraphPgIntegrationTest {
                                     "resume_payloads", Map.of(ticket.getId(), Map.of("answer", "已确认")),
                                     "interrupt_namespaces", Map.of(ticket.getId(), ticket.getCheckpointNs())),
                             Instant.now());
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run.getId(), "w2", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(run.getId(), "w2", 30));
 
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(run.getId()).getStatus());
                     assertEquals(1, childACalls.get());

@@ -100,7 +100,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                             null,
                             Map.of(),
                             3);
-                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30, 60);
+                    GraphRunEntity claimed = ctx.graphRunMapper().claimRunById(run.getId(), "wrk_1", 30);
                     ctx.scheduler().executeClaimedRun(claimed);
 
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(run.getId()).getStatus());
@@ -123,7 +123,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                             null,
                             Map.of(),
                             3);
-                    GraphRunEntity claimedRollback = ctx.graphRunMapper().claimRunById(rollbackRun.getId(), "wrk_rb", 30, 60);
+                    GraphRunEntity claimedRollback = ctx.graphRunMapper().claimRunById(rollbackRun.getId(), "wrk_rb", 30);
                     CqrsProjectionHook failingHook = new CqrsProjectionHook() {
                         @Override
                         public void projectSuperstep(
@@ -153,7 +153,6 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                             rollbackSeed.branchId(),
                             "wrk_rb",
                             claimedRollback.getExecutionEpoch(),
-                            null,
                             null,
                             null);
                     assertThrows(
@@ -218,7 +217,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                     GraphRunEntity rMr = ctx.enqueueRun(
                             sMr.threadId(), sMr.branchId(), mapReduce.graphVersionId(),
                             GraphRunTriggerType.USER_MESSAGE, null, Map.of(), 3);
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rMr.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rMr.getId(), "w1", 30));
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(rMr.getId()).getStatus());
 
                     CompiledGraph swarm = BuiltInTopologies.swarmHandoff(
@@ -234,7 +233,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                     GraphRunEntity rSw = ctx.enqueueRun(
                             sSw.threadId(), sSw.branchId(), swarm.graphVersionId(),
                             GraphRunTriggerType.USER_MESSAGE, null, Map.of(), 3);
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rSw.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rSw.getId(), "w1", 30));
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(rSw.getId()).getStatus());
 
                     CompiledGraph planExec = BuiltInTopologies.planAndExecute(
@@ -250,7 +249,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                     GraphRunEntity rPl = ctx.enqueueRun(
                             sPl.threadId(), sPl.branchId(), planExec.graphVersionId(),
                             GraphRunTriggerType.USER_MESSAGE, null, Map.of(), 3);
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rPl.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rPl.getId(), "w1", 30));
                     assertEquals(
                             GraphRunStatus.WAITING_FOR_INTERACTION,
                             ctx.graphRunMapper().selectById(rPl.getId()).getStatus());
@@ -262,7 +261,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                                     "resume_payloads", Map.of(tkt.getId(), List.of(Map.of("step", "revised"))),
                                     "interrupt_namespaces", Map.of(tkt.getId(), tkt.getCheckpointNs())),
                             Instant.now());
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rPl.getId(), "w2", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rPl.getId(), "w2", 30));
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(rPl.getId()).getStatus());
 
                     CompiledGraph actorCritic = BuiltInTopologies.actorCritic(
@@ -282,7 +281,7 @@ class CqrsProjectionAndTopologiesPgIntegrationTest {
                     GraphRunEntity rAc = ctx.enqueueRun(
                             sAc.threadId(), sAc.branchId(), actorCritic.graphVersionId(),
                             GraphRunTriggerType.USER_MESSAGE, null, Map.of(), 3);
-                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rAc.getId(), "w1", 30, 60));
+                    ctx.scheduler().executeClaimedRun(ctx.graphRunMapper().claimRunById(rAc.getId(), "w1", 30));
                     assertEquals(GraphRunStatus.COMPLETED, ctx.graphRunMapper().selectById(rAc.getId()).getStatus());
                 });
     }

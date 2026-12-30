@@ -55,10 +55,12 @@ export function buildInterleavedRounds(
 }
 
 function ReasoningRoundBlock({
+  displayRoundNo,
   hasToolCalls,
   isLiveActiveRound,
   round,
 }: {
+  displayRoundNo: number;
   hasToolCalls: boolean;
   isLiveActiveRound: boolean;
   round: ReasoningRound;
@@ -71,7 +73,7 @@ function ReasoningRoundBlock({
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-text-secondary">
-          {hasToolCalls ? `第 ${round.round_no} 轮思考` : `第 ${round.round_no} 轮`}
+          {hasToolCalls ? `第 ${displayRoundNo} 轮思考` : `第 ${displayRoundNo} 轮`}
         </p>
         {canClamp ? (
           <button
@@ -166,7 +168,7 @@ export function InterleavedRunTimelineCore({
         />
       ) : null}
 
-      {interleavedRounds.map((item) => {
+      {interleavedRounds.map((item, index) => {
         const visibleToolCalls = toolCallFilter
           ? item.toolCalls.filter(toolCallFilter)
           : item.toolCalls;
@@ -178,6 +180,7 @@ export function InterleavedRunTimelineCore({
           <div className="space-y-2" key={item.roundNo}>
             {item.reasoning ? (
               <ReasoningRoundBlock
+                displayRoundNo={index + 1}
                 hasToolCalls={hasToolCalls || Boolean(roundExtension)}
                 isLiveActiveRound={Boolean(isActive && item.roundNo === lastRoundNo)}
                 round={item.reasoning}

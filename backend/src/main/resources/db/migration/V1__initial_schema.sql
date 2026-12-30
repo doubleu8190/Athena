@@ -475,7 +475,6 @@ CREATE TABLE graph_runs (
     execution_epoch bigint DEFAULT 0 NOT NULL,
     max_attempts integer DEFAULT 3 NOT NULL,
     lease_expires_at timestamp with time zone,
-    execution_deadline_at timestamp with time zone,
     cancel_requested_at timestamp with time zone,
     usage jsonb DEFAULT '{}'::jsonb NOT NULL,
     error_code character varying(128),
@@ -2347,13 +2346,6 @@ CREATE INDEX ix_eval_version_cases_ver_case ON eval_version_cases USING btree (d
 --
 
 CREATE INDEX ix_eval_version_cases_ver_sort ON eval_version_cases USING btree (dataset_version_id, sort_order, id);
-
-
---
--- Name: ix_graph_runs_deadline; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_graph_runs_deadline ON graph_runs USING btree (execution_deadline_at) WHERE ((status)::text = ANY ((ARRAY['RUNNING'::character varying, 'CANCELLING'::character varying])::text[]));
 
 
 --

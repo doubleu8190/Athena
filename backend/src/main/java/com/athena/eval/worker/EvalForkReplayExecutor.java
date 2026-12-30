@@ -330,7 +330,6 @@ public class EvalForkReplayExecutor {
                             .claimRunById(
                                     runId,
                                     "eval-fork-" + runId,
-                                    Math.max(30, timeoutSeconds),
                                     Math.max(30, timeoutSeconds))
                             .orElse(null);
             if (claimed != null && graphRunScheduler != null) {

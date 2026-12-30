@@ -11,7 +11,7 @@ import java.util.Objects;
  * 绑定在 {@link ExecutionRuntimeScope} 中的单次图运行只读上下文，按职责聚合身份、生命周期、安全边界、外部资源、观测能力与节点扩展表。
  *
  * @param identity 执行身份与租约围栏信息
- * @param lifecycle 取消令牌与截止时间；为 {@code null} 时按身份创建默认生命周期
+ * @param lifecycle 取消令牌；为 {@code null} 时按身份创建默认生命周期
  * @param security 根级能力策略与存储访问上下文；为 {@code null} 时使用默认安全边界
  * @param resources 存储端口与幂等作用域；为 {@code null} 时使用空资源集
  * @param observability 事件流输出汇与遥测收集器；为 {@code null} 时新建空观测对象
@@ -28,7 +28,7 @@ public record ExecutionRuntimeContext(
     /** 校验身份非空并规范化可空子上下文与扩展映射为不可变视图。 */
     public ExecutionRuntimeContext {
         Objects.requireNonNull(identity, "identity");
-        lifecycle = lifecycle == null ? ExecutionLifecycle.forIdentity(identity, null) : lifecycle;
+        lifecycle = lifecycle == null ? ExecutionLifecycle.forIdentity(identity) : lifecycle;
         security = security == null ? ExecutionSecurity.DEFAULT : security;
         resources = resources == null ? ExecutionResources.empty(identity) : resources;
         observability = observability == null ? ExecutionObservability.noop() : observability;

@@ -89,6 +89,7 @@ class GraphEngineMigrationPgTest {
             seedBaseFixtures(jdbc, tx);
             verifyGraphVersionConstraints(jdbc);
             verifyThreadAndBranchConstraints(jdbc, tx);
+            verifyGraphRunDeadlineRemoved(jdbc, schema);
             verifyGraphRunConcurrencyIndexes(jdbc);
             verifyCheckpointWritesBeforeCheckpointAndCheckpointTree(jdbc, tx);
             verifyArtifactsAndInterruptTickets(jdbc);
@@ -259,6 +260,25 @@ class GraphEngineMigrationPgTest {
                                     + " graph_version_id, trigger_type, status) VALUES"
                                     + " ('gr_main_2', 'th_1', 'br_main', 'gv_1', 'USER_MESSAGE',"
                                     + " 'QUEUED')"));
+    }
+
+    private void verifyGraphRunDeadlineRemoved(JdbcTemplate jdbc, String schema) {
+        List<String> columns =
+                jdbc.queryForList(
+                        "SELECT column_name FROM information_schema.columns"
+                            + " WHERE table_schema = ? AND table_name = 'graph_runs'"
+                            + " AND column_name = 'execution_deadline_at'",
+                        String.class,
+                        schema);
+        assertEquals(List.of(), columns);
+
+        List<String> indexes =
+                jdbc.queryForList(
+                        "SELECT indexname FROM pg_indexes WHERE schemaname = ?"
+                            + " AND tablename = 'graph_runs' AND indexname = 'ix_graph_runs_deadline'",
+                        String.class,
+                        schema);
+        assertEquals(List.of(), indexes);
     }
 
     private void verifyCheckpointWritesBeforeCheckpointAndCheckpointTree(

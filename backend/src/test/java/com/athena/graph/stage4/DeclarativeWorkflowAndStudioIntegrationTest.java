@@ -211,7 +211,7 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                     String branchId = String.valueOf(testRun.get("branch_id"));
                     String runId = String.valueOf(testRun.get("run_id"));
 
-                    var claimed = db.graphRunMapper().claimRunById(runId, "test-wrk", 60, 120);
+                    var claimed = db.graphRunMapper().claimRunById(runId, "test-wrk", 60);
                     assertNotNull(claimed);
 
                     CompiledGraph compiled = graphVersionResolver.resolve(versionId).orElseThrow();
@@ -233,7 +233,6 @@ class DeclarativeWorkflowAndStudioIntegrationTest {
                                     new CancellationToken(
                                             runId, "test-wrk", claimed.getExecutionEpoch()),
                                     recordingSink,
-                                    null,
                                     db.graphStore(),
                                     null,
                                     db.artifactStore(),

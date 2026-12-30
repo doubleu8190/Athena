@@ -117,7 +117,7 @@ class P0AlignmentPgIntegrationTest {
 
                     GraphRunScheduler scheduler = ctx.scheduler();
                     GraphRunEntity claimed = ctx.graphRunMapper().claimNextQueuedRun(
-                            scheduler.workerId(), 60, 300);
+                            scheduler.workerId(), 60);
                     assertNotNull(claimed);
 
                     Thread workerThread = Thread.ofVirtual().start(() -> scheduler.executeClaimedRun(claimed));
@@ -355,7 +355,7 @@ class P0AlignmentPgIntegrationTest {
                     assertEquals(List.of("msg_fork_3", "msg_root_2", "msg_root_1"),
                             desc.stream().map(ConversationMessageViewEntity::getId).toList());
 
-                    GraphRunEntity claimedRoot = ctx.graphRunMapper().claimNextQueuedRun("wrk_1", 60, 300);
+                    GraphRunEntity claimedRoot = ctx.graphRunMapper().claimNextQueuedRun("wrk_1", 60);
                     ExecutionRuntimeContext rtCtx = ExecutionRuntimeContexts.minimal(
                             claimedRoot.getId(),
                             seed.threadId(),
@@ -363,8 +363,7 @@ class P0AlignmentPgIntegrationTest {
                             "wrk_1",
                             claimedRoot.getExecutionEpoch(),
                             new CancellationToken(claimedRoot.getId(), "wrk_1", claimedRoot.getExecutionEpoch()),
-                            GraphStreamSink.NOOP,
-                            claimedRoot.getExecutionDeadlineAt());
+                            GraphStreamSink.NOOP);
                     RunExecutionResult subRes1 = ExecutionRuntimeScope.callWith(
                             rtCtx,
                             () -> ctx.runner().executeInNamespace(
@@ -383,7 +382,7 @@ class P0AlignmentPgIntegrationTest {
                             subRes1.headCheckpointId(),
                             Map.of("checkpoint_ns", "sub:child_1", "state_patch", Map.of("val", "patched")),
                             3);
-                    GraphRunEntity claimedFork = ctx.graphRunMapper().claimRunById(forkRun.getId(), "wrk_1", 60, 300);
+                    GraphRunEntity claimedFork = ctx.graphRunMapper().claimRunById(forkRun.getId(), "wrk_1", 60);
                     ExecutionRuntimeContext forkRtCtx = ExecutionRuntimeContexts.minimal(
                             claimedFork.getId(),
                             seed.threadId(),
@@ -391,8 +390,7 @@ class P0AlignmentPgIntegrationTest {
                             "wrk_1",
                             claimedFork.getExecutionEpoch(),
                             new CancellationToken(claimedFork.getId(), "wrk_1", claimedFork.getExecutionEpoch()),
-                            GraphStreamSink.NOOP,
-                            claimedFork.getExecutionDeadlineAt());
+                            GraphStreamSink.NOOP);
                     RunExecutionResult subRes2 = ExecutionRuntimeScope.callWith(
                             forkRtCtx,
                             () -> ctx.runner().execute(

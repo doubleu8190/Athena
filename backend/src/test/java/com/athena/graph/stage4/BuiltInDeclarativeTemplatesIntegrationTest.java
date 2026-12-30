@@ -410,7 +410,7 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                         "resume_payloads", Map.of(interruptId, payload),
                         "interrupt_namespaces", Map.of(interruptId, checkpointNs)),
                 Instant.now());
-        var reclaimed = db.graphRunMapper().claimRunById(bundle.runId(), "tpl-wrk", 60, 120);
+        var reclaimed = db.graphRunMapper().claimRunById(bundle.runId(), "tpl-wrk", 60);
         assertNotNull(reclaimed);
         return new RunBundle(
                 bundle.runId(),
@@ -508,7 +508,7 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
         String versionId = String.valueOf(published.get("version_id"));
         Map<String, Object> testRun = studio.createTestRun(userId, graphId, versionId, "prof_test", inputPayload);
         String runId = String.valueOf(testRun.get("run_id"));
-        var claimed = db.graphRunMapper().claimRunById(runId, "tpl-wrk", 60, 120);
+        var claimed = db.graphRunMapper().claimRunById(runId, "tpl-wrk", 60);
         assertNotNull(claimed);
         CompiledGraph compiled = resolver.resolveByVersionId(versionId).orElseThrow();
         return new RunBundle(
@@ -539,7 +539,6 @@ class BuiltInDeclarativeTemplatesIntegrationTest {
                 bundle.epoch(),
                 new CancellationToken(bundle.runId(), "tpl-wrk", bundle.epoch()),
                 GraphStreamSink.NOOP,
-                null,
                 db.graphStore(),
                 null,
                 db.artifactStore(),

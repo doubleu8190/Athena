@@ -59,12 +59,12 @@ public class DefaultWorkflowCommandFacade implements WorkflowCommandFacade {
 
     @Override
     public Optional<GraphRunEntity> claimRunById(
-            String runId, String workerId, int leaseSeconds, int executionSeconds) {
+            String runId, String workerId, int leaseSeconds) {
         if (runId == null || runId.isBlank() || graphRunMapper == null) {
             return Optional.empty();
         }
         return Optional.ofNullable(
-                graphRunMapper.claimRunById(runId, workerId, leaseSeconds, executionSeconds));
+                graphRunMapper.claimRunById(runId, workerId, leaseSeconds));
     }
 
     @Override

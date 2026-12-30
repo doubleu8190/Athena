@@ -222,6 +222,20 @@ describe("Workflow selection and chat integration", () => {
       nodeId: "llm",
       type: "workflow_node_event",
     });
+    for (const builtinNodeId of [
+      "ingest_input",
+      "compact_context",
+      "llm_node",
+      "tool_exec",
+      "human_input",
+      "dispatch_subagent",
+    ]) {
+      state = runStreamReducer(state, {
+        eventType: "node_completed",
+        nodeId: builtinNodeId,
+        type: "workflow_node_event",
+      });
+    }
     expect(state.workflowNodeSteps).toEqual([]);
 
     state = runStreamReducer(state, {

@@ -9,7 +9,6 @@ public record GraphWorkerProperties(
         @DefaultValue("4") int workerConcurrency,
         @DefaultValue("30") int leaseSeconds,
         @DefaultValue("5") int heartbeatSeconds,
-        @DefaultValue("300") int executionSeconds,
         @DefaultValue("500") long queuePollMillis,
         @DefaultValue("5") int reclaimSeconds,
         @DefaultValue("30") int shutdownDrainSeconds,
@@ -19,7 +18,6 @@ public record GraphWorkerProperties(
         workerConcurrency = Math.max(1, workerConcurrency);
         leaseSeconds = Math.max(5, leaseSeconds);
         heartbeatSeconds = Math.max(1, heartbeatSeconds);
-        executionSeconds = Math.max(10, executionSeconds);
         queuePollMillis = Math.max(50L, queuePollMillis);
         reclaimSeconds = Math.max(1, reclaimSeconds);
         shutdownDrainSeconds = Math.max(0, shutdownDrainSeconds);
@@ -27,6 +25,6 @@ public record GraphWorkerProperties(
     }
 
     public static GraphWorkerProperties defaults() {
-        return new GraphWorkerProperties(true, 4, 30, 5, 300, 500L, 5, 30, 3000L);
+        return new GraphWorkerProperties(true, 4, 30, 5, 500L, 5, 30, 3000L);
     }
 }

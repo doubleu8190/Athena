@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_servers.auth_core import (
+    HEADER_IDEMPOTENCY_KEY,
     HEADER_OPERATOR_ID,
     HEADER_SIGNATURE,
     HEADER_TIMESTAMP,
@@ -67,6 +68,7 @@ def _rpc_post(
     token: str | None = None,
     content_type: str = "application/json",
     operator_id: str | None = None,
+    idempotency_key: str | None = None,
     signing_secret: str | None = _TEST_SIGNING_SECRET,
     timestamp: int | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
@@ -92,6 +94,8 @@ def _rpc_post(
             method="POST",
             route_path=route_path,
         )
+    if idempotency_key:
+        headers[HEADER_IDEMPOTENCY_KEY] = idempotency_key
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     return _http_request(url, method="POST", body=raw, headers=headers)
 
@@ -148,11 +152,18 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
         srv = build_server("recruiter", self.db, bound_operator="QL0604")
         with _RunningHttpServer({"/mcp": srv}) as running:
             endpoint = f"{running.base_url}/mcp"
-            modern_meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+            modern_meta = {
+                "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+            }
 
             status, headers, raw = _rpc_post(
                 endpoint,
-                {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": modern_meta},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "server/discover",
+                    "params": modern_meta,
+                },
             )
             self.assertEqual(status, 200)
             self.assertIsNone(headers.get("mcp-session-id"))
@@ -163,7 +174,12 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
 
             status, headers, raw = _rpc_post(
                 endpoint,
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": modern_meta},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/list",
+                    "params": modern_meta,
+                },
                 session_id="ignored-stale-session",
             )
             self.assertEqual(status, 200)
@@ -202,7 +218,10 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
             self.assertEqual(status, 200)
             health = json.loads(raw.decode("utf-8"))
             self.assertEqual(health["status"], "ok")
-            self.assertEqual(health["endpoints"], [{"path": "/mcp", "server": "enterprise_recruitment_recruiter"}])
+            self.assertEqual(
+                health["endpoints"],
+                [{"path": "/mcp", "server": "enterprise_recruitment_recruiter"}],
+            )
 
             status, headers, raw = _rpc_post(
                 endpoint,
@@ -290,7 +309,9 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
             self.assertEqual(status, 405)
             self.assertIn("POST", headers.get("allow", ""))
 
-            status, _, _ = _http_request(f"{running.base_url}/unknown", method="POST", body=b"{}")
+            status, _, _ = _http_request(
+                f"{running.base_url}/unknown", method="POST", body=b"{}"
+            )
             self.assertEqual(status, 404)
 
             status, _, _ = _rpc_post(
@@ -304,7 +325,10 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                 endpoint,
                 method="POST",
                 body=b"{not-json",
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
             )
             self.assertEqual(status, 400)
             self.assertEqual(json.loads(raw.decode("utf-8"))["error"]["code"], -32700)
@@ -315,10 +339,12 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                 accept="text/event-stream",
             )
             self.assertEqual(status, 200)
-            self.assertTrue(headers.get("content-type", "").startswith("text/event-stream"))
+            self.assertTrue(
+                headers.get("content-type", "").startswith("text/event-stream")
+            )
             body_text = raw.decode("utf-8")
             self.assertTrue(body_text.startswith("event: message\ndata: "))
-            data_line = body_text.splitlines()[1][len("data: "):]
+            data_line = body_text.splitlines()[1][len("data: ") :]
             self.assertEqual(json.loads(data_line)["result"], {})
 
             status, _, raw = _rpc_post(
@@ -335,15 +361,210 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
             self.assertEqual(batch_resp[0]["id"], 10)
             self.assertEqual(batch_resp[1]["id"], 11)
 
+    def test_write_idempotency_from_request_header(self) -> None:
+        self.db.reset_to_baseline()
+        srv = build_server("recruiter", self.db, bound_operator="QL0604")
+        with _RunningHttpServer({"/mcp": srv}) as running:
+            endpoint = f"{running.base_url}/mcp"
+            status, _, raw = _rpc_post(
+                endpoint,
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            )
+            self.assertEqual(status, 200)
+            tools = {
+                tool["name"]: tool
+                for tool in json.loads(raw.decode("utf-8"))["result"]["tools"]
+            }
+            self.assertNotIn(
+                "idempotency_key",
+                tools["rec_submit_application"]["inputSchema"]["properties"],
+            )
+
+            payload = {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "rec_submit_application",
+                    "arguments": {
+                        "operator_id": "QL0604",
+                        "req_id": "REQ-2026-001",
+                        "candidate_payload": {
+                            "name": "请求头幂等候选人",
+                            "phone": "13711223355",
+                            "email": "header-idem@example.com",
+                        },
+                    },
+                },
+            }
+            status, _, raw = _rpc_post(
+                endpoint,
+                payload,
+                operator_id="QL0604",
+                idempotency_key="HTTP-IDEM-KEY-001",
+            )
+            self.assertEqual(status, 200)
+            first = json.loads(raw.decode("utf-8"))["result"]
+            self.assertFalse(first.get("isError", False))
+
+            status, _, raw = _rpc_post(
+                endpoint,
+                payload,
+                operator_id="QL0604",
+                idempotency_key="HTTP-IDEM-KEY-001",
+            )
+            self.assertEqual(status, 200)
+            second = json.loads(raw.decode("utf-8"))["result"]
+            self.assertFalse(second.get("isError", False))
+            self.assertEqual(
+                first["structuredContent"]["application"]["application_id"],
+                second["structuredContent"]["application"]["application_id"],
+            )
+
+            payload["params"]["arguments"]["req_id"] = "REQ-2026-002"
+            status, _, raw = _rpc_post(
+                endpoint,
+                payload,
+                operator_id="QL0604",
+                idempotency_key="HTTP-IDEM-KEY-001",
+            )
+            self.assertEqual(status, 200)
+            conflict = json.loads(raw.decode("utf-8"))["result"]
+            self.assertTrue(conflict.get("isError", False))
+            self.assertIn("IDEMPOTENCY_CONFLICT", conflict["content"][0]["text"])
+
+            # Without X-Idempotency-Key, repeated write calls are not cached/replayed.
+            no_key_payload = {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "rec_submit_application",
+                    "arguments": {
+                        "operator_id": "QL0604",
+                        "req_id": "REQ-2026-001",
+                        "candidate_payload": {
+                            "name": "无幂等键候选人",
+                            "phone": "13711223366",
+                            "email": "no-key-idem@example.com",
+                        },
+                    },
+                },
+            }
+            status, _, raw = _rpc_post(endpoint, no_key_payload, operator_id="QL0604")
+            self.assertEqual(status, 200)
+            no_key_first = json.loads(raw.decode("utf-8"))["result"]
+            self.assertFalse(no_key_first.get("isError", False))
+            status, _, raw = _rpc_post(endpoint, no_key_payload, operator_id="QL0604")
+            self.assertEqual(status, 200)
+            no_key_second = json.loads(raw.decode("utf-8"))["result"]
+            self.assertTrue(no_key_second.get("isError", False))
+
+            # Batch containing multiple tools/call with X-Idempotency-Key is rejected with 400.
+            batch_payload = [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "rec_get_requisition", "arguments": {"operator_id": "QL0604", "req_id": "REQ-2026-001"}},
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "rec_get_requisition", "arguments": {"operator_id": "QL0604", "req_id": "REQ-2026-002"}},
+                },
+            ]
+            status, _, raw = _rpc_post(
+                endpoint,
+                batch_payload,
+                operator_id="QL0604",
+                idempotency_key="HTTP-BATCH-IDEM-001",
+            )
+            self.assertEqual(status, 400)
+            self.assertEqual(
+                json.loads(raw.decode("utf-8"))["error"],
+                "batch_idempotency_key_unsupported",
+            )
+
+    def test_write_idempotency_isolated_by_operator(self) -> None:
+        self.db.reset_to_baseline()
+        srv = build_server("recruiter", self.db)
+        with _RunningHttpServer({"/mcp": srv}) as running:
+            endpoint = f"{running.base_url}/mcp"
+            op_a_payload = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "rec_submit_application",
+                    "arguments": {
+                        "operator_id": "QL0604",
+                        "req_id": "REQ-2026-001",
+                        "candidate_payload": {
+                            "name": "隔离候选人A",
+                            "phone": "13700001111",
+                            "email": "iso-a@example.com",
+                        },
+                    },
+                },
+            }
+            op_b_payload = {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "rec_submit_application",
+                    "arguments": {
+                        "operator_id": "QL0603",
+                        "req_id": "REQ-2026-001",
+                        "candidate_payload": {
+                            "name": "隔离候选人B",
+                            "phone": "13700002222",
+                            "email": "iso-b@example.com",
+                        },
+                    },
+                },
+            }
+            status, _, raw = _rpc_post(
+                endpoint,
+                op_a_payload,
+                operator_id="QL0604",
+                idempotency_key="SHARED-OP-IDEM-001",
+            )
+            self.assertEqual(status, 200)
+            res_a = json.loads(raw.decode("utf-8"))["result"]
+            self.assertFalse(res_a.get("isError", False))
+
+            status, _, raw = _rpc_post(
+                endpoint,
+                op_b_payload,
+                operator_id="QL0603",
+                idempotency_key="SHARED-OP-IDEM-001",
+            )
+            self.assertEqual(status, 200)
+            res_b = json.loads(raw.decode("utf-8"))["result"]
+            # Global idempotency key table rejects cross-operator reuse with IDEMPOTENCY_CONFLICT rather than replaying operator A's result.
+            self.assertTrue(res_b.get("isError", False))
+            self.assertIn("IDEMPOTENCY_CONFLICT", res_b["content"][0]["text"])
+            self.assertNotIn(
+                res_a["structuredContent"]["application"]["application_id"],
+                res_b["content"][0]["text"],
+            )
+
     def test_bearer_auth_protection(self) -> None:
         srv = build_server("analytics", self.db)
-        with _RunningHttpServer({"/mcp": srv}, auth_token="secret-token-123") as running:
+        with _RunningHttpServer(
+            {"/mcp": srv}, auth_token="secret-token-123"
+        ) as running:
             endpoint = f"{running.base_url}/mcp"
 
             status, _, _ = _http_request(f"{running.base_url}/healthz", method="GET")
             self.assertEqual(status, 200)
 
-            status, headers, _ = _rpc_post(endpoint, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            status, headers, _ = _rpc_post(
+                endpoint, {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+            )
             self.assertEqual(status, 401)
             self.assertEqual(headers.get("www-authenticate"), "Bearer")
 
@@ -363,7 +584,9 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
             self.assertEqual(json.loads(raw.decode("utf-8"))["result"], {})
 
     def test_all_profiles_shared_wal_and_concurrency(self) -> None:
-        routes = {f"/mcp/{prof}": build_server(prof, self.db) for prof in VALID_PROFILES}
+        routes = {
+            f"/mcp/{prof}": build_server(prof, self.db) for prof in VALID_PROFILES
+        }
         with _RunningHttpServer(routes, max_workers=8) as running:
             status, _, raw = _rpc_post(
                 f"{running.base_url}/mcp/sim_admin",
@@ -371,7 +594,10 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "tools/call",
-                    "params": {"name": "sim_advance_time", "arguments": {"delta_hours": 25.0}},
+                    "params": {
+                        "name": "sim_advance_time",
+                        "arguments": {"delta_hours": 25.0},
+                    },
                 },
                 operator_id="QL0604",
             )
@@ -395,7 +621,9 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
                 )
                 if st != 200:
                     raise AssertionError(f"并发请求失败 status={st} body={body!r}")
-                payload = json.loads(body.decode("utf-8"))["result"]["structuredContent"]
+                payload = json.loads(body.decode("utf-8"))["result"][
+                    "structuredContent"
+                ]
                 return str(payload["virtual_clock"])
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -434,7 +662,9 @@ class RecruitmentStreamableHttpTest(unittest.TestCase):
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     stderr = proc.stderr.read() if proc.stderr else ""
-                    raise AssertionError(f"CLI HTTP 服务提前退出 code={proc.returncode} stderr={stderr}")
+                    raise AssertionError(
+                        f"CLI HTTP 服务提前退出 code={proc.returncode} stderr={stderr}"
+                    )
                 try:
                     st, _, _ = _http_request(health_url, method="GET", timeout=1.0)
                     if st == 200:

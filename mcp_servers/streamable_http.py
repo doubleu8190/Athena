@@ -17,11 +17,14 @@ from urllib.parse import urlsplit
 
 from mcp_servers.auth_core import (
     DEFAULT_TIMESTAMP_WINDOW_SECONDS,
+    HEADER_IDEMPOTENCY_KEY,
     HEADER_OPERATOR_ID,
     HEADER_SIGNATURE,
     HEADER_TIMESTAMP,
     SignatureVerificationError,
+    reset_request_idempotency_key,
     reset_request_operator,
+    set_request_idempotency_key,
     set_request_operator,
     verify_operator_signature,
 )
@@ -68,7 +71,13 @@ def _parse_accept_tokens(accept_header: str | None) -> set[str]:
 def _accepts_mcp_response(accept_tokens: set[str]) -> bool:
     if not accept_tokens:
         return True
-    allowed = {"application/json", "text/event-stream", "*/*", "application/*", "text/*"}
+    allowed = {
+        "application/json",
+        "text/event-stream",
+        "*/*",
+        "application/*",
+        "text/*",
+    }
     return bool(accept_tokens.intersection(allowed))
 
 
@@ -76,7 +85,11 @@ def _prefers_sse_only(accept_tokens: set[str]) -> bool:
     if not accept_tokens:
         return False
     has_sse = "text/event-stream" in accept_tokens
-    has_json = "application/json" in accept_tokens or "application/*" in accept_tokens or "*/*" in accept_tokens
+    has_json = (
+        "application/json" in accept_tokens
+        or "application/*" in accept_tokens
+        or "*/*" in accept_tokens
+    )
     return has_sse and not has_json
 
 
@@ -88,7 +101,9 @@ def _jsonrpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
     }
 
 
-def _dispatch_message(server: MCPServer, request: dict[str, Any]) -> dict[str, Any] | None:
+def _dispatch_message(
+    server: MCPServer, request: dict[str, Any]
+) -> dict[str, Any] | None:
     return asyncio.run(server._dispatch_request(request))
 
 
@@ -183,7 +198,9 @@ class StreamableHttpMCPServer:
         if tls_cert and tls_key:
             ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ssl_ctx.load_cert_chain(certfile=tls_cert, keyfile=tls_key)
-            self._httpd.socket = ssl_ctx.wrap_socket(self._httpd.socket, server_side=True)
+            self._httpd.socket = ssl_ctx.wrap_socket(
+                self._httpd.socket, server_side=True
+            )
 
     @property
     def routes(self) -> dict[str, MCPServer]:
@@ -373,10 +390,14 @@ class StreamableHttpMCPServer:
                 try:
                     content_length = int(raw_length)
                 except ValueError:
-                    self._send_json(400, _jsonrpc_error(None, -32600, "Invalid Content-Length"))
+                    self._send_json(
+                        400, _jsonrpc_error(None, -32600, "Invalid Content-Length")
+                    )
                     return
                 if content_length < 0:
-                    self._send_json(400, _jsonrpc_error(None, -32600, "Invalid Content-Length"))
+                    self._send_json(
+                        400, _jsonrpc_error(None, -32600, "Invalid Content-Length")
+                    )
                     return
                 if content_length > owner._max_body_bytes:
                     self._send_json(413, {"error": "payload_too_large"})
@@ -390,19 +411,25 @@ class StreamableHttpMCPServer:
                 try:
                     parsed = json.loads(raw_body.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    self._send_json(400, _jsonrpc_error(None, -32700, f"Parse error: {exc}"))
+                    self._send_json(
+                        400, _jsonrpc_error(None, -32700, f"Parse error: {exc}")
+                    )
                     return
 
                 is_batch = isinstance(parsed, list)
                 if is_batch:
                     if not parsed or not all(isinstance(item, dict) for item in parsed):
-                        self._send_json(400, _jsonrpc_error(None, -32600, "Invalid Request"))
+                        self._send_json(
+                            400, _jsonrpc_error(None, -32600, "Invalid Request")
+                        )
                         return
                     messages: list[dict[str, Any]] = parsed
                 elif isinstance(parsed, dict):
                     messages = [parsed]
                 else:
-                    self._send_json(400, _jsonrpc_error(None, -32600, "Invalid Request"))
+                    self._send_json(
+                        400, _jsonrpc_error(None, -32600, "Invalid Request")
+                    )
                     return
 
                 def _is_modern_message(msg: dict[str, Any]) -> bool:
@@ -412,10 +439,18 @@ class StreamableHttpMCPServer:
                     if not isinstance(params, dict):
                         return False
                     meta = params.get("_meta")
-                    return isinstance(meta, dict) and meta.get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+                    return (
+                        isinstance(meta, dict)
+                        and meta.get("io.modelcontextprotocol/protocolVersion")
+                        == "2026-07-28"
+                    )
 
-                has_initialize = any(msg.get("method") == "initialize" for msg in messages)
-                has_tool_call = any(msg.get("method") == "tools/call" for msg in messages)
+                has_initialize = any(
+                    msg.get("method") == "initialize" for msg in messages
+                )
+                has_tool_call = any(
+                    msg.get("method") == "tools/call" for msg in messages
+                )
                 is_modern = any(_is_modern_message(msg) for msg in messages)
                 incoming_session_id = (self.headers.get("Mcp-Session-Id") or "").strip()
                 active_session: _SessionState | None = None
@@ -453,11 +488,44 @@ class StreamableHttpMCPServer:
                 responses: list[dict[str, Any]] = []
                 new_session_id: str | None = None
                 protocol_version: str | None = (
-                    "2026-07-28" if is_modern
-                    else (active_session.protocol_version if active_session is not None else None)
+                    "2026-07-28"
+                    if is_modern
+                    else (
+                        active_session.protocol_version
+                        if active_session is not None
+                        else None
+                    )
                 )
 
-                op_token = set_request_operator(verified_operator) if verified_operator is not None else None
+                op_token = (
+                    set_request_operator(verified_operator)
+                    if verified_operator is not None
+                    else None
+                )
+                idempotency_key = (
+                    self.headers.get(HEADER_IDEMPOTENCY_KEY) or ""
+                ).strip()
+                tool_call_count = sum(
+                    1
+                    for msg in messages
+                    if isinstance(msg, dict) and msg.get("method") == "tools/call"
+                )
+                if is_batch and idempotency_key and tool_call_count > 1:
+                    if op_token is not None:
+                        reset_request_operator(op_token)
+                    self._send_json(
+                        400,
+                        {
+                            "error": "batch_idempotency_key_unsupported",
+                            "message": "X-Idempotency-Key cannot be shared across multiple tools/call entries in a JSON-RPC batch",
+                        },
+                    )
+                    return
+                idem_token = (
+                    set_request_idempotency_key(idempotency_key)
+                    if has_tool_call
+                    else None
+                )
                 try:
                     for msg in messages:
                         resp = _dispatch_message(server, msg)
@@ -472,8 +540,12 @@ class StreamableHttpMCPServer:
                             negotiated = resp["result"].get("protocolVersion")
                             if isinstance(negotiated, str) and negotiated:
                                 protocol_version = negotiated
-                                new_session_id = owner._create_session(route_path, negotiated)
+                                new_session_id = owner._create_session(
+                                    route_path, negotiated
+                                )
                 finally:
+                    if idem_token is not None:
+                        reset_request_idempotency_key(idem_token)
                     if op_token is not None:
                         reset_request_operator(op_token)
 

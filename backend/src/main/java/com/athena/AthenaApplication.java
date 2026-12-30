@@ -34,7 +34,8 @@ public class AthenaApplication {
                                     Stream.of(
                                             "--athena.workers.graph.enabled=false",
                                             "--athena.workers.knowledge.enabled=false",
-                                            "--athena.workers.maintenance.enabled=false"))
+                                            "--athena.workers.maintenance.enabled=false",
+                                            "--athena.workers.tool-effect-reconciliation.enabled=false"))
                             .toArray(String[]::new);
         }
 

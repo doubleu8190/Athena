@@ -535,33 +535,34 @@ stateDiagram-v2
     "details": {"req_id": "REQ-2026-004", "hc_total": 1, "hc_reserved": 1, "hc_filled": 0}
   }
   ```
-- **写操作幂等**：所有状态变更写工具均提供可选参数 `idempotency_key: str | None = None`。当传入重复 `idempotency_key` 且参数哈希一致时，直接返回缓存结果不重复执行状态转移；参数哈希不一致时返回 `IDEMPOTENCY_CONFLICT`。
+- **写操作幂等**：Streamable HTTP 模式下，状态变更写工具从请求头 `X-Idempotency-Key` 读取幂等键，工具入参与 inputSchema 不再暴露 `idempotency_key`。请求头缺失时不做幂等缓存；JSON-RPC Batch 中包含多个 `tools/call` 且携带 `X-Idempotency-Key` 时返回 HTTP 400（`batch_idempotency_key_unsupported`）；相同键且参数哈希一致提交时返回首次缓存结果；参数哈希不一致或跨操作人复用同一键时返回 `IDEMPOTENCY_CONFLICT`。stdio 模式没有 HTTP 请求头，写工具不做幂等缓存。
+- **验证记录（2026-12-30）**：`python3 -m unittest mcp_servers/enterprise_recruitment/tests/test_streamable_http_protocol.py`（8/8 通过），覆盖请求头 `X-Idempotency-Key` 回放与冲突、缺失请求头不缓存、Batch 多 `tools/call` 携带幂等键返回 400 及跨操作人复用同一键拒绝。
 
 ### 6.2 Profile 1：`recruiter`（招聘专员，9 工具）
 
 | 工具名 | 功能说明 | 关键入参 | 权限与状态约束 | Athena 审批建议 |
 | --- | --- | --- | --- | --- |
 | `rec_list_requisitions` | 按部门、状态、招聘类型、优先级筛选岗位需求及剩余 HC | `operator_id`, `department_id?`, `status?`, `recruitment_type?`, `limit?`, `offset?` | `HR_RECRUITER` / `HR_LEAD` | 无需 |
-| `rec_submit_application` | 录入新候选人及投递记录（直投/内推/招聘网站） | `operator_id`, `req_id`, `candidate_payload`, `source_channel`, `referrer_employee_id?`, `idempotency_key?` | 执行黑名单、冷却期、归属权建档校验 | 无需 |
+| `rec_submit_application` | 录入新候选人及投递记录（直投/内推/招聘网站） | `operator_id`, `req_id`, `candidate_payload`, `source_channel`, `referrer_employee_id?` | 执行黑名单、冷却期、归属权建档校验 | 无需 |
 | `rec_list_applications` | 多维筛选投递列表（岗位、阶段、渠道、关键字） | `operator_id`, `req_id?`, `stage?`, `source_channel?`, `keyword?`, `limit?`, `offset?` | 返回全量 HR 视图 | 无需 |
 | `rec_get_application_detail` | 查看投递完整时间线、简历、测评、面评、Offer 版本与背调灯号 | `operator_id`, `application_id` | 脱敏隐藏背调涉诉隐私明细（仅显示结论灯号与摘要） | 无需 |
-| `rec_advance_or_reject_application` | 初筛通过推进阶段、淘汰候选人（写入冷却期）或择优入人才库 | `operator_id`, `application_id`, `action`, `target_stage?`, `reason?`, `pool_category?`, `idempotency_key?` | 严格校验阶段合法性及笔试门禁 | 无需 |
-| `rec_manage_talent_pool` | 检索人才库候选人或一键激活捞回至目标岗位 | `operator_id`, `action` (`SEARCH`/`REACTIVATE`), `skills?`, `pool_category?`, `candidate_id?`, `target_req_id?`, `idempotency_key?` | 捞回需校验黑名单与在招状态，豁免普通冷却期 | 无需 |
-| `rec_schedule_interview` | 安排、改期或取消面试（含查询可用面试官槽位与会议室） | `operator_id`, `action` (`FIND_SLOTS`/`SCHEDULE`/`RESCHEDULE`/`CANCEL`), `application_id`, `round_type`, `interviewer_ids`, `start_at`, `end_at`, `mode`, `room_id?`, `interview_id?`, `idempotency_key?` | 校验三维时间冲突、面试回避原则与笔试门禁；取消释放槽位 | 无需 |
-| `rec_manage_offer_draft` | 创建 Offer 草案、提交多级审批、谈薪后创建修订版 Offer 或撤回 | `operator_id`, `action` (`CREATE`/`SUBMIT_APPROVAL`/`REVISE`/`REVOKE`), `application_id`, `offer_id?`, `level`, `monthly_salary_cny`, `salary_months`, `sign_on_bonus_cny?`, `equity_shares?`, `probation_months`, `planned_start_date`, `idempotency_key?` | 校验终面通过、带宽计算与自动路由审批链；撤回释放 HC | 无需 |
-| `rec_issue_offer_and_handoff` | 对已审批通过的 Offer 执行正式签发，或对已接受且背调通过的候选人发起待入职交接/处理爽约/入职改期 | `operator_id`, `action` (`EXTEND_OFFER`/`INITIATE_ONBOARDING`/`UPDATE_ONBOARDING`/`MARK_NO_SHOW`), `application_id`, `offer_id?`, `mentor_employee_id?`, `laptop_spec?`, `planned_start_date?`, `idempotency_key?` | 签发原子锁定 HC；发起入职强制校验背调通过；爽约释放 HC | **建议开启人工确认** |
+| `rec_advance_or_reject_application` | 初筛通过推进阶段、淘汰候选人（写入冷却期）或择优入人才库 | `operator_id`, `application_id`, `action`, `target_stage?`, `reason?`, `pool_category?` | 严格校验阶段合法性及笔试门禁 | 无需 |
+| `rec_manage_talent_pool` | 检索人才库候选人或一键激活捞回至目标岗位 | `operator_id`, `action` (`SEARCH`/`REACTIVATE`), `skills?`, `pool_category?`, `candidate_id?`, `target_req_id?` | 捞回需校验黑名单与在招状态，豁免普通冷却期 | 无需 |
+| `rec_schedule_interview` | 安排、改期或取消面试（含查询可用面试官槽位与会议室） | `operator_id`, `action` (`FIND_SLOTS`/`SCHEDULE`/`RESCHEDULE`/`CANCEL`), `application_id`, `round_type`, `interviewer_ids`, `start_at`, `end_at`, `mode`, `room_id?`, `interview_id?` | 校验三维时间冲突、面试回避原则与笔试门禁；取消释放槽位 | 无需 |
+| `rec_manage_offer_draft` | 创建 Offer 草案、提交多级审批、谈薪后创建修订版 Offer 或撤回 | `operator_id`, `action` (`CREATE`/`SUBMIT_APPROVAL`/`REVISE`/`REVOKE`), `application_id`, `offer_id?`, `level`, `monthly_salary_cny`, `salary_months`, `sign_on_bonus_cny?`, `equity_shares?`, `probation_months`, `planned_start_date` | 校验终面通过、带宽计算与自动路由审批链；撤回释放 HC | 无需 |
+| `rec_issue_offer_and_handoff` | 对已审批通过的 Offer 执行正式签发，或对已接受且背调通过的候选人发起待入职交接/处理爽约/入职改期 | `operator_id`, `action` (`EXTEND_OFFER`/`INITIATE_ONBOARDING`/`UPDATE_ONBOARDING`/`MARK_NO_SHOW`), `application_id`, `offer_id?`, `mentor_employee_id?`, `laptop_spec?`, `planned_start_date?` | 签发原子锁定 HC；发起入职强制校验背调通过；爽约释放 HC | **建议开启人工确认** |
 
 ### 6.3 Profile 2：`hiring_manager`（用人主管，7 工具）
 
 | 工具名 | 功能说明 | 关键入参 | 权限与状态约束 | Athena 审批建议 |
 | --- | --- | --- | --- | --- |
 | `hm_get_department_hc_overview` | 查看本人管辖部门的季度 HC 预算、已分配、已锁定、已入职与冻结状态 | `operator_id`, `department_id?`, `fiscal_quarter?` | ABAC 限制为本人管辖部门 | 无需 |
-| `hm_create_or_update_requisition` | 起草/修订招聘需求，超预算增编自动提交多级审批流 | `operator_id`, `action` (`CREATE`/`UPDATE`/`FREEZE`/`UNFREEZE`/`CLOSE`), `req_id?`, `department_id`, `job_title`, `job_family`, `level`, `hc_type`, `hc_total`, `city`, `assessment_required?`, `required_interview_rounds?`, `idempotency_key?` | 校验部门权限与冻结状态；超预算自动生成 `REQ_INCREMENTAL` 审批单 | 无需 |
+| `hm_create_or_update_requisition` | 起草/修订招聘需求，超预算增编自动提交多级审批流 | `operator_id`, `action` (`CREATE`/`UPDATE`/`FREEZE`/`UNFREEZE`/`CLOSE`), `req_id?`, `department_id`, `job_title`, `job_family`, `level`, `hc_type`, `hc_total`, `city`, `assessment_required?`, `required_interview_rounds?` | 校验部门权限与冻结状态；超预算自动生成 `REQ_INCREMENTAL` 审批单 | 无需 |
 | `hm_list_department_candidates` | 查看本部门在招岗位的候选人清单与当前漏斗阶段 | `operator_id`, `req_id?`, `stage?`, `limit?`, `offset?` | 仅限本部门岗位；手机号脱敏 | 无需 |
-| `hm_submit_resume_screening` | 提交用人主管业务初筛结论（通过/淘汰/转岗建议） | `operator_id`, `application_id`, `decision`, `comment`, `idempotency_key?` | 仅限本部门 `APPLIED`/`SCREENING` 阶段投递 | 无需 |
-| `hm_configure_interviewer_pool` | 为本部门岗位配置或调整授权面试官名单与面试轮次 | `operator_id`, `req_id`, `interviewer_ids`, `required_interview_rounds?`, `idempotency_key?` | 校验面试官均在职且属合法面试官池 | 无需 |
+| `hm_submit_resume_screening` | 提交用人主管业务初筛结论（通过/淘汰/转岗建议） | `operator_id`, `application_id`, `decision`, `comment` | 仅限本部门 `APPLIED`/`SCREENING` 阶段投递 | 无需 |
+| `hm_configure_interviewer_pool` | 为本部门岗位配置或调整授权面试官名单与面试轮次 | `operator_id`, `req_id`, `interviewer_ids`, `required_interview_rounds?` | 校验面试官均在职且属合法面试官池 | 无需 |
 | `hm_get_candidate_evaluation_summary` | 查看本部门候选人的笔试成绩与各轮结构化面评汇总 | `operator_id`, `application_id` | 隐藏背调个人隐私明细，仅展示灯号 | 无需 |
-| `hm_submit_level_and_comp_proposal` | 终面通过后提交定级定薪建议与签约奖金诉求 | `operator_id`, `application_id`, `proposed_level`, `proposed_monthly_salary_cny`, `justification`, `idempotency_key?` | 须已完成必要面试轮次；供 HR 起草 Offer 参考 | 无需 |
+| `hm_submit_level_and_comp_proposal` | 终面通过后提交定级定薪建议与签约奖金诉求 | `operator_id`, `application_id`, `proposed_level`, `proposed_monthly_salary_cny`, `justification` | 须已完成必要面试轮次；供 HR 起草 Offer 参考 | 无需 |
 
 ### 6.4 Profile 3：`interviewer`（面试官，5 工具）
 
@@ -569,9 +570,9 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `iv_list_my_interviews` | 查询指派给本人的待面与历史面试日程（含 SLA 提醒） | `operator_id`, `status?`, `date_from?`, `date_to?` | 仅限 `interviewer_ids` 包含本人 | 无需 |
 | `iv_get_interview_brief` | 查看单场面试的岗位要求与候选人脱敏简历及测评结论 | `operator_id`, `interview_id` | 强制脱敏联系方式、薪资与背调；未交面评前隐藏他人面评 | 无需 |
-| `iv_manage_availability_slots` | 查看、新增或屏蔽本人的可面试时间槽 | `operator_id`, `action` (`LIST`/`ADD`/`BLOCK`), `start_at?`, `end_at?`, `slot_id?`, `idempotency_key?` | 不可屏蔽已预约面试的时间槽 | 无需 |
-| `iv_submit_feedback` | 提交结构化面试评价（总分、四维评分、录用建议、优缺点） | `operator_id`, `interview_id`, `recommendation`, `overall_score`, `dimension_scores`, `strengths`, `concerns`, `idempotency_key?` | 仅限本人指派场次；每人每场仅可提交一次；提交后自动解锁该投递他人面评可见性 | 无需 |
-| `iv_report_candidate_no_show` | 面试时间开始后上报候选人缺席未到场 | `operator_id`, `interview_id`, `note`, `idempotency_key?` | 仅限本人指派场次，状态转为 `CANDIDATE_NO_SHOW` | 无需 |
+| `iv_manage_availability_slots` | 查看、新增或屏蔽本人的可面试时间槽 | `operator_id`, `action` (`LIST`/`ADD`/`BLOCK`), `start_at?`, `end_at?`, `slot_id?` | 不可屏蔽已预约面试的时间槽 | 无需 |
+| `iv_submit_feedback` | 提交结构化面试评价（总分、四维评分、录用建议、优缺点） | `operator_id`, `interview_id`, `recommendation`, `overall_score`, `dimension_scores`, `strengths`, `concerns` | 仅限本人指派场次；每人每场仅可提交一次；提交后自动解锁该投递他人面评可见性 | 无需 |
+| `iv_report_candidate_no_show` | 面试时间开始后上报候选人缺席未到场 | `operator_id`, `interview_id`, `note` | 仅限本人指派场次，状态转为 `CANDIDATE_NO_SHOW` | 无需 |
 
 ### 6.5 Profile 4：`approver`（多级审批人，6 工具）
 
@@ -579,34 +580,34 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `apr_list_my_approvals` | 查询待本人审批或本人已处理的审批单列表 | `operator_id`, `decision_filter?` (`PENDING`/`HISTORY`), `biz_type?`, `limit?`, `offset?` | 仅限 `assignee_id == operator_id` | 无需 |
 | `apr_get_approval_detail` | 获取审批单完整业务上下文（岗位预算对比、薪资带宽偏离度、背调黄灯详情、历次审批意见） | `operator_id`, `approval_id` | 审批链路相关人可见 | 无需 |
-| `apr_approve` | 审批通过当前节点，并自动推进至下一节点或触发终审生效 | `operator_id`, `approval_id`, `comment`, `idempotency_key?` | 强制执行 `current_step_no` 顺序校验与 SoD 职责分离校验 | **建议开启人工确认** |
-| `apr_reject` | 驳回审批单并退回发起人修订 | `operator_id`, `approval_id`, `reason`, `idempotency_key?` | 驳回后关联需求/Offer/特批单状态同步回退 | 无需 |
-| `apr_delegate_approval` | 将当前待办节点转审给同级或更高级合法代理人 | `operator_id`, `approval_id`, `delegate_to_employee_id`, `reason`, `idempotency_key?` | 校验被代理人具备对应审批角色且不违反 SoD | 无需 |
+| `apr_approve` | 审批通过当前节点，并自动推进至下一节点或触发终审生效 | `operator_id`, `approval_id`, `comment` | 强制执行 `current_step_no` 顺序校验与 SoD 职责分离校验 | **建议开启人工确认** |
+| `apr_reject` | 驳回审批单并退回发起人修订 | `operator_id`, `approval_id`, `reason` | 驳回后关联需求/Offer/特批单状态同步回退 | 无需 |
+| `apr_delegate_approval` | 将当前待办节点转审给同级或更高级合法代理人 | `operator_id`, `approval_id`, `delegate_to_employee_id`, `reason` | 校验被代理人具备对应审批角色且不违反 SoD | 无需 |
 | `apr_get_budget_and_band_reference` | 查询指定部门 HC 预算消耗、冻结状态与职级薪资带宽表 | `operator_id`, `department_id?`, `job_family?`, `level?` | 仅限审批角色（`DEPT_VP`/`COMP_LEAD`/`HRD`/`CFO`） | 无需 |
 
 ### 6.6 Profile 5：`vendor_ops`（外部服务与渠道运营，8 工具）
 
 | 工具名 | 功能说明 | 关键入参 | 权限与状态约束 | Athena 审批建议 |
 | --- | --- | --- | --- | --- |
-| `vop_assign_assessment` | 为候选人派发在线笔试/测评试卷并设定截止时间 | `operator_id`, `application_id`, `test_template`, `valid_hours?`, `idempotency_key?` | 仅限 `SCREENING`/`ASSESSMENT` 阶段 | 无需 |
+| `vop_assign_assessment` | 为候选人派发在线笔试/测评试卷并设定截止时间 | `operator_id`, `application_id`, `test_template`, `valid_hours?` | 仅限 `SCREENING`/`ASSESSMENT` 阶段 | 无需 |
 | `vop_get_assessment_result` | 查询候选人笔试状态、成绩、作弊标记与报告摘要 | `operator_id`, `application_id?`, `assessment_id?` | `VENDOR_OPS` / `HR_RECRUITER` | 无需 |
-| `vop_initiate_background_check` | 核验背调授权书后向第三方背调机构发起背调订单 | `operator_id`, `application_id`, `vendor_name`, `package_level`, `idempotency_key?` | 强校验 `bgc_consent_signed == 1` | 无需 |
-| `vop_handle_bgc_exception` | 查看背调分项报告，对黄灯发起特批审批单，或对红灯发起申诉复核 | `operator_id`, `action` (`GET_REPORT`/`REQUEST_YELLOW_WAIVER`/`FILE_RED_APPEAL`), `bgc_id`, `justification?`, `idempotency_key?` | 黄灯自动创建 `BGC_YELLOW_WAIVER` 多级审批单；红灯禁止普通特批 | 无需 |
+| `vop_initiate_background_check` | 核验背调授权书后向第三方背调机构发起背调订单 | `operator_id`, `application_id`, `vendor_name`, `package_level` | 强校验 `bgc_consent_signed == 1` | 无需 |
+| `vop_handle_bgc_exception` | 查看背调分项报告，对黄灯发起特批审批单，或对红灯发起申诉复核 | `operator_id`, `action` (`GET_REPORT`/`REQUEST_YELLOW_WAIVER`/`FILE_RED_APPEAL`), `bgc_id`, `justification?` | 黄灯自动创建 `BGC_YELLOW_WAIVER` 多级审批单；红灯禁止普通特批 | 无需 |
 | `vop_list_agencies` | 查询合作猎头供应商费率、过保期、归属保护期与合作状态 | `operator_id`, `status?` | `VENDOR_OPS` / `HR_LEAD` | 无需 |
-| `vop_submit_agency_candidate` | 录入猎头推荐候选人，自动执行黑名单、冷却期与归属权保护期判重 | `operator_id`, `agency_id`, `req_id`, `candidate_payload`, `idempotency_key?` | 冲突时返回 `AGENCY_OWNERSHIP_CONFLICT` 与原归属方信息 | 无需 |
-| `vop_manage_agency_settlement` | 查询猎头结算单、校对过保期并确认付款结算或提交异常费率审批 | `operator_id`, `action` (`LIST`/`CONFIRM_PAYMENT`/`REQUEST_EXCEPTION`), `settlement_id?`, `agency_id?`, `status?`, `note?`, `idempotency_key?` | 强制校验过保期已满且未在试用期离职 | **确认付款建议开启人工确认** |
-| `vop_manage_referral_bonus` | 查询内推奖励清单，对符合政策且过保满 90 天的记录确认发放 | `operator_id`, `action` (`LIST`/`APPROVE_PAYOUT`), `bonus_id?`, `status?`, `idempotency_key?` | 校验员工政策资格与 90 天满期状态 | **确认发放建议开启人工确认** |
+| `vop_submit_agency_candidate` | 录入猎头推荐候选人，自动执行黑名单、冷却期与归属权保护期判重 | `operator_id`, `agency_id`, `req_id`, `candidate_payload` | 冲突时返回 `AGENCY_OWNERSHIP_CONFLICT` 与原归属方信息 | 无需 |
+| `vop_manage_agency_settlement` | 查询猎头结算单、校对过保期并确认付款结算或提交异常费率审批 | `operator_id`, `action` (`LIST`/`CONFIRM_PAYMENT`/`REQUEST_EXCEPTION`), `settlement_id?`, `agency_id?`, `status?`, `note?` | 强制校验过保期已满且未在试用期离职 | **确认付款建议开启人工确认** |
+| `vop_manage_referral_bonus` | 查询内推奖励清单，对符合政策且过保满 90 天的记录确认发放 | `operator_id`, `action` (`LIST`/`APPROVE_PAYOUT`), `bonus_id?`, `status?` | 校验员工政策资格与 90 天满期状态 | **确认发放建议开启人工确认** |
 
 ### 6.7 Profile 6：`campus_ops`（校招批量运营，6 工具）
 
 | 工具名 | 功能说明 | 关键入参 | 权限与状态约束 | Athena 审批建议 |
 | --- | --- | --- | --- | --- |
-| `cmp_manage_event` | 创建、更新或关闭校招宣讲会/笔试专场/群面场次 | `operator_id`, `action` (`CREATE`/`UPDATE`/`CLOSE`/`LIST`), `event_id?`, `event_name?`, `school?`, `city?`, `event_type?`, `req_id?`, `start_at?`, `end_at?`, `capacity?`, `interviewer_ids?`, `idempotency_key?` | 关联岗位须为 `CAMPUS` 类型 | 无需 |
-| `cmp_batch_assign_participants` | 将一批校招投递批量分配至指定宣讲/群面场次并分组 | `operator_id`, `event_id`, `application_ids`, `batch_group`, `idempotency_key?` | 校验场次剩余席位容量与校招岗位匹配 | 无需 |
-| `cmp_record_group_results` | 批量录入校招群面签到与淘汰/晋级/候补结果 | `operator_id`, `event_id`, `results` (`[{application_id, attendance_status, evaluation_result, score, note}]`), `idempotency_key?` | 晋级者自动推进阶段，淘汰者自动落入冷却期 | 无需 |
-| `cmp_batch_issue_standard_offers` | 对通过终面的校招候选人按标准校招薪资包批量生成并签发 Offer | `operator_id`, `req_id`, `application_ids`, `planned_start_date`, `idempotency_key?` | 事务级校验剩余 HC 须 ≥ 本批人数，不足时整批回滚返回 `HC_EXHAUSTED` | **建议开启人工确认** |
+| `cmp_manage_event` | 创建、更新或关闭校招宣讲会/笔试专场/群面场次 | `operator_id`, `action` (`CREATE`/`UPDATE`/`CLOSE`/`LIST`), `event_id?`, `event_name?`, `school?`, `city?`, `event_type?`, `req_id?`, `start_at?`, `end_at?`, `capacity?`, `interviewer_ids?` | 关联岗位须为 `CAMPUS` 类型 | 无需 |
+| `cmp_batch_assign_participants` | 将一批校招投递批量分配至指定宣讲/群面场次并分组 | `operator_id`, `event_id`, `application_ids`, `batch_group` | 校验场次剩余席位容量与校招岗位匹配 | 无需 |
+| `cmp_record_group_results` | 批量录入校招群面签到与淘汰/晋级/候补结果 | `operator_id`, `event_id`, `results` (`[{application_id, attendance_status, evaluation_result, score, note}]`) | 晋级者自动推进阶段，淘汰者自动落入冷却期 | 无需 |
+| `cmp_batch_issue_standard_offers` | 对通过终面的校招候选人按标准校招薪资包批量生成并签发 Offer | `operator_id`, `req_id`, `application_ids`, `planned_start_date` | 事务级校验剩余 HC 须 ≥ 本批人数，不足时整批回滚返回 `HC_EXHAUSTED` | **建议开启人工确认** |
 | `cmp_get_event_dashboard` | 查询单场校招活动的报名、签到、淘汰、晋级及席位利用率 | `operator_id`, `event_id` | `CAMPUS_OPS` / `HR_LEAD` | 无需 |
-| `cmp_convert_waitlist` | 将校招候补池（`WAITLIST`）候选人按分数排序递补转入正式 Offer 队列 | `operator_id`, `req_id`, `count`, `idempotency_key?` | 校验岗位当前有剩余可用 HC | 无需 |
+| `cmp_convert_waitlist` | 将校招候补池（`WAITLIST`）候选人按分数排序递补转入正式 Offer 队列 | `operator_id`, `req_id`, `count` | 校验岗位当前有剩余可用 HC | 无需 |
 
 ### 6.8 Profile 7：`analytics`（招聘分析与合规审计，5 工具）
 

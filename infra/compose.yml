@@ -36,7 +36,11 @@ services:
       - ${ATHENA_DATA_DIR:-../../docker_volume/athena}/data/qdrant:/qdrant/storage
       - ${ATHENA_DATA_DIR:-../../docker_volume/athena}/snapshots/qdrant:/qdrant/snapshots
     healthcheck:
-      test: ["CMD-SHELL", "/usr/local/bin/busybox wget -q -O /dev/null --header=\"api-key: $$QDRANT__SERVICE__API_KEY\" http://127.0.0.1:6333/readyz"]
+      test:
+        [
+          "CMD-SHELL",
+          '/usr/local/bin/busybox wget -q -O /dev/null --header="api-key: $$QDRANT__SERVICE__API_KEY" http://127.0.0.1:6333/readyz',
+        ]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -78,7 +82,16 @@ services:
       - minio_root_user
       - minio_root_password
     healthcheck:
-      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      test:
+        [
+          "CMD",
+          "/usr/local/bin/busybox",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:9000/minio/health/ready",
+        ]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -151,7 +164,10 @@ services:
       SANDBOX_LOG_MAX_FILE: ${ATHENA_SANDBOX_LOG_MAX_FILE:-2}
       SANDBOX_MAX_LOG_STREAM_BYTES: ${ATHENA_SANDBOX_MAX_LOG_STREAM_BYTES:-8388608}
       SANDBOX_MAX_STAGING_BYTES: ${ATHENA_SANDBOX_MAX_STAGING_BYTES:-134217728}
+      SANDBOX_IDEMPOTENCY_TTL_SECONDS: ${ATHENA_SANDBOX_IDEMPOTENCY_TTL_SECONDS:-604800}
+      SANDBOX_IDEMPOTENCY_DIR: /var/lib/sandbox-gateway/idempotency
     volumes:
+      - ${ATHENA_DATA_DIR:-../../docker_volume/athena}/data/sandbox-idempotency:/var/lib/sandbox-gateway/idempotency
       - /var/run/docker.sock:/var/run/docker.sock
     secrets:
       - sandbox_auth_token

@@ -6,6 +6,7 @@ import com.athena.common.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -125,6 +126,7 @@ class RemoteHttpSandboxClientTest {
 
         assertEquals("http://sandbox-gateway:8090/v1/execute", capturedReq.get().url().toString());
         assertEquals("token-xyz", capturedReq.get().header("X-Sandbox-Token"));
+        assertNull(capturedReq.get().header("X-Idempotency-Key"));
 
         JsonNode sentJson = JSON_MAPPER.readTree(capturedBody.get());
         assertEquals("sbx_1", sentJson.get("execution_id").asText());
@@ -133,6 +135,21 @@ class RemoteHttpSandboxClientTest {
         assertEquals(45, sentJson.get("timeout_seconds").asInt());
         assertEquals(1, sentJson.get("input_files").size());
         assertEquals("in.txt", sentJson.get("input_files").get(0).get("filename").asText());
+
+        SandboxExecutionResult resWithKey =
+                sandboxClient.execute(
+                        new SandboxExecutionRequest(
+                                "sbx_2",
+                                "python",
+                                null,
+                                null,
+                                "print('hi')",
+                                "{\"k\":1}",
+                                Duration.ofSeconds(45),
+                                List.of(),
+                                "  IDEM-HEADER-001  "));
+        assertEquals(0, resWithKey.exitCode());
+        assertEquals("IDEM-HEADER-001", capturedReq.get().header("X-Idempotency-Key"));
     }
 
     @Test
@@ -140,6 +157,7 @@ class RemoteHttpSandboxClientTest {
         assertMappedStatus(401, HttpStatus.BAD_GATEWAY, "sandbox_auth_failed");
         assertMappedStatus(429, HttpStatus.TOO_MANY_REQUESTS, "sandbox_busy");
         assertMappedStatus(400, HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        assertMappedStatus(409, HttpStatus.CONFLICT, "idempotency_conflict");
         assertMappedStatus(503, HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
 
         OkHttpClient timeoutClient =

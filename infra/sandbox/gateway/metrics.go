@@ -15,6 +15,8 @@ var requestOutcomes = [...]string{
 	"staging_failed",
 	"runtime_unavailable",
 	"error",
+	"replay",
+	"conflict",
 }
 
 // GatewayMetrics holds atomic gauges and counters for sandbox gateway observability.
@@ -23,10 +25,11 @@ type GatewayMetrics struct {
 	inflightBytes       atomic.Int64
 	activeContainers    atomic.Int64
 	requestsByOutcome   [len(requestOutcomes)]atomic.Int64
-	removeFailures      atomic.Int64
-	orphansRemoved      atomic.Int64
-	orphansRemoveFailed atomic.Int64
-	logLimitKills       atomic.Int64
+	removeFailures             atomic.Int64
+	orphansRemoved             atomic.Int64
+	orphansRemoveFailed        atomic.Int64
+	logLimitKills              atomic.Int64
+	idempotencyPersistFailures atomic.Int64
 }
 
 func NewGatewayMetrics() *GatewayMetrics {
@@ -44,6 +47,13 @@ func (m *GatewayMetrics) IncOutcome(outcome string) {
 		}
 	}
 	m.requestsByOutcome[len(requestOutcomes)-1].Add(1) // "error"
+}
+
+func (m *GatewayMetrics) IncIdempotencyPersistFailure() {
+	if m == nil {
+		return
+	}
+	m.idempotencyPersistFailures.Add(1)
 }
 
 func (m *GatewayMetrics) RenderPrometheus() string {
@@ -66,6 +76,7 @@ func (m *GatewayMetrics) RenderPrometheus() string {
 	writeMetric("sandbox_orphans_removed_total", "counter", "Total orphan sandbox containers removed by GC.", m.orphansRemoved.Load())
 	writeMetric("sandbox_orphans_remove_failed_total", "counter", "Total failed orphan container removal attempts during GC.", m.orphansRemoveFailed.Load())
 	writeMetric("sandbox_log_limit_kills_total", "counter", "Total containers killed for exceeding log stream byte budget.", m.logLimitKills.Load())
+	writeMetric("sandbox_idempotency_persist_failures_total", "counter", "Total failed attempts to persist sandbox idempotency records.", m.idempotencyPersistFailures.Load())
 	return b.String()
 }
 

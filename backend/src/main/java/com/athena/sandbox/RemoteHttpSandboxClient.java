@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
 import com.athena.common.CommonUtils;
+import com.athena.common.Hashes;
 import com.athena.common.execution.ExecutionControl;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
@@ -13,28 +14,31 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+
 import okio.Buffer;
 import okio.BufferedSource;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 
-/**
- * 远程 Docker 沙盒编排网关 HTTP 客户端（基于 OkHttp，禁用重定向并严格限制响应体大小）。
- */
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 远程 Docker 沙盒编排网关 HTTP 客户端（基于 OkHttp，禁用重定向并严格限制响应体大小）。 */
 public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
     private static final Logger log = LoggerFactory.getLogger(RemoteHttpSandboxClient.class);
@@ -66,14 +70,16 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     RemoteHttpSandboxClient(
             SandboxProperties sandboxProperties, OkHttpClient okHttpClient, int maxResponseBytes) {
         this.sandboxProperties = sandboxProperties;
-        this.httpClient = (okHttpClient != null ? okHttpClient : new OkHttpClient())
-                .newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        this.httpClient =
+                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .build();
         this.maxResponseBytes = maxResponseBytes;
-        int maxStringLen = Math.max(Math.max(1, sandboxProperties.maxResponseBytes()), maxResponseBytes);
+        int maxStringLen =
+                Math.max(Math.max(1, sandboxProperties.maxResponseBytes()), maxResponseBytes);
         ObjectMapper copied = JSON_MAPPER.copy();
         copied.getFactory()
                 .setStreamReadConstraints(
@@ -92,14 +98,14 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     }
 
     @Override
-    public SandboxExecutionResult execute(SandboxExecutionRequest request, ExecutionControl control) {
+    public SandboxExecutionResult execute(
+            SandboxExecutionRequest request, ExecutionControl control) {
         ExecutionControl effectiveControl = control != null ? control : ExecutionControl.NONE;
         if (effectiveControl.isCancelled()) {
             throw new DomainException(HttpStatus.REQUEST_TIMEOUT, "sandbox_cancelled");
         }
         if (request == null) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
         String endpoint = CommonUtils.trimToNull(sandboxProperties.endpoint());
         String authToken = CommonUtils.trimToNull(sandboxProperties.authToken());
@@ -113,32 +119,37 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
         try {
             byte[] payloadBytes = JSON_MAPPER.writeValueAsBytes(buildPayload(request, timeoutSec));
-            Request.Builder reqBuilder = new Request.Builder()
-                    .url(url)
-                    .header("Content-Type", "application/json")
-                    .header("X-Sandbox-Token", authToken);
+            Request.Builder reqBuilder =
+                    new Request.Builder()
+                            .url(url)
+                            .header("Content-Type", "application/json")
+                            .header("X-Sandbox-Token", authToken);
             if (request.idempotencyKey() != null && !request.idempotencyKey().isBlank()) {
                 reqBuilder.header("X-Idempotency-Key", request.idempotencyKey().trim());
             }
-            Request httpReq = reqBuilder
-                    .post(
-                            RequestBody.create(
-                                    payloadBytes, HttpClientConfig.JSON_MEDIA_TYPE))
-                    .build();
+            Request httpReq =
+                    reqBuilder
+                            .post(
+                                    RequestBody.create(
+                                            payloadBytes, HttpClientConfig.JSON_MEDIA_TYPE))
+                            .build();
 
-            OkHttpClient callClient = httpClient
-                    .newBuilder()
-                    .callTimeout(callTimeout)
-                    .readTimeout(callTimeout)
-                    .build();
+            OkHttpClient callClient =
+                    httpClient
+                            .newBuilder()
+                            .callTimeout(callTimeout)
+                            .readTimeout(callTimeout)
+                            .build();
 
             Call call = callClient.newCall(httpReq);
-            try (AutoCloseable cancelGuard = effectiveControl.bind(() -> {
-                call.cancel();
-                cancelRemoteExecutionAsync(endpoint, authToken, request.executionId());
-            });
+            try (AutoCloseable cancelGuard =
+                            effectiveControl.bind(() -> {
+                                call.cancel();
+                                cancelRemoteExecutionAsync(
+                                        endpoint, authToken, request.executionId());
+                            });
                     Response response = call.execute()) {
-                verifyHttpStatus(response.code());
+                verifyHttpStatus(response.code(), request.executionId(), request.idempotencyKey());
                 ResponseBody body = response.body();
                 if (body == null) {
                     throw new DomainException(
@@ -170,20 +181,24 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
         if (safeExecId == null) {
             return;
         }
-        String cancelUrl = endpoint.replaceAll("/+$", "") + "/v1/executions/" + safeExecId + "/cancel";
+        String cancelUrl =
+                endpoint.replaceAll("/+$", "") + "/v1/executions/" + safeExecId + "/cancel";
         Thread.ofVirtual()
                 .name("athena-sandbox-cancel-", 0)
                 .start(() -> {
-                    OkHttpClient cancelClient = httpClient.newBuilder()
-                            .callTimeout(CANCEL_REQUEST_TIMEOUT)
-                            .readTimeout(CANCEL_REQUEST_TIMEOUT)
-                            .build();
-                    Request cancelReq = new Request.Builder()
-                            .url(cancelUrl)
-                            .header("Content-Type", "application/json")
-                            .header("X-Sandbox-Token", authToken)
-                            .post(EMPTY_JSON_BODY)
-                            .build();
+                    OkHttpClient cancelClient =
+                            httpClient
+                                    .newBuilder()
+                                    .callTimeout(CANCEL_REQUEST_TIMEOUT)
+                                    .readTimeout(CANCEL_REQUEST_TIMEOUT)
+                                    .build();
+                    Request cancelReq =
+                            new Request.Builder()
+                                    .url(cancelUrl)
+                                    .header("Content-Type", "application/json")
+                                    .header("X-Sandbox-Token", authToken)
+                                    .post(EMPTY_JSON_BODY)
+                                    .build();
                     try (Response ignored = cancelClient.newCall(cancelReq).execute()) {
                         // 尽力通知远端网关终止容器
                     } catch (Exception e) {
@@ -195,7 +210,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
                 });
     }
 
-    private static void verifyHttpStatus(int status) {
+    private static void verifyHttpStatus(int status, String executionId, String idempotencyKey) {
         if (status == 401 || status == 403) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "sandbox_auth_failed");
         }
@@ -203,8 +218,19 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "sandbox_busy");
         }
         if (status == 400 || status == 413 || status == 422) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        if (status == 409) {
+            String keyHash =
+                    idempotencyKey == null || idempotencyKey.isBlank()
+                            ? ""
+                            : Hashes.sha256Hex(
+                                    idempotencyKey.trim().getBytes(StandardCharsets.UTF_8));
+            log.warn(
+                    "sandbox_idempotency_conflict execution_id={} key_hash={}",
+                    executionId,
+                    keyHash);
+            throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
         if (status < 200 || status >= 300) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
@@ -307,8 +333,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
         return List.copyOf(warnings);
     }
 
-    private static byte[] readBoundedBytes(BufferedSource source, int maxBytes)
-            throws IOException {
+    private static byte[] readBoundedBytes(BufferedSource source, int maxBytes) throws IOException {
         Buffer out = new Buffer();
         long total = 0L;
         while (!source.exhausted()) {
@@ -319,8 +344,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             }
             total += read;
             if (total > maxBytes) {
-                throw new DomainException(
-                        HttpStatus.BAD_GATEWAY, "sandbox_response_too_large");
+                throw new DomainException(HttpStatus.BAD_GATEWAY, "sandbox_response_too_large");
             }
         }
         return out.readByteArray();

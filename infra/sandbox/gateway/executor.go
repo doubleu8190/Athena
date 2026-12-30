@@ -45,6 +45,7 @@ type InputFile struct {
 
 type ExecuteRequest struct {
 	ExecutionID      string      `json:"execution_id"`
+	IdempotencyKey   string      `json:"idempotency_key,omitempty"`
 	Runtime          string      `json:"runtime"`
 	Entrypoint       string      `json:"entrypoint"`
 	PackageZipBase64 string      `json:"package_zip_base64"`
@@ -119,6 +120,8 @@ type SandboxExecutor struct {
 	runtimeMu        sync.Mutex
 	runtimeCheckedAt time.Time
 	runtimeErr       error
+
+	idempotency *IdempotencyStore
 }
 
 func NewSandboxExecutor(cfg Config, docker DockerClient) *SandboxExecutor {
@@ -133,11 +136,13 @@ func NewSandboxExecutor(cfg Config, docker DockerClient) *SandboxExecutor {
 		removeRetryBackoff: 200 * time.Millisecond,
 		activeExecs:        make(map[string]*activeExecution),
 		pendingRemoves:     make(map[string]struct{}),
+		idempotency:        NewIdempotencyStoreWithOptions(cfg.IdempotencyStoreDir, cfg.IdempotencyTTL, cfg.IdempotencyMaxEntries, cfg.IdempotencyMaxBytes, metrics),
 	}
 }
 
 func (e *SandboxExecutor) Admission() *AdmissionController { return e.admission }
 func (e *SandboxExecutor) Metrics() *GatewayMetrics        { return e.metrics }
+func (e *SandboxExecutor) Idempotency() *IdempotencyStore  { return e.idempotency }
 
 // CheckRuntime verifies that the configured OCI runtime (e.g. runsc) is registered
 // on the Docker daemon when RequireOCIRuntime is enabled. Results are cached briefly (10s).

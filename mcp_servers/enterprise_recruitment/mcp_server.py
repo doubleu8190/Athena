@@ -29,6 +29,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from mcp_servers.auth_core import get_request_idempotency_key
 from mcp_servers.common import MCPServer, call_store, configure_stderr_logging
 from mcp_servers.streamable_http import StreamableHttpMCPServer, normalize_route_path
 from mcp_servers.enterprise_recruitment.accounts import provision_role_accounts
@@ -131,7 +132,6 @@ def _register_recruiter_tools(
         candidate_payload: dict,
         source_channel: str = "DIRECT",
         referrer_employee_id: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """录入候选人并创建投递记录，执行黑名单、查重、冷却期与归属期校验。
 
@@ -144,7 +144,7 @@ def _register_recruiter_tools(
                 candidate_payload=candidate_payload,
                 source_channel=source_channel,
                 referrer_employee_id=referrer_employee_id,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -206,7 +206,6 @@ def _register_recruiter_tools(
         target_stage: str | None = None,
         reason: str = "",
         pool_category: str = "SILVER_MEDALIST",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """推进投递阶段（ADVANCE）、淘汰（REJECT，写入 90 天冷却期）或转入人才库（TALENT_POOL）。
 
@@ -220,7 +219,7 @@ def _register_recruiter_tools(
                 target_stage=target_stage,
                 reason=reason,
                 pool_category=pool_category,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -235,7 +234,6 @@ def _register_recruiter_tools(
         pool_category: str | None = None,
         candidate_id: str | None = None,
         target_req_id: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """检索人才库（SEARCH）或激活人才库候选人投递至新岗位（REACTIVATE）。
 
@@ -249,7 +247,7 @@ def _register_recruiter_tools(
                 pool_category=pool_category,
                 candidate_id=candidate_id,
                 target_req_id=target_req_id,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -268,7 +266,6 @@ def _register_recruiter_tools(
         mode: str = "VIDEO",
         room_id: str | None = None,
         interview_id: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """查询可约时段（FIND_SLOTS）、安排（SCHEDULE）、改期（RESCHEDULE）或取消（CANCEL）面试。
 
@@ -286,7 +283,7 @@ def _register_recruiter_tools(
                 mode=mode,
                 room_id=room_id,
                 interview_id=interview_id,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -306,7 +303,6 @@ def _register_recruiter_tools(
         equity_shares: int = 0,
         probation_months: int = 6,
         planned_start_date: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """管理 Offer 草案：创建（CREATE）、提交审批（SUBMIT_APPROVAL）、修订（REVISE）或撤回（REVOKE）。
 
@@ -325,7 +321,7 @@ def _register_recruiter_tools(
                 equity_shares=equity_shares,
                 probation_months=probation_months,
                 planned_start_date=planned_start_date,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -342,7 +338,6 @@ def _register_recruiter_tools(
         laptop_spec: str = "MacBook Pro 14 M4 32G",
         planned_start_date: str | None = None,
         documents_verified: bool | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """对已批准 Offer 执行正式签发（EXTEND_OFFER），或在接受 Offer 后发起、更新待入职交接（INITIATE_ONBOARDING / UPDATE_ONBOARDING）及登记入职爽约（MARK_NO_SHOW）。
 
@@ -358,7 +353,7 @@ def _register_recruiter_tools(
                 laptop_spec=laptop_spec,
                 planned_start_date=planned_start_date,
                 documents_verified=documents_verified,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -412,7 +407,6 @@ def _register_hiring_manager_tools(
         assessment_required: bool = False,
         assessment_pass_score: float | None = None,
         required_interview_rounds: list | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """创建（CREATE）、编辑（UPDATE）、冻结（FREEZE）、解冻（UNFREEZE）或关闭（CLOSE）本部门招聘需求。
 
@@ -435,7 +429,7 @@ def _register_hiring_manager_tools(
                 assessment_required=assessment_required,
                 assessment_pass_score=assessment_pass_score,
                 required_interview_rounds=required_interview_rounds,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -473,7 +467,6 @@ def _register_hiring_manager_tools(
         application_id: str,
         decision: str,
         comment: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """对本部门待筛选简历提交初筛决定（PASS / REJECT / TRANSFER_SUGGEST）。
 
@@ -485,7 +478,7 @@ def _register_hiring_manager_tools(
                 application_id=application_id,
                 decision=decision,
                 comment=comment,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -498,7 +491,6 @@ def _register_hiring_manager_tools(
         req_id: str,
         interviewer_ids: list,
         required_interview_rounds: list | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """配置本部门招聘需求的默认面试官池与必面轮次。
 
@@ -510,7 +502,7 @@ def _register_hiring_manager_tools(
                 req_id=req_id,
                 interviewer_ids=interviewer_ids,
                 required_interview_rounds=required_interview_rounds,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -543,7 +535,6 @@ def _register_hiring_manager_tools(
         proposed_level: str,
         proposed_monthly_salary_cny: float,
         justification: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """提交候选人建议定级与薪资方案供 HR 起草 Offer 参考。
 
@@ -556,7 +547,7 @@ def _register_hiring_manager_tools(
                 proposed_level=proposed_level,
                 proposed_monthly_salary_cny=proposed_monthly_salary_cny,
                 justification=justification,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -613,7 +604,6 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
         start_at: str | None = None,
         end_at: str | None = None,
         slot_id: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """管理本人的面试官空闲时段：LIST 查询、ADD 新增、BLOCK 屏蔽。
 
@@ -626,7 +616,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
                 start_at=start_at,
                 end_at=end_at,
                 slot_id=slot_id,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -642,7 +632,6 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
         dimension_scores: dict,
         strengths: str,
         concerns: str,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """提交结构化面试评价（推荐结论、综合评分、维度评分、优势与顾虑）。
 
@@ -657,7 +646,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
                 dimension_scores=dimension_scores,
                 strengths=strengths,
                 concerns=concerns,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -669,7 +658,6 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
         operator_id: str,
         interview_id: str,
         note: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """上报候选人面试爽约并释放当前场次所占的面试官时段。
 
@@ -680,7 +668,7 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
                 operator_id=operator_id,
                 interview_id=interview_id,
                 note=note,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -737,7 +725,6 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
         operator_id: str,
         approval_id: str,
         comment: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """批准当前待办审批节点，并在终审通过后自动回调业务状态。
 
@@ -748,7 +735,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
                 operator_id=operator_id,
                 approval_id=approval_id,
                 comment=comment,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -760,7 +747,6 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
         operator_id: str,
         approval_id: str,
         reason: str,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """驳回当前待办审批节点并自动回调关联业务单据状态。
 
@@ -771,7 +757,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
                 operator_id=operator_id,
                 approval_id=approval_id,
                 reason=reason,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -784,7 +770,6 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
         approval_id: str,
         delegate_to_employee_id: str,
         reason: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """将当前审批节点转签给具备对应审批资格的同事。
 
@@ -796,7 +781,7 @@ def _register_approver_tools(server: MCPServer, req_svc: RequisitionService) -> 
                 approval_id=approval_id,
                 delegate_to_employee_id=delegate_to_employee_id,
                 reason=reason,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -842,7 +827,6 @@ def _register_vendor_ops_tools(
         application_id: str,
         test_template: str,
         valid_hours: float = 96.0,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """向候选人派发在线笔试/测评邀请并设定作答截止时间。
 
@@ -854,7 +838,7 @@ def _register_vendor_ops_tools(
                 application_id=application_id,
                 test_template=test_template,
                 valid_hours=valid_hours,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -888,7 +872,6 @@ def _register_vendor_ops_tools(
         application_id: str,
         vendor_name: str = "全景背调",
         package_level: str = "STANDARD",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """发起第三方背景调查（强制校验候选人已签署背调授权）。
 
@@ -900,7 +883,7 @@ def _register_vendor_ops_tools(
                 application_id=application_id,
                 vendor_name=vendor_name,
                 package_level=package_level,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -913,7 +896,6 @@ def _register_vendor_ops_tools(
         action: str,
         bgc_id: str,
         justification: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """查看背调分项报告（GET_REPORT）、发起黄灯特批审批（REQUEST_YELLOW_WAIVER）或对红灯发起申诉复核（FILE_RED_APPEAL）。
 
@@ -925,7 +907,7 @@ def _register_vendor_ops_tools(
                 action=action,
                 bgc_id=bgc_id,
                 justification=justification,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -957,7 +939,6 @@ def _register_vendor_ops_tools(
         agency_id: str,
         req_id: str,
         candidate_payload: dict,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """猎头推荐候选人入库并投递（校验供应商状态、黑名单、冷却期与归属期归属冲突）。
 
@@ -969,7 +950,7 @@ def _register_vendor_ops_tools(
                 agency_id=agency_id,
                 req_id=req_id,
                 candidate_payload=candidate_payload,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -984,7 +965,6 @@ def _register_vendor_ops_tools(
         agency_id: str | None = None,
         status: str | None = None,
         note: str = "",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """查询猎头结算单（LIST）、保证期届满后确认付款（CONFIRM_PAYMENT）或申请例外审批（REQUEST_EXCEPTION）。
 
@@ -998,7 +978,7 @@ def _register_vendor_ops_tools(
                 agency_id=agency_id,
                 status=status,
                 note=note,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1011,7 +991,6 @@ def _register_vendor_ops_tools(
         action: str,
         bonus_id: str | None = None,
         status: str | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """查询内推奖金（LIST）或批准发放（APPROVE_PAYOUT）。
 
@@ -1023,7 +1002,7 @@ def _register_vendor_ops_tools(
                 action=action,
                 bonus_id=bonus_id,
                 status=status,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1048,7 +1027,6 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         end_at: str | None = None,
         capacity: int = 12,
         interviewer_ids: list | None = None,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """创建（CREATE）、更新（UPDATE）、关闭（CLOSE）或列出（LIST）校园招聘场次（宣讲会 / 群面 / 集中测评）。
 
@@ -1068,7 +1046,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
                 end_at=end_at,
                 capacity=capacity,
                 interviewer_ids=interviewer_ids,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1081,7 +1059,6 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         event_id: str,
         application_ids: list,
         batch_group: str = "GROUP-A",
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """批量将校招投递分配至指定校招场次并写入分组。
 
@@ -1093,7 +1070,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
                 event_id=event_id,
                 application_ids=application_ids,
                 batch_group=batch_group,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1105,7 +1082,6 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         operator_id: str,
         event_id: str,
         results: list,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """批量录入校招群面结果并推进投递阶段。
 
@@ -1116,7 +1092,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
                 operator_id=operator_id,
                 event_id=event_id,
                 results=results,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1129,7 +1105,6 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         req_id: str,
         application_ids: list,
         planned_start_date: str,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """按校招标准包批量发放 Offer，并原子校验和预占编制。
 
@@ -1141,7 +1116,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
                 req_id=req_id,
                 application_ids=application_ids,
                 planned_start_date=planned_start_date,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1169,7 +1144,6 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         operator_id: str,
         req_id: str,
         count: int = 1,
-        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """从指定校招需求的候补池按排序递补转正。
 
@@ -1180,7 +1154,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
                 operator_id=operator_id,
                 req_id=req_id,
                 count=count,
-                idempotency_key=idempotency_key,
+                idempotency_key=get_request_idempotency_key(),
             )
         )
 
@@ -1759,10 +1733,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.transport == "streamable-http":
         tls_cert = (
-            args.tls_cert if args.tls_cert is not None else os.environ.get("MCP_TLS_CERT", "")
+            args.tls_cert
+            if args.tls_cert is not None
+            else os.environ.get("MCP_TLS_CERT", "")
         ).strip() or None
         tls_key = (
-            args.tls_key if args.tls_key is not None else os.environ.get("MCP_TLS_KEY", "")
+            args.tls_key
+            if args.tls_key is not None
+            else os.environ.get("MCP_TLS_KEY", "")
         ).strip() or None
         signing_secret = (
             args.identity_signing_secret
@@ -1778,7 +1756,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("error: --tls-cert 与 --tls-key 须同时提供。\n")
             return 2
         if args.profile == "all" and args.bound_operator:
-            sys.stderr.write("error: --profile all 不能与 --bound-operator 同时使用。\n")
+            sys.stderr.write(
+                "error: --profile all 不能与 --bound-operator 同时使用。\n"
+            )
             return 2
         return _serve_streamable_http(
             args,
@@ -1824,10 +1804,14 @@ def _serve_streamable_http(
         }
     else:
         routes = {
-            base_path: build_server(args.profile, db, bound_operator=args.bound_operator)
+            base_path: build_server(
+                args.profile, db, bound_operator=args.bound_operator
+            )
         }
     auth_token = (
-        args.auth_token if args.auth_token is not None else os.environ.get("MCP_AUTH_TOKEN", "")
+        args.auth_token
+        if args.auth_token is not None
+        else os.environ.get("MCP_AUTH_TOKEN", "")
     ).strip() or None
     http_server = StreamableHttpMCPServer(
         routes=routes,

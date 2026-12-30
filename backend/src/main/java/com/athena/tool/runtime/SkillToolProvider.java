@@ -16,6 +16,7 @@ import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.skill.service.SkillService;
+import com.athena.tool.pipeline.ToolSideEffectLevels;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
@@ -24,6 +25,11 @@ import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -31,9 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 @Component
 public class SkillToolProvider implements ToolProvider {
@@ -51,59 +54,58 @@ public class SkillToolProvider implements ToolProvider {
     private static final String TOOL_SKILL_EXECUTE = "skill_execute";
     private static final String SKILL_GUIDE_FILENAME = "SKILL.md";
 
-    private static final Map<String, Object> SCHEMA_SKILL_LOAD = JsonSchemas.parseObject("""
-            {
-              "type": "object",
-              "properties": {
-                "slug": { "type": "string", "minLength": 1, "description": "技能 slug" }
-              },
-              "required": ["slug"],
-              "additionalProperties": false
-            }
-            """);
+    private static final Map<String, Object> SCHEMA_SKILL_LOAD =
+            JsonSchemas.parseObject(
+                    """
+                    {
+                      "type": "object",
+                      "properties": {
+                        "slug": { "type": "string", "minLength": 1, "description": "技能 slug" }
+                      },
+                      "required": ["slug"],
+                      "additionalProperties": false
+                    }
+                    """);
 
-    private static final Map<String, Object> SCHEMA_SKILL_READ_RESOURCE = JsonSchemas.parseObject("""
-            {
-              "type": "object",
-              "properties": {
-                "slug": { "type": "string", "minLength": 1 },
-                "path": { "type": "string", "minLength": 1 }
-              },
-              "required": ["slug", "path"],
-              "additionalProperties": false
-            }
-            """);
+    private static final Map<String, Object> SCHEMA_SKILL_READ_RESOURCE =
+            JsonSchemas.parseObject(
+                    """
+                    {
+                      "type": "object",
+                      "properties": {
+                        "slug": { "type": "string", "minLength": 1 },
+                        "path": { "type": "string", "minLength": 1 }
+                      },
+                      "required": ["slug", "path"],
+                      "additionalProperties": false
+                    }
+                    """);
 
-    private static final Map<String, Object> SCHEMA_SKILL_EXECUTE = JsonSchemas.parseObject("""
-            {
-              "type": "object",
-              "properties": {
-                "slug": { "type": "string", "minLength": 1 },
-                "script_path": { "type": "string", "minLength": 1 },
-                "parameters": { "type": "object" }
-              },
-              "required": ["slug", "script_path"],
-              "additionalProperties": false
-            }
-            """);
+    private static final Map<String, Object> SCHEMA_SKILL_EXECUTE =
+            JsonSchemas.parseObject(
+                    """
+                    {
+                      "type": "object",
+                      "properties": {
+                        "slug": { "type": "string", "minLength": 1 },
+                        "script_path": { "type": "string", "minLength": 1 },
+                        "parameters": { "type": "object" }
+                      },
+                      "required": ["slug", "script_path"],
+                      "additionalProperties": false
+                    }
+                    """);
 
-    private record SkillToolSpec(
-            String toolId,
-            String functionName,
-            Map<String, Object> schema) {
-    }
+    private record SkillToolSpec(String toolId, String functionName, Map<String, Object> schema) {}
 
     private record SkillParamSummaryResult(List<Map<String, Object>> items, int hiddenCount) {
-        private static final SkillParamSummaryResult EMPTY = new SkillParamSummaryResult(List.of(), 0);
+        private static final SkillParamSummaryResult EMPTY =
+                new SkillParamSummaryResult(List.of(), 0);
     }
 
     // 汇总可见技能目录的提示词与能力标记，避免 listTools 中多层嵌套
     private record SkillCatalogSummary(
-            String hint,
-            boolean hasPackage,
-            boolean hasScripts,
-            boolean hasApprovalScripts) {
-    }
+            String hint, boolean hasPackage, boolean hasScripts, boolean hasApprovalScripts) {}
 
     // 收敛已解析的技能调用上下文，避免在 prepare 链路透传 5~8 个位置参数
     private record ResolvedSkillCall(
@@ -111,8 +113,7 @@ public class SkillToolProvider implements ToolProvider {
             SkillToolSpec spec,
             SkillEntity skill,
             SkillVersionEntity version,
-            Map<String, Object> arguments) {
-    }
+            Map<String, Object> arguments) {}
 
     private record SkillProjectionSpec(
             String callId,
@@ -121,8 +122,7 @@ public class SkillToolProvider implements ToolProvider {
             String scriptLabel,
             String purpose,
             List<Map<String, Object>> inputFiles,
-            SkillParamSummaryResult parameterSummary) {
-    }
+            SkillParamSummaryResult parameterSummary) {}
 
     private static final Map<String, SkillToolSpec> SPECS_BY_KEY = buildSpecsByKey();
 
@@ -152,16 +152,17 @@ public class SkillToolProvider implements ToolProvider {
 
     @Override
     public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
-        List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(run.ownerId()).stream()
-                .filter(skill -> options.allowsSkill(skill.getId()))
-                .toList();
+        List<SkillEntity> visibleSkills =
+                skillService.listEnabledSkillsForUser(run.ownerId()).stream()
+                        .filter(skill -> options.allowsSkill(skill.getId()))
+                        .toList();
         if (visibleSkills.isEmpty()) {
             return List.of();
         }
-        Map<String, SkillVersionEntity> versionsById = skillService.getVersionEntitiesByIds(
-                collectVersionIds(visibleSkills));
-        SkillCatalogSummary catalog = summarizeSkillCatalog(
-                visibleSkills, versionsById, run.selectedSkillIds());
+        Map<String, SkillVersionEntity> versionsById =
+                skillService.getVersionEntitiesByIds(collectVersionIds(visibleSkills));
+        SkillCatalogSummary catalog =
+                summarizeSkillCatalog(visibleSkills, versionsById, run.selectedSkillIds());
         return buildSkillDescriptors(catalog);
     }
 
@@ -181,8 +182,8 @@ public class SkillToolProvider implements ToolProvider {
                     false,
                     ToolExecutionResult.error("tool_unavailable", "技能工具不可用。"));
         }
-        ValidationOutcome validation = argumentsValidator.parseAndValidate(
-                context.argumentsJson(), spec.schema());
+        ValidationOutcome validation =
+                argumentsValidator.parseAndValidate(context.argumentsJson(), spec.schema());
         if (!validation.valid()) {
             return PreparedToolCall.failed(
                     spec.toolId(),
@@ -207,8 +208,9 @@ public class SkillToolProvider implements ToolProvider {
                     fallbackSkillApprovalRequired(spec, context.ownerId()),
                     ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
         }
-        boolean requiresApproval = TOOL_SKILL_EXECUTE.equals(spec.functionName())
-                && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
+        boolean requiresApproval =
+                TOOL_SKILL_EXECUTE.equals(spec.functionName())
+                        && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
         SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
         if (version == null) {
             return PreparedToolCall.failed(
@@ -217,7 +219,8 @@ public class SkillToolProvider implements ToolProvider {
                     requiresApproval,
                     ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
         }
-        ResolvedSkillCall resolvedCall = new ResolvedSkillCall(toolName, spec, skill, version, arguments);
+        ResolvedSkillCall resolvedCall =
+                new ResolvedSkillCall(toolName, spec, skill, version, arguments);
         return switch (spec.functionName()) {
             case TOOL_SKILL_LOAD -> prepareSkillLoad(context, resolvedCall);
             case TOOL_SKILL_READ_RESOURCE -> prepareSkillReadResource(context, resolvedCall);
@@ -227,16 +230,25 @@ public class SkillToolProvider implements ToolProvider {
 
     private PreparedToolCall prepareSkillLoad(
             ToolExecutionContext context, ResolvedSkillCall resolvedCall) {
-        List<Map<String, Object>> paramSummary = List.of(
-                Map.of("name", "slug", "label", "技能标识", "value", resolvedCall.skill().getSlug()));
-        Map<String, Object> projection = buildSafeSkillProjection(new SkillProjectionSpec(
-                context.protocolToolCallId(),
-                resolvedCall.skill(),
-                resolvedCall.version(),
-                "技能操作指南",
-                "加载已启用技能的操作指南",
-                List.of(),
-                new SkillParamSummaryResult(paramSummary, 0)));
+        List<Map<String, Object>> paramSummary =
+                List.of(
+                        Map.of(
+                                "name",
+                                "slug",
+                                "label",
+                                "技能标识",
+                                "value",
+                                resolvedCall.skill().getSlug()));
+        Map<String, Object> projection =
+                buildSafeSkillProjection(
+                        new SkillProjectionSpec(
+                                context.protocolToolCallId(),
+                                resolvedCall.skill(),
+                                resolvedCall.version(),
+                                "技能操作指南",
+                                "加载已启用技能的操作指南",
+                                List.of(),
+                                new SkillParamSummaryResult(paramSummary, 0)));
         return PreparedToolCall.ready(
                 resolvedCall.toolName(),
                 resolvedCall.spec().toolId(),
@@ -246,24 +258,33 @@ public class SkillToolProvider implements ToolProvider {
                 ToolInterceptTarget.BUILTIN,
                 resolvedCall.arguments(),
                 projection,
-                (execContext, remainingTimeout) -> executeSkillLoad(
-                        resolvedCall.skill(), resolvedCall.version()));
+                (execContext, remainingTimeout) ->
+                        executeSkillLoad(resolvedCall.skill(), resolvedCall.version()));
     }
 
     private PreparedToolCall prepareSkillReadResource(
             ToolExecutionContext context, ResolvedSkillCall resolvedCall) {
         String resourcePath = extractTrimmedString(resolvedCall.arguments(), "path");
-        List<Map<String, Object>> paramSummary = List.of(
-                Map.of("name", "slug", "label", "技能标识", "value", resolvedCall.skill().getSlug()),
-                Map.of("name", "path", "label", "资源路径", "value", resourcePath));
-        Map<String, Object> projection = buildSafeSkillProjection(new SkillProjectionSpec(
-                context.protocolToolCallId(),
-                resolvedCall.skill(),
-                resolvedCall.version(),
-                resourcePath.isBlank() ? "技能资源" : resourcePath,
-                "读取技能包参考资源文件",
-                List.of(),
-                new SkillParamSummaryResult(paramSummary, 0)));
+        List<Map<String, Object>> paramSummary =
+                List.of(
+                        Map.of(
+                                "name",
+                                "slug",
+                                "label",
+                                "技能标识",
+                                "value",
+                                resolvedCall.skill().getSlug()),
+                        Map.of("name", "path", "label", "资源路径", "value", resourcePath));
+        Map<String, Object> projection =
+                buildSafeSkillProjection(
+                        new SkillProjectionSpec(
+                                context.protocolToolCallId(),
+                                resolvedCall.skill(),
+                                resolvedCall.version(),
+                                resourcePath.isBlank() ? "技能资源" : resourcePath,
+                                "读取技能包参考资源文件",
+                                List.of(),
+                                new SkillParamSummaryResult(paramSummary, 0)));
         return PreparedToolCall.ready(
                 resolvedCall.toolName(),
                 resolvedCall.spec().toolId(),
@@ -273,8 +294,11 @@ public class SkillToolProvider implements ToolProvider {
                 ToolInterceptTarget.BUILTIN,
                 resolvedCall.arguments(),
                 projection,
-                (execContext, remainingTimeout) -> executeSkillReadResource(
-                        resolvedCall.skill(), resolvedCall.version(), resolvedCall.arguments()));
+                (execContext, remainingTimeout) ->
+                        executeSkillReadResource(
+                                resolvedCall.skill(),
+                                resolvedCall.version(),
+                                resolvedCall.arguments()));
     }
 
     private PreparedToolCall prepareSkillExecute(
@@ -283,15 +307,17 @@ public class SkillToolProvider implements ToolProvider {
             ResolvedSkillCall resolvedCall,
             boolean requiresApproval) {
         String scriptPath = extractTrimmedString(resolvedCall.arguments(), "script_path");
-        SkillModels.SkillScriptResponse matchedScript = findDeclaredScript(
-                resolvedCall.version(), scriptPath);
+        SkillModels.SkillScriptResponse matchedScript =
+                findDeclaredScript(resolvedCall.version(), scriptPath);
         if (matchedScript == null) {
-            return buildMissingScriptFailure(resolvedCall.spec().toolId(), requiresApproval, scriptPath);
+            return buildMissingScriptFailure(
+                    resolvedCall.spec().toolId(), requiresApproval, scriptPath);
         }
         Map<String, Object> scriptParams = extractObjectMap(resolvedCall.arguments(), "parameters");
         if (matchedScript.parameters() != null && !matchedScript.parameters().isEmpty()) {
-            ValidationOutcome scriptValidation = argumentsValidator.validateMap(
-                    scriptParams, matchedScript.parameters(), "parameters");
+            ValidationOutcome scriptValidation =
+                    argumentsValidator.validateMap(
+                            scriptParams, matchedScript.parameters(), "parameters");
             if (!scriptValidation.valid()) {
                 return PreparedToolCall.failed(
                         resolvedCall.spec().toolId(),
@@ -301,16 +327,18 @@ public class SkillToolProvider implements ToolProvider {
                                 "tool_arguments_invalid", scriptValidation.errorMessage()));
             }
         }
-        SkillParamSummaryResult summaryResult = summarizeSkillScriptParameters(
-                scriptParams, matchedScript.parameters());
-        Map<String, Object> projection = buildSafeSkillProjection(new SkillProjectionSpec(
-                context.protocolToolCallId(),
-                resolvedCall.skill(),
-                resolvedCall.version(),
-                matchedScript.label(),
-                matchedScript.purpose(),
-                resolveSafeInputFiles(run),
-                summaryResult));
+        SkillParamSummaryResult summaryResult =
+                summarizeSkillScriptParameters(scriptParams, matchedScript.parameters());
+        Map<String, Object> projection =
+                buildSafeSkillProjection(
+                        new SkillProjectionSpec(
+                                context.protocolToolCallId(),
+                                resolvedCall.skill(),
+                                resolvedCall.version(),
+                                matchedScript.label(),
+                                matchedScript.purpose(),
+                                resolveSafeInputFiles(run),
+                                summaryResult));
         return PreparedToolCall.ready(
                 resolvedCall.toolName(),
                 resolvedCall.spec().toolId(),
@@ -320,19 +348,24 @@ public class SkillToolProvider implements ToolProvider {
                 ToolInterceptTarget.BUILTIN,
                 resolvedCall.arguments(),
                 projection,
-                (execContext, remainingTimeout) -> executeSkillScript(
-                        run, execContext, resolvedCall));
+                (execContext, remainingTimeout) ->
+                        executeSkillScript(run, execContext, resolvedCall));
     }
 
     private static Map<String, SkillToolSpec> buildSpecsByKey() {
-        SkillToolSpec loadSpec = new SkillToolSpec(
-                SkillModels.SKILL_LOAD_TOOL_ID, TOOL_SKILL_LOAD, SCHEMA_SKILL_LOAD);
-        SkillToolSpec readSpec = new SkillToolSpec(
-                SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
-                TOOL_SKILL_READ_RESOURCE,
-                SCHEMA_SKILL_READ_RESOURCE);
-        SkillToolSpec execSpec = new SkillToolSpec(
-                SkillModels.SKILL_EXECUTE_TOOL_ID, TOOL_SKILL_EXECUTE, SCHEMA_SKILL_EXECUTE);
+        SkillToolSpec loadSpec =
+                new SkillToolSpec(
+                        SkillModels.SKILL_LOAD_TOOL_ID, TOOL_SKILL_LOAD, SCHEMA_SKILL_LOAD);
+        SkillToolSpec readSpec =
+                new SkillToolSpec(
+                        SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
+                        TOOL_SKILL_READ_RESOURCE,
+                        SCHEMA_SKILL_READ_RESOURCE);
+        SkillToolSpec execSpec =
+                new SkillToolSpec(
+                        SkillModels.SKILL_EXECUTE_TOOL_ID,
+                        TOOL_SKILL_EXECUTE,
+                        SCHEMA_SKILL_EXECUTE);
         return Map.of(
                 loadSpec.toolId(), loadSpec,
                 loadSpec.functionName(), loadSpec,
@@ -375,10 +408,13 @@ public class SkillToolProvider implements ToolProvider {
             hasPackage = true;
             if (hasDeclaredScripts(manifest)) {
                 hasScripts = true;
-                hasApprovalScripts = hasApprovalScripts || Boolean.TRUE.equals(skill.getScriptRequiresApproval());
+                hasApprovalScripts =
+                        hasApprovalScripts
+                                || Boolean.TRUE.equals(skill.getScriptRequiresApproval());
             }
         }
-        return new SkillCatalogSummary(skillHint.toString(), hasPackage, hasScripts, hasApprovalScripts);
+        return new SkillCatalogSummary(
+                skillHint.toString(), hasPackage, hasScripts, hasApprovalScripts);
     }
 
     private static SkillManifest resolveManifest(
@@ -394,9 +430,8 @@ public class SkillToolProvider implements ToolProvider {
 
     private static SkillModels.SkillScriptResponse findDeclaredScript(
             SkillVersionEntity version, String scriptPath) {
-        List<SkillModels.SkillScriptResponse> versionScripts = version.getManifest() != null
-                ? version.getManifest().scripts()
-                : List.of();
+        List<SkillModels.SkillScriptResponse> versionScripts =
+                version.getManifest() != null ? version.getManifest().scripts() : List.of();
         return versionScripts.stream()
                 .filter(script -> scriptPath.equals(script.path()))
                 .findFirst()
@@ -424,11 +459,14 @@ public class SkillToolProvider implements ToolProvider {
             SkillEntity skill,
             SkillManifest manifest,
             Set<String> selectedSkillIds) {
-        String skillName = manifest != null && !manifest.name().isBlank()
-                ? manifest.name().trim()
-                : skill.getSlug();
-        String skillDesc = ToolProvider.truncateHint(
-                manifest != null ? manifest.description().trim() : "", MAX_SKILL_HINT_DESC_LENGTH);
+        String skillName =
+                manifest != null && !manifest.name().isBlank()
+                        ? manifest.name().trim()
+                        : skill.getSlug();
+        String skillDesc =
+                ToolProvider.truncateHint(
+                        manifest != null ? manifest.description().trim() : "",
+                        MAX_SKILL_HINT_DESC_LENGTH);
         skillHint.append(skill.getSlug()).append("（").append(skillName);
         if (!skillDesc.isBlank()) {
             skillHint.append("：").append(skillDesc);
@@ -441,33 +479,37 @@ public class SkillToolProvider implements ToolProvider {
 
     private static List<ToolDescriptor> buildSkillDescriptors(SkillCatalogSummary catalog) {
         List<ToolDescriptor> descriptors = new ArrayList<>(3);
-        descriptors.add(new ToolDescriptor(
-                SkillModels.SKILL_LOAD_TOOL_ID,
-                TOOL_SKILL_LOAD,
-                new LlmToolDefinition(TOOL_SKILL_LOAD, catalog.hint(), SCHEMA_SKILL_LOAD),
-                false,
-                catalog.hasApprovalScripts()));
+        descriptors.add(
+                new ToolDescriptor(
+                        SkillModels.SKILL_LOAD_TOOL_ID,
+                        TOOL_SKILL_LOAD,
+                        new LlmToolDefinition(TOOL_SKILL_LOAD, catalog.hint(), SCHEMA_SKILL_LOAD),
+                        false,
+                        catalog.hasApprovalScripts()));
         if (catalog.hasPackage()) {
-            descriptors.add(new ToolDescriptor(
-                    SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
-                    TOOL_SKILL_READ_RESOURCE,
-                    new LlmToolDefinition(
+            descriptors.add(
+                    new ToolDescriptor(
+                            SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
                             TOOL_SKILL_READ_RESOURCE,
-                            "读取技能包内的模板或参考文件",
-                            SCHEMA_SKILL_READ_RESOURCE),
-                    false,
-                    catalog.hasApprovalScripts()));
+                            new LlmToolDefinition(
+                                    TOOL_SKILL_READ_RESOURCE,
+                                    "读取技能包内的模板或参考文件",
+                                    SCHEMA_SKILL_READ_RESOURCE),
+                            false,
+                            catalog.hasApprovalScripts()));
         }
         if (catalog.hasScripts()) {
-            descriptors.add(new ToolDescriptor(
-                    SkillModels.SKILL_EXECUTE_TOOL_ID,
-                    TOOL_SKILL_EXECUTE,
-                    new LlmToolDefinition(
+            descriptors.add(
+                    new ToolDescriptor(
+                            SkillModels.SKILL_EXECUTE_TOOL_ID,
                             TOOL_SKILL_EXECUTE,
-                            "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
-                            SCHEMA_SKILL_EXECUTE),
-                    catalog.hasApprovalScripts(),
-                    false));
+                            new LlmToolDefinition(
+                                    TOOL_SKILL_EXECUTE,
+                                    "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
+                                    SCHEMA_SKILL_EXECUTE),
+                            catalog.hasApprovalScripts(),
+                            false,
+                            ToolSideEffectLevels.WRITE));
         }
         return descriptors;
     }
@@ -510,23 +552,22 @@ public class SkillToolProvider implements ToolProvider {
     }
 
     private ToolExecutionResult executeSkillScript(
-            ToolRunView resolvedRun,
-            ToolExecutionContext context,
-            ResolvedSkillCall resolvedCall) {
+            ToolRunView resolvedRun, ToolExecutionContext context, ResolvedSkillCall resolvedCall) {
         String scriptPath = extractTrimmedString(resolvedCall.arguments(), "script_path");
         Map<String, Object> scriptParams = extractObjectMap(resolvedCall.arguments(), "parameters");
         List<String> inputFiles = resolvedRun != null ? resolvedRun.inputFileIds() : List.of();
         try {
-            ScriptExecutionOutcome executionOutcome = skillScriptExecutor.executeScript(
-                    context.runId(),
-                    context.sessionId(),
-                    context.toolCallRecordId(),
-                    resolvedCall.skill(),
-                    resolvedCall.version(),
-                    scriptPath,
-                    scriptParams,
-                    inputFiles,
-                    context.ownerId());
+            ScriptExecutionOutcome executionOutcome =
+                    skillScriptExecutor.executeScript(
+                            context.runId(),
+                            context.sessionId(),
+                            context.toolCallRecordId(),
+                            resolvedCall.skill(),
+                            resolvedCall.version(),
+                            scriptPath,
+                            scriptParams,
+                            inputFiles,
+                            context.ownerId());
             if (!executionOutcome.success()) {
                 return ToolExecutionResult.error(
                         executionOutcome.errorCode(),
@@ -534,10 +575,10 @@ public class SkillToolProvider implements ToolProvider {
                                 ? "技能脚本执行失败。"
                                 : executionOutcome.outputText());
             }
-            List<SavedArtifactInfo> artifacts = executionOutcome.artifacts() != null
-                    ? executionOutcome.artifacts()
-                    : List.of();
-            String outputText = appendSkillArtifactsSummary(executionOutcome.outputText(), artifacts);
+            List<SavedArtifactInfo> artifacts =
+                    executionOutcome.artifacts() != null ? executionOutcome.artifacts() : List.of();
+            String outputText =
+                    appendSkillArtifactsSummary(executionOutcome.outputText(), artifacts);
             Map<String, Object> outcome = new LinkedHashMap<>();
             outcome.put("status", "ok");
             outcome.put("execution_id", executionOutcome.executionId());
@@ -571,7 +612,8 @@ public class SkillToolProvider implements ToolProvider {
             return guide;
         }
         SkillManifest manifest = version.getManifest();
-        List<SkillModels.SkillPackageResourceResponse> resources = collectNonSkillMdResources(manifest);
+        List<SkillModels.SkillPackageResourceResponse> resources =
+                collectNonSkillMdResources(manifest);
         List<SkillModels.SkillScriptResponse> scripts = manifest.scripts();
         if (resources.isEmpty() && scripts.isEmpty()) {
             return guide;
@@ -582,7 +624,8 @@ public class SkillToolProvider implements ToolProvider {
         return builder.toString();
     }
 
-    private String appendSkillArtifactsSummary(String rawOutput, List<SavedArtifactInfo> artifacts) {
+    private String appendSkillArtifactsSummary(
+            String rawOutput, List<SavedArtifactInfo> artifacts) {
         String safeOutput = rawOutput != null ? rawOutput : "";
         if (artifacts == null || artifacts.isEmpty()) {
             return safeOutput;
@@ -609,9 +652,10 @@ public class SkillToolProvider implements ToolProvider {
         if (scriptParams == null || scriptParams.isEmpty()) {
             return SkillParamSummaryResult.EMPTY;
         }
-        Map<?, ?> properties = schema != null && schema.get("properties") instanceof Map<?, ?> props
-                ? props
-                : Map.of();
+        Map<?, ?> properties =
+                schema != null && schema.get("properties") instanceof Map<?, ?> props
+                        ? props
+                        : Map.of();
         List<Map<String, Object>> items = new ArrayList<>();
         for (Map.Entry<?, ?> entry : properties.entrySet()) {
             if (!(entry.getKey() instanceof String key) || !scriptParams.containsKey(key)) {
@@ -639,22 +683,25 @@ public class SkillToolProvider implements ToolProvider {
             return List.of();
         }
         Map<String, SessionFileEntity> filesById = new LinkedHashMap<>();
-        for (SessionFileEntity file : sessionFileMapper.selectByIds(fileIds.stream().distinct().toList())) {
+        for (SessionFileEntity file :
+                sessionFileMapper.selectByIds(fileIds.stream().distinct().toList())) {
             if (file != null && file.getId() != null) {
                 filesById.putIfAbsent(file.getId(), file);
             }
         }
         List<Map<String, Object>> items = new ArrayList<>(fileIds.size());
         for (String fileId : fileIds) {
-            items.add(buildSafeInputFileItem(currentRun.sessionId(), fileId, filesById.get(fileId)));
+            items.add(
+                    buildSafeInputFileItem(currentRun.sessionId(), fileId, filesById.get(fileId)));
         }
         return List.copyOf(items);
     }
 
     private Map<String, Object> buildSafeSkillProjection(SkillProjectionSpec spec) {
-        SkillParamSummaryResult summary = spec.parameterSummary() != null
-                ? spec.parameterSummary()
-                : SkillParamSummaryResult.EMPTY;
+        SkillParamSummaryResult summary =
+                spec.parameterSummary() != null
+                        ? spec.parameterSummary()
+                        : SkillParamSummaryResult.EMPTY;
         Map<String, Object> projection = new LinkedHashMap<>();
         projection.put("call_id", spec.callId() != null ? spec.callId() : "");
         projection.put("skill_id", spec.skill().getId());
@@ -709,7 +756,8 @@ public class SkillToolProvider implements ToolProvider {
         }
     }
 
-    private void appendSingleScriptEntry(StringBuilder builder, SkillModels.SkillScriptResponse script) {
+    private void appendSingleScriptEntry(
+            StringBuilder builder, SkillModels.SkillScriptResponse script) {
         builder.append("- `").append(script.path()).append("`");
         if (script.label() != null && !script.label().isBlank()) {
             builder.append("（").append(script.label().trim()).append("）");
@@ -757,7 +805,8 @@ public class SkillToolProvider implements ToolProvider {
         if (propertySchema.get("title") instanceof String title && !title.isBlank()) {
             return title.trim();
         }
-        if (propertySchema.get("description") instanceof String description && !description.isBlank()) {
+        if (propertySchema.get("description") instanceof String description
+                && !description.isBlank()) {
             String trimmed = description.trim();
             return trimmed.length() > MAX_PARAM_LABEL_LENGTH
                     ? trimmed.substring(0, MAX_PARAM_LABEL_LENGTH)
@@ -780,9 +829,7 @@ public class SkillToolProvider implements ToolProvider {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> extractObjectMap(Map<String, Object> arguments, String key) {
-        return arguments.get(key) instanceof Map<?, ?> map
-                ? (Map<String, Object>) map
-                : Map.of();
+        return arguments.get(key) instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
     }
 
     private static int countHiddenKeys(Map<String, Object> scriptParams, Map<?, ?> properties) {

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -74,7 +75,11 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 			writeExecuteError(w, metrics, http.StatusTooManyRequests, "busy", "sandbox_busy", "sandbox inflight admission budget exhausted")
 			return
 		}
-		defer lease.Release()
+		var releaseOnce sync.Once
+		releaseLease := func() {
+			releaseOnce.Do(lease.Release)
+		}
+		defer releaseLease()
 
 		r.Body = http.MaxBytesReader(w, lease.WrapBody(r.Body), cfg.MaxRequestBytes)
 		var req ExecuteRequest
@@ -88,6 +93,31 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 			default:
 				writeExecuteError(w, metrics, http.StatusBadRequest, "invalid", "sandbox_request_invalid", "invalid JSON payload")
 			}
+			return
+		}
+
+		idempotencyKey := resolveIdempotencyKey(
+			r.Header.Get("X-Idempotency-Key"),
+			req.IdempotencyKey,
+		)
+		if idempotencyKey != "" && !isValidIdempotencyKey(idempotencyKey) {
+			log.Printf(
+				"sandbox_idempotency_key_invalid execution_id=%s key_hash=%s",
+				req.ExecutionID,
+				idempotencyKeyHash(idempotencyKey),
+			)
+			writeExecuteError(
+				w,
+				metrics,
+				http.StatusBadRequest,
+				"invalid",
+				"sandbox_idempotency_key_invalid",
+				"idempotency key must be 1-256 printable ASCII characters",
+			)
+			return
+		}
+		if idempotencyKey != "" {
+			executeIdempotent(w, r, metrics, executor, &req, idempotencyKey, releaseLease)
 			return
 		}
 
@@ -126,6 +156,77 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 	}))
 
 	return mux
+}
+
+func executeIdempotent(
+	w http.ResponseWriter,
+	r *http.Request,
+	metrics *GatewayMetrics,
+	executor *SandboxExecutor,
+	req *ExecuteRequest,
+	key string,
+	releaseLease func(),
+) {
+	store := executor.Idempotency()
+	fingerprint := executeRequestFingerprint(*req)
+	keyHash := idempotencyKeyHash(key)
+	for {
+		reservation := store.Begin(key, fingerprint)
+		switch reservation.State {
+		case idempotencyReplayed:
+			metrics.IncOutcome("replay")
+			w.Header().Set("X-Idempotency-Replay", "true")
+			writeJSON(w, http.StatusOK, reservation.Response)
+			return
+		case idempotencyConflict:
+			log.Printf(
+				"sandbox_idempotency_conflict execution_id=%s key_hash=%s",
+				req.ExecutionID,
+				keyHash,
+			)
+			writeExecuteError(
+				w,
+				metrics,
+				http.StatusConflict,
+				"conflict",
+				"sandbox_idempotency_conflict",
+				"idempotency key was already used with a different request payload",
+			)
+			return
+		case idempotencyWaiting:
+			// Release request admission lease while waiting so concurrent retries do not exhaust gateway capacity.
+			releaseLease()
+			select {
+			case <-reservation.Wait:
+				continue
+			case <-r.Context().Done():
+				writeExecuteError(
+					w,
+					metrics,
+					http.StatusRequestTimeout,
+					"cancelled",
+					"sandbox_cancelled",
+					"sandbox execution cancelled",
+				)
+				return
+			}
+		case idempotencyOwned:
+			resp, err := executor.Execute(r.Context(), req)
+			if err != nil {
+				store.Abort(reservation.Token, key)
+				handleExecuteError(w, metrics, err)
+				return
+			}
+			if resp.TerminationReason == "staging_failed" {
+				store.Abort(reservation.Token, key)
+			} else {
+				store.Complete(reservation.Token, key, fingerprint, resp)
+			}
+			metrics.IncOutcome(resp.outcomeLabel())
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+	}
 }
 
 func requireAuth(expectedToken string, next http.HandlerFunc) http.HandlerFunc {

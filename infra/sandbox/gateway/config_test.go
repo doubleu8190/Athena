@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadConfigUnifiedMaxArtifactsTotalBytes(t *testing.T) {
@@ -103,5 +104,27 @@ func TestLoadConfigAdmissionAndLogBudgets(t *testing.T) {
 	}
 	if cfg.MaxLogStreamBytes != 4194304 || cfg.MaxStagingBytes != 67108864 {
 		t.Fatalf("unexpected stream/staging limits: log=%d staging=%d", cfg.MaxLogStreamBytes, cfg.MaxStagingBytes)
+	}
+}
+
+func TestLoadConfigIdempotencyStorage(t *testing.T) {
+	t.Setenv("SANDBOX_AUTH_TOKEN", "test-token")
+	t.Setenv("SANDBOX_IDEMPOTENCY_TTL_SECONDS", "120")
+	t.Setenv("SANDBOX_IDEMPOTENCY_DIR", "/var/lib/sandbox-gateway/idempotency")
+	t.Setenv("SANDBOX_IDEMPOTENCY_MAX_ENTRIES", "512")
+	t.Setenv("SANDBOX_IDEMPOTENCY_MAX_BYTES", "1048576")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.IdempotencyTTL != 120*time.Second {
+		t.Fatalf("unexpected idempotency ttl: %s", cfg.IdempotencyTTL)
+	}
+	if cfg.IdempotencyStoreDir != "/var/lib/sandbox-gateway/idempotency" {
+		t.Fatalf("unexpected idempotency dir: %q", cfg.IdempotencyStoreDir)
+	}
+	if cfg.IdempotencyMaxEntries != 512 || cfg.IdempotencyMaxBytes != 1048576 {
+		t.Fatalf("unexpected idempotency bounds: entries=%d bytes=%d", cfg.IdempotencyMaxEntries, cfg.IdempotencyMaxBytes)
 	}
 }

@@ -129,6 +129,11 @@ athena:
       reclaim-seconds: ${ATHENA_GRAPH_RECLAIM_SECONDS:5}
       shutdown-drain-seconds: ${ATHENA_GRAPH_SHUTDOWN_DRAIN_SECONDS:30}
       interrupt-grace-millis: ${ATHENA_GRAPH_INTERRUPT_GRACE_MILLIS:3000}
+    tool-effect-reconciliation:
+      enabled: ${ATHENA_TOOL_RECONCILIATION_ENABLED:true}
+      interval-seconds: ${ATHENA_TOOL_RECONCILIATION_INTERVAL_SECONDS:5}
+      initial-delay-seconds: ${ATHENA_TOOL_RECONCILIATION_INITIAL_DELAY_SECONDS:5}
+      default-confirmed-text: ${ATHENA_TOOL_RECONCILIATION_DEFAULT_CONFIRMED_TEXT:人工对账确认外部副作用已完成。}
     knowledge:
       enabled: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:true}
       semantic-min-score: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:0.35}

@@ -604,9 +604,16 @@ Worker 虚拟线程启动单次 Run 时，通过 JDK 25 `ScopedValue`（JEP 506�
    - 并行任务 `T1`、`T2`、`T3` 中每完成一个，即由 `LeasedCheckpointStore` 携带 `WHERE id = ? AND worker_id = ? AND execution_epoch = ?` Fencing 校验写入 `checkpoint_writes`。
    - Worker 在 `T3` 执行期间崩溃后，新 Worker 重新抢占并加载上一 `Checkpoint` 及已落盘 `checkpoint_writes`，跳过 `T1`、`T2` 直接复用结果，仅重跑 `T3`。
 2. **确定性幂等键与未知副作用确认**：
-   - 外部工具调用自动计算确定性幂等键：`SHA256(thread_id | checkpoint_ns | checkpoint_id | task_id | tool_call_seq)`。
-   - 支持幂等协议的下游 MCP Server 与沙盒网关自动透传该键；本地 `tool_effect_ledger` 记录 `IN_FLIGHT` / `COMMITTED` / `FAILED` / `UNKNOWN`。
-   - 若崩溃恢复时发现不支持下游幂等的高风险写工具处于 `IN_FLIGHT` 状态，自动转为 `UNKNOWN_SIDE_EFFECT_CONFIRM` 人工确认中断，避免盲目重放造成重复写操作。
+   - 外部工具调用自动计算确定性幂等键：`SHA256(thread_id | checkpoint_ns | task_id | tool_call_seq)`，不包含 `run_id` 与 `checkpoint_id`；同一逻辑调用在租约重试、中断恢复和手动重试之间复用同一键。
+   - 调用外部工具前写入 `tool_effect_ledger` 的 `IN_FLIGHT` 记录，完整保存工具标识、函数名、有效参数与模型原始参数、参数哈希、`checkpoint_id`、`task_id`、`tool_call_seq`、`worker_id` 与 `execution_epoch`。
+   - MCP 调用通过 `X-Idempotency-Key` 请求头透传该键；沙箱网关读取同一请求头，按请求指纹校验并回放已持久化的完成结果，请求指纹不一致返回 409 冲突。
+   - 高风险工具（`write`、`high`、`external_write`、`unknown`）或对账标记为 `UNKNOWN` 的调用处于 `IN_FLIGHT` 时，恢复执行生成 `UNKNOWN_SIDE_EFFECT_CONFIRM` 人工确认中断，人工确认结果直接更新账本。
+   - 终态 run（`FAILED`、`CANCELLED`、`COMPLETED`）遗留的 `IN_FLIGHT` 记录由后台对账任务标记为 `UNKNOWN` / `PENDING`。会话所有者通过 `GET /api/v1/tool-effect-reconciliations` 查询待对账记录，通过 `POST /api/v1/tool-effect-reconciliations/{idempotency_key}/resolve` 提交 `CONFIRMED`、`NOT_OCCURRED` 或 `ABORTED`：`CONFIRMED` 写入结果产物并将账本置为 `COMMITTED`（`resultText` 为空时采用 `athena.workers.tool-effect-reconciliation.default-confirmed-text`），`NOT_OCCURRED` 置为 `FAILED` 且允许后续重试再次执行，`ABORTED` 置为 `FAILED` 并阻止后续重试执行。
+   - **V36 迁移兼容说明**：`V36__extend_tool_effect_ledger_with_invocation_and_reconciliation.sql` 为 `tool_effect_ledger` 新增调用详情与对账列（`task_id`、`resolved_by` 为 `VARCHAR(128)`，并建立匹配对账查询谓词的部分索引）。历史存量记录新增列使用默认值（`arguments_sha256=''`），`ToolEffectLedgerSupport.findExisting` 兼容查询旧版含 `checkpoint_id` 的幂等键，且 `matchesInvocation` 对空 `arguments_sha256` 放行。
+   - **验证记录（2026-12-30）**：
+     - 静态门禁：`scripts/review/gate.sh --fast` 通过（Checkstyle 0 违例，ArchUnit 与测试策略门禁 17/17 通过）。
+     - 后端集成测试：`ToolEffectReconciliationControllerIntegrationTest`、`ToolEffectReconciliationWorkerIntegrationTest`、`RemoteHttpSandboxClientTest` 与 `ToolEffectReconciliationPgIntegrationTest` 覆盖 REST 鉴权/响应头/错误映射、Worker 启停与指标、旧键兼容、`approved`/`retry`/`rejected` 恢复分支、`CANCELLED`/`COMPLETED` 终态扫描、非 `CONFIRMED` 清空 `result_ref` 及 `restartInFlight` `execution_epoch` 乐观锁。
+     - Go 沙盒网关：`infra/sandbox/gateway` `go test -v ./...` 全部通过（含磁盘按需读盘与 LRU 淘汰、`staging_failed` 不缓存、等待取消 408、损坏/过期文件清理及 Prometheus 指标断言）。
 
 ---
 

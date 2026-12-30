@@ -43,6 +43,10 @@ type Config struct {
 	MaxArtifactFileBytes  int64
 	MaxArtifactsTotalByte int64
 	GCInterval            time.Duration
+	IdempotencyTTL        time.Duration
+	IdempotencyStoreDir   string
+	IdempotencyMaxEntries int
+	IdempotencyMaxBytes   int64
 }
 
 func defaultConfig() Config {
@@ -76,6 +80,10 @@ func defaultConfig() Config {
 		MaxArtifactFileBytes:  20 * 1024 * 1024,
 		MaxArtifactsTotalByte: 50 * 1024 * 1024,
 		GCInterval:            60 * time.Second,
+		IdempotencyTTL:        defaultIdempotencyTTL,
+		IdempotencyStoreDir:   "",
+		IdempotencyMaxEntries: defaultIdempotencyMaxEntries,
+		IdempotencyMaxBytes:   defaultIdempotencyMaxBytes,
 	}
 }
 
@@ -107,6 +115,12 @@ func LoadConfig() (Config, error) {
 	maxConcurrency := envInt("SANDBOX_MAX_CONCURRENCY", def.MaxConcurrency, 1, 64)
 	maxRequestBytes := envInt64("SANDBOX_MAX_REQUEST_BYTES", def.MaxRequestBytes, 1024*1024, 256*1024*1024)
 	maxOutputBytes := envInt("SANDBOX_MAX_OUTPUT_BYTES", def.MaxOutputBytes, 1024, 8*1024*1024)
+	idempotencyTTLSeconds := envInt(
+		"SANDBOX_IDEMPOTENCY_TTL_SECONDS",
+		int(def.IdempotencyTTL.Seconds()),
+		60,
+		30*24*3600,
+	)
 	ociRuntime := strings.TrimSpace(os.Getenv("SANDBOX_OCI_RUNTIME"))
 	requireOCIRuntime := envBool("SANDBOX_REQUIRE_OCI_RUNTIME", false)
 	if requireOCIRuntime && ociRuntime == "" {
@@ -147,6 +161,10 @@ func LoadConfig() (Config, error) {
 		MaxArtifactFileBytes:  envInt64("SANDBOX_MAX_ARTIFACT_FILE_BYTES", def.MaxArtifactFileBytes, 1024, 100*1024*1024),
 		MaxArtifactsTotalByte: maxArtifactsTotalByte,
 		GCInterval:            time.Duration(envInt("SANDBOX_GC_INTERVAL_SECONDS", int(def.GCInterval.Seconds()), 5, 3600)) * time.Second,
+		IdempotencyTTL:        time.Duration(idempotencyTTLSeconds) * time.Second,
+		IdempotencyStoreDir:   envString("SANDBOX_IDEMPOTENCY_DIR", def.IdempotencyStoreDir),
+		IdempotencyMaxEntries: envInt("SANDBOX_IDEMPOTENCY_MAX_ENTRIES", def.IdempotencyMaxEntries, 1, 100000),
+		IdempotencyMaxBytes:   envInt64("SANDBOX_IDEMPOTENCY_MAX_BYTES", def.IdempotencyMaxBytes, 1024, 16*1024*1024*1024),
 	}
 	return cfg.withDefaults(), nil
 }
@@ -180,6 +198,12 @@ func (c Config) withDefaults() Config {
 	if strings.TrimSpace(c.LogMaxFile) == "" {
 		c.LogMaxFile = def.LogMaxFile
 	}
+	if c.IdempotencyTTL <= 0 {
+		c.IdempotencyTTL = def.IdempotencyTTL
+	}
+	c.IdempotencyStoreDir = strings.TrimSpace(c.IdempotencyStoreDir)
+	c.IdempotencyMaxEntries = posOr(c.IdempotencyMaxEntries, def.IdempotencyMaxEntries)
+	c.IdempotencyMaxBytes = posOr(c.IdempotencyMaxBytes, def.IdempotencyMaxBytes)
 	return c
 }
 

@@ -14,6 +14,7 @@ from typing import Any
 HEADER_OPERATOR_ID = "X-Athena-Operator-Id"
 HEADER_TIMESTAMP = "X-Athena-Timestamp"
 HEADER_SIGNATURE = "X-Athena-Signature"
+HEADER_IDEMPOTENCY_KEY = "X-Idempotency-Key"
 DEFAULT_TIMESTAMP_WINDOW_SECONDS = 300
 
 SENSITIVE_KEY_EXACT = frozenset(
@@ -38,6 +39,9 @@ ALLOWED_SENSITIVE_KEY_EXACT = frozenset(
 _REQUEST_OPERATOR_ID: ContextVar[str | None] = ContextVar(
     "mcp_request_operator_id", default=None
 )
+_REQUEST_IDEMPOTENCY_KEY: ContextVar[str | None] = ContextVar(
+    "mcp_request_idempotency_key", default=None
+)
 
 
 class SignatureVerificationError(ValueError):
@@ -54,6 +58,22 @@ def reset_request_operator(token: Token[str | None]) -> None:
 
 def get_request_operator() -> str | None:
     value = _REQUEST_OPERATOR_ID.get()
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def set_request_idempotency_key(idempotency_key: str | None) -> Token[str | None]:
+    return _REQUEST_IDEMPOTENCY_KEY.set(idempotency_key)
+
+
+def reset_request_idempotency_key(token: Token[str | None]) -> None:
+    _REQUEST_IDEMPOTENCY_KEY.reset(token)
+
+
+def get_request_idempotency_key() -> str | None:
+    value = _REQUEST_IDEMPOTENCY_KEY.get()
     if value is None:
         return None
     stripped = value.strip()
@@ -130,7 +150,9 @@ def verify_operator_signature(
     try:
         timestamp = int(ts_text)
     except ValueError as exc:
-        raise SignatureVerificationError(f"{HEADER_TIMESTAMP} 须为整数 Unix 秒") from exc
+        raise SignatureVerificationError(
+            f"{HEADER_TIMESTAMP} 须为整数 Unix 秒"
+        ) from exc
 
     current_ts = int(time.time()) if now_ts is None else int(now_ts)
     if abs(current_ts - timestamp) > window_seconds:
@@ -161,7 +183,9 @@ def verify_employee_row(
         operator_id, bound_operator=bound_operator
     )
     if not effective_op:
-        raise_error("INVALID_PARAMETER", "operator_id 不能为空。", {"field": "operator_id"})
+        raise_error(
+            "INVALID_PARAMETER", "operator_id 不能为空。", {"field": "operator_id"}
+        )
 
     assert effective_op is not None
     if trusted_op is not None and effective_op != trusted_op:
@@ -185,7 +209,10 @@ def verify_employee_row(
         raise_error(
             "OPERATOR_INACTIVE",
             f"员工 {effective_op} 当前状态为 {row['employment_status']}，无权操作。",
-            {"operator_id": effective_op, "employment_status": row["employment_status"]},
+            {
+                "operator_id": effective_op,
+                "employment_status": row["employment_status"],
+            },
         )
 
     roles = frozenset(json.loads(row["roles_json"]))
@@ -258,10 +285,18 @@ def sanitize_sensitive_payload(
             if key_lower in ALLOWED_SENSITIVE_KEY_EXACT:
                 sanitized[k] = v
                 continue
-            if key_lower in ("phone", "mobile") and phone_mask_fn is not None and isinstance(v, str):
+            if (
+                key_lower in ("phone", "mobile")
+                and phone_mask_fn is not None
+                and isinstance(v, str)
+            ):
                 sanitized[k] = phone_mask_fn(v)
                 continue
-            if key_lower == "email" and email_mask_fn is not None and isinstance(v, str):
+            if (
+                key_lower == "email"
+                and email_mask_fn is not None
+                and isinstance(v, str)
+            ):
                 sanitized[k] = email_mask_fn(v)
                 continue
             if key_lower in SENSITIVE_KEY_EXACT or (
@@ -281,7 +316,11 @@ def sanitize_sensitive_payload(
                         for item in v
                     ]
                     continue
-            if redact_employee_name and key_lower in ("employee_name", "name") and isinstance(v, str):
+            if (
+                redact_employee_name
+                and key_lower in ("employee_name", "name")
+                and isinstance(v, str)
+            ):
                 sanitized[k] = None
                 continue
             sanitized[k] = sanitize_sensitive_payload(
@@ -311,6 +350,7 @@ def sanitize_sensitive_payload(
 __all__ = [
     "ALLOWED_SENSITIVE_KEY_EXACT",
     "DEFAULT_TIMESTAMP_WINDOW_SECONDS",
+    "HEADER_IDEMPOTENCY_KEY",
     "HEADER_OPERATOR_ID",
     "HEADER_SIGNATURE",
     "HEADER_TIMESTAMP",
@@ -318,10 +358,13 @@ __all__ = [
     "SignatureVerificationError",
     "compute_operator_signature",
     "expand_department_subtree",
+    "get_request_idempotency_key",
     "get_request_operator",
+    "reset_request_idempotency_key",
     "reset_request_operator",
     "resolve_effective_operator",
     "sanitize_sensitive_payload",
+    "set_request_idempotency_key",
     "set_request_operator",
     "verify_employee_row",
     "verify_operator_signature",

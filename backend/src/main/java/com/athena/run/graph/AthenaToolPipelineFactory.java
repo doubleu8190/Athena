@@ -23,6 +23,7 @@ import com.athena.tool.pipeline.ToolInvocation;
 import com.athena.tool.pipeline.ToolInvocationResolver;
 import com.athena.tool.pipeline.ToolInvocationResult;
 import com.athena.tool.pipeline.ToolNodeRuntime;
+import com.athena.tool.pipeline.ToolSideEffectLevels;
 import com.athena.tool.runtime.McpIdentityArgumentBinder;
 import com.athena.tool.runtime.McpIdentityArgumentBinder.BindResult;
 import com.athena.tool.runtime.ToolArgumentsValidator;
@@ -54,7 +55,7 @@ public class AthenaToolPipelineFactory {
     private static final String META_SCRIPT_SHA256 = "script_sha256";
     private static final String TOOL_KIND_MCP = "mcp";
     private static final String TOOL_KIND_BUILTIN = "builtin";
-    private static final String SIDE_EFFECT_LEVEL_READ = "read";
+    private static final String SIDE_EFFECT_LEVEL_UNKNOWN = ToolSideEffectLevels.UNKNOWN;
     private static final String JSON_PATH_ROOT = "$";
     private static final String FALLBACK_CALL_ID_PREFIX = "tc_";
     private static final String ERROR_TOOL_BRIDGE_UNAVAILABLE = "tool_bridge_unavailable";
@@ -188,7 +189,9 @@ public class AthenaToolPipelineFactory {
                 .serverId(serverId)
                 .tags(descriptor != null ? descriptor.tags() : Set.of())
                 .sideEffectLevel(
-                        descriptor != null ? descriptor.sideEffectLevel() : SIDE_EFFECT_LEVEL_READ)
+                        descriptor != null
+                                ? descriptor.sideEffectLevel()
+                                : SIDE_EFFECT_LEVEL_UNKNOWN)
                 .requiresApproval(descriptor != null && descriptor.requiresApproval())
                 .approvalWorkflowAccess(descriptor != null && descriptor.approvalWorkflowAccess())
                 .inputSchema(descriptor != null ? descriptor.inputSchema() : Map.of())

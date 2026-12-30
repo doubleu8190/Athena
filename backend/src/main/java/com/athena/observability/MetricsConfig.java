@@ -4,6 +4,8 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.eval.worker.EvalTrialRunner;
 import com.athena.eval.worker.EvalWorkerScheduler;
 import com.athena.memory.service.MemoryIndexService;
+import com.athena.tool.service.ToolEffectReconciliationService;
+import com.athena.tool.worker.ToolEffectReconciliationWorker;
 
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
@@ -32,7 +34,7 @@ public class MetricsConfig {
                             svc -> (double) svc.getWriteDroppedTotal())
                     .description(
                             "Total number of memory index write tasks dropped due to queue"
-                                + " backpressure")
+                                    + " backpressure")
                     .register(registry);
             Gauge.builder(
                             "memory.index.write.queue.depth",
@@ -52,7 +54,7 @@ public class MetricsConfig {
                             MemoryIndexService::getPendingProjectDeleteCount)
                     .description(
                             "Number of project vector delete operations pending retry"
-                                + " reconciliation")
+                                    + " reconciliation")
                     .register(registry);
             FunctionCounter.builder(
                             "memory.index.pending.overflow.dropped",
@@ -60,7 +62,7 @@ public class MetricsConfig {
                             svc -> (double) svc.getPendingOverflowDroppedTotal())
                     .description(
                             "Total number of pending reindex or project delete entries dropped due"
-                                + " to cap")
+                                    + " to cap")
                     .register(registry);
         };
     }
@@ -85,7 +87,7 @@ public class MetricsConfig {
                             svc -> (double) svc.getSnapshotCacheStats().misses())
                     .description(
                             "Total number of local access snapshot cache misses (including expired"
-                                + " entries)")
+                                    + " entries)")
                     .register(registry);
             FunctionCounter.builder(
                             "access.snapshot.cache.evictions",
@@ -93,7 +95,7 @@ public class MetricsConfig {
                             svc -> (double) svc.getSnapshotCacheStats().evictions())
                     .description(
                             "Total number of local access snapshot cache entries evicted or"
-                                + " invalidated")
+                                    + " invalidated")
                     .register(registry);
             Gauge.builder(
                             "access.snapshot.cache.size",
@@ -146,7 +148,63 @@ public class MetricsConfig {
                                 r -> (double) r.getBudgetExceededTotal())
                         .description(
                                 "Total number of eval trials stopped due to turn or tool budget"
-                                    + " limits")
+                                        + " limits")
+                        .register(registry);
+            }
+        };
+    }
+
+    @Bean
+    public MeterBinder toolEffectReconciliationMetricsBinder(
+            ObjectProvider<ToolEffectReconciliationWorker> workerProvider,
+            ObjectProvider<ToolEffectReconciliationService> serviceProvider) {
+        return registry -> {
+            ToolEffectReconciliationWorker worker = workerProvider.getIfAvailable();
+            if (worker != null) {
+                FunctionCounter.builder(
+                                "tool.effect.reconciliation.marked.unknown",
+                                worker,
+                                w -> (double) w.getMarkedUnknownTotal())
+                        .description(
+                                "Total number of terminal-run tool effect entries marked UNKNOWN")
+                        .register(registry);
+                FunctionCounter.builder(
+                                "tool.effect.reconciliation.cycle.failures",
+                                worker,
+                                w -> (double) w.getCycleFailuresTotal())
+                        .description("Total number of failed tool effect reconciliation cycles")
+                        .register(registry);
+                Gauge.builder(
+                                "tool.effect.reconciliation.cycle.duration.ms",
+                                worker,
+                                ToolEffectReconciliationWorker::getLastCycleDurationMs)
+                        .description(
+                                "Duration in milliseconds of the last tool effect reconciliation"
+                                        + " cycle")
+                        .register(registry);
+            }
+            ToolEffectReconciliationService service = serviceProvider.getIfAvailable();
+            if (service != null) {
+                FunctionCounter.builder(
+                                "tool.effect.reconciliation.resolved",
+                                service,
+                                s -> (double) s.getResolvedConfirmedTotal())
+                        .tag("action", "CONFIRMED")
+                        .description("Total tool effect entries manually confirmed as executed")
+                        .register(registry);
+                FunctionCounter.builder(
+                                "tool.effect.reconciliation.resolved",
+                                service,
+                                s -> (double) s.getResolvedNotOccurredTotal())
+                        .tag("action", "NOT_OCCURRED")
+                        .description("Total tool effect entries manually marked as not occurred")
+                        .register(registry);
+                FunctionCounter.builder(
+                                "tool.effect.reconciliation.resolved",
+                                service,
+                                s -> (double) s.getResolvedAbortedTotal())
+                        .tag("action", "ABORTED")
+                        .description("Total tool effect entries manually aborted")
                         .register(registry);
             }
         };

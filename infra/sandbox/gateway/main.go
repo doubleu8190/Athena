@@ -61,6 +61,9 @@ func main() {
 				if removed := executor.SweepOrphans(ctx); removed > 0 {
 					log.Printf("sandbox_gc_removed count=%d", removed)
 				}
+				if expired := executor.Idempotency().PurgeExpired(); expired > 0 {
+					log.Printf("sandbox_idempotency_expired count=%d", expired)
+				}
 			}
 		}
 	}()

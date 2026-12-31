@@ -181,13 +181,13 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     );
   });
 
-  it("主任务批量交互在同决策重试复用 request_id，变更决策时签发新键并清理错误", async () => {
+  it("主任务中断决策按单票据提交 /interrupts/{ticketId}/decision，失败后重试并刷新最新 Run", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const requests: Array<{
       action: string;
-      request_id: string;
+      pathname: string;
     }> = [];
     let attempt = 0;
     let currentRunStatus: Run["status"] = "waiting_for_user_action";
@@ -213,17 +213,24 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
         }
         if (url.pathname.endsWith("/decision") && method === "POST") {
           attempt += 1;
-          requests.push(
-            JSON.parse(String(init?.body ?? "{}")) as {
-              action: string;
-              request_id: string;
-            },
-          );
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            action: string;
+          };
+          requests.push({
+            action: body.action,
+            pathname: url.pathname,
+          });
           if (attempt <= 2) {
             return jsonResponse({ detail: "temporary_unavailable" }, 503);
           }
           currentRunStatus = "queued";
-          return jsonResponse({ ok: true });
+          return jsonResponse({
+            remaining_pending_count: 0,
+            run_id: "run-approve",
+            run_status: "queued",
+            ticket_id: "call-1",
+            ticket_status: "REJECTED",
+          });
         }
         return jsonResponse({ detail: "unhandled" }, 404);
       }),
@@ -246,16 +253,16 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
     });
     expect(result.current.mainInteractionsError).toBeTruthy();
 
-    // 同决策重试：复用同一 request_id
     await act(async () => {
       await result.current.handleSubmitMainInteractions(
         [{ call_id: "call-1", decision: "approve" }],
         [],
       );
     });
-    expect(requests[1]?.request_id).toBe(requests[0]?.request_id);
+    expect(requests[1]?.pathname).toBe(
+      "/api/v1/sessions/session-cmd/runs/run-approve/interrupts/call-1/decision",
+    );
 
-    // 改为 reject：签发新 request_id，成功后清空错误
     await act(async () => {
       await result.current.handleSubmitMainInteractions(
         [{ call_id: "call-1", decision: "reject" }],
@@ -263,7 +270,6 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       );
     });
     expect(requests[2]?.action).toBe("REJECT");
-    expect(requests[2]?.request_id).not.toBe(requests[1]?.request_id);
     expect(result.current.mainInteractionsError).toBeNull();
     expect(options.syncStreamStatus).toHaveBeenCalledWith(
       "run-approve",

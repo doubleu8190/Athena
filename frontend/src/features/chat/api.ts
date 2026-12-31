@@ -190,24 +190,10 @@ export function submitRunInterruptDecision(
   );
 }
 
-export function submitRunInteractions(
-  sessionId: string,
-  runId: string,
-  body: PendingInteractionSubmitRequest,
-): Promise<Run> {
-  return apiJson<Run>(
-    `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/interactions`,
-    {
-      body,
-      method: "POST",
-    },
-  );
-}
-
 export function listRunToolCalls(
   sessionId: string,
   runId: string,
-  afterOrdinal = 0,
+  afterOrdinal = -1,
   limit = 100,
 ): Promise<RunToolCallListResponse> {
   return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls", {

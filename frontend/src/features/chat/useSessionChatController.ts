@@ -13,6 +13,7 @@ import {
   type RunPendingInteraction,
   type RunStatus,
 } from "./model";
+import { getRun } from "./api";
 import { chatKeys } from "./queryKeys";
 import {
   fetchTerminalMessagesFallback,
@@ -721,10 +722,24 @@ export function useSessionChatController({
     setTerminalMessageFailure(null);
   }, []);
 
+  const handleInterruptDecisionSubmitted = useCallback(
+    async (targetRunId: string) => {
+      try {
+        const nextRun = await getRun(sessionId, targetRunId);
+        queryClient.setQueryData(chatKeys.run(sessionId, targetRunId), nextRun);
+        syncStreamStatus(targetRunId, nextRun.status);
+      } finally {
+        flushReconcile();
+      }
+    },
+    [flushReconcile, queryClient, sessionId, syncStreamStatus],
+  );
+
   return {
     ...commands,
     currentRunId,
     currentRunModelLabel,
+    handleInterruptDecisionSubmitted,
     handleLoadMoreMessages,
     handleRetryMessages,
     hasPendingInteractions,

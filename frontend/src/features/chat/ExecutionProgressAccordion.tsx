@@ -108,8 +108,14 @@ export const ExecutionProgressAccordion = memo(function ExecutionProgressAccordi
     const map = new Map<string, string>();
     for (const interaction of run?.pending_interactions ?? []) {
       const approval = interaction.approval_payload;
-      if (approval?.display_name?.trim()) {
-        map.set(approval.call_id, approval.display_name.trim());
+      if (approval) {
+        const displayName = resolveToolDisplayName({
+          function_name: approval.function_name,
+          tool_kind: approval.tool_kind,
+        });
+        if (displayName.trim()) {
+          map.set(approval.call_id, displayName.trim());
+        }
       }
     }
     return map;

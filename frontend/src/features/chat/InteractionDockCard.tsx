@@ -28,8 +28,6 @@ import {
   type ToolApprovalDecisionItem,
   type UserInputAnswerItem,
 } from "./model";
-import { SafeSandboxCodePreview } from "./SafeSandboxCodePreview";
-import { SafeSkillProjection } from "./SafeSkillProjection";
 
 export const SKIP_USER_INPUT_TEXT = "跳过此问题，请自行决定";
 
@@ -81,27 +79,52 @@ function draftKey(runId: string, itemId: string): string {
   return `${runId}:${itemId}`;
 }
 
+function formatProposedArgumentValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "—";
+  }
+  if (typeof value === "string") {
+    return value.length > 240 ? `${value.slice(0, 240)}…` : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  try {
+    const json = JSON.stringify(value);
+    return json.length > 240 ? `${json.slice(0, 240)}…` : json;
+  } catch {
+    return String(value);
+  }
+}
+
+function formatProposedArguments(
+  args: Record<string, unknown> | undefined | null,
+): Array<{ key: string; label: string; value: string }> {
+  if (!args || typeof args !== "object") {
+    return [];
+  }
+  const hiddenKeys = new Set(["code", "script", "content"]);
+  return Object.entries(args)
+    .filter(([key]) => !hiddenKeys.has(key))
+    .map(([key, value]) => ({
+      key,
+      label: key,
+      value: formatProposedArgumentValue(value),
+    }));
+}
+
+function extractSandboxScriptText(
+  args: Record<string, unknown> | undefined | null,
+): string | null {
+  if (!args || typeof args !== "object") {
+    return null;
+  }
+  const raw = args.code ?? args.script ?? null;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw : null;
+}
+
 function canApproveInteraction(interaction: RunPendingInteraction): boolean {
-  const approval = interaction.approval_payload;
-  if (!approval) {
-    return false;
-  }
-  const projectedSkill = approval.safe_skill_projection;
-  const skillCall =
-    Boolean(projectedSkill) || isSkillTool(approval.function_name);
-  if (skillCall) {
-    return Boolean(projectedSkill?.can_approve);
-  }
-  const projectedSandbox = approval.safe_sandbox_projection ?? null;
-  const sandboxCall =
-    Boolean(projectedSandbox) || isSandboxTool(approval.function_name);
-  if (sandboxCall) {
-    return Boolean(
-      projectedSandbox?.can_approve &&
-        projectedSandbox.script_sha256.trim().length > 0,
-    );
-  }
-  return true;
+  return Boolean(interaction.approval_payload);
 }
 
 function resolveInputAnswerText(
@@ -203,9 +226,7 @@ function buildGroupSubmissionPayload(
         continue;
       }
       const expectedScriptSha256 =
-        decision === "approve"
-          ? (approval.safe_sandbox_projection?.script_sha256 ?? null)
-          : null;
+        decision === "approve" ? (approval.script_sha256 ?? null) : null;
       approvals.push({
         call_id: approval.call_id,
         decision,
@@ -261,7 +282,7 @@ export const InteractionDockCard = memo(function InteractionDockCard({
   groups,
   onFocusConsumed,
   onSubmitGroup,
-  sessionId,
+  sessionId: _sessionId,
 }: InteractionDockCardProps) {
   const flatItems = useMemo<FlattenedDockItem[]>(() => {
     const result: FlattenedDockItem[] = [];
@@ -1013,21 +1034,31 @@ export const InteractionDockCard = memo(function InteractionDockCard({
       {/* 主体区：工具审批或用户输入 */}
       <div className="px-4 pb-3">
         {isApproval && approval ? (() => {
-          const projectedSkill = approval.safe_skill_projection;
-          const skillCall =
-            Boolean(projectedSkill) || isSkillTool(approval.function_name);
-          const projectedSandbox = approval.safe_sandbox_projection ?? null;
-          const sandboxCall =
-            !skillCall &&
-            (Boolean(projectedSandbox) || isSandboxTool(approval.function_name));
-          const formattedArguments = approval.formatted_arguments ?? [];
+          const payloadObj =
+            activeItem.interaction.payload &&
+            typeof activeItem.interaction.payload === "object"
+              ? activeItem.interaction.payload
+              : {};
+          const rawSummary =
+            typeof payloadObj.approval_summary === "string"
+              ? payloadObj.approval_summary
+              : typeof payloadObj.summary === "string"
+                ? payloadObj.summary
+                : null;
+          const summary = rawSummary?.trim() || null;
+          const sandboxCall = isSandboxTool(approval.function_name);
+          const skillCall = !sandboxCall && isSkillTool(approval.function_name);
+          const formattedArguments = formatProposedArguments(
+            approval.proposed_arguments,
+          );
           const hasFormattedArguments = formattedArguments.length > 0;
-          const hiddenArgumentCount = approval.hidden_argument_count ?? 0;
+          const sandboxScript = sandboxCall
+            ? extractSandboxScriptText(approval.proposed_arguments)
+            : null;
           const canApprove = canApproveInteraction(activeItem.interaction);
           const selectedDecision =
             approvalDecisions[draftKey(activeGroup.runId, approval.call_id)] ??
             null;
-          const summary = approval.approval_summary?.trim() || null;
 
           return (
             <div className="space-y-2.5">
@@ -1037,74 +1068,35 @@ export const InteractionDockCard = memo(function InteractionDockCard({
                 </p>
               ) : null}
 
-              {/* 分支 1：技能脚本严格使用 SafeSkillProjection 或阻断提示，绝不渲染原始 arguments */}
-              {skillCall ? (
-                projectedSkill ? (
-                  <div>
-                    <button
-                      aria-expanded={detailsExpanded}
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-warning transition-colors hover:bg-warning-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
-                      data-compact-control="true"
-                      onClick={toggleDetails}
-                      type="button"
-                    >
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={cn(
-                          "h-3.5 w-3.5 transition-transform duration-150",
-                          detailsExpanded && "rotate-180",
-                        )}
-                      />
-                      {detailsExpanded ? "收起安全详情" : "查看安全详情"}
-                    </button>
-                    <SafeSkillProjection
-                      projection={projectedSkill}
-                      sessionId={sessionId}
-                      showParameters={detailsExpanded}
-                    />
-                  </div>
-                ) : (
-                  <InlineAlert
-                    description="服务端没有返回可审批的安全投影，页面不会读取或展示原始技能参数。请拒绝该调用，刷新后再重试。"
-                    variant="warning"
-                  />
-                )
-              ) : sandboxCall ? (
-                /* 分支 2：沙盒脚本展示白名单参数与可展开完整代码 */
-                projectedSandbox ? (
-                  <div className="space-y-2">
-                    {hasFormattedArguments ? (
-                      <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-xl border border-border-subtle bg-subtle/40 px-3 py-2 sm:grid-cols-2">
-                        {formattedArguments.map((arg) => (
-                          <div
-                            className="grid min-w-0 grid-cols-[minmax(68px,auto)_1fr] items-baseline gap-2"
-                            key={arg.key}
-                          >
-                            <dt className="text-xs font-medium text-text-secondary">
-                              {arg.label}
-                            </dt>
-                            <dd className="min-w-0 break-words text-xs text-text-primary">
-                              {arg.value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ) : null}
-                    <SafeSandboxCodePreview projection={projectedSandbox} />
-                    {hiddenArgumentCount > 0 ? (
-                      <p className="text-[11px] text-text-tertiary">
-                        另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
-                      </p>
-                    ) : null}
-                  </div>
-                ) : (
-                  <InlineAlert
-                    description="服务端没有返回完整的待执行脚本与审批签名，页面禁止批准执行。请拒绝该调用，刷新后再重试。"
-                    variant="warning"
-                  />
-                )
-              ) : hasFormattedArguments || hiddenArgumentCount > 0 ? (
-                /* 分支 3：普通工具展示白名单 formatted_arguments（超过 4 项支持折叠） */
+              {sandboxCall && sandboxScript ? (
+                <div className="space-y-2">
+                  {hasFormattedArguments ? (
+                    <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-xl border border-border-subtle bg-subtle/40 px-3 py-2 sm:grid-cols-2">
+                      {formattedArguments.map((arg) => (
+                        <div
+                          className="grid min-w-0 grid-cols-[minmax(68px,auto)_1fr] items-baseline gap-2"
+                          key={arg.key}
+                        >
+                          <dt className="text-xs font-medium text-text-secondary">
+                            {arg.label}
+                          </dt>
+                          <dd className="min-w-0 break-words text-xs text-text-primary">
+                            {arg.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : null}
+                  <pre className="max-h-48 overflow-auto rounded-xl border border-border-subtle bg-subtle/40 p-3 font-mono text-xs text-text-primary">
+                    {sandboxScript}
+                  </pre>
+                  {approval.script_sha256 ? (
+                    <p className="truncate text-[11px] font-mono text-text-tertiary">
+                      SHA-256: {approval.script_sha256}
+                    </p>
+                  ) : null}
+                </div>
+              ) : hasFormattedArguments ? (
                 <div className="space-y-1.5">
                   {formattedArguments.length > 4 ? (
                     <button
@@ -1126,8 +1118,7 @@ export const InteractionDockCard = memo(function InteractionDockCard({
                         : `查看参数详情（共 ${formattedArguments.length} 项）`}
                     </button>
                   ) : null}
-                  {hasFormattedArguments &&
-                  (formattedArguments.length <= 4 || detailsExpanded) ? (
+                  {formattedArguments.length <= 4 || detailsExpanded ? (
                     <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-xl border border-border-subtle bg-subtle/40 px-3 py-2 sm:grid-cols-2">
                       {formattedArguments.map((arg) => (
                         <div
@@ -1144,12 +1135,11 @@ export const InteractionDockCard = memo(function InteractionDockCard({
                       ))}
                     </dl>
                   ) : null}
-                  {hiddenArgumentCount > 0 ? (
-                    <p className="text-[11px] text-text-tertiary">
-                      另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
-                    </p>
-                  ) : null}
                 </div>
+              ) : skillCall ? (
+                <p className="text-xs text-text-tertiary">
+                  待执行技能：{resolveToolDisplayName({ function_name: approval.function_name, tool_kind: approval.tool_kind })}
+                </p>
               ) : null}
 
               {/* 编号审批选项列表 */}

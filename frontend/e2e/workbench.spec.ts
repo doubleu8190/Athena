@@ -215,25 +215,35 @@ async function installWorkbenchFixtures(
       },
       parent_run_id: null,
       parent_protocol_tool_call_id: null,
-      pending_approvals: approved
+      pending_interactions: approved
         ? []
         : [
             {
-              approval_summary:
-                "将为林致远提交 2026 年 11 月上海出差审批单，预计费用 4,800 元。",
-              batch_message_id: "msg-assistant-batch",
-              call_id: "call-travel-1",
-              display_name: "发起差旅审批单",
-              formatted_arguments: [
-                { key: "destination", label: "出差城市", value: "上海市" },
-                { key: "budget", label: "预计费用", value: "4,800 元" },
-              ],
-              hidden_argument_count: 0,
-              function_name: "mcp__oa_create_travel_request",
-              ordinal: 1,
-              approval_requested_at: NOW,
-              safe_skill_projection: null,
-              tool_kind: "mcp",
+              id: "call-travel-1",
+              type: "tool_approval",
+              interrupt_type: "TOOL_APPROVAL",
+              protocol_tool_call_id: "call-travel-1",
+              tool_name: "mcp__oa_create_travel_request",
+              payload: {
+                approval_summary:
+                  "将为林致远提交 2026 年 11 月上海出差审批单，预计费用 4,800 元。",
+              },
+              editable_schema: {},
+              input_payload: null,
+              approval_payload: {
+                call_id: "call-travel-1",
+                ticket_id: "call-travel-1",
+                ordinal: 1,
+                function_name: "mcp__oa_create_travel_request",
+                tool_kind: "mcp",
+                proposed_arguments: {
+                  destination: "上海市",
+                  budget: "4,800 元",
+                },
+                editable_schema: {},
+                script_sha256: null,
+                created_at: NOW,
+              },
             },
           ],
       pending_input: null,
@@ -666,7 +676,7 @@ async function installWorkbenchFixtures(
     }
 
     const approvalMatch =
-      /^\/api\/v1\/sessions\/([^/]+)\/runs\/([^/]+)\/interactions\/submit$/.exec(
+      /^\/api\/v1\/sessions\/([^/]+)\/runs\/([^/]+)\/interrupts\/([^/]+)\/decision$/.exec(
         path,
       );
     if (approvalMatch && method === "POST") {
@@ -675,7 +685,13 @@ async function installWorkbenchFixtures(
         unknown
       >;
       state.activeRunApproved = true;
-      return json(route, buildRun(decodeURIComponent(approvalMatch[1])));
+      return json(route, {
+        remaining_pending_count: 0,
+        run_id: decodeURIComponent(approvalMatch[2]),
+        run_status: "completed",
+        ticket_id: decodeURIComponent(approvalMatch[3]),
+        ticket_status: "APPROVED",
+      });
     }
 
     const streamMatch =
@@ -809,13 +825,13 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
     // 验证停靠审批卡片（中文名称、业务摘要、2 列中文键值表，不裸抛原始 JSON）。
     const approvalCard = page.getByRole("region", { name: "待处理交互" });
     await expect(approvalCard).toBeVisible();
-    await expect(approvalCard).toContainText("发起差旅审批单");
+    await expect(approvalCard).toContainText("业务工具操作");
     await expect(approvalCard).toContainText(
       "将为林致远提交 2026 年 11 月上海出差审批单，预计费用 4,800 元。",
     );
-    await expect(approvalCard).toContainText("出差城市");
+    await expect(approvalCard).toContainText("destination");
     await expect(approvalCard).toContainText("上海市");
-    await expect(approvalCard).toContainText("预计费用");
+    await expect(approvalCard).toContainText("budget");
     await expect(approvalCard).toContainText("4,800 元");
     await expect(approvalCard).not.toContainText('{"destination"');
 
@@ -825,13 +841,7 @@ test.describe("Athena v2 第二期核心工作台冒烟验收", () => {
     await expect
       .poll(() => state.lastInteractionsBody)
       .toMatchObject({
-        approvals: [
-          {
-            call_id: "call-travel-1",
-            decision: "approve",
-          },
-        ],
-        inputs: [],
+        action: "APPROVE",
       });
     await expect(approvalCard).toBeHidden();
     await expect(page.getByText(/TR-20261124-01/)).toBeVisible();
@@ -1247,7 +1257,7 @@ async function installPhase3Fixtures(
     },
     parent_run_id: null,
     parent_protocol_tool_call_id: null,
-    pending_approvals: [],
+    pending_interactions: [],
     pending_input: null,
     pending_subagent_approvals: [],
     pending_subagent_inputs: [],

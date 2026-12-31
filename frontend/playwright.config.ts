@@ -9,7 +9,7 @@ export default defineConfig({
   reporter: [["list"]],
   retries: 0,
   testDir: "./e2e",
-  testIgnore: /skills\.live\.spec\.ts/,
+  testIgnore: [/skills\.live\.spec\.ts/, /\.docker\.spec\.ts/],
   timeout: 30_000,
   use: {
     baseURL: "http://127.0.0.1:4173",

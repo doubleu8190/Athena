@@ -82,6 +82,7 @@ export interface StudioCatalogResponse {
     id: string;
     name: string;
     model: string;
+    is_default?: boolean;
   }>;
   prompt_versions?: Array<{
     id: string;

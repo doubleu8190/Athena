@@ -3397,30 +3397,26 @@ export interface components {
         };
         /** RunPendingToolApprovalResponse */
         RunPendingToolApprovalResponse: {
-            /** Approval Summary */
-            approval_summary: string | null;
-            /** Batch Message Id */
-            batch_message_id: string;
             /** Call Id */
             call_id: string;
-            /** Display Name */
-            display_name: string | null;
-            /** Formatted Arguments */
-            formatted_arguments: components["schemas"]["FormattedToolArgumentResponse"][];
-            /** Hidden Argument Count */
-            hidden_argument_count: number;
-            /** Model Name */
-            function_name: string;
+            /** Ticket Id */
+            ticket_id: string;
             /** Ordinal */
             ordinal: number;
+            /** Function Name */
+            function_name: string;
+            tool_kind: components["schemas"]["ToolKind"] | null;
+            /** Proposed Arguments */
+            proposed_arguments: Record<string, unknown>;
+            /** Editable Schema */
+            editable_schema: Record<string, unknown>;
+            /** Script Sha256 */
+            script_sha256: string | null;
             /**
-             * Requested At
+             * Created At
              * Format: date-time
              */
-            approval_requested_at: string;
-            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
-            safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
-            tool_kind: components["schemas"]["ToolKind"] | null;
+            created_at: string;
         };
         /** RunResponse */
         ReasoningRound: {

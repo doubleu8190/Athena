@@ -12,9 +12,10 @@ import {
 import type { PendingSessionUpload } from "../files/model";
 import {
   cancelRun,
+  getRun,
   retryRun,
   submitRun,
-  submitRunInteractions,
+  submitRunInterruptDecision,
 } from "./api";
 import type { ChatAutoScrollRequest } from "./ChatMessageList";
 import { useDraftHandoffs } from "./DraftChatContext";
@@ -573,17 +574,44 @@ export function useSessionChatCommands({
         activeRunId,
         fingerprint,
       );
+      void requestId;
       setMainInteractionsError(null);
       try {
-        const nextRun = await submitRunInteractions(sessionId, activeRunId, {
-          request_id: requestId,
-          approvals,
-          inputs,
-        });
+        const pendingInteractions = run?.pending_interactions ?? [];
+        const resolveApprovalTicketId = (callId: string): string => {
+          const matched = pendingInteractions.find(
+            (interaction) =>
+              interaction.approval_payload?.call_id === callId ||
+              interaction.id === callId,
+          );
+          return matched?.approval_payload?.ticket_id ?? matched?.id ?? callId;
+        };
+
+        for (const approval of approvals) {
+          const ticketId = resolveApprovalTicketId(approval.call_id);
+          await submitRunInterruptDecision(sessionId, activeRunId, ticketId, {
+            action: approval.decision === "approve" ? "APPROVE" : "REJECT",
+            expected_script_sha256: approval.expected_script_sha256 ?? undefined,
+          });
+        }
+        for (const input of inputs) {
+          await submitRunInterruptDecision(
+            sessionId,
+            activeRunId,
+            input.input_request_id,
+            {
+              action: "APPROVE",
+              answer: input.text,
+            },
+          );
+        }
+
+        const nextRun = await getRun(sessionId, activeRunId);
         delete mainInteractionsRequestRef.current[activeRunId];
         setMainInteractionsError(null);
         setCommandError(null);
         applyRunResult(nextRun, commandToken);
+        flushReconcile();
       } catch (error) {
         if (isCurrentRunCommand(commandToken)) {
           setMainInteractionsError(chatErrorMessage(error));
@@ -600,6 +628,7 @@ export function useSessionChatCommands({
       endRunCommand,
       flushReconcile,
       isCurrentRunCommand,
+      run?.pending_interactions,
       sessionId,
     ],
   );

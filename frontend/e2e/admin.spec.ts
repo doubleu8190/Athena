@@ -81,20 +81,15 @@ test("模型创建表单提交真实字段并更新列表", async ({ page }) => 
   await expect(page.getByText("端到端模型")).toBeVisible();
 });
 
-test("MCP 表单可切换 STDIO 并提交绝对路径", async ({ page }) => {
+test("MCP 表单仅支持 Streamable HTTP 并可提交地址", async ({ page }) => {
   await page.goto("/admin/mcp");
   await page.getByRole("button", { name: "新建 MCP Server" }).click();
   const dialog = page.getByRole("dialog", {
     name: "新建 MCP Server",
   });
   await dialog.getByLabel("Server 名称").fill("本地工具桥");
-  await dialog.getByText("STDIO", { exact: true }).click();
-  await expect(dialog.getByRole("radio", { name: "STDIO" })).toBeChecked();
-  await expect(dialog.getByLabel("绝对命令路径")).toBeVisible();
-  await dialog.getByLabel("绝对命令路径").fill("/usr/local/bin/mcp");
-  await dialog
-    .getByLabel("工作目录（可选，必须是绝对路径）")
-    .fill("/srv/mcp");
+  await expect(dialog.getByRole("radio", { name: "STDIO" })).toHaveCount(0);
+  await dialog.getByLabel("HTTPS MCP URL").fill("https://mcp.example.com/mcp");
 
   const requestPromise = page.waitForRequest(
     (request) =>
@@ -105,10 +100,9 @@ test("MCP 表单可切换 STDIO 并提交绝对路径", async ({ page }) => {
     .getByRole("button", { name: "创建并发现工具" })
     .click();
   expect((await requestPromise).postDataJSON()).toMatchObject({
-    command: "/usr/local/bin/mcp",
-    cwd: "/srv/mcp",
     name: "本地工具桥",
-    transport: "stdio",
+    transport: "streamable_http",
+    url: "https://mcp.example.com/mcp",
   });
   await expect(dialog).toBeHidden();
   await expect(page.getByText("本地工具桥")).toBeVisible();

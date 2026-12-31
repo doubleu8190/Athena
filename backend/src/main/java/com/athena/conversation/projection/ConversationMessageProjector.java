@@ -9,6 +9,7 @@ import com.athena.graph.checkpoint.mapper.ThreadBranchMapper;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
 import com.athena.graph.checkpoint.model.InterruptCommitRequest;
 import com.athena.graph.checkpoint.model.SuperstepCommitRequest;
+import com.athena.graph.core.BuiltInGraphIds;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.projection.ConversationMessageViewEntity;
 import com.athena.graph.projection.ConversationMessageViewMapper;
@@ -73,6 +74,13 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
                         request.checkpointId(),
                         Instant.now());
         insertMessages(target, messages);
+        if (!containsAssistantMessage(messages)) {
+            String finalAnswer =
+                    extractNewFinalAnswer(request.previousChannelValues(), request.channelValues());
+            if (finalAnswer != null) {
+                insertFinalAnswerMessage(target, finalAnswer);
+            }
+        }
     }
 
     @Override
@@ -196,6 +204,62 @@ public class ConversationMessageProjector implements CheckpointCommitListener {
             }
         }
         return added;
+    }
+
+    private static boolean containsAssistantMessage(List<CanonicalHistoryEntry> messages) {
+        for (CanonicalHistoryEntry entry : messages) {
+            if (ROLE_ASSISTANT.equals(mapViewRole(entry))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static String extractNewFinalAnswer(
+            @Nullable Map<String, Object> before, @Nullable Map<String, Object> after) {
+        if (after == null) {
+            return null;
+        }
+        Object rawAfter = after.get(BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL);
+        if (!(rawAfter instanceof String textAfter)) {
+            return null;
+        }
+        String trimmed = textAfter.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        Object rawBefore =
+                before == null
+                        ? null
+                        : before.get(BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL);
+        if (rawBefore instanceof String textBefore && trimmed.equals(textBefore.trim())) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private void insertFinalAnswerMessage(ProjectionTarget target, String finalAnswer) {
+        long nextSeq = resolveNextSequence(target.branchId(), target.threadId());
+        ConversationMessageViewEntity view = new ConversationMessageViewEntity();
+        view.setId(Ids.newId(MESSAGE_VIEW_ID_PREFIX));
+        view.setThreadId(target.threadId());
+        view.setBranchId(target.branchId());
+        view.setRunId(target.identity().runId());
+        view.setSessionId(target.identity().sessionId());
+        view.setCheckpointId(target.checkpointId());
+        view.setSequence(nextSeq);
+        view.setRole(ROLE_ASSISTANT);
+        view.setStatus(STATUS_COMPLETED);
+        view.setParts(
+                List.of(
+                        MessagePart.fromMap(
+                                Map.of("type", PART_TYPE_TEXT, PART_TYPE_TEXT, finalAnswer))));
+        view.setMetadata(
+                Map.of("source_channel", BuiltInGraphIds.CONVERSATION_FINAL_ANSWER_CHANNEL));
+        view.setCreatedAt(target.now());
+        view.setCompletedAt(target.now());
+        messageViewMapper.insert(view);
     }
 
     private long resolveNextSequence(String branchId, String threadId) {

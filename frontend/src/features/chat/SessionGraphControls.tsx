@@ -279,6 +279,7 @@ export function CreateBranchDialog({
 
 interface SessionInterruptOverlayDockProps {
   onActionableTicketIdsChange?: (ticketIds: readonly string[]) => void;
+  onDecisionSubmitted?: (runId: string) => Promise<void> | void;
   runId: string | null;
   sessionId: string;
   waiting: boolean;
@@ -389,6 +390,7 @@ interface PendingInterruptTicket {
 
 export function SessionInterruptOverlayDock({
   onActionableTicketIdsChange,
+  onDecisionSubmitted,
   runId,
   sessionId,
   waiting,
@@ -470,7 +472,7 @@ export function SessionInterruptOverlayDock({
   }, [actionableTickets]);
 
   const invalidateAfterDecision = useCallback(async () => {
-    await Promise.all([
+    const tasks: Array<Promise<unknown>> = [
       queryClient.invalidateQueries({
         queryKey: ["session-run-interrupt-tickets", sessionId, runId],
       }),
@@ -480,8 +482,22 @@ export function SessionInterruptOverlayDock({
       queryClient.invalidateQueries({
         queryKey: chatKeys.messages(sessionId),
       }),
-    ]);
-  }, [queryClient, runId, sessionId]);
+    ];
+    if (runId) {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: chatKeys.run(sessionId, runId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: chatKeys.toolCalls(sessionId, runId),
+        }),
+      );
+    }
+    await Promise.all(tasks);
+    if (runId && onDecisionSubmitted) {
+      await onDecisionSubmitted(runId);
+    }
+  }, [onDecisionSubmitted, queryClient, runId, sessionId]);
 
   const handlePlanConfirm = useCallback(
     async (ticket: PendingInterruptTicket, steps: PlanStepItem[]) => {

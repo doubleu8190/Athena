@@ -667,6 +667,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         <div className="mx-auto w-full max-w-[780px] px-4 pt-1 pb-3 sm:px-6">
           <SessionInterruptOverlayDock
             onActionableTicketIdsChange={handleActionableTicketIdsChange}
+            onDecisionSubmitted={controller.handleInterruptDecisionSubmitted}
             runId={currentRunId}
             sessionId={sessionId}
             waiting={status === "waiting_for_user_action"}

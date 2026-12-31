@@ -130,4 +130,30 @@ class CapabilityPolicyTest {
                 .orElseThrow();
         assertTrue(matched.requireApproval());
     }
+
+    @Test
+    void deriveSubagentPolicyPreservesWhitelistedMcpToolsAndParentDenyConstraints() {
+        ApprovalOverrideRule override = new ApprovalOverrideRule("mcp:srv_pay:*", Map.of(), true);
+        CapabilityPolicy main = AthenaToolPolicies.mainAgentDefault()
+                .withToolPolicy(AthenaToolPolicies.mainAgentDefault().toolPolicy()
+                        .withDeniedTools(Set.of("mcp_payroll_blocked"))
+                        .withApprovalOverrides(List.of(override)));
+
+        CapabilityPolicy sub = AthenaToolPolicies.deriveSubagentPolicy(
+                main,
+                Set.of("mcp_payroll_list", "mcp_payroll_blocked"),
+                Set.of("builtin_memory_search"),
+                Set.of("builtin_dispatch_subagents"));
+
+        assertTrue(sub.toolPolicy().allowsTool(
+                ToolAccessQuery.of("mcp_payroll_list", "mcp__payroll_list", false, false)));
+        assertTrue(sub.toolPolicy().allowsTool(
+                ToolAccessQuery.of("builtin_memory_search", "memory_search", false, false)));
+        assertFalse(sub.toolPolicy().allowsTool(
+                ToolAccessQuery.of("mcp_payroll_blocked", "mcp__payroll_blocked", false, false)));
+        assertFalse(sub.toolPolicy().allowsTool(
+                ToolAccessQuery.of("builtin_dispatch_subagents", "dispatch_subagents", false, false)));
+        assertFalse(sub.toolPolicy().allowApprovalTools());
+        assertEquals(List.of(override), sub.toolPolicy().approvalOverrides());
+    }
 }

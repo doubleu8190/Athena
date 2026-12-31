@@ -11,6 +11,7 @@ import type { RunPendingInteraction } from "./model";
 
 function makeApprovalInteraction(
   overrides: Partial<NonNullable<RunPendingInteraction["approval_payload"]>> = {},
+  payloadOverrides: Record<string, unknown> = {},
 ): RunPendingInteraction {
   const callId = overrides.call_id ?? "call-1";
   const fnName = overrides.function_name ?? "send_notice";
@@ -19,22 +20,21 @@ function makeApprovalInteraction(
     type: "tool_approval",
     protocol_tool_call_id: null,
     tool_name: fnName,
+    payload: {
+      approval_summary: "向研发部发送版本发布通知",
+      ...payloadOverrides,
+    },
     input_payload: null,
     approval_payload: {
-      approval_requested_at: "2026-12-24T12:00:00Z",
-      approval_summary: "向研发部发送版本发布通知",
-      batch_message_id: "msg-batch-1",
       call_id: callId,
-      display_name: "发送通知",
-      formatted_arguments: [
-        { key: "target", label: "接收方", value: "研发部" },
-      ],
-      function_name: fnName,
-      hidden_argument_count: 0,
+      ticket_id: callId,
       ordinal: 1,
-      safe_sandbox_projection: null,
-      safe_skill_projection: null,
+      function_name: fnName,
       tool_kind: "mcp",
+      proposed_arguments: { target: "研发部" },
+      editable_schema: {},
+      script_sha256: null,
+      created_at: "2026-12-24T12:00:00Z",
       ...overrides,
     },
   };
@@ -106,7 +106,7 @@ describe("InteractionDockCard 统一停靠交互卡片", () => {
     );
   });
 
-  it("技能脚本 can_approve=false 时禁用选项 1（含数字键 1），仅允许拒绝执行", async () => {
+  it("技能脚本审批可正常选择批准或拒绝并提交", async () => {
     const user = userEvent.setup();
     const onSubmitGroup = vi.fn();
     const group: InteractionDockGroup = {
@@ -114,22 +114,8 @@ describe("InteractionDockCard 统一停靠交互卡片", () => {
       interactions: [
         makeApprovalInteraction({
           call_id: "call-skill",
-          display_name: "执行技能脚本",
           function_name: "skill_execute",
-          safe_skill_projection: {
-            can_approve: false,
-            call_id: "call-skill",
-            hidden_parameter_count: 0,
-            input_files: [],
-            parameter_summary: [],
-            purpose: "清洗财务报表",
-            script_label: "clean.py",
-            skill_id: "skill-1",
-            skill_name: "财务报表清洗",
-            skill_version_id: "skill-version-1",
-            skill_version_label: "1.0.0",
-            unavailable_reason: "技能版本已下线，请拒绝本次调用。",
-          },
+          proposed_arguments: { purpose: "清洗财务报表" },
         }),
       ],
       runId: "run-skill",
@@ -145,17 +131,7 @@ describe("InteractionDockCard 统一停靠交互卡片", () => {
       />,
     );
 
-    const approveOption = screen.getByRole("button", {
-      name: /确认执行（安全投影缺失，不可批准）/,
-    });
-    expect(approveOption).toBeDisabled();
-
-    // 按数字键 1 不应生效
-    await user.keyboard("1");
     const submitButton = screen.getByRole("button", { name: "提交" });
-    expect(submitButton).toBeDisabled();
-
-    // 选择拒绝后可提交
     await user.click(screen.getByRole("button", { name: /拒绝执行/ }));
     await user.click(submitButton);
     expect(onSubmitGroup).toHaveBeenCalledWith(
@@ -179,19 +155,12 @@ describe("InteractionDockCard 统一停靠交互卡片", () => {
       interactions: [
         makeApprovalInteraction({
           call_id: "call-sandbox",
-          display_name: "沙盒执行脚本",
           function_name: "sandbox_execute",
-          safe_sandbox_projection: {
-            can_approve: true,
-            char_count: 12,
-            input_file_ids: [],
-            line_count: 1,
+          proposed_arguments: {
             purpose: "验证沙盒审批签名",
-            runtime: "python",
-            script: "print('ok')",
-            script_sha256: "abc123sha256",
-            timeout_seconds: 30,
+            code: "print('ok')",
           },
+          script_sha256: "abc123sha256",
         }),
       ],
       runId: "run-sandbox",

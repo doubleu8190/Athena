@@ -1,6 +1,8 @@
 package com.athena.graph.runtime;
 
+import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.CapabilityPolicy;
+import com.athena.common.policy.ToolPolicy;
 import com.athena.graph.checkpoint.Checkpointer;
 import com.athena.graph.checkpoint.model.BubbledInterrupt;
 import com.athena.graph.core.Command;
@@ -13,9 +15,12 @@ import com.athena.graph.core.NodeTaskAddress;
 import com.athena.graph.core.ResolvedSubgraph;
 import com.athena.graph.core.SubgraphNodeDefinition;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 
 final class SubgraphExecutor {
@@ -103,7 +108,7 @@ final class SubgraphExecutor {
                     false);
         }
 
-        CapabilityPolicy childPolicy = effectivePolicy.intersect(resolved.policy());
+        CapabilityPolicy childPolicy = mergeChildPolicy(effectivePolicy, resolved);
         long startedAt = System.currentTimeMillis();
         ctx.observability()
                 .streamSink()
@@ -213,6 +218,30 @@ final class SubgraphExecutor {
                 List.of(),
                 null,
                 false);
+    }
+
+    private static CapabilityPolicy mergeChildPolicy(
+            CapabilityPolicy parentPolicy, ResolvedSubgraph resolved) {
+        if (!resolved.independentToolAllowlist()) {
+            return parentPolicy.intersect(resolved.policy());
+        }
+        CapabilityPolicy child = resolved.policy();
+        ToolPolicy parentTools = parentPolicy.toolPolicy();
+        ToolPolicy childTools = child.toolPolicy();
+        Set<String> deniedTools = new LinkedHashSet<>(parentTools.deniedTools());
+        deniedTools.addAll(childTools.deniedTools());
+        List<ApprovalOverrideRule> overrides = new ArrayList<>(parentTools.approvalOverrides());
+        overrides.addAll(childTools.approvalOverrides());
+        // 动态子代理携带独立工具白名单时，仅继承父级预算、模型、数据边界、禁用项与审批约束。
+        return new CapabilityPolicy(
+                parentPolicy.budget().intersect(child.budget()),
+                new ToolPolicy(
+                        childTools.allowedTools(),
+                        deniedTools,
+                        parentTools.allowApprovalTools() && childTools.allowApprovalTools(),
+                        overrides),
+                parentPolicy.modelPolicy().intersect(child.modelPolicy()),
+                parentPolicy.dataBoundary().intersect(child.dataBoundary()));
     }
 
     private record RuntimeDeps(PregelRunner runner, Checkpointer checkpointer) {}

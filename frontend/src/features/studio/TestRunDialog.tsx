@@ -52,7 +52,10 @@ export function TestRunDialog({
     activeVersionId ?? publishedVersions[0]?.id ?? "";
   const [selectedVersionId, setSelectedVersionId] = useState(defaultVersionId);
   const [modelProfileId, setModelProfileId] = useState(
-    catalog?.model_profiles?.[0]?.id ?? "",
+    () =>
+      catalog?.model_profiles?.find((m) => m.is_default)?.id ??
+      catalog?.model_profiles?.[0]?.id ??
+      "",
   );
   const [inputMode, setInputMode] = useState<"text" | "json">("text");
   const [messageText, setMessageText] = useState("请执行当前工作流并给出结论。");
@@ -199,7 +202,7 @@ export function TestRunDialog({
                 <SelectContent>
                 {(catalog?.model_profiles ?? []).map((m) => (
                   <SelectItem key={m.id} value={m.id}>
-                    {m.name} ({m.model})
+                    {m.name} ({m.model}){m.is_default ? "（默认）" : ""}
                   </SelectItem>
                 ))}
                 </SelectContent>

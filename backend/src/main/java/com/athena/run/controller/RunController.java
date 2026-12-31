@@ -146,7 +146,7 @@ public class RunController {
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
-            @RequestParam(value = "after_ordinal", defaultValue = "0") long afterOrdinal,
+            @RequestParam(value = "after_ordinal", defaultValue = "-1") long afterOrdinal,
             @RequestParam(value = "limit", defaultValue = "50") int limit) {
         AuthContext ctx = AuthPrecheckFilter.requireAuth(request);
         return runService.listToolCalls(sessionId, ctx.user().id(), runId, afterOrdinal, limit);

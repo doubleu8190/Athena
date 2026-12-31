@@ -21,6 +21,7 @@ import type {
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
   KnowledgeVersion,
+  KnowledgeVersionChunkListResponse,
 } from "./model";
 
 function basePath(baseId: string): string {
@@ -47,6 +48,7 @@ export function listKnowledgeBases(
     visibility_scope?: "company" | "department" | "personal" | "restricted";
     owner_department_id?: string;
     include_manageable?: boolean;
+    q?: string;
   } = {};
   if (query.page !== undefined) {
     queryParams.page = query.page;
@@ -62,6 +64,9 @@ export function listKnowledgeBases(
   }
   if (query.includeManageable !== undefined) {
     queryParams.include_manageable = query.includeManageable;
+  }
+  if (query.q !== undefined && query.q.trim()) {
+    queryParams.q = query.q.trim();
   }
   return apiGet("/api/v1/knowledge-bases", {
     params: { query: queryParams },
@@ -121,12 +126,23 @@ export function listKnowledgeDocuments(
   baseId: string,
   query: KnowledgeDocumentListQuery = {},
 ): Promise<KnowledgeDocumentListResponse> {
-  const queryParams: { page?: number; page_size?: number } = {};
+  const queryParams: {
+    page?: number;
+    page_size?: number;
+    q?: string;
+    status?: string;
+  } = {};
   if (query.page !== undefined) {
     queryParams.page = query.page;
   }
   if (query.pageSize !== undefined) {
     queryParams.page_size = query.pageSize;
+  }
+  if (query.q !== undefined && query.q.trim()) {
+    queryParams.q = query.q.trim();
+  }
+  if (query.status !== undefined) {
+    queryParams.status = query.status;
   }
   return apiGet("/api/v1/knowledge-bases/{base_id}/documents", {
     params: {
@@ -134,6 +150,34 @@ export function listKnowledgeDocuments(
       query: queryParams,
     },
   });
+}
+
+export function listKnowledgeVersionChunks(
+  baseId: string,
+  documentId: string,
+  versionId: string,
+  query: { page?: number; pageSize?: number } = {},
+): Promise<KnowledgeVersionChunkListResponse> {
+  const queryParams: { page?: number; page_size?: number } = {};
+  if (query.page !== undefined) {
+    queryParams.page = query.page;
+  }
+  if (query.pageSize !== undefined) {
+    queryParams.page_size = query.pageSize;
+  }
+  return apiGet(
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions/{version_id}/chunks",
+    {
+      params: {
+        path: {
+          base_id: baseId,
+          document_id: documentId,
+          version_id: versionId,
+        },
+        query: queryParams,
+      },
+    },
+  );
 }
 
 export function listKnowledgeVersions(

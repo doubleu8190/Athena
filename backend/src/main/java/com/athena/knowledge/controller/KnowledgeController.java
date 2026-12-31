@@ -12,6 +12,7 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchHit;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeTextRequest;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionChunkListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.knowledge.service.KnowledgeDocumentService;
@@ -97,10 +98,11 @@ public class KnowledgeController {
                         @RequestParam(name = "visibility_scope", required = false) String visibilityScope,
                         @RequestParam(name = "owner_department_id", required = false) @Size(min = 1, max = 64) String ownerDepartmentId,
                         @RequestParam(name = "include_manageable", defaultValue = "false") boolean includeManageable,
+                        @RequestParam(name = "q", required = false) @Size(max = 200) String q,
                         HttpServletRequest request) {
                 AuthContext auth = AuthPrecheckFilter.requireAuth(request);
                 return knowledgeService.listBases(
-                                auth.user().id(), page, pageSize, visibilityScope, ownerDepartmentId, includeManageable);
+                                auth.user().id(), page, pageSize, visibilityScope, ownerDepartmentId, includeManageable, q);
         }
 
         /**
@@ -211,9 +213,11 @@ public class KnowledgeController {
                         @PathVariable("base_id") String baseId,
                         @RequestParam(defaultValue = "1") @Min(1) int page,
                         @RequestParam(name = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
+                        @RequestParam(name = "q", required = false) @Size(max = 200) String q,
+                        @RequestParam(name = "status", required = false) @Size(max = 32) String status,
                         HttpServletRequest request) {
                 AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-                return documentService.listDocuments(auth.user().id(), baseId, page, pageSize);
+                return documentService.listDocuments(auth.user().id(), baseId, page, pageSize, q, status);
         }
 
         /**
@@ -332,6 +336,22 @@ public class KnowledgeController {
                         HttpServletRequest request) {
                 AuthContext auth = AuthPrecheckFilter.requireAuth(request);
                 return searchService.getChunk(auth.user().id(), baseId, chunkId);
+        }
+
+        /**
+         * 19. 分页列出指定文档版本的检索分片。
+         */
+        @GetMapping("/{base_id}/documents/{document_id}/versions/{version_id}/chunks")
+        public KnowledgeVersionChunkListResponse listVersionChunks(
+                        @PathVariable("base_id") String baseId,
+                        @PathVariable("document_id") String documentId,
+                        @PathVariable("version_id") String versionId,
+                        @RequestParam(defaultValue = "1") @Min(1) int page,
+                        @RequestParam(name = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
+                        HttpServletRequest request) {
+                AuthContext auth = AuthPrecheckFilter.requireAuth(request);
+                return documentService.listVersionChunks(
+                                auth.user().id(), baseId, documentId, versionId, page, pageSize);
         }
 
         private static byte[] readBoundedUpload(MultipartFile file) {

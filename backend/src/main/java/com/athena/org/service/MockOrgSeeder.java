@@ -189,10 +189,17 @@ public class MockOrgSeeder implements ApplicationRunner {
         }
     }
 
+    @SuppressWarnings("null")
     private Set<String> seedUsers(Instant now) {
         Set<String> newlyCreatedUserIds = new HashSet<>();
         for (UserSeed seed : MOCK_USERS) {
             if (userMapper.selectById(seed.id()) != null) {
+                continue;
+            }
+            if (userMapper.selectOne(
+                    new LambdaQueryWrapper<UserEntity>()
+                            .eq(UserEntity::getEmail, seed.email())
+                            .isNull(UserEntity::getDeletedAt)) != null) {
                 continue;
             }
             UserEntity user = new UserEntity();

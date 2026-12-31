@@ -16,6 +16,7 @@ import {
   listAllKnowledgeBases,
   listKnowledgeBases,
   listKnowledgeDocuments,
+  listKnowledgeVersionChunks,
   listKnowledgeVersions,
   listProjectKnowledgeBases,
   renameKnowledgeDocument,
@@ -130,6 +131,27 @@ export function useKnowledgeVersions(
         ? 3_000
         : false;
     },
+  });
+}
+
+export function useKnowledgeVersionChunks(
+  baseId: string,
+  documentId: string,
+  versionId: string,
+  query: { page: number; pageSize: number },
+  enabled = true,
+) {
+  return useQuery({
+    enabled: Boolean(baseId && documentId && versionId) && enabled,
+    queryKey: knowledgeKeys.versionChunks(
+      baseId,
+      documentId,
+      versionId,
+      query.page,
+      query.pageSize,
+    ),
+    queryFn: () =>
+      listKnowledgeVersionChunks(baseId, documentId, versionId, query),
   });
 }
 

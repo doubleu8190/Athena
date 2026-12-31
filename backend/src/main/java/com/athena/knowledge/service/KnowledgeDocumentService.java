@@ -19,6 +19,7 @@ import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionChunkListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
 import com.athena.knowledge.pipeline.DocumentParserService;
 import com.athena.storage.ObjectStorageService;
@@ -377,6 +378,11 @@ public class KnowledgeDocumentService {
         return queryService.listDocuments(ownerId, baseId, page, pageSize);
     }
 
+    public KnowledgeDocumentListResponse listDocuments(
+            String ownerId, String baseId, int page, int pageSize, String query, String status) {
+        return queryService.listDocuments(ownerId, baseId, page, pageSize, query, status);
+    }
+
     public KnowledgeDocumentResponse getDocument(
             String ownerId, String baseId, String documentId) {
         return queryService.getDocument(ownerId, baseId, documentId);
@@ -385,6 +391,11 @@ public class KnowledgeDocumentService {
     public List<KnowledgeVersionResponse> listVersions(
             String ownerId, String baseId, String documentId) {
         return queryService.listVersions(ownerId, baseId, documentId);
+    }
+
+    public KnowledgeVersionChunkListResponse listVersionChunks(
+            String ownerId, String baseId, String documentId, String versionId, int page, int pageSize) {
+        return queryService.listVersionChunks(ownerId, baseId, documentId, versionId, page, pageSize);
     }
 
     @Transactional(rollbackFor = Exception.class)

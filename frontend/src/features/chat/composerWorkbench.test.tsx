@@ -58,6 +58,7 @@ const DEFAULT_MODELS_RESPONSE: UserModelListResponse = {
 const COMPANY_KB: KnowledgeBase = {
   created_at: "2026-11-01T08:00:00Z",
   description: "全公司行政与员工手册",
+  document_count: 2,
   id: "kb-company",
   name: "集团规章制度库",
   owner_department_id: null,
@@ -69,6 +70,7 @@ const COMPANY_KB: KnowledgeBase = {
 const DEPT_KB: KnowledgeBase = {
   created_at: "2026-11-02T08:00:00Z",
   description: "研发规范与架构评审文档",
+  document_count: 1,
   id: "kb-dept",
   name: "研发部技术规范库",
   owner_department_id: "dept-rd",
@@ -80,6 +82,7 @@ const DEPT_KB: KnowledgeBase = {
 const PERSONAL_KB: KnowledgeBase = {
   created_at: "2026-11-03T08:00:00Z",
   description: "个人工作笔记",
+  document_count: 0,
   id: "kb-personal",
   name: "我的项目备忘",
   owner_department_id: null,
@@ -337,6 +340,7 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
       ...Array.from({ length: 18 }, (_, index) => ({
         created_at: "2026-11-04T08:00:00Z",
         description: `扩展知识库 ${index + 1}`,
+        document_count: 0,
         id: `kb-extra-${index + 1}`,
         name: `业务制度库 ${index + 1}`,
         owner_department_id: "dept-rd",

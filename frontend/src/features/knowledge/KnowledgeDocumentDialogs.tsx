@@ -682,6 +682,7 @@ interface VersionHistoryDialogProps {
   canManage?: boolean;
   document: KnowledgeDocument;
   onClose: () => void;
+  onPreviewVersion?: (version: KnowledgeVersion) => void;
   open: boolean;
 }
 
@@ -689,12 +690,14 @@ function VersionRow({
   baseId,
   canRetry,
   documentId,
+  onPreview,
   retry,
   version,
 }: {
   baseId: string;
   canRetry: boolean;
   documentId: string;
+  onPreview?: (version: KnowledgeVersion) => void;
   retry: (versionId: string) => void;
   version: KnowledgeVersion;
 }) {
@@ -739,6 +742,15 @@ function VersionRow({
         </ul>
       ) : null}
       <div className="mt-[9px] flex flex-wrap items-center justify-start gap-2 min-[701px]:justify-end">
+        {onPreview ? (
+          <button
+            className={TEXT_BUTTON_CLASS}
+            onClick={() => onPreview(version)}
+            type="button"
+          >
+            预览
+          </button>
+        ) : null}
         <KnowledgeSourceButton
           baseId={baseId}
           compact
@@ -765,6 +777,7 @@ export function VersionHistoryDialog({
   canManage = false,
   document,
   onClose,
+  onPreviewVersion,
   open,
 }: VersionHistoryDialogProps) {
   const versions = useKnowledgeVersions(baseId, document.id);
@@ -827,6 +840,7 @@ export function VersionHistoryDialog({
               canRetry={canRetry && version.id === latest?.id}
               documentId={document.id}
               key={version.id}
+              onPreview={onPreviewVersion}
               retry={(versionId) => retryMutation.mutate(versionId)}
               version={version}
             />

@@ -1,4 +1,12 @@
-import { ArrowRight, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  BookText,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -8,12 +16,11 @@ import {
   Badge,
   Button,
   InlineAlert,
-  LIST_FOOTER_CLASS,
+  Input,
   PAGE_DESC_CLASS,
   PAGE_HEADING_CLASS,
   PAGE_HEADING_COPY_CLASS,
   PAGE_LOADING_CLASS,
-  PAGE_NAV_BUTTON_CLASS,
   PAGE_SHELL_CLASS,
   PAGE_TITLE_CLASS,
   TEXT_BUTTON_CLASS,
@@ -21,7 +28,6 @@ import {
   TabsList,
   TabsTrigger,
   VisibilityBadge,
-  cn,
   type VisibilityScope,
 } from "../../shared/ui";
 import { EmptyState } from "../../shared/ui/EmptyState";
@@ -32,6 +38,10 @@ import {
   EditKnowledgeBaseDialog,
   NewKnowledgeBaseDialog,
 } from "./KnowledgeBaseDialogs";
+import {
+  KnowledgePagination,
+  totalPageCount,
+} from "./KnowledgePagination";
 import { knowledgeErrorMessage } from "./errorMessages";
 import { useKnowledgeList } from "./hooks";
 import {
@@ -71,11 +81,16 @@ function parseScopeFilter(searchParams: URLSearchParams): ScopeFilterValue {
 
 function buildSearchParams(
   scope: ScopeFilterValue,
+  query: string,
   nextPage: number,
 ): Record<string, string> {
   const params: Record<string, string> = {};
   if (scope !== "all") {
     params.scope = scope;
+  }
+  const trimmed = query.trim();
+  if (trimmed) {
+    params.q = trimmed;
   }
   if (nextPage > 1) {
     params.page = String(nextPage);
@@ -88,27 +103,51 @@ export function KnowledgePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
   const scopeFilter = parseScopeFilter(searchParams);
+  const queryParam = searchParams.get("q") ?? "";
+  const [searchDraft, setSearchDraft] = useState(queryParam);
+
+  useEffect(() => {
+    setSearchDraft(queryParam);
+  }, [queryParam]);
+
+  useEffect(() => {
+    const trimmedDraft = searchDraft.trim();
+    const trimmedParam = queryParam.trim();
+    if (trimmedDraft === trimmedParam) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSearchParams(buildSearchParams(scopeFilter, trimmedDraft, 1), {
+        replace: true,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [queryParam, scopeFilter, searchDraft, setSearchParams]);
+
   const bases = useKnowledgeList({
     page,
     pageSize: PAGE_SIZE,
     ...(isSuperAdmin(user) ? { includeManageable: true } : {}),
     ...(scopeFilter !== "all" ? { visibilityScope: scopeFilter } : {}),
+    ...(queryParam.trim() ? { q: queryParam.trim() } : {}),
   });
   const [newBaseOpen, setNewBaseOpen] = useState(false);
   const [editBase, setEditBase] = useState<KnowledgeBase | null>(null);
   const [deleteBase, setDeleteBase] = useState<KnowledgeBase | null>(null);
   const responsePageSize = bases.data?.page_size ?? PAGE_SIZE;
+  const totalCount = bases.data?.total ?? 0;
+  const totalPages = totalPageCount(totalCount, responsePageSize);
 
   useEffect(() => {
-    if (page > 1 && bases.data?.items.length === 0) {
-      setSearchParams(buildSearchParams(scopeFilter, page - 1), {
+    if (bases.data && page > totalPages) {
+      setSearchParams(buildSearchParams(scopeFilter, queryParam, totalPages), {
         replace: true,
       });
     }
-  }, [bases.data, page, scopeFilter, setSearchParams]);
+  }, [bases.data, page, queryParam, scopeFilter, setSearchParams, totalPages]);
 
   const goToPage = (nextPage: number) => {
-    setSearchParams(buildSearchParams(scopeFilter, nextPage), {
+    setSearchParams(buildSearchParams(scopeFilter, queryParam, nextPage), {
       replace: true,
     });
   };
@@ -117,11 +156,24 @@ export function KnowledgePage() {
     const nextScope: ScopeFilterValue =
       nextValue === "company" ||
       nextValue === "department" ||
+      nextValue === "restricted" ||
       nextValue === "personal"
         ? nextValue
         : "all";
-    // 切换三层范围筛选时重置到第 1 页并同步 URL ?scope=。
-    setSearchParams(buildSearchParams(nextScope, 1), { replace: true });
+    setSearchParams(buildSearchParams(nextScope, searchDraft, 1), {
+      replace: true,
+    });
+  };
+
+  const handleSearchSubmit = () => {
+    setSearchParams(buildSearchParams(scopeFilter, searchDraft, 1), {
+      replace: true,
+    });
+  };
+
+  const handleResetFilters = () => {
+    setSearchDraft("");
+    setSearchParams({}, { replace: true });
   };
 
   const handleDeleted = () => {
@@ -134,6 +186,7 @@ export function KnowledgePage() {
   const activeFilterLabel =
     SCOPE_FILTER_OPTIONS.find((item) => item.value === scopeFilter)?.label ??
     "全部";
+  const hasFilters = scopeFilter !== "all" || Boolean(queryParam.trim());
 
   return (
     <div className={PAGE_SHELL_CLASS}>
@@ -154,7 +207,7 @@ export function KnowledgePage() {
         </Button>
       </header>
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
         <Tabs
           onValueChange={handleScopeChange}
           value={scopeFilter}
@@ -168,6 +221,43 @@ export function KnowledgePage() {
             ))}
           </TabsList>
         </Tabs>
+
+        <form
+          className="relative w-full min-[701px]:w-[280px]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSearchSubmit();
+          }}
+        >
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-tertiary"
+            strokeWidth={1.7}
+          />
+          <Input
+            aria-label="搜索知识库"
+            className="pr-8 pl-9"
+            onChange={(event) => setSearchDraft(event.target.value)}
+            placeholder="搜索知识库名称或说明"
+            type="search"
+            value={searchDraft}
+          />
+          {searchDraft ? (
+            <button
+              aria-label="清空知识库搜索"
+              className="absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-subtle hover:text-text-primary"
+              onClick={() => {
+                setSearchDraft("");
+                setSearchParams(buildSearchParams(scopeFilter, "", 1), {
+                  replace: true,
+                });
+              }}
+              type="button"
+            >
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </form>
       </div>
 
       {bases.isPending ? (
@@ -193,7 +283,7 @@ export function KnowledgePage() {
       ) : bases.data.items.length === 0 && page === 1 ? (
         <EmptyState
           action={
-            scopeFilter === "all" ? (
+            !hasFilters ? (
               <Button
                 onClick={() => setNewBaseOpen(true)}
                 type="button"
@@ -209,29 +299,32 @@ export function KnowledgePage() {
               </Button>
             ) : (
               <Button
-                onClick={() => handleScopeChange("all")}
+                onClick={handleResetFilters}
                 type="button"
                 variant="outline"
               >
-                查看全部知识库
+                清空筛选
               </Button>
             )
           }
           description={
-            scopeFilter === "all"
+            !hasFilters
               ? "创建知识库后，可以上传文件或粘贴文本，再在对话与项目中使用。"
-              : `当前「${activeFilterLabel}」范围内没有可访问的知识库。`
+              : queryParam.trim()
+                ? `没有匹配「${queryParam.trim()}」的知识库，可调整关键词或清空筛选。`
+                : `当前「${activeFilterLabel}」范围内没有可访问的知识库。`
           }
-          icon="book"
+          icon={queryParam.trim() ? "search" : "book"}
           title={
-            scopeFilter === "all"
+            !hasFilters
               ? "还没有知识库"
-              : `暂无${activeFilterLabel}知识库`
+              : queryParam.trim()
+                ? "未找到匹配的知识库"
+                : `暂无${activeFilterLabel}知识库`
           }
         />
       ) : (
         <section aria-labelledby="knowledge-list-title">
-          {/* 非卡片内部副表头去除左右内边距，与主标题和下方卡片网格左右齐平 */}
           <div className="mb-[13px] flex min-h-[58px] items-center justify-between gap-[18px] border-b border-border-subtle px-0.5 pb-3.5">
             <div className="flex min-w-0 flex-col gap-0.5">
               <strong
@@ -246,8 +339,8 @@ export function KnowledgePage() {
                 按后端更新时间倒序排列
               </span>
             </div>
-            <span className="font-mono text-xs text-text-tertiary">
-              第 {page} 页
+            <span className="font-mono text-xs text-text-tertiary tabular-nums">
+              共 {totalCount} 个知识库 · 第 {page} / {totalPages} 页
             </span>
           </div>
 
@@ -279,6 +372,14 @@ export function KnowledgePage() {
                       {!manageable ? (
                         <Badge variant="neutral">只读</Badge>
                       ) : null}
+                      <span className="ml-auto inline-flex items-center gap-1 font-mono text-xs text-text-tertiary tabular-nums">
+                        <BookText
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5"
+                          strokeWidth={1.7}
+                        />
+                        {base.document_count} 份文档
+                      </span>
                     </div>
                     <Link
                       className="flex items-center justify-between gap-4 text-text-primary transition-colors hover:text-brand [&>svg]:shrink-0 [&>svg]:text-brand-hover"
@@ -347,50 +448,15 @@ export function KnowledgePage() {
             })}
           </ul>
 
-          <footer
-            className={cn(
-              LIST_FOOTER_CLASS,
-              "mt-3 rounded-[10px] border border-border-default",
-            )}
-          >
-            <span>
-              本页 {bases.data.items.length} 个知识库
-              {bases.data.items.length >= responsePageSize
-                ? "（可能还有下一页）"
-                : ""}
-            </span>
-            <nav className="flex items-center gap-2" aria-label="知识库分页">
-              <button
-                aria-label="上一页"
-                className={cn(PAGE_NAV_BUTTON_CLASS, "[&>svg]:rotate-180")}
-                disabled={page <= 1}
-                onClick={() => goToPage(page - 1)}
-                type="button"
-              >
-                <ChevronRight
-                  aria-hidden="true"
-                  focusable="false"
-                  size={13}
-                  strokeWidth={1.7}
-                />
-              </button>
-              <span className="text-xs text-text-secondary">第 {page} 页</span>
-              <button
-                aria-label="下一页"
-                className={PAGE_NAV_BUTTON_CLASS}
-                disabled={bases.data.items.length < responsePageSize}
-                onClick={() => goToPage(page + 1)}
-                type="button"
-              >
-                <ChevronRight
-                  aria-hidden="true"
-                  focusable="false"
-                  size={13}
-                  strokeWidth={1.7}
-                />
-              </button>
-            </nav>
-          </footer>
+          <KnowledgePagination
+            ariaLabel="知识库分页"
+            className="mt-3 rounded-[10px] border border-border-default"
+            itemUnit="个知识库"
+            onPageChange={goToPage}
+            page={page}
+            pageSize={responsePageSize}
+            total={totalCount}
+          />
         </section>
       )}
 

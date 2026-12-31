@@ -64,6 +64,38 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
             @Param("documentIds") List<String> documentIds);
 
     /**
+     * 版本来源元信息投影（不读取 source_text 大文本内容）。
+     */
+    record VersionSourceMeta(
+            String versionId,
+            String sourceKind,
+            String sourceFilename,
+            String sourceMimeType,
+            Integer sourceSizeBytes) {
+    }
+
+    /**
+     * 批量查询版本的来源类型、文件名、MIME 与字节大小。
+     */
+    @Select("""
+            <script>
+            SELECT v.id AS version_id,
+                   CASE WHEN v.source_id IS NOT NULL THEN 'file' ELSE 'text' END AS source_kind,
+                   s.filename AS source_filename,
+                   CASE WHEN v.source_id IS NOT NULL THEN s.mime_type ELSE 'text/plain; charset=utf-8' END AS source_mime_type,
+                   COALESCE(s.size_bytes, octet_length(v.source_text)) AS source_size_bytes
+            FROM knowledge_document_versions v
+            LEFT JOIN knowledge_sources s ON s.id = v.source_id
+            WHERE v.id IN
+                <foreach collection="versionIds" item="versionId" open="(" separator="," close=")">
+                    #{versionId}
+                </foreach>
+            </script>
+            """)
+    List<VersionSourceMeta> findSourceMetaByVersionIds(
+            @Param("versionIds") List<String> versionIds);
+
+    /**
      * 显式将版本推进到 ready 并清空 error_code。
      */
     @Update("""

@@ -47,7 +47,7 @@ describe("知识库 API 契约", () => {
     expect(result).toEqual(
       knowledgeListResponse([KNOWLEDGE_BASE_A], 2, 12),
     );
-    expect("total" in result).toBe(false);
+    expect(result.total).toBe(1);
   });
 
   it("知识库选择器目录全量翻页最多请求十个分页", async () => {
@@ -56,7 +56,7 @@ describe("知识库 API 契约", () => {
       id: `knowledge-directory-${index}`,
     }));
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
-      jsonResponse(knowledgeListResponse(items, 1, 100)),
+      jsonResponse(knowledgeListResponse(items, 1, 100, 2000)),
     );
     vi.stubGlobal("fetch", fetchMock);
 

@@ -110,6 +110,7 @@ export const PROJECT_B: Project = {
 export const KNOWLEDGE_BASE_A: KnowledgeBase = {
   created_at: "2026-11-08T08:00:00Z",
   description: "产品访谈与竞品资料",
+  document_count: 3,
   id: "knowledge-a",
   name: "产品研究库",
   owner_department_id: null,
@@ -121,6 +122,7 @@ export const KNOWLEDGE_BASE_A: KnowledgeBase = {
 export const KNOWLEDGE_BASE_B: KnowledgeBase = {
   created_at: "2026-11-09T09:00:00Z",
   description: null,
+  document_count: 0,
   id: "knowledge-b",
   name: "市场资料库",
   owner_department_id: null,
@@ -169,6 +171,10 @@ export function makeKnowledgeVersion(
     document_id,
     error_code: null,
     id,
+    source_filename: null,
+    source_kind: "text",
+    source_mime_type: "text/plain; charset=utf-8",
+    source_size_bytes: 512,
     status: "ready",
     warnings: [],
     ...rest,
@@ -373,11 +379,13 @@ export function knowledgeListResponse<T>(
   items: T[],
   page = 1,
   pageSize = 20,
+  total = items.length,
 ) {
   return {
     items,
     page,
     page_size: pageSize,
+    total,
   };
 }
 

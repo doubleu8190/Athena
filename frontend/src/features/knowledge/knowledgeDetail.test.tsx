@@ -114,11 +114,12 @@ describe("知识库文档状态", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText("已就绪文档")).toBeInTheDocument();
     expect(await screen.findByText("处理中文档")).toBeInTheDocument();
-    expect(await screen.findByText("已就绪")).toBeInTheDocument();
-    expect(screen.getByText("12 个检索片段")).toBeInTheDocument();
-    expect(await screen.findByText("排队中")).toBeInTheDocument();
+    const docList = screen.getByRole("region", { name: "知识库文档列表" });
+    expect(await within(docList).findByText("已就绪")).toBeInTheDocument();
+    expect(within(docList).getByText("12 个检索片段")).toBeInTheDocument();
+    expect(await within(docList).findByText("排队中")).toBeInTheDocument();
     expect(
-      screen.getByText("当前仍使用上一已就绪版本。"),
+      within(docList).getByText("当前仍使用上一已就绪版本。"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
@@ -184,10 +185,11 @@ describe("知识库文档状态", () => {
       renderApp(`/knowledge/${KNOWLEDGE_BASE_A.id}`);
 
       expect(await screen.findByText("排队中")).toBeInTheDocument();
+      const docList = screen.getByRole("region", { name: "知识库文档列表" });
       await waitFor(
         () => {
-          expect(screen.getByText("已就绪")).toBeInTheDocument();
-          expect(screen.getByText("6 个检索片段")).toBeInTheDocument();
+          expect(within(docList).getByText("已就绪")).toBeInTheDocument();
+          expect(within(docList).getByText("6 个检索片段")).toBeInTheDocument();
         },
         { timeout: 5_000 },
       );
@@ -434,12 +436,15 @@ describe("知识库文档状态", () => {
       // 首屏 5 篇文档全部由列表内联摘要渲染：仅 1 次列表请求、0 次 /versions 请求。
       expect(documentListCalls).toBe(1);
       expect(versionCalls).toBe(0);
-      expect(screen.getByText(/14 个检索片段/)).toBeInTheDocument();
-      expect(screen.getByText(/1 条警告/)).toBeInTheDocument();
-      expect(screen.getByText("排队中")).toBeInTheDocument();
-      expect(screen.getByText("处理中")).toBeInTheDocument();
-      expect(screen.getByText("处理失败")).toBeInTheDocument();
-      expect(screen.getByText("后端未返回版本记录。")).toBeInTheDocument();
+      const docList = screen.getByRole("region", { name: "知识库文档列表" });
+      expect(within(docList).getByText(/14 个检索片段/)).toBeInTheDocument();
+      expect(within(docList).getByText(/1 条警告/)).toBeInTheDocument();
+      expect(within(docList).getByText("排队中")).toBeInTheDocument();
+      expect(within(docList).getByText("处理中")).toBeInTheDocument();
+      expect(within(docList).getByText("处理失败")).toBeInTheDocument();
+      expect(
+        within(docList).getByText("后端未返回版本记录。"),
+      ).toBeInTheDocument();
 
       // 列表自动轮询在 3 秒后将排队/处理中文档更新为就绪态，期间仍保持 0 次 /versions 请求。
       await waitFor(
@@ -625,14 +630,19 @@ describe("知识库版本替换", () => {
         }),
       );
 
+      const docList = screen.getByRole("region", { name: "知识库文档列表" });
       expect(
-        await screen.findByText("排队中", {}, { timeout: 2_000 }),
+        await within(docList).findByText("排队中", {}, { timeout: 2_000 }),
       ).toBeInTheDocument();
       expect(
-        await screen.findByText("处理中", {}, { timeout: 5_000 }),
+        await within(docList).findByText("处理中", {}, { timeout: 5_000 }),
       ).toBeInTheDocument();
       expect(
-        await screen.findByText("8 个检索片段", {}, { timeout: 5_000 }),
+        await within(docList).findByText(
+          "8 个检索片段",
+          {},
+          { timeout: 5_000 },
+        ),
       ).toBeInTheDocument();
 
       const replaceCall = fetchMock.mock.calls.find(
@@ -779,11 +789,12 @@ describe("知识库版本替换", () => {
         }),
       );
 
+      const docList = screen.getByRole("region", { name: "知识库文档列表" });
       expect(
-        await screen.findByText("处理中", {}, { timeout: 2_000 }),
+        await within(docList).findByText("处理中", {}, { timeout: 2_000 }),
       ).toBeInTheDocument();
       expect(
-        await screen.findByText(
+        await within(docList).findByText(
           /没有提取到可检索文本/,
           {},
           { timeout: 5_000 },
@@ -1467,7 +1478,12 @@ describe("知识库检索", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("额外共享 2 项")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await user.click(
+      screen.getByRole("button", { name: "更多知识库操作" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "编辑知识库" }),
+    );
     const editDialog = screen.getByRole("dialog", { name: "编辑知识库" });
     await user.click(
       within(editDialog).getByRole("button", {
@@ -1479,5 +1495,165 @@ describe("知识库检索", () => {
     );
 
     expect(await screen.findByText("额外共享 1 项")).toBeInTheDocument();
+  });
+
+  it("支持按文档标题搜索与状态筛选并展示底部分页总数", async () => {
+    const readyDoc = makeKnowledgeDocument({
+      id: "doc-search-ready",
+      latest_version: makeKnowledgeVersion({
+        chunk_count: 4,
+        document_id: "doc-search-ready",
+        id: "ver-search-ready",
+        source_filename: "产品规划.pdf",
+        source_kind: "file",
+        source_mime_type: "application/pdf",
+        source_size_bytes: 2048,
+        status: "ready",
+      }),
+      title: "产品规划书",
+    });
+    const fetchMock = createFetchMock((url, init) => {
+      if (url.pathname === `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}`) {
+        return jsonResponse(KNOWLEDGE_BASE_A);
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
+      ) {
+        return jsonResponse(
+          knowledgeListResponse(
+            [readyDoc],
+            Number(url.searchParams.get("page") ?? 1),
+            10,
+            25,
+          ),
+        );
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp(`/knowledge/${KNOWLEDGE_BASE_A.id}`);
+
+    expect(
+      await screen.findByRole("button", { name: "产品规划书" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("共 25 份文档 · 第 1 / 3 页"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("PDF")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "已就绪" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return (
+            url.pathname ===
+              `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents` &&
+            url.searchParams.get("status") === "ready"
+          );
+        }),
+      ).toBe(true);
+    });
+
+    const searchInput = screen.getByRole("searchbox", { name: "搜索文档" });
+    await user.type(searchInput, "规划{Enter}");
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return (
+            url.pathname ===
+              `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents` &&
+            url.searchParams.get("q") === "规划" &&
+            url.searchParams.get("status") === "ready"
+          );
+        }),
+      ).toBe(true);
+    });
+  });
+
+  it("点击预览打开右侧抽屉并支持内容预览与检索分片切换", async () => {
+    const mdDoc = makeKnowledgeDocument({
+      id: "doc-preview-md",
+      latest_version: makeKnowledgeVersion({
+        chunk_count: 1,
+        document_id: "doc-preview-md",
+        id: "ver-preview-md",
+        source_filename: "指南.md",
+        source_kind: "file",
+        source_mime_type: "text/markdown",
+        source_size_bytes: 128,
+        status: "ready",
+      }),
+      title: "接入指南",
+    });
+    const fetchMock = createFetchMock((url, init) => {
+      if (url.pathname === `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}`) {
+        return jsonResponse(KNOWLEDGE_BASE_A);
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
+      ) {
+        return jsonResponse(knowledgeListResponse([mdDoc], 1, 10, 1));
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents/${mdDoc.id}/versions/ver-preview-md/source`
+      ) {
+        return new Response("# 标题\n\n这是 Markdown 正文", {
+          headers: {
+            "Content-Disposition": "attachment; filename*=UTF-8''guide.md",
+            "Content-Type": "text/markdown; charset=utf-8",
+          },
+          status: 200,
+        });
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents/${mdDoc.id}/versions/ver-preview-md/chunks`
+      ) {
+        return jsonResponse(
+          knowledgeListResponse(
+            [
+              {
+                content: "分片内容第一段",
+                id: "chunk-1",
+                locator: { heading: "标题", kind: "markdown", start_line: 1 },
+                ordinal: 0,
+              },
+            ],
+            1,
+            20,
+            1,
+          ),
+        );
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp(`/knowledge/${KNOWLEDGE_BASE_A.id}`);
+
+    await user.click(
+      await screen.findByRole("button", { name: "预览文档：接入指南" }),
+    );
+    const sheet = await screen.findByTestId("knowledge-preview-sheet");
+    expect(
+      await within(sheet).findByText("这是 Markdown 正文"),
+    ).toBeInTheDocument();
+
+    await user.click(within(sheet).getByRole("tab", { name: /检索分片/ }));
+    expect(
+      await within(sheet).findByText("分片内容第一段"),
+    ).toBeInTheDocument();
+    expect(within(sheet).getByText("#1")).toBeInTheDocument();
+    expect(
+      within(sheet).getByText("共 1 个分片 · 第 1 / 1 页"),
+    ).toBeInTheDocument();
   });
 });

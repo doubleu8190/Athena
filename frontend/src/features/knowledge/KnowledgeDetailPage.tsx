@@ -1,30 +1,43 @@
 import {
   BookText,
   ChevronRight,
+  Eye,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
   History,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { formatDateTime } from "../../shared/lib/format";
+import { formatBytes, formatDateTime } from "../../shared/lib/format";
 import { parsePage } from "../../shared/lib/pagination";
 import {
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   ICON_BUTTON_CLASS,
   ICON_BUTTON_DANGER_CLASS,
   InlineAlert,
-  LIST_FOOTER_CLASS,
+  Input,
   PAGE_LOADING_CLASS,
-  PAGE_NAV_BUTTON_CLASS,
   PAGE_SHELL_CLASS,
   SURFACE_CARD_CLASS,
   TEXT_BUTTON_CLASS,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   VisibilityBadge,
   cn,
 } from "../../shared/ui";
@@ -41,6 +54,11 @@ import {
   RenameKnowledgeDocumentDialog,
   VersionHistoryDialog,
 } from "./KnowledgeDocumentDialogs";
+import { KnowledgeDocumentPreviewSheet } from "./KnowledgeDocumentPreviewSheet";
+import {
+  KnowledgePagination,
+  totalPageCount,
+} from "./KnowledgePagination";
 import {
   isKnowledgeNotFound,
   knowledgeErrorMessage,
@@ -57,35 +75,78 @@ import { KnowledgeStateBadge } from "./KnowledgeStateBadge";
 import {
   canManageKnowledgeBase,
   countExtraVisibilityGrants,
+  formatKnowledgeSourceBadge,
+  resolveKnowledgePreviewKind,
   type KnowledgeDocument,
+  type KnowledgeDocumentStatusFilter,
+  type KnowledgeVersion,
 } from "./model";
 
 const PAGE_SIZE = 10;
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: KnowledgeDocumentStatusFilter;
+}> = [
+  { label: "全部", value: "all" },
+  { label: "已就绪", value: "ready" },
+  { label: "处理中", value: "in_progress" },
+  { label: "失败", value: "failed" },
+];
+
+function parseStatusFilter(
+  searchParams: URLSearchParams,
+): KnowledgeDocumentStatusFilter {
+  const raw = searchParams.get("status");
+  if (raw === "ready" || raw === "in_progress" || raw === "failed") {
+    return raw;
+  }
+  return "all";
+}
+
+function buildDetailSearchParams(
+  query: string,
+  status: KnowledgeDocumentStatusFilter,
+  nextPage: number,
+): Record<string, string> {
+  const params: Record<string, string> = {};
+  const trimmed = query.trim();
+  if (trimmed) {
+    params.q = trimmed;
+  }
+  if (status !== "all") {
+    params.status = status;
+  }
+  if (nextPage > 1) {
+    params.page = String(nextPage);
+  }
+  return params;
+}
 
 interface DocumentRowProps {
   baseId: string;
   canManage: boolean;
   document: KnowledgeDocument;
   onDelete: (document: KnowledgeDocument) => void;
+  onPreview: (document: KnowledgeDocument) => void;
   onRename: (document: KnowledgeDocument) => void;
   onReplace: (document: KnowledgeDocument) => void;
   onVersions: (document: KnowledgeDocument) => void;
 }
 
-// 文档列表响应式列宽定义，桌面端 4 列展示，窄屏（<=700px）自动折叠为信息行与右上操作区。
 const DOC_GRID_COLS_CLASS =
-  "min-[701px]:grid-cols-[minmax(190px,1.2fr)_minmax(220px,1.35fr)_110px_138px] min-[701px]:gap-2.5 min-[1181px]:grid-cols-[minmax(220px,1.25fr)_minmax(250px,1.45fr)_128px_150px] min-[1181px]:gap-4";
+  "min-[701px]:grid-cols-[minmax(200px,1.25fr)_minmax(210px,1.25fr)_110px_174px] min-[701px]:gap-2.5 min-[1181px]:grid-cols-[minmax(240px,1.3fr)_minmax(240px,1.35fr)_128px_186px] min-[1181px]:gap-4";
 
 function DocumentRow({
   baseId,
   canManage,
   document,
   onDelete,
+  onPreview,
   onRename,
   onReplace,
   onVersions,
 }: DocumentRowProps) {
-  // 直接消费文档列表内联返回的 latest_version 摘要，由列表查询统一轮询 queued/processing 状态，不按行请求 /versions。
   const retry = useRetryKnowledgeVersionMutation(baseId, document.id);
   const latest = document.latest_version;
   const hasNoVersions = latest === null;
@@ -94,7 +155,6 @@ function DocumentRow({
     latest?.status === "failed" &&
     document.pending_version_id === null;
   const activeVersionAvailable = document.active_version_id !== null;
-  // 当 latest_version 缺失时，根据 pending_version_id / active_version_id 推导合理状态，避免误显“状态未知”
   const effectiveState =
     latest?.status ??
     (document.pending_version_id !== null
@@ -102,6 +162,16 @@ function DocumentRow({
       : activeVersionAvailable
         ? "ready"
         : null);
+  const previewKind = resolveKnowledgePreviewKind(latest, document.title);
+  const sourceBadge = formatKnowledgeSourceBadge(latest);
+  const SourceIcon =
+    previewKind === "image"
+      ? FileImage
+      : previewKind === "office"
+        ? FileSpreadsheet
+        : previewKind === "pdf"
+          ? FileText
+          : BookText;
 
   return (
     <article
@@ -115,7 +185,7 @@ function DocumentRow({
           aria-hidden="true"
           className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-brand-border bg-brand-subtle text-brand-hover"
         >
-          <BookText
+          <SourceIcon
             aria-hidden="true"
             focusable="false"
             size={16}
@@ -123,12 +193,31 @@ function DocumentRow({
           />
         </span>
         <div className="flex min-w-0 flex-col gap-[3px]">
-          <strong className="truncate text-sm font-semibold text-text-primary">
+          <button
+            className="truncate text-left text-sm font-semibold text-text-primary transition-colors hover:text-brand disabled:cursor-default disabled:hover:text-text-primary"
+            disabled={hasNoVersions}
+            onClick={() => onPreview(document)}
+            title={document.title}
+            type="button"
+          >
             {document.title}
-          </strong>
-          <span className="block text-xs leading-[1.55] text-text-tertiary min-[701px]:hidden">
-            更新于 {formatDateTime(document.updated_at)}
-          </span>
+          </button>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary">
+            {sourceBadge ? (
+              <Badge className="px-1.5 py-0 text-[11px]" variant="neutral">
+                {sourceBadge}
+              </Badge>
+            ) : null}
+            {latest?.source_size_bytes !== null &&
+            latest?.source_size_bytes !== undefined ? (
+              <span className="font-mono tabular-nums">
+                {formatBytes(latest.source_size_bytes)}
+              </span>
+            ) : null}
+            <span className="min-[701px]:hidden">
+              更新于 {formatDateTime(document.updated_at)}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -195,7 +284,22 @@ function DocumentRow({
         {formatDateTime(document.updated_at)}
       </time>
 
-      <div className="col-start-2 grid grid-cols-[repeat(2,31px)] justify-end gap-0.5 min-[421px]:flex min-[701px]:col-start-auto">
+      <div className="col-start-2 flex flex-wrap justify-end gap-0.5 min-[701px]:col-start-auto">
+        <button
+          aria-label={`预览文档：${document.title}`}
+          className={ICON_BUTTON_CLASS}
+          disabled={hasNoVersions}
+          onClick={() => onPreview(document)}
+          title={hasNoVersions ? "暂无可预览版本" : "预览文档"}
+          type="button"
+        >
+          <Eye
+            aria-hidden="true"
+            focusable="false"
+            size={15}
+            strokeWidth={1.7}
+          />
+        </button>
         {canManage ? (
           <>
             <button
@@ -273,10 +377,38 @@ export function KnowledgeDetailPage() {
   const { baseId } = useParams<{ baseId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const page = parsePage(searchParams.get("page"));
+  const statusFilter = parseStatusFilter(searchParams);
+  const queryParam = searchParams.get("q") ?? "";
+  const [searchDraft, setSearchDraft] = useState(queryParam);
+
+  useEffect(() => {
+    setSearchDraft(queryParam);
+  }, [queryParam]);
+
+  useEffect(() => {
+    const trimmedDraft = searchDraft.trim();
+    const trimmedParam = queryParam.trim();
+    if (trimmedDraft === trimmedParam) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSearchParams(
+        buildDetailSearchParams(trimmedDraft, statusFilter, 1),
+        { replace: true },
+      );
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [queryParam, searchDraft, setSearchParams, statusFilter]);
+
   const base = useKnowledgeBase(baseId);
   const documents = useKnowledgeDocuments(
     baseId ?? "",
-    { page, pageSize: PAGE_SIZE },
+    {
+      page,
+      pageSize: PAGE_SIZE,
+      ...(queryParam.trim() ? { q: queryParam.trim() } : {}),
+      ...(statusFilter !== "all" ? { status: statusFilter } : {}),
+    },
     Boolean(baseId) && base.isSuccess,
   );
   const [editBaseOpen, setEditBaseOpen] = useState(false);
@@ -291,31 +423,65 @@ export function KnowledgeDetailPage() {
     useState<KnowledgeDocument | null>(null);
   const [deleteDocument, setDeleteDocument] =
     useState<KnowledgeDocument | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    document: KnowledgeDocument;
+    version: KnowledgeVersion | null;
+  } | null>(null);
+
   const responsePageSize = documents.data?.page_size ?? PAGE_SIZE;
+  const totalCount = documents.data?.total ?? 0;
+  const totalPages = totalPageCount(totalCount, responsePageSize);
 
   useEffect(() => {
-    if (
-      base.isSuccess &&
-      page > 1 &&
-      documents.data?.items.length === 0
-    ) {
+    if (base.isSuccess && documents.data && page > totalPages) {
       setSearchParams(
-        page - 1 > 1 ? { page: String(page - 1) } : {},
+        buildDetailSearchParams(queryParam, statusFilter, totalPages),
         { replace: true },
       );
     }
-  }, [base.isSuccess, documents.data, page, setSearchParams]);
+  }, [
+    base.isSuccess,
+    documents.data,
+    page,
+    queryParam,
+    setSearchParams,
+    statusFilter,
+    totalPages,
+  ]);
 
   const goToPage = (nextPage: number) => {
-    setSearchParams(
-      nextPage > 1 ? { page: String(nextPage) } : {},
-      { replace: true },
-    );
+    setSearchParams(buildDetailSearchParams(queryParam, statusFilter, nextPage), {
+      replace: true,
+    });
+  };
+
+  const handleStatusChange = (nextValue: string) => {
+    const nextStatus: KnowledgeDocumentStatusFilter =
+      nextValue === "ready" ||
+      nextValue === "in_progress" ||
+      nextValue === "failed"
+        ? nextValue
+        : "all";
+    setSearchParams(buildDetailSearchParams(searchDraft, nextStatus, 1), {
+      replace: true,
+    });
+  };
+
+  const handleSearchSubmit = () => {
+    setSearchParams(buildDetailSearchParams(searchDraft, statusFilter, 1), {
+      replace: true,
+    });
+  };
+
+  const handleResetFilters = () => {
+    setSearchDraft("");
+    setSearchParams({}, { replace: true });
   };
 
   const handleImported = () => {
-    if (page !== 1) {
-      goToPage(1);
+    if (page !== 1 || statusFilter !== "all" || queryParam.trim()) {
+      setSearchDraft("");
+      setSearchParams({}, { replace: true });
     }
   };
 
@@ -386,9 +552,24 @@ export function KnowledgeDetailPage() {
   );
   const extraGrantCount = countExtraVisibilityGrants(base.data);
   const canManage = canManageKnowledgeBase(user, base.data);
+  const hasFilters = statusFilter !== "all" || Boolean(queryParam.trim());
 
   return (
-    <div className={cn(PAGE_SHELL_CLASS, "lg:pt-8")}>
+    <div className={cn(PAGE_SHELL_CLASS, "lg:pt-6")}>
+      <nav
+        aria-label="面包屑"
+        className="mb-3 flex items-center gap-1.5 text-xs text-text-tertiary"
+      >
+        <Link
+          className="transition-colors hover:text-text-primary"
+          to="/knowledge"
+        >
+          知识库
+        </Link>
+        <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+        <span className="truncate text-text-secondary">{base.data.name}</span>
+      </nav>
+
       <header className="mb-6 rounded-[14px] border border-border-default bg-canvas p-[18px] shadow-xs sm:p-5 lg:px-[26px] lg:py-6">
         <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:gap-6">
           <div className="min-w-0">
@@ -408,8 +589,9 @@ export function KnowledgeDetailPage() {
             <p className="mt-2 max-w-[690px] text-sm leading-[1.65] text-text-secondary">
               {base.data.description || "未填写知识库说明"}
             </p>
-            <p className="mt-2.5 font-mono text-xs leading-[1.6] text-text-tertiary">
-              创建于 {formatDateTime(base.data.created_at)} · 更新于{" "}
+            <p className="mt-2.5 font-mono text-xs leading-[1.6] text-text-tertiary tabular-nums">
+              {base.data.document_count} 份文档 · 创建于{" "}
+              {formatDateTime(base.data.created_at)} · 更新于{" "}
               {formatDateTime(base.data.updated_at)}
             </p>
           </div>
@@ -430,19 +612,6 @@ export function KnowledgeDetailPage() {
             {canManage ? (
               <>
                 <Button
-                  onClick={() => setEditBaseOpen(true)}
-                  type="button"
-                  variant="outline"
-                >
-                  <Pencil
-                    aria-hidden="true"
-                    focusable="false"
-                    size={14}
-                    strokeWidth={1.7}
-                  />
-                  编辑
-                </Button>
-                <Button
                   onClick={() => setImportOpen(true)}
                   type="button"
                   variant="primary"
@@ -455,36 +624,115 @@ export function KnowledgeDetailPage() {
                   />
                   添加资料
                 </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      aria-label="更多知识库操作"
+                      className="max-[700px]:flex-none"
+                      size="icon"
+                      type="button"
+                      variant="outline"
+                    >
+                      <MoreHorizontal
+                        aria-hidden="true"
+                        focusable="false"
+                        size={16}
+                        strokeWidth={1.7}
+                      />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setEditBaseOpen(true)}>
+                      <Pencil
+                        aria-hidden="true"
+                        className="h-4 w-4 text-text-tertiary"
+                        strokeWidth={1.7}
+                      />
+                      编辑知识库
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      destructive
+                      onSelect={() => setDeleteBaseOpen(true)}
+                    >
+                      <Trash2
+                        aria-hidden="true"
+                        className="h-4 w-4"
+                        strokeWidth={1.7}
+                      />
+                      删除知识库
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             ) : null}
           </div>
         </div>
       </header>
 
-      <div className="mb-3.5 flex flex-col items-start justify-between gap-4 px-0.5 py-1 min-[701px]:flex-row min-[701px]:items-end min-[701px]:gap-6 max-[700px]:[&>button]:w-full">
+      <div className="mb-3 flex flex-col gap-3 px-0.5 py-1">
         <div>
           <h2 className="text-xl font-semibold tracking-[-0.02em] text-text-primary">
             文档
           </h2>
           <p className="mt-1 max-w-[620px] text-[13px] leading-[1.6] text-text-secondary">
-            处理状态来自最新版本接口；排队和处理中会自动刷新，且不展示虚构进度。
+            点击文档标题或预览图标可查看原件与检索分片；排队和处理中会自动刷新。
           </p>
         </div>
-        {canManage ? (
-          <Button
-            onClick={() => setDeleteBaseOpen(true)}
-            type="button"
-            variant="danger-outline"
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            onValueChange={handleStatusChange}
+            value={statusFilter}
+            variant="segmented"
           >
-            <Trash2
+            <TabsList aria-label="按处理状态筛选文档">
+              {STATUS_FILTER_OPTIONS.map((option) => (
+                <TabsTrigger key={option.value} value={option.value}>
+                  {option.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+
+          <form
+            className="relative w-full min-[701px]:w-[280px]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSearchSubmit();
+            }}
+          >
+            <Search
               aria-hidden="true"
-              focusable="false"
-              size={14}
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-tertiary"
               strokeWidth={1.7}
             />
-            删除知识库
-          </Button>
-        ) : null}
+            <Input
+              aria-label="搜索文档"
+              className="pr-8 pl-9"
+              onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder="搜索文档标题"
+              type="search"
+              value={searchDraft}
+            />
+            {searchDraft ? (
+              <button
+                aria-label="清空文档搜索"
+                className="absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-subtle hover:text-text-primary"
+                onClick={() => {
+                  setSearchDraft("");
+                  setSearchParams(
+                    buildDetailSearchParams("", statusFilter, 1),
+                    { replace: true },
+                  );
+                }}
+                type="button"
+              >
+                <X aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </form>
+        </div>
       </div>
 
       {documents.isPending ? (
@@ -510,7 +758,15 @@ export function KnowledgeDetailPage() {
       ) : documents.data.items.length === 0 && page === 1 ? (
         <EmptyState
           action={
-            canManage ? (
+            hasFilters ? (
+              <Button
+                onClick={handleResetFilters}
+                type="button"
+                variant="outline"
+              >
+                清空筛选
+              </Button>
+            ) : canManage ? (
               <Button
                 onClick={() => setImportOpen(true)}
                 type="button"
@@ -527,12 +783,16 @@ export function KnowledgeDetailPage() {
             ) : undefined
           }
           description={
-            canManage
-              ? "上传文件或粘贴文本后，后端会在后台完成解析、OCR 和索引。"
-              : "当前知识库尚未导入文档，你可以稍后再来查看或检索。"
+            hasFilters
+              ? queryParam.trim()
+                ? `没有匹配「${queryParam.trim()}」的文档，可调整关键词或清空筛选。`
+                : "当前状态筛选下没有文档。"
+              : canManage
+                ? "上传文件或粘贴文本后，后端会在后台完成解析、OCR 和索引。"
+                : "当前知识库尚未导入文档，你可以稍后再来查看或检索。"
           }
-          icon="upload"
-          title="还没有文档"
+          icon={hasFilters ? "search" : "upload"}
+          title={hasFilters ? "未找到匹配的文档" : "还没有文档"}
         />
       ) : (
         <section
@@ -558,50 +818,25 @@ export function KnowledgeDetailPage() {
               document={document}
               key={document.id}
               onDelete={setDeleteDocument}
+              onPreview={(doc) =>
+                setPreviewTarget({
+                  document: doc,
+                  version: doc.latest_version,
+                })
+              }
               onRename={setRenameDocument}
               onReplace={setReplaceDocument}
               onVersions={setVersionsDocument}
             />
           ))}
-          <footer className={LIST_FOOTER_CLASS}>
-            <span>
-              本页 {documents.data.items.length} 份文档
-              {documents.data.items.length >= responsePageSize
-                ? "（可能还有下一页）"
-                : ""}
-            </span>
-            <nav className="flex items-center gap-2" aria-label="文档分页">
-              <button
-                aria-label="上一页"
-                className={cn(PAGE_NAV_BUTTON_CLASS, "[&>svg]:rotate-180")}
-                disabled={page <= 1}
-                onClick={() => goToPage(page - 1)}
-                type="button"
-              >
-                <ChevronRight
-                  aria-hidden="true"
-                  focusable="false"
-                  size={13}
-                  strokeWidth={1.7}
-                />
-              </button>
-              <span className="text-xs text-text-secondary">第 {page} 页</span>
-              <button
-                aria-label="下一页"
-                className={PAGE_NAV_BUTTON_CLASS}
-                disabled={documents.data.items.length < responsePageSize}
-                onClick={() => goToPage(page + 1)}
-                type="button"
-              >
-                <ChevronRight
-                  aria-hidden="true"
-                  focusable="false"
-                  size={13}
-                  strokeWidth={1.7}
-                />
-              </button>
-            </nav>
-          </footer>
+          <KnowledgePagination
+            ariaLabel="文档分页"
+            itemUnit="份文档"
+            onPageChange={goToPage}
+            page={page}
+            pageSize={responsePageSize}
+            total={totalCount}
+          />
         </section>
       )}
 
@@ -609,6 +844,18 @@ export function KnowledgeDetailPage() {
         baseId={baseId}
         onClose={() => setSearchOpen(false)}
         open={searchOpen}
+      />
+
+      <KnowledgeDocumentPreviewSheet
+        baseId={baseId}
+        document={previewTarget?.document ?? null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setPreviewTarget(null);
+          }
+        }}
+        open={Boolean(previewTarget)}
+        version={previewTarget?.version ?? null}
       />
 
       {canManage ? (
@@ -668,6 +915,11 @@ export function KnowledgeDetailPage() {
           canManage={canManage}
           document={versionsDocument}
           onClose={() => setVersionsDocument(null)}
+          onPreviewVersion={(version) => {
+            const targetDoc = versionsDocument;
+            setVersionsDocument(null);
+            setPreviewTarget({ document: targetDoc, version });
+          }}
           open
         />
       ) : null}

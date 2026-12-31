@@ -472,6 +472,7 @@ public final class KnowledgeIntegrationTestSupport {
         @Bean
         KnowledgeService knowledgeService(
                 KnowledgeBaseMapper baseMapper,
+                KnowledgeDocumentMapper documentMapper,
                 KnowledgeJobMapper jobMapper,
                 ProjectKnowledgeBaseMapper projectKnowledgeMapper,
                 AccessPolicyService accessPolicyService,
@@ -479,6 +480,7 @@ public final class KnowledgeIntegrationTestSupport {
                 Clock clock) {
             return new KnowledgeService(
                     baseMapper,
+                    documentMapper,
                     jobMapper,
                     projectKnowledgeMapper,
                     accessPolicyService,
@@ -497,6 +499,7 @@ public final class KnowledgeIntegrationTestSupport {
                 KnowledgeSourceMapper sourceMapper,
                 KnowledgeDocumentMapper documentMapper,
                 KnowledgeDocumentVersionMapper versionMapper,
+                KnowledgeChunkMapper chunkMapper,
                 KnowledgeJobMapper jobMapper,
                 KnowledgeRequestMapper requestMapper,
                 ObjectStorageService objectStorageService,
@@ -515,7 +518,7 @@ public final class KnowledgeIntegrationTestSupport {
                     documentParserService,
                     embeddingClient,
                     new com.athena.knowledge.service.KnowledgeDocumentQueryService(
-                            knowledgeService, sourceMapper, documentMapper, versionMapper, objectStorageService),
+                            knowledgeService, sourceMapper, documentMapper, versionMapper, chunkMapper, objectStorageService),
                     transactionTemplate,
                     clock);
         }

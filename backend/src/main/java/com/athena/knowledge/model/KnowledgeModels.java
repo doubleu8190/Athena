@@ -279,10 +279,16 @@ public final class KnowledgeModels {
             String ownerDepartmentId,
             List<VisibilityGrantResponse> visibilityGrants,
             Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            long documentCount) {
 
         public static KnowledgeBaseResponse fromEntity(
                 KnowledgeBaseEntity entity, List<VisibilityGrant> grants) {
+            return fromEntity(entity, grants, 0L);
+        }
+
+        public static KnowledgeBaseResponse fromEntity(
+                KnowledgeBaseEntity entity, List<VisibilityGrant> grants, long documentCount) {
             List<VisibilityGrantResponse> grantList = grants == null
                     ? List.of()
                     : grants.stream().map(VisibilityGrantResponse::fromDomain).toList();
@@ -294,7 +300,8 @@ public final class KnowledgeModels {
                     entity.getOwnerDepartmentId(),
                     grantList,
                     entity.getCreatedAt(),
-                    entity.getUpdatedAt());
+                    entity.getUpdatedAt(),
+                    documentCount);
         }
     }
 
@@ -302,7 +309,7 @@ public final class KnowledgeModels {
      * 知识库分页列表响应。
      */
     public record KnowledgeBaseListResponse(
-            List<KnowledgeBaseResponse> items, int page, int pageSize) {
+            List<KnowledgeBaseResponse> items, int page, int pageSize, long total) {
     }
 
     /**
@@ -331,9 +338,28 @@ public final class KnowledgeModels {
             List<String> warnings,
             int chunkCount,
             Instant createdAt,
-            Instant completedAt) {
+            Instant completedAt,
+            String sourceKind,
+            String sourceFilename,
+            String sourceMimeType,
+            Integer sourceSizeBytes) {
 
         public static KnowledgeVersionResponse fromEntity(KnowledgeDocumentVersionEntity e) {
+            boolean isFile = e.getSourceId() != null;
+            return fromEntity(
+                    e,
+                    isFile ? "file" : "text",
+                    null,
+                    isFile ? null : "text/plain; charset=utf-8",
+                    null);
+        }
+
+        public static KnowledgeVersionResponse fromEntity(
+                KnowledgeDocumentVersionEntity e,
+                String sourceKind,
+                String sourceFilename,
+                String sourceMimeType,
+                Integer sourceSizeBytes) {
             return new KnowledgeVersionResponse(
                     e.getId(),
                     e.getDocumentId(),
@@ -342,7 +368,11 @@ public final class KnowledgeModels {
                     e.getWarnings() != null ? e.getWarnings() : List.of(),
                     e.getChunkCount() != null ? e.getChunkCount() : 0,
                     e.getCreatedAt(),
-                    e.getCompletedAt());
+                    e.getCompletedAt(),
+                    sourceKind,
+                    sourceFilename,
+                    sourceMimeType,
+                    sourceSizeBytes);
         }
     }
 
@@ -361,6 +391,11 @@ public final class KnowledgeModels {
 
         public static KnowledgeDocumentResponse fromEntity(
                 KnowledgeDocumentEntity e, KnowledgeDocumentVersionEntity latestVersion) {
+            return fromEntity(e, latestVersion != null ? KnowledgeVersionResponse.fromEntity(latestVersion) : null);
+        }
+
+        public static KnowledgeDocumentResponse fromEntity(
+                KnowledgeDocumentEntity e, KnowledgeVersionResponse latestVersion) {
             return new KnowledgeDocumentResponse(
                     e.getId(),
                     e.getKnowledgeBaseId(),
@@ -369,9 +404,7 @@ public final class KnowledgeModels {
                     e.getPendingVersionId(),
                     e.getCreatedAt(),
                     e.getUpdatedAt(),
-                    latestVersion != null
-                            ? KnowledgeVersionResponse.fromEntity(latestVersion)
-                            : null);
+                    latestVersion);
         }
     }
 
@@ -379,7 +412,21 @@ public final class KnowledgeModels {
      * 文档分页列表响应。
      */
     public record KnowledgeDocumentListResponse(
-            List<KnowledgeDocumentResponse> items, int page, int pageSize) {
+            List<KnowledgeDocumentResponse> items, int page, int pageSize, long total) {
+    }
+
+    /**
+     * 文档版本分片响应 DTO。
+     */
+    public record KnowledgeVersionChunkResponse(
+            String id, int ordinal, String content, ChunkLocator locator) {
+    }
+
+    /**
+     * 文档版本分片分页列表响应 DTO。
+     */
+    public record KnowledgeVersionChunkListResponse(
+            List<KnowledgeVersionChunkResponse> items, int page, int pageSize, long total) {
     }
 
     /**

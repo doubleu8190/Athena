@@ -1171,6 +1171,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions/{version_id}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Version Chunks */
+        get: operations["list_version_chunks_api_v1_knowledge_bases__base_id__documents__document_id__versions__version_id__chunks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions/{version_id}/retry": {
         parameters: {
             query?: never;
@@ -2521,6 +2538,8 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
         };
         /** KnowledgeBasePatchRequest */
         KnowledgeBasePatchRequest: {
@@ -2558,6 +2577,8 @@ export interface components {
             created_at: string;
             /** Description */
             description: string | null;
+            /** Document Count */
+            document_count: number;
             /** Id */
             id: string;
             /** Name */
@@ -2582,6 +2603,8 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
         };
         /** KnowledgeDocumentPatchRequest */
         KnowledgeDocumentPatchRequest: {
@@ -2663,6 +2686,30 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** KnowledgeVersionChunkListResponse */
+        KnowledgeVersionChunkListResponse: {
+            /** Items */
+            items: components["schemas"]["KnowledgeVersionChunkResponse"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** KnowledgeVersionChunkResponse */
+        KnowledgeVersionChunkResponse: {
+            /** Content */
+            content: string;
+            /** Id */
+            id: string;
+            /** Locator */
+            locator: {
+                [key: string]: unknown;
+            };
+            /** Ordinal */
+            ordinal: number;
+        };
         /** KnowledgeVersionResponse */
         KnowledgeVersionResponse: {
             /** Chunk Count */
@@ -2677,6 +2724,14 @@ export interface components {
             error_code: string | null;
             /** Id */
             id: string;
+            /** Source Filename */
+            source_filename: string | null;
+            /** Source Kind */
+            source_kind: "file" | "text" | null;
+            /** Source Mime Type */
+            source_mime_type: string | null;
+            /** Source Size Bytes */
+            source_size_bytes: number | null;
             status: components["schemas"]["DocumentState"];
             /** Warnings */
             warnings: string[];
@@ -6873,6 +6928,7 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 include_manageable?: boolean;
+                q?: string | null;
                 visibility_scope?: ("company" | "department" | "personal" | "restricted") | null;
             };
             header?: never;
@@ -7066,6 +7122,8 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                q?: string | null;
+                status?: string | null;
             };
             header?: never;
             path: {
@@ -7212,6 +7270,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeVersionResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_version_chunks_api_v1_knowledge_bases__base_id__documents__document_id__versions__version_id__chunks_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                base_id: string;
+                document_id: string;
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeVersionChunkListResponse"];
                 };
             };
             /** @description Validation Error */

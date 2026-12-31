@@ -138,4 +138,21 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
                         """)
         @ResultMap("chunkProjectionMap")
         List<ChunkProjection> versionChunks(@Param("versionId") String versionId);
+
+        @Select("SELECT COUNT(*) FROM knowledge_chunks WHERE version_id = #{versionId}")
+        long countByVersionId(@Param("versionId") String versionId);
+
+        @Select("""
+                        SELECT c.id, c.document_id, c.version_id, c.ordinal, c.content, c.locator,
+                               d.title, d.knowledge_base_id
+                        FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+                        WHERE c.version_id = #{versionId}
+                        ORDER BY c.ordinal ASC
+                        LIMIT #{limit} OFFSET #{offset}
+                        """)
+        @ResultMap("chunkProjectionMap")
+        List<ChunkProjection> listVersionChunksPage(
+                        @Param("versionId") String versionId,
+                        @Param("offset") int offset,
+                        @Param("limit") int limit);
 }

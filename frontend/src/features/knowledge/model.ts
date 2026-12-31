@@ -22,6 +22,22 @@ export type KnowledgeDocument = ApiSchemas["KnowledgeDocumentResponse"];
 export type KnowledgeDocumentListResponse =
   ApiSchemas["KnowledgeDocumentListResponse"];
 export type KnowledgeVersion = ApiSchemas["KnowledgeVersionResponse"];
+export type KnowledgeVersionChunk =
+  ApiSchemas["KnowledgeVersionChunkResponse"];
+export type KnowledgeVersionChunkListResponse =
+  ApiSchemas["KnowledgeVersionChunkListResponse"];
+export type KnowledgeDocumentStatusFilter =
+  | "all"
+  | "ready"
+  | "in_progress"
+  | "failed";
+export type KnowledgePreviewKind =
+  | "image"
+  | "pdf"
+  | "markdown"
+  | "text"
+  | "office"
+  | "unknown";
 export type KnowledgeImportResponse = ApiSchemas["KnowledgeImportResponse"];
 export type KnowledgeSearchHit = ApiSchemas["KnowledgeSearchHit"];
 export type KnowledgeLocator = KnowledgeSearchHit["locators"][number];
@@ -128,12 +144,98 @@ export interface KnowledgeListQuery {
   ownerDepartmentId?: string;
   page?: number;
   pageSize?: number;
+  q?: string;
   visibilityScope?: VisibilityScope;
 }
 
 export interface KnowledgeDocumentListQuery {
   page?: number;
   pageSize?: number;
+  q?: string;
+  status?: Exclude<KnowledgeDocumentStatusFilter, "all">;
+}
+
+export function resolveKnowledgePreviewKind(
+  version: Pick<
+    KnowledgeVersion,
+    "source_kind" | "source_filename" | "source_mime_type"
+  > | null,
+  documentTitle?: string,
+): KnowledgePreviewKind {
+  if (!version) {
+    return "unknown";
+  }
+  if (version.source_kind === "text") {
+    const titleExt = fileExtension(documentTitle ?? "");
+    return titleExt === "md" || titleExt === "markdown" ? "markdown" : "text";
+  }
+  const ext = fileExtension(version.source_filename ?? "");
+  const mime = (version.source_mime_type ?? "").toLowerCase();
+  if (
+    ext === "png" ||
+    ext === "jpg" ||
+    ext === "jpeg" ||
+    mime.startsWith("image/")
+  ) {
+    return "image";
+  }
+  if (ext === "pdf" || mime === "application/pdf") {
+    return "pdf";
+  }
+  if (
+    ext === "md" ||
+    ext === "markdown" ||
+    mime === "text/markdown"
+  ) {
+    return "markdown";
+  }
+  if (ext === "txt" || mime.startsWith("text/plain")) {
+    return "text";
+  }
+  if (
+    ext === "docx" ||
+    ext === "xlsx" ||
+    ext === "pptx" ||
+    mime.includes("officedocument") ||
+    mime.includes("msword") ||
+    mime.includes("ms-excel") ||
+    mime.includes("ms-powerpoint")
+  ) {
+    return "office";
+  }
+  return "unknown";
+}
+
+export function formatKnowledgeSourceBadge(
+  version: Pick<
+    KnowledgeVersion,
+    "source_kind" | "source_filename" | "source_mime_type"
+  > | null,
+): string | null {
+  if (!version) {
+    return null;
+  }
+  if (version.source_kind === "text") {
+    return "纯文本";
+  }
+  const ext = fileExtension(version.source_filename ?? "");
+  if (ext) {
+    return ext.toUpperCase();
+  }
+  const mime = (version.source_mime_type ?? "").toLowerCase();
+  if (mime === "application/pdf") {
+    return "PDF";
+  }
+  if (mime.startsWith("image/")) {
+    return "图片";
+  }
+  if (mime.startsWith("text/markdown")) {
+    return "MD";
+  }
+  if (mime.startsWith("text/")) {
+    return "TXT";
+  }
+  return version.source_kind === "file" ? "文件" : null;
 }
 
 export function countUnicodeCodePoints(value: string): number {

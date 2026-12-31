@@ -17,6 +17,8 @@ import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.enums.KnowledgeJobKind;
 import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
+import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
+import com.athena.knowledge.mapper.KnowledgeDocumentMapper.BaseDocumentCount;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.ProjectKnowledgeBaseMapper;
 import com.athena.knowledge.model.KnowledgeModels;
@@ -48,6 +50,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class KnowledgeService {
 
     private final KnowledgeBaseMapper baseMapper;
+    private final KnowledgeDocumentMapper documentMapper;
     private final KnowledgeJobMapper jobMapper;
     private final ProjectKnowledgeBaseMapper projectKnowledgeMapper;
     private final AccessPolicyService accessPolicyService;
@@ -57,17 +60,29 @@ public class KnowledgeService {
     @Autowired
     public KnowledgeService(
             KnowledgeBaseMapper baseMapper,
+            KnowledgeDocumentMapper documentMapper,
             KnowledgeJobMapper jobMapper,
             ProjectKnowledgeBaseMapper projectKnowledgeMapper,
             AccessPolicyService accessPolicyService,
             ProjectService projectService,
             Clock clock) {
         this.baseMapper = baseMapper;
+        this.documentMapper = documentMapper;
         this.jobMapper = jobMapper;
         this.projectKnowledgeMapper = projectKnowledgeMapper;
         this.accessPolicyService = accessPolicyService;
         this.projectService = projectService;
         this.clock = clock;
+    }
+
+    public KnowledgeService(
+            KnowledgeBaseMapper baseMapper,
+            KnowledgeJobMapper jobMapper,
+            ProjectKnowledgeBaseMapper projectKnowledgeMapper,
+            AccessPolicyService accessPolicyService,
+            ProjectService projectService,
+            Clock clock) {
+        this(baseMapper, null, jobMapper, projectKnowledgeMapper, accessPolicyService, projectService, clock);
     }
 
     // =========================================================================
@@ -127,6 +142,17 @@ public class KnowledgeService {
             String visibilityScope,
             String ownerDepartmentId,
             boolean includeManageable) {
+        return listBases(ownerId, page, pageSize, visibilityScope, ownerDepartmentId, includeManageable, null);
+    }
+
+    public KnowledgeBaseListResponse listBases(
+            String ownerId,
+            int page,
+            int pageSize,
+            String visibilityScope,
+            String ownerDepartmentId,
+            boolean includeManageable,
+            String query) {
         String owner = requireText(ownerId, "owner_id_required");
         if (page < 1 || pageSize < 1 || pageSize > KnowledgeModels.MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
@@ -138,25 +164,33 @@ public class KnowledgeService {
         String departmentFilter = ownerDepartmentId != null && !ownerDepartmentId.isBlank()
                 ? ownerDepartmentId.trim()
                 : null;
+        String queryPattern = buildLikePattern(query);
 
         ReadableResourceCriteria criteria = accessPolicyService.readableResourceCriteria(owner);
         if (criteria == null) {
-            return new KnowledgeBaseListResponse(List.of(), page, pageSize);
+            return new KnowledgeBaseListResponse(List.of(), page, pageSize, 0L);
         }
+        long total = baseMapper.countReadable(
+                criteria, scopeFilter, departmentFilter, includeManageable, queryPattern);
         long offset = (long) (page - 1) * pageSize;
-        List<KnowledgeBaseEntity> paged = baseMapper.selectReadablePage(
-                criteria, scopeFilter, departmentFilter, includeManageable, pageSize, offset);
+        List<KnowledgeBaseEntity> paged = total == 0L
+                ? List.of()
+                : baseMapper.selectReadablePage(
+                        criteria, scopeFilter, departmentFilter, includeManageable, queryPattern, pageSize, offset);
         List<String> ids = paged.stream().map(KnowledgeBaseEntity::getId).toList();
         Map<String, List<VisibilityGrant>> grantsMap = ids.isEmpty()
                 ? Map.of()
                 : accessPolicyService.listGrantsForResources(ResourceType.KNOWLEDGE_BASE, ids);
+        Map<String, Long> docCounts = countVisibleDocuments(owner, ids);
 
         List<KnowledgeBaseResponse> items = paged.stream()
                 .map(
                         e -> KnowledgeBaseResponse.fromEntity(
-                                e, grantsMap.getOrDefault(e.getId(), List.of())))
+                                e,
+                                grantsMap.getOrDefault(e.getId(), List.of()),
+                                docCounts.getOrDefault(e.getId(), 0L)))
                 .toList();
-        return new KnowledgeBaseListResponse(items, page, pageSize);
+        return new KnowledgeBaseListResponse(items, page, pageSize, total);
     }
 
     /**
@@ -165,7 +199,8 @@ public class KnowledgeService {
     public KnowledgeBaseResponse getBase(String ownerId, String baseId) {
         KnowledgeBaseEntity base = requireViewableBase(ownerId, baseId);
         List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, base.getId());
-        return KnowledgeBaseResponse.fromEntity(base, grants);
+        long docCount = countVisibleDocuments(ownerId, List.of(base.getId())).getOrDefault(base.getId(), 0L);
+        return KnowledgeBaseResponse.fromEntity(base, grants, docCount);
     }
 
     /**
@@ -197,7 +232,8 @@ public class KnowledgeService {
         if (!hasVisibilityPatch) {
             baseMapper.updateById(current);
             List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, baseId);
-            return KnowledgeBaseResponse.fromEntity(current, grants);
+            long docCount = countVisibleDocuments(owner, List.of(baseId)).getOrDefault(baseId, 0L);
+            return KnowledgeBaseResponse.fromEntity(current, grants, docCount);
         }
         return applyVisibilityPatch(owner, baseId, current, req);
     }
@@ -246,7 +282,40 @@ public class KnowledgeService {
 
         List<VisibilityGrant> grants = ScopedResourceSupport.syncResourceGrants(
                 accessPolicyService, ResourceType.KNOWLEDGE_BASE, baseId, resolved);
-        return KnowledgeBaseResponse.fromEntity(current, grants);
+        long docCount = countVisibleDocuments(owner, List.of(baseId)).getOrDefault(baseId, 0L);
+        return KnowledgeBaseResponse.fromEntity(current, grants, docCount);
+    }
+
+    private Map<String, Long> countVisibleDocuments(String ownerId, List<String> baseIds) {
+        if (documentMapper == null || baseIds == null || baseIds.isEmpty()) {
+            return Map.of();
+        }
+        List<BaseDocumentCount> rows = documentMapper.countVisibleDocumentsByBaseIds(ownerId, baseIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Long> counts = new java.util.HashMap<>();
+        for (BaseDocumentCount row : rows) {
+            if (row != null && row.knowledgeBaseId() != null) {
+                counts.put(row.knowledgeBaseId(), row.documentCount());
+            }
+        }
+        return counts;
+    }
+
+    static String buildLikePattern(String rawQuery) {
+        if (rawQuery == null) {
+            return null;
+        }
+        String trimmed = rawQuery.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String escaped = trimmed
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     private static String resolveTargetDepartment(

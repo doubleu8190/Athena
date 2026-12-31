@@ -64,8 +64,10 @@ describe("知识库目录", () => {
     expect(
       within(main).getByText(KNOWLEDGE_BASE_A.description ?? ""),
     ).toBeInTheDocument();
-    expect(within(main).queryByText(/共\s*\d+\s*个知识库/)).not.toBeInTheDocument();
-    expect(within(main).queryByText(/份文档/)).not.toBeInTheDocument();
+    expect(
+      within(main).getAllByText("共 2 个知识库 · 第 1 / 1 页").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(within(main).getByText("3 份文档")).toBeInTheDocument();
 
     expect(
       await within(main).findByRole("link", { name: /市场资料库/ }),
@@ -79,7 +81,7 @@ describe("知识库目录", () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  it("下一页只依据后端 items 和 page_size 判断", async () => {
+  it("底部分页展示总数与总页数并支持直接点选页码跳转", async () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = requestUrl(input);
@@ -90,11 +92,13 @@ describe("知识库目录", () => {
           url.pathname === "/api/v1/knowledge-bases" &&
           (!init?.method || init.method === "GET")
         ) {
+          const requestedPage = Number(url.searchParams.get("page") ?? 1);
           return jsonResponse(
             knowledgeListResponse(
               [KNOWLEDGE_BASE_A, KNOWLEDGE_BASE_B],
-              1,
-              2,
+              requestedPage,
+              12,
+              30,
             ),
           );
         }
@@ -104,6 +108,7 @@ describe("知识库目录", () => {
       },
     );
     vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
 
     renderApp("/knowledge");
 
@@ -111,11 +116,24 @@ describe("知识库目录", () => {
     const main = screen.getByRole("main");
     await within(main).findByText("产品研究库");
     expect(
+      within(main).getAllByText("共 30 个知识库 · 第 1 / 3 页").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
       within(main).getByRole("button", { name: "下一页" }),
     ).toBeEnabled();
-    expect(
-      within(main).queryByText(/共\s*\d+\s*个知识库/),
-    ).not.toBeInTheDocument();
+
+    await user.click(within(main).getByRole("button", { name: "第 3 页" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const url = requestUrl(input);
+          return (
+            url.pathname === "/api/v1/knowledge-bases" &&
+            url.searchParams.get("page") === "3"
+          );
+        }),
+      ).toBe(true);
+    });
   });
 
   it("创建知识库提交真实名称和说明并进入详情", async () => {
@@ -372,11 +390,19 @@ describe("知识库目录", () => {
           (!init?.method || init.method === "GET")
         ) {
           const scope = url.searchParams.get("visibility_scope");
+          const requestedPage = Number(url.searchParams.get("page") ?? 1);
           const all = [companyBase, deptBase, personalBase];
           const items = scope
             ? all.filter((item) => item.visibility_scope === scope)
             : all;
-          return jsonResponse(knowledgeListResponse(items, 1, 12));
+          return jsonResponse(
+            knowledgeListResponse(
+              items,
+              requestedPage,
+              12,
+              requestedPage === 2 ? 24 : items.length,
+            ),
+          );
         }
         throw new Error(
           `Unexpected request: ${init?.method ?? "GET"} ${url}`,
